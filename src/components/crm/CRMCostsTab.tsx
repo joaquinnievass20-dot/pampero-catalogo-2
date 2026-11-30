@@ -5,7 +5,8 @@ import {
   ExpenseCategory, 
   CostCategoryConfig,
   CRMSale,
-  CRMOrder 
+  CRMOrder,
+  UserSession,
 } from '../../types';
 import { 
   saveCRMExpense, 
@@ -20,6 +21,11 @@ import {
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
+import {
+  ensureBranchOperatorSession,
+  isBranchAccountSession,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
 import { 
   DollarSign, 
   Building2, 
@@ -54,6 +60,7 @@ interface CRMCostsTabProps {
   defaultBranch?: string;
   orders?: CRMOrder[];
   embeddedInCostsHub?: boolean;
+  userSession?: UserSession | null;
 }
 
 export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({ 
@@ -62,10 +69,13 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
   defaultBranch = 'Maipú',
   orders = [],
   embeddedInCostsHub = false,
+  userSession = null,
 }) => {
   const isAdmin = userRole === 'admin';
 
   const { branchNames: dynamicBranches, resolveBranch } = useConfiguredBranches();
+  const { employees: staffEmployees, activeOperator: activePcOperator } = useIndividualCollaborators();
+  const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
 
   // Dynamic Cost Categories from Firestore
   const [costCategories, setCostCategories] = useState<CostCategoryConfig[]>(DEFAULT_COST_CATEGORIES);
@@ -90,7 +100,17 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
 
   const handleSaveSale = async (sale: Partial<CRMSale>): Promise<boolean> => {
     try {
-      const res = await saveCRMSale(sale);
+      const auth = await ensureBranchOperatorSession(
+        userSession,
+        staffEmployees,
+        'Validá tu contraseña de colaborador para registrar esta venta.'
+      );
+      if (!auth.ok) return false;
+      const actorName = (isBranchPC && auth.operatorName)
+        ? auth.operatorName
+        : (activePcOperator || userSession?.clientData?.fullName || 'Admin / Operador');
+
+      const res = await saveCRMSale({ ...sale, registeredBy: sale.registeredBy || actorName });
       if (res.success) {
         setSales((prev) => {
           const cleanAmt = Number(sale.amount ?? sale.totalDaily ?? 0) || 0;
@@ -102,7 +122,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
             amount: cleanAmt,
             totalDaily: cleanAmt,
             detail: sale.detail || '',
-            registeredBy: 'Admin / Operador',
+            registeredBy: actorName,
             updatedAt: new Date().toISOString(),
           };
           const map = new Map<string, CRMSale>();
@@ -123,6 +143,12 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
 
   const handleDeleteSale = async (id: string): Promise<boolean> => {
     try {
+      const auth = await ensureBranchOperatorSession(
+        userSession,
+        staffEmployees,
+        'Validá tu contraseña de colaborador para eliminar esta venta.'
+      );
+      if (!auth.ok) return false;
       const ok = await deleteCRMSale(id);
       if (ok) {
         setSales((prev) => prev.filter((s) => s.id !== id));
@@ -516,6 +542,16 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
       return;
     }
 
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para registrar o editar este gasto.'
+    );
+    if (!auth.ok) return;
+    const actorName = (isBranchPC && auth.operatorName)
+      ? auth.operatorName
+      : (activePcOperator || userSession?.clientData?.fullName || undefined);
+
     setIsSubmitting(true);
     setFeedbackNotice(null);
 
@@ -528,6 +564,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
         category: formCategory,
         amount: numAmount,
         detail: formDetail.trim(),
+        registeredBy: actorName,
         updatedAt: new Date().toISOString(),
         createdAt: isEditingId 
           ? (expenses.find((x) => x.id === isEditingId)?.createdAt || new Date().toISOString())
@@ -588,6 +625,12 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
   // Delete with strict error handling: force local update to unblock UI
   const handleDelete = async (id: string) => {
     if (!isAdmin) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para eliminar este gasto.'
+    );
+    if (!auth.ok) return;
     setConfirmDeleteId(null);
 
     // Strict requirement: Force immediate React state update to unblock UI

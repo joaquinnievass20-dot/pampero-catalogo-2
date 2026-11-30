@@ -54,6 +54,11 @@ import {
 } from '../../utils/rrhhBranches';
 import { resolveEmployeeRecord } from '../../utils/permissions';
 import {
+  ensureBranchOperatorSession,
+  isBranchAccountSession,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
+import {
   Wallet,
   LayoutDashboard,
   Receipt,
@@ -342,7 +347,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     return a === b || a.includes(b) || b.includes(a);
   };
 
+  const { employees: staffEmployees, activeOperator: activePcOperator } = useIndividualCollaborators();
+  const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
   const activeOperatorName =
+    (isBranchPC && activePcOperator) ||
     userSession.clientData?.fullName ||
     (userSession.role === 'admin' ? 'Administrador General' : userSession.email?.split('@')[0] || 'Encargado');
 
@@ -819,6 +827,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invNumber.trim() || !invSupplier.trim() || !(Number(invAmount) > 0)) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para registrar o editar esta factura.'
+    );
+    if (!auth.ok) return;
+    const actorName = (isBranchPC && auth.operatorName) ? auth.operatorName : activeOperatorName;
+
     setIsSavingInvoice(true);
     try {
       const invId = editingInvoice?.id || `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -835,7 +851,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           category: invCategory,
           amount: parsedAmount,
           detail: `${invType} #${invNumber.trim()} · ${invSupplier.trim()}`,
-          registeredBy: activeOperatorName,
+          registeredBy: actorName,
           createdAt: editingInvoice?.createdAt || new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         });
@@ -864,14 +880,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         attachmentUrl: invAttachmentUrl || undefined,
         attachmentName: invAttachmentName || undefined,
         notes: invNotes.trim() || undefined,
-        registeredBy: activeOperatorName,
+        registeredBy: actorName,
         createdAt: editingInvoice?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
 
       setInvoices((prev) => [record, ...prev.filter((x) => x.id !== record.id)]);
       await saveExpenseInvoice(record);
-      await upsertInvoiceDueCalendarEvent(record, activeOperatorName, userSession.email);
+      await upsertInvoiceDueCalendarEvent(record, actorName, userSession.email);
       setShowInvoiceModal(false);
       showToast(editingInvoice ? 'Factura actualizada correctamente' : 'Factura y vencimiento registrados');
     } finally {
@@ -890,6 +906,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const handleConfirmPayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payInvoiceTarget) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para registrar el pago de esta factura.'
+    );
+    if (!auth.ok) return;
+    const actorName = (isBranchPC && auth.operatorName) ? auth.operatorName : activeOperatorName;
+
     setIsPayingInvoice(true);
     try {
       let linkedExpenseId = payInvoiceTarget.linkedExpenseId;
@@ -904,7 +928,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           category: payInvoiceTarget.category,
           amount: Number(payInvoiceTarget.amount) || 0,
           detail: `${payInvoiceTarget.invoiceType} #${payInvoiceTarget.invoiceNumber} · ${payInvoiceTarget.supplierOrEntity}`,
-          registeredBy: activeOperatorName,
+          registeredBy: actorName,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         });
@@ -922,9 +946,9 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           concept: `Pago ${payInvoiceTarget.invoiceType} #${payInvoiceTarget.invoiceNumber} (${payInvoiceTarget.supplierOrEntity})`,
           amount: Number(payInvoiceTarget.amount) || 0,
           receiptNumber: payInvoiceTarget.invoiceNumber,
-          responsible: activeOperatorName,
+          responsible: actorName,
           notes: `Pago registrado desde Facturas y Vencimientos`,
-          registeredBy: activeOperatorName,
+          registeredBy: actorName,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         });
@@ -942,7 +966,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       };
       setInvoices((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       await saveExpenseInvoice(updated);
-      await upsertInvoiceDueCalendarEvent(updated, activeOperatorName, userSession.email);
+      await upsertInvoiceDueCalendarEvent(updated, actorName, userSession.email);
       setPayInvoiceTarget(null);
       showToast(`Factura #${updated.invoiceNumber} marcada como Pagada`);
     } finally {
@@ -951,6 +975,12 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   };
 
   const handleDeleteInvoice = async (id: string) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para eliminar esta factura.'
+    );
+    if (!auth.ok) return;
     setInvoices((prev) => prev.filter((i) => i.id !== id));
     setConfirmDeleteInvId(null);
     await deleteExpenseInvoice(id);
@@ -1065,6 +1095,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const handleSaveCheck = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!chkNumber.trim() || !chkBank.trim() || !chkPartyName.trim()) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para guardar este cheque.'
+    );
+    if (!auth.ok) return;
+    const actorName = (isBranchPC && auth.operatorName) ? auth.operatorName : activeOperatorName;
+
     setIsSavingCheck(true);
     try {
       const record: FinancialCheckRecord = sanitizeObjectEncoding({
@@ -1081,7 +1119,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         amount: Math.max(0, Number(chkAmount) || 0),
         status: chkStatus,
         notes: chkNotes.trim() || undefined,
-        registeredBy: activeOperatorName,
+        registeredBy: actorName,
         createdAt: editingCheck?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
@@ -1095,6 +1133,12 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   };
 
   const handleQuickCheckStatus = async (c: FinancialCheckRecord, nextStatus: FinancialCheckStatus) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para cambiar el estado de este cheque.'
+    );
+    if (!auth.ok) return;
     const updated: FinancialCheckRecord = {
       ...c,
       status: nextStatus,
@@ -1106,6 +1150,12 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   };
 
   const handleDeleteCheck = async (id: string) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para eliminar este cheque.'
+    );
+    if (!auth.ok) return;
     setChecks((prev) => prev.filter((c) => c.id !== id));
     setConfirmDeleteCheckId(null);
     await deleteFinancialCheck(id);
@@ -1168,6 +1218,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const handleSavePc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pcConcept.trim() || !(Number(pcAmount) > 0)) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para registrar este movimiento de caja chica.'
+    );
+    if (!auth.ok) return;
+    const actorName = (isBranchPC && auth.operatorName) ? auth.operatorName : activeOperatorName;
+
     setIsSavingPc(true);
     try {
       const record: PettyCashMovement = sanitizeObjectEncoding({
@@ -1179,9 +1237,9 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         concept: pcConcept.trim(),
         amount: Math.max(0, Number(pcAmount) || 0),
         receiptNumber: pcReceipt.trim() || undefined,
-        responsible: pcResponsible.trim() || activeOperatorName,
+        responsible: (isBranchPC && auth.operatorName) ? auth.operatorName : (pcResponsible.trim() || activeOperatorName),
         notes: pcNotes.trim() || undefined,
-        registeredBy: activeOperatorName,
+        registeredBy: actorName,
         createdAt: editingPc?.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
@@ -1195,6 +1253,12 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   };
 
   const handleDeletePc = async (id: string) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para eliminar este movimiento de caja chica.'
+    );
+    if (!auth.ok) return;
     setPettyCash((prev) => prev.filter((m) => m.id !== id));
     setConfirmDeletePcId(null);
     await deletePettyCashMovement(id);
@@ -1994,6 +2058,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             defaultBranch={defaultBranch}
             orders={orders}
             embeddedInCostsHub={true}
+            userSession={userSession}
           />
         )}
 

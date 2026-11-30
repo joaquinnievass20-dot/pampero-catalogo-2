@@ -1,5 +1,5 @@
 import React from 'react';
-import { BranchLocation, ThemeConfig } from '../types';
+import { BranchLocation, ThemeConfig, NavCustomButton } from '../types';
 import { PamperoLogo } from './PamperoLogo';
 import { 
   Phone, 
@@ -8,7 +8,8 @@ import {
   MessageCircle, 
   ShieldCheck,
   Building2,
-  Clock
+  Clock,
+  ArrowRight
 } from 'lucide-react';
 
 interface FooterProps {
@@ -29,6 +30,7 @@ export const Footer: React.FC<FooterProps> = ({
   onOpenCRM,
   onOpenUniformSimulator,
   onOpenSizingPortal,
+  onSelectCategory,
   onOpenLookbook,
 }) => {
   const accent = theme.accentColor || '#FDB813';
@@ -41,6 +43,48 @@ export const Footer: React.FC<FooterProps> = ({
   const footerAccent = theme.footerAccentColor || accent;
   const footerBtnBg = theme.footerButtonBg || footerAccent;
   const footerBtnTextColor = theme.footerButtonTextColor || '#FFFFFF';
+  const footerSecBtnBg = theme.footerSecondaryButtonBg || 'rgba(255, 255, 255, 0.1)';
+  const footerSecBtnText = theme.footerSecondaryButtonText || '#FFFFFF';
+  const visibleCustomFooterBtns = (theme.customFooterButtons || []).filter((b) => b.visible !== false);
+
+  const handleCustomFooterClick = (btn: NavCustomButton) => {
+    switch (btn.actionType) {
+      case 'catalog':
+        onSelectCategory('Hombre');
+        break;
+      case 'category':
+        onSelectCategory(btn.actionValue || 'Hombre');
+        break;
+      case 'lookbook':
+        if (onOpenLookbook) onOpenLookbook();
+        break;
+      case 'simulator':
+        if (onOpenUniformSimulator) onOpenUniformSimulator();
+        break;
+      case 'sizing':
+        if (onOpenSizingPortal) onOpenSizingPortal();
+        break;
+      case 'whatsapp': {
+        const msg = btn.actionValue || 'Hola Pampero Gran Mendoza! Quisiera realizar una consulta.';
+        window.open(`https://wa.me/${(theme.whatsappNumber || '5492615276713').replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`, '_blank');
+        break;
+      }
+      case 'url':
+        if (btn.actionValue) {
+          if (btn.actionValue.startsWith('http')) {
+            window.open(btn.actionValue, '_blank');
+          } else {
+            window.location.href = btn.actionValue;
+          }
+        }
+        break;
+      case 'auth':
+        onOpenAdmin();
+        break;
+      default:
+        break;
+    }
+  };
 
   return (
     <footer 
@@ -73,26 +117,53 @@ export const Footer: React.FC<FooterProps> = ({
             </p>
 
             <div className="pt-2 flex flex-wrap gap-2">
-              <a
-                href={`https://wa.me/${(theme.whatsappNumber || '5492615276713').replace(/\D/g, '')}?text=Hola%20Pampero%20Gran%20Mendoza,%20quisiera%20consultar%20su%20cat%C3%A1logo.`}
-                target="_blank"
-                rel="noreferrer"
-                style={{ backgroundColor: footerBtnBg, color: footerBtnTextColor }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider transition-all hover:brightness-110 shadow-xs"
-              >
-                <MessageCircle className="w-3.5 h-3.5" />
-                {theme.siteTexts?.footerWhatsappBtnText || `WhatsApp ${theme.siteTexts?.footerPhone || theme.whatsappNumber || '261 527-6713'}`}
-              </a>
+              {theme.showFooterWhatsappBtn !== false && (
+                <a
+                  href={`https://wa.me/${(theme.whatsappNumber || '5492615276713').replace(/\D/g, '')}?text=Hola%20Pampero%20Gran%20Mendoza,%20quisiera%20consultar%20su%20cat%C3%A1logo.`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ backgroundColor: footerBtnBg, color: footerBtnTextColor }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider transition-all hover:brightness-110 shadow-xs"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  {theme.siteTexts?.footerWhatsappBtnText || `WhatsApp ${theme.siteTexts?.footerPhone || theme.whatsappNumber || '261 527-6713'}`}
+                </a>
+              )}
 
-              <a
-                href="https://instagram.com/pamperogranmendoza"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold uppercase tracking-wider transition-colors"
-              >
-                <Instagram className="w-3.5 h-3.5" style={{ color: iconColor }} />
-                @{theme.instagramHandle || 'pamperogranmendoza'}
-              </a>
+              {theme.showFooterInstagramBtn !== false && (
+                <a
+                  href={`https://instagram.com/${(theme.instagramHandle || 'pamperogranmendoza').replace(/^@/, '')}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ backgroundColor: footerSecBtnBg, color: footerSecBtnText }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs hover:brightness-110 text-[11px] font-bold uppercase tracking-wider transition-colors"
+                >
+                  <Instagram className="w-3.5 h-3.5" style={{ color: iconColor }} />
+                  @{theme.instagramHandle || 'pamperogranmendoza'}
+                </a>
+              )}
+
+              {visibleCustomFooterBtns.map((btn) => {
+                const isOutline = btn.style === 'outline';
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => handleCustomFooterClick(btn)}
+                    style={{
+                      backgroundColor: isOutline ? 'transparent' : (btn.bgColor || footerSecBtnBg),
+                      color: btn.textColor || footerSecBtnText,
+                      borderColor: btn.bgColor || 'rgba(255,255,255,0.35)',
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer hover:brightness-110 ${
+                      isOutline ? 'border' : 'shadow-xs'
+                    }`}
+                  >
+                    <span>{btn.label}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -174,15 +245,17 @@ export const Footer: React.FC<FooterProps> = ({
             </span>
           </div>
 
-          <button
-            id="btn-footer-admin-login"
-            type="button"
-            onClick={onOpenAdmin}
-            className="text-neutral-400 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" style={{ color: iconColor }} />
-            <span>{theme.siteTexts?.footerAdminLinkText || 'Acceso Administrador (Panel de Control)'}</span>
-          </button>
+          {theme.showFooterAdminLink !== false && (
+            <button
+              id="btn-footer-admin-login"
+              type="button"
+              onClick={onOpenAdmin}
+              className="text-neutral-400 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" style={{ color: iconColor }} />
+              <span>{theme.siteTexts?.footerAdminLinkText || 'Acceso Administrador (Panel de Control)'}</span>
+            </button>
+          )}
         </div>
       </div>
     </footer>

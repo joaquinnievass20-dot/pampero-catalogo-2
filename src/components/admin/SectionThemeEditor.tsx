@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ThemeConfig, SiteTextsConfig } from '../../types';
+import { ThemeConfig, SiteTextsConfig, NavCustomButton } from '../../types';
 import { 
   Palette, 
   Type, 
@@ -21,12 +21,19 @@ import {
   PanelLeft,
   Users,
   Wallet,
-  MessageSquare
+  MessageSquare,
+  ArrowUp,
+  ArrowDown,
+  Plus,
+  Trash2,
+  MousePointer
 } from 'lucide-react';
 import { isColorDark } from '../../context/ThemeContext';
+import { syncCompanyColumnLabelFromText } from '../../services/firebase';
 
 export type SectionKey = 
   | 'navbar'
+  | 'landing'
   | 'catalog'
   | 'product_detail'
   | 'quote_drawer'
@@ -55,15 +62,23 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
     name: '1. Menú Principal Superior (Navbar)',
     shortLabel: 'Navbar',
     icon: Layout,
-    description: 'Barra superior, logo dinámico, enlaces de categorías (Hombre, Mujer, etc.), micro-anuncios y botones de usuario.',
+    description: 'Barra superior, logo dinámico, orden/visibilidad de categorías, botones personalizados y enlaces de usuario.',
     badge: 'Cabecera'
   },
   {
+    id: 'landing',
+    name: '2. Portada & Landing (Hero, Lookbook, Herramientas, Tarjetas)',
+    shortLabel: 'Portada',
+    icon: Sparkles,
+    description: 'Orden de bloques de portada, botones predeterminados del Hero, colores y visibilidad del Lookbook y tarjetas.',
+    badge: 'Portada'
+  },
+  {
     id: 'catalog',
-    name: '2. Catálogo Público (Filtros, Grilla, Tarjetas de Producto)',
+    name: '3. Catálogo Público (Filtros, Grilla, Tarjetas de Producto)',
     shortLabel: 'Catálogo',
     icon: LayoutGrid,
-    description: 'Lienzo de la tienda, cabecera de colección, barra de búsqueda, filtros de categorías y tarjetas de producto.',
+    description: 'Lienzo de la tienda, cabecera de colección, barra de búsqueda, botones principales/secundarios y tarjetas.',
     badge: 'Tienda'
   },
   {
@@ -279,9 +294,215 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             type="text"
             value={val}
             placeholder={placeholder}
-            onChange={(e) => onLiveTextChange(field, e.target.value)}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              onLiveTextChange(field, nextVal);
+              if (field === 'crmColCotizacionText') syncCompanyColumnLabelFromText('cotizacion', nextVal);
+              else if (field === 'crmColProduccionText') syncCompanyColumnLabelFromText('produccion', nextVal);
+              else if (field === 'crmColListoText') syncCompanyColumnLabelFromText('listo', nextVal);
+            }}
             className="w-full px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] focus:outline-none focus:border-[#FDB813] transition-colors"
           />
+        )}
+      </div>
+    );
+  };
+
+  // Helper para editar botones personalizados (Navbar, Footer, Hero Default)
+  const renderCustomButtonsEditor = (
+    title: string,
+    description: string,
+    field: 'customNavbarButtons' | 'customFooterButtons' | 'heroDefaultButtons',
+    buttons: NavCustomButton[]
+  ) => {
+    const updateList = (next: NavCustomButton[]) => onLiveChange(field, next);
+
+    const handleAdd = () => {
+      const nextBtn: NavCustomButton = {
+        id: `${field}-${Date.now()}`,
+        label: 'NUEVO BOTÓN',
+        actionType: 'catalog',
+        actionValue: '',
+        style: 'primary',
+        visible: true,
+      };
+      updateList([...buttons, nextBtn]);
+    };
+
+    const handlePatch = (id: string, patch: Partial<NavCustomButton>) => {
+      updateList(buttons.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+    };
+
+    const handleMove = (idx: number, dir: -1 | 1) => {
+      const target = idx + dir;
+      if (target < 0 || target >= buttons.length) return;
+      const copy = [...buttons];
+      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      updateList(copy);
+    };
+
+    const handleRemove = (id: string) => {
+      updateList(buttons.filter((b) => b.id !== id));
+    };
+
+    return (
+      <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+              <MousePointer className="w-3.5 h-3.5 text-[#B9522F]" />
+              {title} ({buttons.length})
+            </span>
+            <p className="text-[11px] text-[#6F6860] mt-0.5">{description}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleAdd}
+            className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 text-amber-400" />
+            Agregar Botón
+          </button>
+        </div>
+
+        {buttons.length === 0 ? (
+          <p className="text-[11px] text-[#6F6860] italic">Sin botones personalizados configurados.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {buttons.map((btn, idx) => (
+              <div key={btn.id} className="p-3 bg-white border border-[#DCD4C9] rounded-xs space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9]/50 pb-1.5">
+                  <span className="text-[11px] font-bold text-[#18231C]">
+                    #{idx + 1} · {btn.label}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#4A453F] cursor-pointer mr-1">
+                      <input
+                        type="checkbox"
+                        checked={btn.visible !== false}
+                        onChange={(e) => handlePatch(btn.id, { visible: e.target.checked })}
+                        className="accent-[#18231C]"
+                      />
+                      Visible
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, -1)}
+                      disabled={idx === 0}
+                      className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                      title="Subir"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, 1)}
+                      disabled={idx === buttons.length - 1}
+                      className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                      title="Bajar"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemove(btn.id)}
+                      className="p-1 text-red-600 hover:text-red-800 cursor-pointer"
+                      title="Eliminar botón"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Etiqueta</label>
+                    <input
+                      type="text"
+                      value={btn.label}
+                      onChange={(e) => handlePatch(btn.id, { label: e.target.value })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Acción</label>
+                    <select
+                      value={btn.actionType}
+                      onChange={(e) => handlePatch(btn.id, { actionType: e.target.value as any })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                    >
+                      <option value="catalog">Abrir Catálogo</option>
+                      <option value="category">Ir a Categoría</option>
+                      <option value="lookbook">Abrir Lookbook / Interactivo</option>
+                      <option value="simulator">Abrir Armador de Uniformes</option>
+                      <option value="sizing">Abrir Portal de Talles</option>
+                      <option value="whatsapp">Abrir WhatsApp</option>
+                      <option value="auth">Abrir Acceso / Cuenta</option>
+                      <option value="url">URL Externa / Enlace</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Valor / Destino</label>
+                    <input
+                      type="text"
+                      value={btn.actionValue || ''}
+                      onChange={(e) => handlePatch(btn.id, { actionValue: e.target.value })}
+                      placeholder={btn.actionType === 'category' ? 'Hombre / Mujer...' : 'URL, filtro o mensaje'}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Estilo</label>
+                    <select
+                      value={btn.style || 'primary'}
+                      onChange={(e) => handlePatch(btn.id, { style: e.target.value as any })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                    >
+                      <option value="primary">Sólido Principal</option>
+                      <option value="secondary">Sólido Secundario</option>
+                      <option value="outline">Borde Transparente</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Color Fondo</label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="color"
+                        value={btn.bgColor || '#FDB813'}
+                        onChange={(e) => handlePatch(btn.id, { bgColor: e.target.value })}
+                        className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                      />
+                      <input
+                        type="text"
+                        value={btn.bgColor || ''}
+                        onChange={(e) => handlePatch(btn.id, { bgColor: e.target.value })}
+                        placeholder="Auto"
+                        className="flex-1 min-w-0 px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Color Texto</label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="color"
+                        value={btn.textColor || '#FFFFFF'}
+                        onChange={(e) => handlePatch(btn.id, { textColor: e.target.value })}
+                        className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                      />
+                      <input
+                        type="text"
+                        value={btn.textColor || ''}
+                        onChange={(e) => handlePatch(btn.id, { textColor: e.target.value })}
+                        placeholder="Auto"
+                        className="flex-1 min-w-0 px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </div>
     );
@@ -303,10 +524,53 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.navbarButtonTextColor;
         delete updated.navbarButtonHoverBg;
         delete updated.navbarBorderColor;
+        delete updated.navbarCategoryOrder;
+        delete updated.hiddenNavbarCategories;
+        delete updated.customNavbarButtons;
         delete updatedTexts.announcementBarText;
         delete updatedTexts.searchPlaceholder;
         delete updatedTexts.quoteButtonText;
         delete updatedTexts.loginButtonText;
+        break;
+      case 'landing':
+        delete updated.heroBgColor;
+        delete updated.heroTextColor;
+        delete updated.heroButtonBg;
+        delete updated.heroButtonText;
+        delete updated.heroSecondaryButtonBg;
+        delete updated.heroSecondaryButtonText;
+        delete updated.heroAccentColor;
+        delete updated.heroDefaultButtons;
+        delete updated.heroLookbookBg;
+        delete updated.heroLookbookText;
+        delete updated.heroLookbookBtnBg;
+        delete updated.heroLookbookBtnText;
+        delete updated.landingSectionOrder;
+        delete updated.showLookbookBanner;
+        delete updated.showToolsSpotlight;
+        delete updated.showCategoryCardsSection;
+        delete updatedTexts.heroTitleLine1;
+        delete updatedTexts.heroTitleLine2;
+        delete updatedTexts.heroSubtitle;
+        delete updatedTexts.heroPrimaryBtnText;
+        delete updatedTexts.heroCorporateBtnText;
+        delete updatedTexts.heroWhatsAppBtnText;
+        delete updatedTexts.landingLookbookBadge;
+        delete updatedTexts.landingLookbookTitle;
+        delete updatedTexts.landingLookbookDesc;
+        delete updatedTexts.landingLookbookBtnText;
+        delete updatedTexts.landingTool1Badge;
+        delete updatedTexts.landingTool1Title;
+        delete updatedTexts.landingTool1Desc;
+        delete updatedTexts.landingTool1BtnText;
+        delete updatedTexts.landingTool2Badge;
+        delete updatedTexts.landingTool2Title;
+        delete updatedTexts.landingTool2Desc;
+        delete updatedTexts.landingTool2BtnText;
+        delete updatedTexts.landingCatHombreDesc;
+        delete updatedTexts.landingCatMujerDesc;
+        delete updatedTexts.landingCatInfantilDesc;
+        delete updatedTexts.landingCatCorporativaDesc;
         break;
       case 'catalog':
         delete updated.catalogBgColor;
@@ -319,6 +583,8 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.catalogButtonBg;
         delete updated.catalogButtonTextColor;
         delete updated.catalogButtonHoverBg;
+        delete updated.catalogSecondaryButtonBg;
+        delete updated.catalogSecondaryButtonText;
         delete updatedTexts.catalogTitle;
         delete updatedTexts.catalogSubtitle;
         delete updatedTexts.catalogSearchPlaceholder;
@@ -382,6 +648,10 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.hubButtonBg;
         delete updated.hubButtonTextColor;
         delete updated.hubButtonHoverBg;
+        delete updated.hubUseAlphabeticalOrder;
+        delete updated.hubCardsOrder;
+        delete updated.hubHiddenCards;
+        delete updated.hubCardBtnColors;
         delete updatedTexts.hubHeaderTag;
         delete updatedTexts.hubHeaderSub;
         delete updatedTexts.hubTitle;
@@ -392,6 +662,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updatedTexts.hubRrhhCardText;
         delete updatedTexts.hubRrhhCardDesc;
         delete updatedTexts.hubRrhhBtnText;
+        delete updatedTexts.hubContactsCardText;
+        delete updatedTexts.hubContactsCardDesc;
+        delete updatedTexts.hubContactsBtnText;
         delete updatedTexts.hubAdminCardText;
         delete updatedTexts.hubAdminCardDesc;
         delete updatedTexts.hubAdminBtnText;
@@ -412,9 +685,12 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.crmButtonBg;
         delete updated.crmButtonTextColor;
         delete updated.crmButtonHoverBg;
+        delete updated.crmSecondaryButtonBg;
+        delete updated.crmSecondaryButtonText;
         delete updatedTexts.crmTitle;
         delete updatedTexts.crmSubtitle;
         delete updatedTexts.crmBackBtnText;
+        delete updatedTexts.crmTabOverviewText;
         delete updatedTexts.crmColCotizacionText;
         delete updatedTexts.crmColProduccionText;
         delete updatedTexts.crmColListoText;
@@ -425,6 +701,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updatedTexts.crmTabCalendarText;
         delete updatedTexts.crmTabSuppliersText;
         delete updatedTexts.crmTabCostsText;
+        delete updatedTexts.crmContactsTitle;
+        delete updatedTexts.crmContactsSubtitle;
+        delete updatedTexts.crmShortagePendingText;
         break;
       case 'corporate_services':
         delete updated.corporateServicesBgColor;
@@ -449,6 +728,12 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.footerButtonBg;
         delete updated.footerButtonTextColor;
         delete updated.footerButtonHoverBg;
+        delete updated.footerSecondaryButtonBg;
+        delete updated.footerSecondaryButtonText;
+        delete updated.customFooterButtons;
+        delete updated.showFooterWhatsappBtn;
+        delete updated.showFooterInstagramBtn;
+        delete updated.showFooterAdminLink;
         delete updatedTexts.footerContactTitle;
         delete updatedTexts.footerBranchesTitle;
         delete updatedTexts.footerTagline;
@@ -647,10 +932,190 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color de Texto en Botones', 'navbarButtonTextColor', theme.navbarButtonTextColor, '#FFFFFF')}
                 {renderColorField('Color de Botón al pasar el Mouse (Hover)', 'navbarButtonHoverBg', theme.navbarButtonHoverBg, theme.hoverAccentColor || '#FDB813')}
                 {renderColorField('Color de Borde Inferior', 'navbarBorderColor', theme.navbarBorderColor, theme.headerBorderColor || '#E5E5E5')}
+
+                {/* Orden y Visibilidad de Categorías del Navbar */}
+                {(() => {
+                  const baseCats = ['Hombre', 'Mujer', 'Infantil', 'Venta Corporativa'];
+                  const currentOrder = (theme.navbarCategoryOrder && theme.navbarCategoryOrder.length > 0)
+                    ? [
+                        ...theme.navbarCategoryOrder.filter((c) => baseCats.includes(c)),
+                        ...baseCats.filter((c) => !theme.navbarCategoryOrder!.includes(c)),
+                      ]
+                    : baseCats;
+                  const hiddenSet = new Set(theme.hiddenNavbarCategories || []);
+
+                  const moveCat = (idx: number, dir: -1 | 1) => {
+                    const target = idx + dir;
+                    if (target < 0 || target >= currentOrder.length) return;
+                    const copy = [...currentOrder];
+                    [copy[idx], copy[target]] = [copy[target], copy[idx]];
+                    onLiveChange('navbarCategoryOrder', copy);
+                  };
+
+                  const toggleCat = (cat: string) => {
+                    const next = new Set(hiddenSet);
+                    if (next.has(cat)) next.delete(cat);
+                    else next.add(cat);
+                    onLiveChange('hiddenNavbarCategories', Array.from(next));
+                  };
+
+                  return (
+                    <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
+                        Orden y Visibilidad de Categorías en Navbar
+                      </span>
+                      <div className="space-y-1.5">
+                        {currentOrder.map((cat, idx) => (
+                          <div key={cat} className="flex items-center justify-between gap-2 p-2 bg-white border border-[#DCD4C9] rounded-xs">
+                            <label className="flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={!hiddenSet.has(cat)}
+                                onChange={() => toggleCat(cat)}
+                                className="accent-[#18231C]"
+                              />
+                              <span>{cat}</span>
+                            </label>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => moveCat(idx, -1)}
+                                disabled={idx === 0}
+                                className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveCat(idx, 1)}
+                                disabled={idx === currentOrder.length - 1}
+                                className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {renderCustomButtonsEditor(
+                  'Botones Personalizados en Cabecera',
+                  'Agregá accesos rápidos o botones extra a la derecha de las categorías.',
+                  'customNavbarButtons',
+                  theme.customNavbarButtons || []
+                )}
               </>
             )}
 
-            {/* 2. CATÁLOGO */}
+            {/* 2. PORTADA & LANDING */}
+            {selectedSection === 'landing' && (
+              <>
+                {renderColorField('Fondo Base de Portada (Hero)', 'heroBgColor', theme.heroBgColor, '#18231C')}
+                {renderColorField('Color Título Principal (Hero)', 'heroTextColor', theme.heroTextColor, '#FFFFFF')}
+                {renderColorField('Color Acento / Etiqueta Superior (Hero)', 'heroAccentColor', theme.heroAccentColor, theme.accentColor || '#FDB813')}
+                {renderColorField('Color Botón Principal (Hero)', 'heroButtonBg', theme.heroButtonBg, theme.accentColor || '#FDB813')}
+                {renderColorField('Color Texto Botón Principal (Hero)', 'heroButtonText', theme.heroButtonText, '#FFFFFF')}
+                {renderColorField('Color Botón Secundario (Hero)', 'heroSecondaryButtonBg', theme.heroSecondaryButtonBg, '#FFFFFF')}
+                {renderColorField('Color Texto Botón Secundario (Hero)', 'heroSecondaryButtonText', theme.heroSecondaryButtonText, '#18231C')}
+                {renderColorField('Fondo Banner Lookbook / Interactivo', 'heroLookbookBg', theme.heroLookbookBg, '#18231C')}
+                {renderColorField('Texto Banner Lookbook / Interactivo', 'heroLookbookText', theme.heroLookbookText, '#F5F2EC')}
+                {renderColorField('Color Botón Lookbook', 'heroLookbookBtnBg', theme.heroLookbookBtnBg, theme.accentColor || '#FDB813')}
+                {renderColorField('Color Texto Botón Lookbook', 'heroLookbookBtnText', theme.heroLookbookBtnText, '#FFFFFF')}
+
+                {/* Orden y Visibilidad de Bloques de Portada */}
+                {(() => {
+                  const defaultOrder: Array<'hero' | 'lookbook' | 'tools' | 'categories'> = ['hero', 'lookbook', 'tools', 'categories'];
+                  const labels: Record<'hero' | 'lookbook' | 'tools' | 'categories', string> = {
+                    hero: 'Slider / Portada Principal',
+                    lookbook: 'Banner Catálogo Interactivo (Lookbook)',
+                    tools: 'Tarjetas Armador & Portal de Talles',
+                    categories: 'Tarjetas de 4 Categorías Principales',
+                  };
+                  const currentOrder = (theme.landingSectionOrder && theme.landingSectionOrder.length > 0)
+                    ? [
+                        ...theme.landingSectionOrder,
+                        ...defaultOrder.filter((k) => !theme.landingSectionOrder!.includes(k)),
+                      ]
+                    : defaultOrder;
+
+                  const moveSec = (idx: number, dir: -1 | 1) => {
+                    const target = idx + dir;
+                    if (target < 0 || target >= currentOrder.length) return;
+                    const copy = [...currentOrder];
+                    [copy[idx], copy[target]] = [copy[target], copy[idx]];
+                    onLiveChange('landingSectionOrder', copy);
+                  };
+
+                  return (
+                    <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
+                        Orden y Visibilidad de Bloques de Portada
+                      </span>
+                      <div className="space-y-1.5">
+                        {currentOrder.map((secKey, idx) => {
+                          const toggleField =
+                            secKey === 'lookbook'
+                              ? 'showLookbookBanner'
+                              : secKey === 'tools'
+                              ? 'showToolsSpotlight'
+                              : secKey === 'categories'
+                              ? 'showCategoryCardsSection'
+                              : null;
+                          const isVisible = toggleField ? theme[toggleField] !== false : true;
+                          return (
+                            <div key={secKey} className="flex items-center justify-between gap-2 p-2 bg-white border border-[#DCD4C9] rounded-xs">
+                              <label className="flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer">
+                                {toggleField ? (
+                                  <input
+                                    type="checkbox"
+                                    checked={isVisible}
+                                    onChange={(e) => onLiveChange(toggleField, e.target.checked)}
+                                    className="accent-[#18231C]"
+                                  />
+                                ) : (
+                                  <span className="w-3.5 h-3.5 inline-block text-center text-[10px] text-emerald-700">✓</span>
+                                )}
+                                <span>{labels[secKey]}</span>
+                              </label>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => moveSec(idx, -1)}
+                                  disabled={idx === 0}
+                                  className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveSec(idx, 1)}
+                                  disabled={idx === currentOrder.length - 1}
+                                  className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {renderCustomButtonsEditor(
+                  'Botones Predeterminados del Hero (cuando una promo no define botones propios)',
+                  'Personalizá los botones base del slider de portada.',
+                  'heroDefaultButtons',
+                  theme.heroDefaultButtons || []
+                )}
+              </>
+            )}
+
+            {/* 3. CATÁLOGO */}
             {selectedSection === 'catalog' && (
               <>
                 {renderColorField('Color de Fondo del Catálogo', 'catalogBgColor', theme.catalogBgColor, theme.backgroundColor || '#F5F2EC')}
@@ -658,8 +1123,10 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color de Textos Secundarios / Subtítulos / Filtros', 'catalogSecondaryTextColor', theme.catalogSecondaryTextColor, theme.catalogTextColor || '#6F6860')}
                 {renderColorField('Color de Fondo de Tarjeta de Producto', 'catalogCardBgColor', theme.catalogCardBgColor, theme.cardBgColor || '#ECE5DC')}
                 {renderColorField('Color de Borde de Tarjeta de Producto', 'catalogCardBorderColor', theme.catalogCardBorderColor, theme.cardBorderColor || '#DCD4C9')}
-                {renderColorField('Color de Botones en Catálogo ("Ver Ficha")', 'catalogButtonBg', theme.catalogButtonBg, theme.cardButtonBg || theme.buttonBgColor || '#18231C')}
-                {renderColorField('Color de Texto en Botón de Tarjeta', 'catalogButtonTextColor', theme.catalogButtonTextColor, theme.cardButtonText || '#FFFFFF')}
+                {renderColorField('Color de Botones Principales ("Ver Ficha", "Ver Promociones")', 'catalogButtonBg', theme.catalogButtonBg, theme.cardButtonBg || theme.buttonBgColor || '#18231C')}
+                {renderColorField('Color de Texto en Botón Principal', 'catalogButtonTextColor', theme.catalogButtonTextColor, theme.cardButtonText || '#FFFFFF')}
+                {renderColorField('Color de Botones Secundarios (Filtros, Precio, Orden)', 'catalogSecondaryButtonBg', theme.catalogSecondaryButtonBg, '#FAF8F5')}
+                {renderColorField('Color de Texto en Botones Secundarios', 'catalogSecondaryButtonText', theme.catalogSecondaryButtonText, '#18231C')}
                 {renderColorField('Color de Botón Catálogo (Hover)', 'catalogButtonHoverBg', theme.catalogButtonHoverBg, theme.hoverAccentColor || '#FDB813')}
               </>
             )}
@@ -712,7 +1179,151 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color de Fondo de Tarjetas de Módulos', 'hubCardBgColor', theme.hubCardBgColor, '#FFFFFF')}
                 {renderColorField('Color de Borde de Tarjetas', 'hubBorderColor', theme.hubBorderColor, 'rgba(255, 255, 255, 0.15)')}
                 {renderColorField('Color de Botón de Acción de Tarjeta', 'hubButtonBg', theme.hubButtonBg, theme.primaryColor || '#18231C')}
+                {renderColorField('Color de Texto en Botón de Tarjeta', 'hubButtonTextColor', theme.hubButtonTextColor, '#FFFFFF')}
                 {renderColorField('Color de Botón de Acción (Hover)', 'hubButtonHoverBg', theme.hubButtonHoverBg, theme.accentColor || '#FDB813')}
+
+                {/* Orden, Visibilidad y Color por Tarjeta del Hub */}
+                {(() => {
+                  const defaultHubOrder = ['admin', 'catalog', 'chat', 'contacts', 'costs', 'crm', 'rrhh'];
+                  const hubLabels: Record<string, string> = {
+                    admin: 'Panel de Control',
+                    catalog: 'Catálogo Público',
+                    chat: 'Chat Interno',
+                    contacts: 'Contactos & Directorio',
+                    costs: 'Costos & Finanzas',
+                    crm: 'Gestión / CRM',
+                    rrhh: 'RRHH',
+                  };
+                  const currentOrder = (theme.hubCardsOrder && theme.hubCardsOrder.length > 0)
+                    ? [
+                        ...theme.hubCardsOrder.filter((id) => defaultHubOrder.includes(id)),
+                        ...defaultHubOrder.filter((id) => !theme.hubCardsOrder!.includes(id)),
+                      ]
+                    : defaultHubOrder;
+                  const hiddenSet = new Set(theme.hubHiddenCards || []);
+                  const btnColors = theme.hubCardBtnColors || {};
+                  const useAlpha = theme.hubUseAlphabeticalOrder !== false;
+
+                  const moveCard = (idx: number, dir: -1 | 1) => {
+                    const target = idx + dir;
+                    if (target < 0 || target >= currentOrder.length) return;
+                    const copy = [...currentOrder];
+                    [copy[idx], copy[target]] = [copy[target], copy[idx]];
+                    onLiveChange('hubCardsOrder', copy);
+                  };
+
+                  const toggleCard = (id: string) => {
+                    const next = new Set(hiddenSet);
+                    if (next.has(id)) next.delete(id);
+                    else next.add(id);
+                    onLiveChange('hubHiddenCards', Array.from(next));
+                  };
+
+                  const patchCardColor = (id: string, key: 'bg' | 'text', value: string) => {
+                    const next = {
+                      ...btnColors,
+                      [id]: {
+                        ...(btnColors[id] || {}),
+                        [key]: value || undefined,
+                      },
+                    };
+                    onLiveChange('hubCardBtnColors', next);
+                  };
+
+                  return (
+                    <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C]">
+                          Orden, Visibilidad y Colores por Tarjeta del Hub
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#18231C] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={useAlpha}
+                            onChange={(e) => onLiveChange('hubUseAlphabeticalOrder', e.target.checked)}
+                            className="accent-[#18231C]"
+                          />
+                          <span>Orden Alfabético Automático (A-Z)</span>
+                        </label>
+                      </div>
+
+                      <div className="space-y-2">
+                        {currentOrder.map((cardId, idx) => {
+                          const cColors = btnColors[cardId] || {};
+                          return (
+                            <div key={cardId} className="p-2.5 bg-white border border-[#DCD4C9] rounded-xs space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={!hiddenSet.has(cardId)}
+                                    onChange={() => toggleCard(cardId)}
+                                    className="accent-[#18231C]"
+                                  />
+                                  <span>{hubLabels[cardId] || cardId}</span>
+                                </label>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveCard(idx, -1)}
+                                    disabled={idx === 0 || useAlpha}
+                                    title={useAlpha ? 'Desactivá el orden alfabético para reordenar manualmente' : 'Subir'}
+                                    className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveCard(idx, 1)}
+                                    disabled={idx === currentOrder.length - 1 || useAlpha}
+                                    title={useAlpha ? 'Desactivá el orden alfabético para reordenar manualmente' : 'Bajar'}
+                                    className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] text-[#6F6860] w-12 shrink-0">Fondo:</span>
+                                  <input
+                                    type="color"
+                                    value={cColors.bg || '#18231C'}
+                                    onChange={(e) => patchCardColor(cardId, 'bg', e.target.value)}
+                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={cColors.bg || ''}
+                                    onChange={(e) => patchCardColor(cardId, 'bg', e.target.value)}
+                                    placeholder="Auto"
+                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono"
+                                  />
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <span className="text-[10px] text-[#6F6860] w-12 shrink-0">Texto:</span>
+                                  <input
+                                    type="color"
+                                    value={cColors.text || '#FFFFFF'}
+                                    onChange={(e) => patchCardColor(cardId, 'text', e.target.value)}
+                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={cColors.text || ''}
+                                    onChange={(e) => patchCardColor(cardId, 'text', e.target.value)}
+                                    placeholder="Auto"
+                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             )}
 
@@ -725,7 +1336,10 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color de Fondo de Tarjetas Kanban', 'crmCardBgColor', theme.crmCardBgColor, '#FFFFFF')}
                 {renderColorField('Color de Textos en Tarjeta Kanban', 'crmCardTextColor', theme.crmCardTextColor, '#18231C')}
                 {renderColorField('Color de Borde de Tarjeta Kanban', 'crmCardBorderColor', theme.crmCardBorderColor, '#DCD4C9')}
-                {renderColorField('Color de Botones de Gestión / Acciones CRM', 'crmButtonBg', theme.crmButtonBg, theme.primaryColor || '#18231C')}
+                {renderColorField('Color de Botones Principales CRM (Nuevo Pedido)', 'crmButtonBg', theme.crmButtonBg, theme.primaryColor || '#18231C')}
+                {renderColorField('Color de Texto en Botón Principal CRM', 'crmButtonTextColor', theme.crmButtonTextColor, '#FFFFFF')}
+                {renderColorField('Color de Botones Secundarios CRM (Notificaciones, Faltantes)', 'crmSecondaryButtonBg', theme.crmSecondaryButtonBg, '#FFFFFF')}
+                {renderColorField('Color de Texto en Botones Secundarios CRM', 'crmSecondaryButtonText', theme.crmSecondaryButtonText, '#18231C')}
                 {renderColorField('Color de Botón CRM (Hover)', 'crmButtonHoverBg', theme.crmButtonHoverBg, theme.accentColor || '#FDB813')}
               </>
             )}
@@ -752,7 +1366,52 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color de Borde Superior del Footer', 'footerBorderColor', theme.footerBorderColor, '#28331E')}
                 {renderColorField('Color de Botón de Contacto / WhatsApp', 'footerButtonBg', theme.footerButtonBg, theme.footerAccentColor || theme.accentColor || '#FDB813')}
                 {renderColorField('Color de Texto en Botón de Contacto', 'footerButtonTextColor', theme.footerButtonTextColor, '#FFFFFF')}
+                {renderColorField('Color de Botón Secundario Footer (Instagram)', 'footerSecondaryButtonBg', theme.footerSecondaryButtonBg, 'rgba(255, 255, 255, 0.1)')}
+                {renderColorField('Color de Texto en Botón Secundario Footer', 'footerSecondaryButtonText', theme.footerSecondaryButtonText, '#FFFFFF')}
                 {renderColorField('Color de Botón de Contacto (Hover)', 'footerButtonHoverBg', theme.footerButtonHoverBg, theme.hoverAccentColor || '#E0A310')}
+
+                {/* Visibilidad de botones nativos del Footer */}
+                <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
+                    Visibilidad de Botones & Enlaces del Pie de Página
+                  </span>
+                  <div className="flex flex-wrap gap-4 pt-1">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#18231C] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={theme.showFooterWhatsappBtn !== false}
+                        onChange={(e) => onLiveChange('showFooterWhatsappBtn', e.target.checked)}
+                        className="accent-[#18231C]"
+                      />
+                      <span>Mostrar Botón WhatsApp</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#18231C] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={theme.showFooterInstagramBtn !== false}
+                        onChange={(e) => onLiveChange('showFooterInstagramBtn', e.target.checked)}
+                        className="accent-[#18231C]"
+                      />
+                      <span>Mostrar Botón Instagram</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#18231C] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={theme.showFooterAdminLink !== false}
+                        onChange={(e) => onLiveChange('showFooterAdminLink', e.target.checked)}
+                        className="accent-[#18231C]"
+                      />
+                      <span>Mostrar Acceso Administrador</span>
+                    </label>
+                  </div>
+                </div>
+
+                {renderCustomButtonsEditor(
+                  'Botones Personalizados del Footer',
+                  'Agregá botones extra junto a WhatsApp e Instagram en el pie de página.',
+                  'customFooterButtons',
+                  theme.customFooterButtons || []
+                )}
               </>
             )}
 
@@ -806,7 +1465,34 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               </>
             )}
 
-            {/* 2. CATALOG TEXTS */}
+            {/* 2. LANDING / PORTADA TEXTS */}
+            {selectedSection === 'landing' && (
+              <>
+                {renderTextField('Título Hero (Línea 1)', 'heroTitleLine1', siteTexts.heroTitleLine1, 'INDUMENTARIA QUE')}
+                {renderTextField('Título Hero (Línea 2)', 'heroTitleLine2', siteTexts.heroTitleLine2, 'AGUANTA EL TRABAJO')}
+                {renderTextField('Subtítulo Hero', 'heroSubtitle', siteTexts.heroSubtitle, 'Catálogo digital de exhibición Pampero.', true)}
+                {renderTextField('Botón Principal Hero', 'heroPrimaryBtnText', siteTexts.heroPrimaryBtnText, 'VER CATÁLOGO')}
+                {renderTextField('Botón Corporativo Hero', 'heroCorporateBtnText', siteTexts.heroCorporateBtnText, 'CUENTA EMPRESA')}
+                {renderTextField('Lookbook — Etiqueta Superior', 'landingLookbookBadge', siteTexts.landingLookbookBadge, 'Campaña Oficial 2026 · Experiencia Visual')}
+                {renderTextField('Lookbook — Título', 'landingLookbookTitle', siteTexts.landingLookbookTitle, 'Catálogo Interactivo')}
+                {renderTextField('Lookbook — Descripción', 'landingLookbookDesc', siteTexts.landingLookbookDesc, 'Descubrí nuestras prendas oficiales sobre modelos en situaciones reales de trabajo y campo.', true)}
+                {renderTextField('Lookbook — Botón', 'landingLookbookBtnText', siteTexts.landingLookbookBtnText, 'Explorar Catálogo Interactivo')}
+                {renderTextField('Herramienta 1 — Etiqueta', 'landingTool1Badge', siteTexts.landingTool1Badge, 'Herramienta Corporativa')}
+                {renderTextField('Herramienta 1 — Título', 'landingTool1Title', siteTexts.landingTool1Title, 'Armador de Uniformes Virtual')}
+                {renderTextField('Herramienta 1 — Descripción', 'landingTool1Desc', siteTexts.landingTool1Desc, 'Subí el logo de tu empresa y mirá el preview bordado en chombas, camisas y camperas Pampero.', true)}
+                {renderTextField('Herramienta 1 — Botón', 'landingTool1BtnText', siteTexts.landingTool1BtnText, 'Probar Simulador')}
+                {renderTextField('Herramienta 2 — Etiqueta', 'landingTool2Badge', siteTexts.landingTool2Badge, 'Automatización Empresas')}
+                {renderTextField('Herramienta 2 — Título', 'landingTool2Title', siteTexts.landingTool2Title, 'Portal de Talles para Colaboradores')}
+                {renderTextField('Herramienta 2 — Descripción', 'landingTool2Desc', siteTexts.landingTool2Desc, 'Enlace digital único por empresa para que tus colaboradores carguen sus talles sin planillas.', true)}
+                {renderTextField('Herramienta 2 — Botón', 'landingTool2BtnText', siteTexts.landingTool2BtnText, 'Abrir Portal de Talles')}
+                {renderTextField('Descripción Tarjeta Hombre', 'landingCatHombreDesc', siteTexts.landingCatHombreDesc, 'Trabajo, campo y ciudad con la misma nobleza de siempre.')}
+                {renderTextField('Descripción Tarjeta Mujer', 'landingCatMujerDesc', siteTexts.landingCatMujerDesc, 'Prendas de carácter, pensadas para durar temporadas enteras.')}
+                {renderTextField('Descripción Tarjeta Infantil', 'landingCatInfantilDesc', siteTexts.landingCatInfantilDesc, 'La misma resistencia, en talles chicos.')}
+                {renderTextField('Descripción Tarjeta Venta Corporativa', 'landingCatCorporativaDesc', siteTexts.landingCatCorporativaDesc, 'Equipamiento e indumentaria para equipos de trabajo.')}
+              </>
+            )}
+
+            {/* 3. CATALOG TEXTS */}
             {selectedSection === 'catalog' && (
               <>
                 {renderTextField('Título Principal del Catálogo', 'catalogTitle', siteTexts.catalogTitle, 'CATÁLOGO OFICIAL')}
@@ -873,6 +1559,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Título Tarjeta Costos & Finanzas', 'hubCostsCardText', siteTexts.hubCostsCardText, 'Costos & Finanzas')}
                 {renderTextField('Descripción Tarjeta Costos', 'hubCostsCardDesc', siteTexts.hubCostsCardDesc, 'Dashboard financiero y de liquidez, cheques, caja chica por local y costos.', true)}
                 {renderTextField('Botón Tarjeta Costos', 'hubCostsBtnText', siteTexts.hubCostsBtnText, 'Ir a Costos')}
+                {renderTextField('Título Tarjeta Contactos', 'hubContactsCardText', siteTexts.hubContactsCardText, 'Contactos & Directorio')}
+                {renderTextField('Descripción Tarjeta Contactos', 'hubContactsCardDesc', siteTexts.hubContactsCardDesc, 'Directorio unificado de clientes, proveedores, colaboradores y cuentas clave.', true)}
+                {renderTextField('Botón Tarjeta Contactos', 'hubContactsBtnText', siteTexts.hubContactsBtnText, 'Abrir Contactos')}
                 {renderTextField('Título Tarjeta Chat Interno', 'hubChatCardText', siteTexts.hubChatCardText, 'Chat Interno')}
                 {renderTextField('Descripción Tarjeta Chat', 'hubChatCardDesc', siteTexts.hubChatCardDesc, 'Mensajería directa en tiempo real con administradores, colaboradores y clientes.', true)}
                 {renderTextField('Botón Tarjeta Chat', 'hubChatBtnText', siteTexts.hubChatBtnText, 'Abrir Chat')}
@@ -893,6 +1582,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Subtítulo del CRM', 'crmSubtitle', siteTexts.crmSubtitle, 'Pampero Gran Mendoza')}
                 {renderTextField('Botón Volver al Hub', 'crmBackBtnText', siteTexts.crmBackBtnText, 'Volver al Hub')}
                 {renderTextField('Texto de Botón "Nuevo Pedido"', 'crmNewOrderBtnText', siteTexts.crmNewOrderBtnText, 'Nuevo Pedido')}
+                {renderTextField('Pestaña 0: Tablero General', 'crmTabOverviewText', siteTexts.crmTabOverviewText, 'Tablero General')}
                 {renderTextField('Pestaña 1: Visitas Comerciales', 'crmTabVisitsText', siteTexts.crmTabVisitsText, '1. Visitas Comerciales')}
                 {renderTextField('Pestaña 2: Seguimiento Empresas', 'crmTabBoardText', siteTexts.crmTabBoardText, '2. Seguimiento Empresas')}
                 {renderTextField('Pestaña 3: Tareas', 'crmTabTasksText', siteTexts.crmTabTasksText, '3. Tareas')}
@@ -906,6 +1596,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Título Ventana Notificaciones', 'crmNotifTitle', siteTexts.crmNotifTitle, 'Centro de Alertas & Notificaciones')}
                 {renderTextField('Botón Faltantes', 'crmShortagesBtnText', siteTexts.crmShortagesBtnText, 'Faltantes')}
                 {renderTextField('Título Ventana Faltantes', 'crmShortagesTitle', siteTexts.crmShortagesTitle, 'Faltantes & Pedido a Proveedor')}
+                {renderTextField('Etiqueta faltantes pendientes en tarjeta', 'crmShortagePendingText', siteTexts.crmShortagePendingText, 'faltante(s) pendiente(s) de recepción')}
                 {renderTextField('Botón Observaciones', 'crmObservationsBtnText', siteTexts.crmObservationsBtnText, 'Observaciones')}
                 {renderTextField('Visitas — Título', 'crmVisitsTitle', siteTexts.crmVisitsTitle, 'Visitas Comerciales')}
                 {renderTextField('Visitas — Subtítulo', 'crmVisitsSubtitle', siteTexts.crmVisitsSubtitle, 'Registro de visitas en terreno y prospección corporativa.', true)}
@@ -918,6 +1609,8 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Calendario — Botón', 'crmNewEventBtnText', siteTexts.crmNewEventBtnText, 'Nuevo Evento / Recordatorio')}
                 {renderTextField('Proveedores — Título', 'crmSuppliersTitle', siteTexts.crmSuppliersTitle, 'Pedidos a Proveedores & Stock')}
                 {renderTextField('Proveedores — Subtítulo', 'crmSuppliersSubtitle', siteTexts.crmSuppliersSubtitle, 'Agrupación automática de faltantes del catálogo.', true)}
+                {renderTextField('Contactos — Título', 'crmContactsTitle', siteTexts.crmContactsTitle, 'Contactos & Directorio Integral')}
+                {renderTextField('Contactos — Subtítulo', 'crmContactsSubtitle', siteTexts.crmContactsSubtitle, 'Base unificada de colaboradores, clientes, proveedores y organismos.', true)}
               </>
             )}
 
@@ -1020,6 +1713,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
           style={{
             backgroundColor: 
               selectedSection === 'navbar' ? (theme.navbarBgColor || theme.headerBgColor || '#FFFFFF') :
+              selectedSection === 'landing' ? (theme.heroBgColor || '#18231C') :
               selectedSection === 'catalog' ? (theme.catalogBgColor || theme.backgroundColor || '#F5F2EC') :
               selectedSection === 'product_detail' ? (theme.productDetailBgColor || '#FFFFFF') :
               selectedSection === 'quote_drawer' ? (theme.quoteDrawerBgColor || theme.primaryColor || '#18231C') :
@@ -1040,6 +1734,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 style={{
                   color: 
                     selectedSection === 'navbar' ? (theme.navbarTextColor || theme.headerTextColor || '#18231C') :
+                    selectedSection === 'landing' ? (theme.heroTextColor || '#FFFFFF') :
                     selectedSection === 'catalog' ? (theme.catalogTitleColor || '#18231C') :
                     selectedSection === 'product_detail' ? (theme.productDetailTextColor || '#18231C') :
                     selectedSection === 'quote_drawer' ? (theme.quoteDrawerTextColor || '#FFFFFF') :
@@ -1053,6 +1748,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 }}
               >
                 {selectedSection === 'navbar' && (siteTexts.announcementBarText || 'CATÁLOGO DIGITAL · EXHIBICIÓN DE PRODUCTO')}
+                {selectedSection === 'landing' && `${siteTexts.heroTitleLine1 || 'INDUMENTARIA QUE'} ${siteTexts.heroTitleLine2 || 'AGUANTA EL TRABAJO'}`}
                 {selectedSection === 'catalog' && (siteTexts.catalogTitle || 'CATÁLOGO OFICIAL')}
                 {selectedSection === 'product_detail' && 'Camisa Ombú Manga Larga (Ejemplo)'}
                 {selectedSection === 'quote_drawer' && (siteTexts.quoteDrawerTitle || 'Mi Pedido')}
@@ -1071,6 +1767,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 style={{
                   color: 
                     selectedSection === 'navbar' ? (theme.navbarSecondaryTextColor || theme.headerAccentColor || '#6F6860') :
+                    selectedSection === 'landing' ? '#DCD4C9' :
                     selectedSection === 'catalog' ? (theme.catalogSecondaryTextColor || '#6F6860') :
                     selectedSection === 'product_detail' ? (theme.productDetailSecondaryTextColor || '#6F6860') :
                     selectedSection === 'quote_drawer' ? (theme.quoteDrawerSecondaryTextColor || '#DCD4C9') :
@@ -1093,6 +1790,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               style={{
                 backgroundColor: 
                   selectedSection === 'navbar' ? (theme.navbarButtonBg || theme.primaryColor || '#18231C') :
+                  selectedSection === 'landing' ? (theme.heroButtonBg || theme.accentColor || '#FDB813') :
                   selectedSection === 'catalog' ? (theme.catalogButtonBg || theme.cardButtonBg || '#18231C') :
                   selectedSection === 'product_detail' ? (theme.productDetailButtonBg || theme.primaryColor || '#18231C') :
                   selectedSection === 'quote_drawer' ? (theme.quoteDrawerButtonBg || theme.accentColor || '#FDB813') :
@@ -1105,6 +1803,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                   (theme.footerButtonBg || theme.footerAccentColor || '#FDB813'),
                 color: 
                   selectedSection === 'navbar' ? (theme.navbarButtonTextColor || '#FFFFFF') :
+                  selectedSection === 'landing' ? (theme.heroButtonText || '#FFFFFF') :
                   selectedSection === 'catalog' ? (theme.catalogButtonTextColor || '#FFFFFF') :
                   selectedSection === 'product_detail' ? (theme.productDetailButtonTextColor || '#FFFFFF') :
                   selectedSection === 'quote_drawer' ? (theme.quoteDrawerButtonTextColor || '#18231C') :
@@ -1117,6 +1816,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               }}
             >
               {selectedSection === 'navbar' && (siteTexts.quoteButtonText || 'MI PEDIDO')}
+              {selectedSection === 'landing' && (siteTexts.heroPrimaryBtnText || 'VER CATÁLOGO')}
               {selectedSection === 'catalog' && (siteTexts.viewProductCardText || 'Ver ficha')}
               {selectedSection === 'product_detail' && (siteTexts.productDetailAddBtnText || 'AGREGAR A MI PEDIDO')}
               {selectedSection === 'quote_drawer' && (siteTexts.quoteDrawerSendBtnText || 'Pasar a WhatsApp')}

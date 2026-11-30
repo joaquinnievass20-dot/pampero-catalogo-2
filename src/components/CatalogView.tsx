@@ -208,11 +208,16 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   }, []);
 
   const categoryTaglines: Record<MainCategory, string> = {
-    Hombre: 'Trabajo, campo y ciudad con la misma nobleza de siempre.',
-    Mujer: 'Prendas de carácter, pensadas para durar temporadas enteras.',
-    Infantil: 'La misma resistencia, en talles chicos.',
-    'Venta Corporativa': 'Equipamiento e indumentaria para equipos de trabajo.',
+    Hombre: theme.siteTexts?.landingCatHombreDesc || 'Trabajo, campo y ciudad con la misma nobleza de siempre.',
+    Mujer: theme.siteTexts?.landingCatMujerDesc || 'Prendas de carácter, pensadas para durar temporadas enteras.',
+    Infantil: theme.siteTexts?.landingCatInfantilDesc || 'La misma resistencia, en talles chicos.',
+    'Venta Corporativa': theme.siteTexts?.landingCatCorporativaDesc || 'Equipamiento e indumentaria para equipos de trabajo.',
   };
+
+  const catSecBtnBg = theme.catalogSecondaryButtonBg;
+  const catSecBtnText = theme.catalogSecondaryButtonText;
+  const catPriBtnBg = theme.catalogButtonBg;
+  const catPriBtnText = theme.catalogButtonTextColor;
 
   // Filter products according to stock, category, search, section, subcategory, color, promo, and price
   const filteredProducts = useMemo(() => {
@@ -422,9 +427,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     trackFilterEvent('category', cat.name);
                   }}
                   style={{
-                    backgroundColor: isSelected ? (theme.primaryColor || '#18231C') : '#FFFFFF',
-                    color: isSelected ? '#F5F2EC' : '#18231C',
-                    borderColor: isSelected ? (theme.primaryColor || '#18231C') : '#DCD4C9',
+                    backgroundColor: isSelected ? (catPriBtnBg || theme.primaryColor || '#18231C') : (catSecBtnBg || '#FFFFFF'),
+                    color: isSelected ? (catPriBtnText || '#F5F2EC') : (catSecBtnText || '#18231C'),
+                    borderColor: isSelected ? (catPriBtnBg || theme.primaryColor || '#18231C') : '#DCD4C9',
                   }}
                   className="px-3.5 py-1.5 rounded-xs border text-xs font-bold uppercase tracking-[0.15em] transition-all cursor-pointer shadow-2xs whitespace-nowrap hover:border-[#18231C]"
                 >
@@ -513,6 +518,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsPriceDropdownOpen(!isPriceDropdownOpen)}
+                  style={
+                    priceRange !== 'all'
+                      ? (catPriBtnBg || catPriBtnText ? { backgroundColor: catPriBtnBg, color: catPriBtnText } : undefined)
+                      : (catSecBtnBg || catSecBtnText ? { backgroundColor: catSecBtnBg, color: catSecBtnText } : undefined)
+                  }
                   className={`w-full md:w-auto px-3.5 py-2.5 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center justify-between md:justify-start gap-2 cursor-pointer transition-colors ${
                     priceRange !== 'all'
                       ? 'bg-[#18231C] text-white border-[#18231C]'
@@ -625,6 +635,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     setSortOrder(e.target.value);
                     trackFilterEvent('sort', e.target.value);
                   }}
+                  style={catSecBtnBg || catSecBtnText ? { backgroundColor: catSecBtnBg, color: catSecBtnText } : undefined}
                   className="w-full md:w-auto appearance-none bg-[#FAF8F5] hover:bg-white border border-[#DCD4C9] rounded-xs pl-3 pr-8 py-2.5 text-xs text-[#18231C] uppercase tracking-wider font-bold focus:outline-none focus:border-[#18231C] cursor-pointer transition-colors"
                 >
                   <option value="destacados">Destacados & Ofertas</option>
@@ -648,6 +659,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     setSelectedSubCategory(null);
                     trackFilterEvent('subcategory', 'Todas');
                   }}
+                  style={
+                    !selectedSubCategory
+                      ? (catPriBtnBg || catPriBtnText ? { backgroundColor: catPriBtnBg, color: catPriBtnText } : undefined)
+                      : (catSecBtnBg || catSecBtnText ? { backgroundColor: catSecBtnBg, color: catSecBtnText } : undefined)
+                  }
                   className={`px-3 py-1 rounded-xs text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap cursor-pointer ${
                     !selectedSubCategory
                       ? 'bg-[#18231C] text-white'
@@ -666,6 +682,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         setSelectedSubCategory(isActive ? null : sub);
                         trackFilterEvent('subcategory', sub);
                       }}
+                      style={
+                        isActive
+                          ? (catPriBtnBg || catPriBtnText ? { backgroundColor: catPriBtnBg, color: catPriBtnText } : undefined)
+                          : (catSecBtnBg || catSecBtnText ? { backgroundColor: catSecBtnBg, color: catSecBtnText } : undefined)
+                      }
                       className={`px-3 py-1 rounded-xs text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap cursor-pointer ${
                         isActive
                           ? 'bg-[#18231C] text-white'
@@ -753,6 +774,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <button
                 type="button"
                 onClick={handleResetAllFilters}
+                style={catSecBtnBg || catSecBtnText ? { backgroundColor: catSecBtnBg, color: catSecBtnText, padding: '4px 10px', borderRadius: '2px' } : undefined}
                 className="ml-auto inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[#6F6860] hover:text-[#18231C] hover:underline cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -1025,7 +1047,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenPromos}
-                className="w-full py-2 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs cursor-pointer transition-colors shadow-xs"
+                style={{
+                  backgroundColor: catPriBtnBg || '#FDB813',
+                  color: catPriBtnText || '#18231C',
+                }}
+                className="w-full py-2 hover:brightness-110 text-xs font-bold uppercase tracking-wider rounded-xs cursor-pointer transition-all shadow-xs"
               >
                 Ver Promociones
               </button>
@@ -1071,7 +1097,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   <button
                     type="button"
                     onClick={handleResetAllFilters}
-                    className="px-5 py-2.5 text-xs text-white bg-[#18231C] hover:bg-black uppercase tracking-wider font-bold rounded-xs cursor-pointer shadow-xs transition-colors"
+                    style={{
+                      backgroundColor: catSecBtnBg || '#18231C',
+                      color: catSecBtnText || '#FFFFFF',
+                    }}
+                    className="px-5 py-2.5 text-xs hover:brightness-110 uppercase tracking-wider font-bold rounded-xs cursor-pointer shadow-xs transition-all"
                   >
                     Restablecer todos los filtros
                   </button>

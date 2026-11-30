@@ -116,6 +116,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
   const [branch, setBranch] = useState(() => configuredBranchNames[0] || 'Pampero Maipú');
   const [sellerName, setSellerName] = useState('');
   const [sellerRole, setSellerRole] = useState<'encargado' | 'local' | 'vendedor'>('vendedor');
+  const [isBranchAccount, setIsBranchAccount] = useState(false);
   const [crmScope, setCrmScope] = useState<'all' | 'branch_only' | 'own_only'>('branch_only');
   const [canControlTasks, setCanControlTasks] = useState(false);
   const [allowedTabs, setAllowedTabs] = useState<string[]>(['crm']);
@@ -135,10 +136,11 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
   };
 
   const handleApplyLocalPreset = () => {
-    setSellerRole('vendedor');
+    setSellerRole('local');
+    setIsBranchAccount(true);
     setCrmScope('branch_only');
     setCanControlTasks(false);
-    setAllowedTabs(['crm']);
+    setAllowedTabs(['crm', 'rrhh']);
   };
 
   const handleOpenCreate = () => {
@@ -150,6 +152,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
     setBranch(configuredBranchNames[0] || 'Pampero Maipú');
     setSellerName('');
     setSellerRole('vendedor');
+    setIsBranchAccount(false);
     setCrmScope('branch_only');
     setCanControlTasks(false);
     setAllowedTabs(['crm']);
@@ -171,6 +174,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
           ? 'local'
           : 'vendedor'
     );
+    setIsBranchAccount(Boolean(emp.isBranchAccount));
     setCrmScope(emp.crmScope || (emp.sellerRole === 'encargado' ? 'all' : 'branch_only'));
     setCanControlTasks(Boolean(emp.canControlTasks));
     setAllowedTabs(emp.allowedTabs || []);
@@ -201,6 +205,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
           password: passClean || existing?.password || 'Pampero2026',
           role: 'employee',
           sellerRole,
+          isBranchAccount,
           branch,
           sellerName: sellerName.trim() || name.trim(),
           crmScope,
@@ -225,6 +230,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
           type: 'empleado' as const,
           branch,
           sellerRole,
+          isBranchAccount,
           crmScope,
           canControlTasks,
           status: 'active' as const,
@@ -250,6 +256,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
           password: passClean,
           role: 'employee',
           sellerRole,
+          isBranchAccount,
           branch,
           sellerName: sellerName.trim() || name.trim(),
           crmScope,
@@ -278,6 +285,14 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
     const emp = employees.find((e) => e.id === id);
     if (emp) {
       await saveFirestoreEmployee({ ...emp, active: !emp.active });
+      triggerSaveNotice();
+    }
+  };
+
+  const handleToggleBranchAccount = async (id: string) => {
+    const emp = employees.find((e) => e.id === id);
+    if (emp) {
+      await saveFirestoreEmployee({ ...emp, isBranchAccount: !Boolean(emp.isBranchAccount) });
       triggerSaveNotice();
     }
   };
@@ -362,6 +377,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
               <tr>
                 <th className="p-3">Colaborador</th>
                 <th className="p-3">Email de Acceso</th>
+                <th className="p-3 text-center">Cuenta Suc.</th>
                 <th className="p-3">Permisos Habilitados</th>
                 <th className="p-3 text-center">Estado</th>
                 <th className="p-3 text-right">Acciones</th>
@@ -370,7 +386,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
             <tbody className="divide-y divide-[#DCD4C9]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-[#6F6860]">
+                  <td colSpan={6} className="p-8 text-center text-[#6F6860]">
                     No se encontraron colaboradores registrados.
                   </td>
                 </tr>
@@ -390,10 +406,15 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
                     </td>
                     <td className="p-3 font-mono text-[#6F6860]">
                       <div>{emp.email}</div>
-                      <div className="flex items-center gap-1 mt-1 font-sans">
+                      <div className="flex flex-wrap items-center gap-1 mt-1 font-sans">
                         <span className="px-1.5 py-0.2 rounded-xs bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold">
                           {emp.sellerRole === 'encargado' ? 'Todas' : (emp.branch || 'Maipú')}
                         </span>
+                        {emp.isBranchAccount && (
+                          <span className="px-1.5 py-0.2 rounded-xs bg-teal-50 text-teal-900 border border-teal-300 text-[10px] font-bold">
+                            Cuenta Suc.
+                          </span>
+                        )}
                         {emp.sellerRole === 'encargado' || emp.crmScope === 'all' ? (
                           <span className="px-1.5 py-0.2 rounded-xs bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-semibold">
                             Encargado (Todos los locales)
@@ -408,6 +429,20 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
                           </span>
                         )}
                       </div>
+                    </td>
+                    <td className="p-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleBranchAccount(emp.id)}
+                        className={`px-2.5 py-1 rounded-xs text-[10px] font-black uppercase tracking-wider cursor-pointer border transition-colors ${
+                          emp.isBranchAccount
+                            ? 'bg-teal-700 text-white border-teal-800 hover:bg-teal-800'
+                            : 'bg-[#FAF8F5] text-[#6F6860] border-[#DCD4C9] hover:bg-teal-50 hover:border-teal-300 hover:text-teal-900'
+                        }`}
+                        title="Activar/Desactivar modo Cuenta Suc. (pide contraseña de colaborador al operar)"
+                      >
+                        {emp.isBranchAccount ? 'SÍ · Suc.' : 'NO'}
+                      </button>
                     </td>
                     <td className="p-3">
                       <div className="flex flex-wrap gap-1 max-w-md">
@@ -587,9 +622,9 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
                     }}
                     className="w-full px-3 py-2 text-xs bg-[#FAF8F5] rounded-xs border border-[#DCD4C9] outline-none cursor-pointer font-semibold"
                   >
-                    <option value="vendedor">Usuario / Vendedor del Local</option>
-                    <option value="local">Encargado del Local (Solo su sucursal)</option>
-                    <option value="encargado">Encargado General (Ve todos los locales, rol Colaborador)</option>
+                    <option value="vendedor">Colaborador Individual / Vendedor</option>
+                    <option value="local">Cuenta de Local / Encargado de Sucursal</option>
+                    <option value="encargado">Encargado General (Ve todos los locales)</option>
                   </select>
                 </div>
 
@@ -644,6 +679,21 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
                   Garantiza que una sucursal no acceda a los pedidos ni clientes privados de las demás sucursales.
                 </span>
               </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xs border border-teal-300 bg-teal-50/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isBranchAccount}
+                  onChange={(e) => setIsBranchAccount(e.target.checked)}
+                  className="mt-0.5 rounded-xs accent-teal-700"
+                />
+                <div className="text-xs text-[#18231C]">
+                  <span className="font-bold block">Cuenta de Local / PC Compartida (Suc. Maipú, Luján o Ciudad)</span>
+                  <span className="text-[11px] text-[#6F6860]">
+                    Marca esta cuenta como sesión compartida de mostrador/local para solicitar asociar un colaborador individual secundario al cargar visitas, pedidos o tareas.
+                  </span>
+                </div>
+              </label>
 
               <label className="flex items-start gap-2.5 p-3 rounded-xs border border-amber-300 bg-amber-50/60 cursor-pointer">
                 <input

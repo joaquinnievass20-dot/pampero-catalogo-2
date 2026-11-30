@@ -11,6 +11,7 @@ import {
   saveSupplierOrder,
 } from '../services/firebase';
 import {
+  normalizeCRMDateValue,
   normalizeCRMOrder,
   normalizeLeadVisit,
   normalizeSupplierOrder,
@@ -217,6 +218,7 @@ export function exportOrdersToExcel(orders: CRMOrder[]): void {
       'Tipo Cliente': o.clientType === 'empresa' ? 'Empresa' : 'Consumidor Final',
       'Estado / Columna': o.status || o.columnId || 'cotizacion',
       'Vendedor Asignado': o.seller || '',
+      'Colaborador Secundario': o.secondaryCollaborator || '',
       'Sucursal': o.branch || '',
       'Ubicación Empresa': o.companyLocation || '',
       'Link Mapa': o.locationUrl || '',
@@ -319,6 +321,9 @@ export async function importOrdersFromExcel(
     const seller = safeCellString(
       getRowField(row, ['Vendedor Asignado', 'Vendedor', 'Asesor', 'Responsable'], ['vendedor', 'asesor'])
     );
+    const secondaryCollaborator = safeCellString(
+      getRowField(row, ['Colaborador Secundario', 'Colaborador', 'Operador Secundario'], ['colaborador'])
+    );
     const branch = safeCellString(
       getRowField(row, ['Sucursal', 'Local', 'Sede'], ['sucursal', 'local'])
     );
@@ -338,7 +343,10 @@ export async function importOrdersFromExcel(
       getRowField(row, ['Email', 'Correo', 'Mail'], ['email', 'correo'])
     );
     const rawDate = getRowField(row, ['Fecha'], ['fecha']);
-    const dateVal = parseExcelDate(rawDate) || safeCellString(rawDate) || new Date().toISOString().split('T')[0];
+    const dateVal =
+      parseExcelDate(rawDate) ||
+      normalizeCRMDateValue(rawDate, '') ||
+      new Date().toISOString().split('T')[0];
 
     if (matchedIndex >= 0) {
       const existing = resultingOrders[matchedIndex];
@@ -352,6 +360,7 @@ export async function importOrdersFromExcel(
         totalUnits: totalUnits || existing.totalUnits,
         totalEstimated: totalEstimated || existing.totalEstimated,
         seller: seller || existing.seller,
+        secondaryCollaborator: secondaryCollaborator || existing.secondaryCollaborator,
         branch: branch || existing.branch,
         companyLocation: companyLocation || existing.companyLocation,
         locationUrl: locationUrl || existing.locationUrl,
@@ -379,6 +388,7 @@ export async function importOrdersFromExcel(
         columnId: normalizedStatus,
         step: normalizedStatus,
         seller: seller || 'Sin asignar',
+        secondaryCollaborator: secondaryCollaborator || undefined,
         branch: resolvedBranch,
         nearestBranch: resolvedBranch,
         companyLocation: companyLocation || undefined,
@@ -428,6 +438,7 @@ export function exportVisitsToExcel(visits: LeadVisit[]): void {
       'Ubicación / Zona': v.companyLocation || '',
       'Link Mapa': v.locationUrl || '',
       'Vendedor': v.seller || '',
+      'Colaborador Secundario': v.secondaryCollaborator || '',
       'Sucursal': v.branch || '',
       'Fase / Columna': v.columnId || v.status || 'primer_contacto',
       'Fecha': v.date || '',
@@ -583,6 +594,9 @@ export async function importVisitsFromExcel(
     const seller = safeCellString(
       getRowField(row, ['Vendedor', 'Asesor', 'Comercial', 'Responsable'], ['vendedor', 'asesor'])
     );
+    const secondaryCollaborator = safeCellString(
+      getRowField(row, ['Colaborador Secundario', 'Colaborador', 'Operador Secundario'], ['colaborador'])
+    );
     const branch = safeCellString(
       getRowField(row, ['Sucursal', 'Local', 'Sede'], ['sucursal', 'local'])
     );
@@ -608,12 +622,12 @@ export async function importVisitsFromExcel(
       getRowField(row, ['Próximo Paso', 'Proximo Paso', 'Seguimiento', 'Acción'], ['proximopaso', 'seguimiento'])
     );
     const nextStepDateRaw = getRowField(row, ['Fecha Próximo Paso', 'Fecha Proximo Paso'], []);
-    const nextStepDate = parseExcelDate(nextStepDateRaw) || safeCellString(nextStepDateRaw);
+    const nextStepDate = parseExcelDate(nextStepDateRaw) || normalizeCRMDateValue(nextStepDateRaw, '');
     const notes = safeCellString(
       getRowField(row, ['Notas', 'Observaciones', 'Comentarios', 'Detalle'], ['nota', 'observacion', 'comentario'])
     );
     const rawDate = getRowField(row, ['Fecha', 'Fecha Visita', 'Fecha Contacto'], ['fecha']);
-    const dateVal = parseExcelDate(rawDate) || safeCellString(rawDate) || new Date().toISOString().split('T')[0];
+    const dateVal = parseExcelDate(rawDate) || normalizeCRMDateValue(rawDate, '') || new Date().toISOString().split('T')[0];
 
     if (matchedIndex >= 0) {
       const existing = resultingVisits[matchedIndex];
@@ -627,6 +641,7 @@ export async function importVisitsFromExcel(
         companyLocation: companyLocation || existing.companyLocation,
         locationUrl: locationUrl || existing.locationUrl,
         seller: seller || existing.seller,
+        secondaryCollaborator: secondaryCollaborator || existing.secondaryCollaborator,
         branch: branch || existing.branch,
         status: normalizedStatus,
         columnId: resolvedStep,
@@ -658,6 +673,7 @@ export async function importVisitsFromExcel(
         companyLocation: companyLocation || undefined,
         locationUrl: locationUrl || undefined,
         seller: seller || 'Sin asignar',
+        secondaryCollaborator: secondaryCollaborator || undefined,
         branch: resolvedBranch,
         status: normalizedStatus,
         columnId: resolvedStep,
@@ -800,9 +816,9 @@ export async function importSupplierOrdersFromExcel(
     const rawEstArrival = getRowField(row, ['Fecha Estimada Llegada', 'Llegada Estimada'], []);
     const rawActualArrival = getRowField(row, ['Fecha Llegada Real', 'Llegada Real'], []);
 
-    const orderDate = parseExcelDate(rawOrderDate) || safeCellString(rawOrderDate) || new Date().toISOString().split('T')[0];
-    const estimatedArrivalDate = parseExcelDate(rawEstArrival) || safeCellString(rawEstArrival);
-    const actualArrivalDate = parseExcelDate(rawActualArrival) || safeCellString(rawActualArrival);
+    const orderDate = parseExcelDate(rawOrderDate) || normalizeCRMDateValue(rawOrderDate, '') || new Date().toISOString().split('T')[0];
+    const estimatedArrivalDate = parseExcelDate(rawEstArrival) || normalizeCRMDateValue(rawEstArrival, '');
+    const actualArrivalDate = parseExcelDate(rawActualArrival) || normalizeCRMDateValue(rawActualArrival, '');
 
     if (matchedIndex >= 0) {
       const existing = resultingOrders[matchedIndex];

@@ -359,6 +359,25 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     );
   };
 
+  const handleToggleBranchAccount = async (empId: string) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const nextIsBranch = !Boolean(target.isBranchAccount);
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      isBranchAccount: nextIsBranch,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      nextIsBranch
+        ? `${updatedEmp.name} activada como Cuenta Suc. (exige clave de colaborador cada 2 min)`
+        : `${updatedEmp.name} configurada como cuenta individual (sin bloqueo de sucursal)`
+    );
+  };
+
   const handleGrantAll = async (empId: string) => {
     const target = employees.find((e) => e.id === empId);
     if (!target) return;
@@ -429,6 +448,12 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
               <tr>
                 <th className="py-3.5 px-4">Colaborador / Sucursal</th>
                 <th className="py-3.5 px-3">Rol / Alcance</th>
+                <th className="py-3.5 px-2.5 text-center">
+                  <div className="text-teal-800">Cuenta Suc.</div>
+                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                    clave x mov.
+                  </span>
+                </th>
                 {CRM_TAB_DEFINITIONS.map((tab) => (
                   <th key={tab.key} className="py-3.5 px-2.5 text-center">
                     <div>{tab.label}</div>
@@ -540,6 +565,27 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                           <option value="local">Encargado de Local</option>
                           <option value="encargado">Encargado (Todos Locales)</option>
                         </select>
+                      </td>
+
+                      {/* Cuenta Sucursal (Suc.) Toggle */}
+                      <td className="py-3.5 px-2.5 text-center">
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => handleToggleBranchAccount(emp.id)}
+                          className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-black uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap ${
+                            emp.isBranchAccount
+                              ? 'bg-teal-700 border-teal-800 text-white hover:bg-teal-800'
+                              : 'bg-neutral-100 border-[#DCD4C9] text-neutral-500 hover:bg-teal-50 hover:border-teal-300 hover:text-teal-900'
+                          }`}
+                          title={
+                            emp.isBranchAccount
+                              ? 'Cuenta Suc. ACTIVA: solicita contraseña de colaborador tras 2 min de inactividad'
+                              : 'Cuenta individual (click para marcar como Cuenta Suc.)'
+                          }
+                        >
+                          {emp.isBranchAccount ? 'SÍ · Suc.' : 'NO'}
+                        </button>
                       </td>
 
                       {/* Checkboxes for CRM Tabs */}
@@ -698,7 +744,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {/* Expandable Checklist Dropdown for Panel de Control Windows */}
                     {isPanelExpanded && (
                       <tr className="bg-[#FAF8F5]">
-                        <td colSpan={13} className="p-4 border-b border-[#DCD4C9]">
+                        <td colSpan={14} className="p-4 border-b border-[#DCD4C9]">
                           <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>

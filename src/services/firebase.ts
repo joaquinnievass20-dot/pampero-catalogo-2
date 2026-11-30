@@ -1570,6 +1570,7 @@ export const saveFirestoreUser = async (user: RegisteredUser): Promise<{ success
         password: passwordToKeep || undefined,
         role: 'employee',
         sellerRole: sanitizedUser.sellerRole || 'vendedor',
+        isBranchAccount: Boolean(sanitizedUser.isBranchAccount),
         branch: sanitizedUser.sellerRole === 'encargado' ? 'Todas' : (sanitizedUser.branch || 'Maipú'),
         crmScope: sanitizedUser.crmScope || (sanitizedUser.sellerRole === 'encargado' ? 'all' : 'branch_only'),
         allowedTabs: sanitizedUser.allowedTabs || ['crm'],
@@ -1628,10 +1629,12 @@ export const saveFirestoreUser = async (user: RegisteredUser): Promise<{ success
     const docRefMirror = doc(firestoreDb, 'users', userId);
     await setDoc(docRefMirror, { ...cleaned, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
 
-    // If employee, also write to 'empleados'
+    // If employee, also write to 'empleados' and 'employees'
     if (isEmployeeRole) {
       const empDocRef = doc(firestoreDb, 'empleados', userId);
       await setDoc(empDocRef, { ...cleaned, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+      const empMirrorRef = doc(firestoreDb, 'employees', userId);
+      await setDoc(empMirrorRef, { ...cleaned, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
     }
 
     return { success: true };
@@ -1823,6 +1826,7 @@ export async function createFirebaseAuthAndFirestoreUser(
           username: derivedUsername,
           role: 'employee',
           sellerRole: user.sellerRole || 'vendedor',
+          isBranchAccount: Boolean(user.isBranchAccount),
           branch: user.sellerRole === 'encargado' ? 'Todas' : (user.branch || 'Maipú'),
           crmScope: user.crmScope || (user.sellerRole === 'encargado' ? 'all' : 'branch_only'),
           allowedTabs: user.allowedTabs || ['crm'],
@@ -1841,6 +1845,180 @@ export async function createFirebaseAuthAndFirestoreUser(
   } catch {}
 
   return { success: true, uid: authUid };
+}
+
+/**
+ * Verifica la contraseña real de un colaborador individual (sin cerrar la sesión de la PC/Sucursal)
+ * utilizando una instancia efímera de Firebase Auth.
+ */
+export async function verifyStaffPasswordByNameOrEmail(
+  collaboratorNameOrEmail: string,
+  password: string
+): Promise<{ success: boolean; verifiedName?: string; verifiedEmail?: string; error?: string }> {
+  const cleanTarget = String(collaboratorNameOrEmail || '').trim();
+  const cleanPass = String(password || '');
+  if (!cleanTarget) {
+    return { success: false, error: 'Seleccioná un colaborador.' };
+  }
+  if (!cleanPass) {
+    return { success: false, error: 'Ingresá tu contraseña.' };
+  }
+
+  const normalizeKey = (val?: string) =>
+    String(val || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const targetNorm = normalizeKey(cleanTarget);
+
+  interface StaffCandidate {
+    name?: string;
+    sellerName?: string;
+    email?: string;
+    username?: string;
+    password?: string;
+    initialPassword?: string;
+    isBranchAccount?: boolean;
+    sellerRole?: string;
+    active?: boolean;
+    status?: string;
+  }
+
+  const candidates: StaffCandidate[] = [];
+  const pushCandidate = (c: any) => {
+    if (!c || typeof c !== 'object') return;
+    candidates.push(c);
+  };
+
+  try {
+    const rawEmp = localStorage.getItem('pampero_employees');
+    if (rawEmp) {
+      const arr = JSON.parse(rawEmp);
+      if (Array.isArray(arr)) arr.forEach(pushCandidate);
+    }
+    const rawUsers = localStorage.getItem('pampero_registered_users');
+    if (rawUsers) {
+      const arr = JSON.parse(rawUsers);
+      if (Array.isArray(arr)) arr.forEach(pushCandidate);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (firestoreDb) {
+    const colNames = ['empleados', 'employees', 'users', 'usuarios'];
+    await Promise.all(
+      colNames.map(async (colName) => {
+        try {
+          const snap = await getDocs(collection(firestoreDb, colName));
+          snap.forEach((d) => pushCandidate({ id: d.id, ...d.data() }));
+        } catch {}
+      })
+    );
+  }
+
+  const matchesTarget = (c: StaffCandidate) => {
+    if (c.isBranchAccount) return false;
+    if (c.active === false || c.status === 'inactive') return false;
+    return (
+      normalizeKey(c.name) === targetNorm ||
+      normalizeKey(c.sellerName) === targetNorm ||
+      normalizeKey(c.username) === targetNorm ||
+      normalizeKey(c.email) === targetNorm
+    );
+  };
+
+  const allMatches = candidates.filter(matchesTarget);
+  // Prefer candidates that have email or password
+  const matched =
+    allMatches.find((c) => Boolean(c.email) && Boolean(c.password || c.initialPassword)) ||
+    allMatches.find((c) => Boolean(c.email)) ||
+    allMatches[0];
+
+  let rawIdentifier = (matched?.email || matched?.username || '').trim();
+  if (!rawIdentifier && (targetNorm === normalizeKey(MASTER_ADMIN_EMAIL) || targetNorm.includes('joaquin') || targetNorm === 'administrador')) {
+    rawIdentifier = MASTER_ADMIN_EMAIL;
+  }
+  if (!rawIdentifier && cleanTarget.includes('@')) {
+    rawIdentifier = cleanTarget;
+  }
+
+  const storedFallbackPassword = allMatches.find((c) => Boolean(c.password || c.initialPassword))?.password ||
+    allMatches.find((c) => Boolean(c.initialPassword))?.initialPassword || '';
+
+  if (!rawIdentifier && !storedFallbackPassword) {
+    return {
+      success: false,
+      error: 'Este colaborador no tiene usuario o contraseña configurada en Panel de Control → Colaboradores.',
+    };
+  }
+
+  const verifiedName = (matched?.name || matched?.sellerName || cleanTarget).trim();
+
+  if (!rawIdentifier && storedFallbackPassword) {
+    if (cleanPass === storedFallbackPassword) {
+      return { success: true, verifiedName };
+    }
+    return { success: false, error: 'Contraseña incorrecta.' };
+  }
+
+  const authEmail = rawIdentifier.includes('@')
+    ? rawIdentifier.toLowerCase()
+    : `${rawIdentifier.replace(/[^a-zA-Z0-9._-]/g, '').toLowerCase()}@pampero.com.ar`;
+
+  const secondaryAppName = `VerifyStaffOp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  let secondaryApp: any = null;
+  let secondaryAuth: any = null;
+
+  try {
+    secondaryApp = initializeApp(firebaseConfig, secondaryAppName);
+    secondaryAuth = getAuth(secondaryApp);
+    await signInWithEmailAndPassword(secondaryAuth, authEmail, cleanPass);
+    return {
+      success: true,
+      verifiedName,
+      verifiedEmail: authEmail,
+    };
+  } catch (authErr: any) {
+    const code = authErr?.code || '';
+    if (
+      code === 'auth/wrong-password' ||
+      code === 'auth/invalid-credential' ||
+      code === 'auth/invalid-login-credentials'
+    ) {
+      return { success: false, error: 'Contraseña incorrecta.' };
+    }
+    if (code === 'auth/too-many-requests') {
+      return { success: false, error: 'Demasiados intentos fallidos. Esperá unos minutos e intentá de nuevo.' };
+    }
+    if ((code === 'auth/user-not-found' || code === 'auth/network-request-failed') && storedFallbackPassword) {
+      if (cleanPass === storedFallbackPassword) {
+        return {
+          success: true,
+          verifiedName,
+          verifiedEmail: authEmail,
+        };
+      }
+      return { success: false, error: 'Contraseña incorrecta.' };
+    }
+    return {
+      success: false,
+      error: authErr?.message || 'No se pudo verificar la contraseña del colaborador.',
+    };
+  } finally {
+    if (secondaryAuth) {
+      try {
+        await signOut(secondaryAuth);
+      } catch {}
+    }
+    if (secondaryApp) {
+      try {
+        await deleteApp(secondaryApp);
+      } catch {}
+    }
+  }
 }
 
 // ==========================================
@@ -3063,6 +3241,7 @@ export async function authenticateDualUser(
       branch: matchedUserDoc.branch || matchedUserDoc.nearestBranch,
       sellerName: matchedUserDoc.name || matchedUserDoc.repName,
       sellerRole: matchedUserDoc.sellerRole,
+      isBranchAccount: !isAdminRole && Boolean(matchedUserDoc.isBranchAccount),
       crmScope: matchedUserDoc.crmScope || (matchedUserDoc.sellerRole === 'encargado' ? 'all' : undefined),
       canControlTasks: Boolean(matchedUserDoc.canControlTasks || isAdminRole || matchedUserDoc.sellerRole === 'local' || matchedUserDoc.sellerRole === 'encargado'),
       clientData: {
@@ -3136,6 +3315,7 @@ export async function authenticateDualUser(
             branch: matchedEmp.branch,
             sellerName: matchedEmp.name,
             sellerRole: matchedEmp.sellerRole,
+            isBranchAccount: Boolean(matchedEmp.isBranchAccount),
             crmScope: matchedEmp.crmScope || (matchedEmp.sellerRole === 'encargado' ? 'all' : undefined),
             canControlTasks: Boolean(matchedEmp.canControlTasks || matchedEmp.sellerRole === 'local' || matchedEmp.sellerRole === 'encargado'),
             clientData: {
@@ -3277,6 +3457,7 @@ export async function authenticateDualUser(
               branch: userBranch,
               sellerName: userSellerName,
               sellerRole: userSellerRole,
+              isBranchAccount: !isMasterEmail && userRole !== 'admin' && Boolean(uData?.isBranchAccount),
               crmScope: userCrmScope,
               canControlTasks: userCanControlTasks,
               clientData: clientDataObj,
@@ -3427,11 +3608,30 @@ export const saveFirestoreEmployee = async (employee: EmployeeAccount): Promise<
     id: empId,
   };
 
-  // Local mirror
+  // Local mirror (also keep pampero_registered_users synced)
   try {
     const local: EmployeeAccount[] = JSON.parse(localStorage.getItem('pampero_employees') || '[]');
     const updated = [sanitized, ...local.filter((e) => e.id !== empId)];
     localStorage.setItem('pampero_employees', JSON.stringify(updated));
+    const localUsers: RegisteredUser[] = JSON.parse(localStorage.getItem('pampero_registered_users') || '[]');
+    if (Array.isArray(localUsers) && localUsers.length > 0) {
+      const nextUsers = localUsers.map((u) =>
+        u.id === empId || (sanitized.email && u.email?.toLowerCase().trim() === sanitized.email.toLowerCase().trim())
+          ? {
+              ...u,
+              isBranchAccount: Boolean(sanitized.isBranchAccount),
+              sellerRole: sanitized.sellerRole ?? u.sellerRole,
+              crmScope: sanitized.crmScope ?? u.crmScope,
+              branch: sanitized.branch ?? u.branch,
+              allowedTabs: sanitized.allowedTabs ?? u.allowedTabs,
+              crmTabs: sanitized.crmTabs ?? u.crmTabs,
+              canControlTasks: sanitized.canControlTasks ?? u.canControlTasks,
+              canManageRRHH: sanitized.canManageRRHH ?? u.canManageRRHH,
+            }
+          : u
+      );
+      localStorage.setItem('pampero_registered_users', JSON.stringify(nextUsers));
+    }
   } catch {}
 
   const firestoreDb = db || getFirebaseDb();
@@ -3454,6 +3654,7 @@ export const saveFirestoreEmployee = async (employee: EmployeeAccount): Promise<
       rrhhConfigured: Boolean(cleaned.rrhhConfigured),
       canManageRRHH: Boolean(cleaned.canManageRRHH),
       canControlTasks: Boolean(cleaned.canControlTasks),
+      isBranchAccount: Boolean(cleaned.isBranchAccount),
       sellerRole: cleaned.sellerRole ?? null,
       crmScope: cleaned.crmScope ?? null,
       branch: cleaned.branch ?? null,
@@ -3700,18 +3901,31 @@ export function cleanCurrencyAmount(val: any): number {
 export function parseExcelDate(val: any): string | null {
   if (val === null || val === undefined || val === '') return null;
   if (val instanceof Date && !isNaN(val.getTime())) {
-    return val.toISOString().split('T')[0];
+    const y = val.getFullYear();
+    return y >= 1990 && y <= 2100 ? val.toISOString().split('T')[0] : null;
   }
   if (typeof val === 'number') {
-    // Excel serial date to JS Date
-    const date = new Date(Math.round((val - 25569) * 86400 * 1000));
-    if (!isNaN(date.getTime())) {
-      const offsetMinutes = date.getTimezoneOffset();
-      const adjusted = new Date(date.getTime() + offsetMinutes * 60000);
-      return adjusted.toISOString().split('T')[0];
+    if (val >= 20000 && val <= 80000) {
+      const utcMs = Date.UTC(1899, 11, 30) + Math.round(val) * 86400000;
+      const d = new Date(utcMs);
+      if (!isNaN(d.getTime()) && d.getUTCFullYear() >= 1990 && d.getUTCFullYear() <= 2100) {
+        return d.toISOString().split('T')[0];
+      }
     }
+    return null;
   }
   const str = String(val).trim();
+  const serialMatch = str.match(/^(\d{5})(?:\.\d+)?$/);
+  if (serialMatch) {
+    const n = Number(serialMatch[1]);
+    if (n >= 20000 && n <= 80000) {
+      const utcMs = Date.UTC(1899, 11, 30) + Math.round(n) * 86400000;
+      const d = new Date(utcMs);
+      if (!isNaN(d.getTime()) && d.getUTCFullYear() >= 1990 && d.getUTCFullYear() <= 2100) {
+        return d.toISOString().split('T')[0];
+      }
+    }
+  }
   const ddmmyyyy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
   if (ddmmyyyy) {
     const day = ddmmyyyy[1].padStart(2, '0');
@@ -3728,7 +3942,7 @@ export function parseExcelDate(val: any): string | null {
     return `${year}-${month}-${day}`;
   }
   const parsed = new Date(str);
-  if (!isNaN(parsed.getTime())) {
+  if (!isNaN(parsed.getTime()) && parsed.getFullYear() >= 1990 && parsed.getFullYear() <= 2100) {
     return parsed.toISOString().split('T')[0];
   }
   return null;
@@ -4135,26 +4349,53 @@ export const DEFAULT_TASK_COLUMNS: KanbanColumnConfig[] = [
   { id: 'completada', label: '4. Completada', color: '#10B981', description: 'Tareas finalizadas y aprobadas' },
 ];
 
+const sanitizeKanbanCol = (c: KanbanColumnConfig): KanbanColumnConfig => {
+  const cleaned = sanitizeObjectEncoding(c);
+  const out: KanbanColumnConfig = {
+    id: String(cleaned?.id || '').trim() || `col_${Date.now()}`,
+    label: String(cleaned?.label || '').trim() || 'Etapa',
+    color: String(cleaned?.color || '#3B82F6').trim() || '#3B82F6',
+  };
+  if (cleaned?.description && String(cleaned.description).trim()) {
+    out.description = String(cleaned.description).trim();
+  }
+  return out;
+};
+
 export async function saveKanbanColumns(config: {
   visits?: KanbanColumnConfig[];
   companies?: KanbanColumnConfig[];
   tasks?: KanbanColumnConfig[];
 }): Promise<boolean> {
   try {
-    if (config.visits) {
-      localStorage.setItem('pampero_kanban_visits_cols', JSON.stringify(config.visits));
+    const sanitizedConfig: {
+      visits?: KanbanColumnConfig[];
+      companies?: KanbanColumnConfig[];
+      tasks?: KanbanColumnConfig[];
+    } = {};
+
+    if (Array.isArray(config.visits)) {
+      sanitizedConfig.visits = config.visits.map(sanitizeKanbanCol);
+      localStorage.setItem('pampero_kanban_visits_cols', JSON.stringify(sanitizedConfig.visits));
     }
-    if (config.companies) {
-      localStorage.setItem('pampero_kanban_company_cols', JSON.stringify(config.companies));
+    if (Array.isArray(config.companies)) {
+      sanitizedConfig.companies = config.companies.map(sanitizeKanbanCol);
+      localStorage.setItem('pampero_kanban_company_cols', JSON.stringify(sanitizedConfig.companies));
     }
-    if (config.tasks) {
-      localStorage.setItem('pampero_kanban_tasks_cols', JSON.stringify(config.tasks));
+    if (Array.isArray(config.tasks)) {
+      sanitizedConfig.tasks = config.tasks.map(sanitizeKanbanCol);
+      localStorage.setItem('pampero_kanban_tasks_cols', JSON.stringify(sanitizedConfig.tasks));
     }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('pampero_kanban_columns_updated', { detail: sanitizedConfig }));
+    }
+
     const firestoreDb = db || getFirebaseDb();
     if (firestoreDb) {
       const docRef = doc(firestoreDb, 'store_config', 'kanban_columns');
       await setDoc(docRef, {
-        ...config,
+        ...sanitizedConfig,
         updatedAt: new Date().toISOString(),
       }, { merge: true });
     }
@@ -4163,6 +4404,26 @@ export async function saveKanbanColumns(config: {
     console.error('[KANBAN COLUMNS SAVE ERROR]:', err);
     return false;
   }
+}
+
+export async function syncCompanyColumnLabelFromText(
+  colId: 'cotizacion' | 'produccion' | 'listo',
+  newLabel: string
+): Promise<void> {
+  const cleanLabel = String(newLabel || '').trim();
+  if (!cleanLabel) return;
+  try {
+    let currentCols = DEFAULT_COMPANY_COLUMNS;
+    const saved = localStorage.getItem('pampero_kanban_company_cols');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) currentCols = parsed;
+    }
+    const hasMatch = currentCols.some((c) => c.id === colId);
+    if (!hasMatch) return;
+    const updated = currentCols.map((c) => (c.id === colId ? { ...c, label: cleanLabel } : c));
+    await saveKanbanColumns({ companies: updated });
+  } catch {}
 }
 
 export function subscribeToKanbanColumns(
@@ -4185,43 +4446,70 @@ export function subscribeToKanbanColumns(
       if (t) tasks = JSON.parse(t);
     } catch {}
     return {
-      visits: (visits || DEFAULT_VISIT_COLUMNS).map(sanitizeObjectEncoding),
-      companies: (companies || DEFAULT_COMPANY_COLUMNS).map(sanitizeObjectEncoding),
-      tasks: (tasks || DEFAULT_TASK_COLUMNS).map(sanitizeObjectEncoding),
+      visits: (Array.isArray(visits) && visits.length > 0 ? visits : DEFAULT_VISIT_COLUMNS).map(sanitizeKanbanCol),
+      companies: (Array.isArray(companies) && companies.length > 0 ? companies : DEFAULT_COMPANY_COLUMNS).map(sanitizeKanbanCol),
+      tasks: (Array.isArray(tasks) && tasks.length > 0 ? tasks : DEFAULT_TASK_COLUMNS).map(sanitizeKanbanCol),
     };
   };
 
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) {
+  onUpdate(getInitial());
+
+  const handleLocalSync = () => {
     onUpdate(getInitial());
-    return () => {};
+  };
+  const handleStorageSync = (e: StorageEvent) => {
+    if (
+      e.key === 'pampero_kanban_visits_cols' ||
+      e.key === 'pampero_kanban_company_cols' ||
+      e.key === 'pampero_kanban_tasks_cols'
+    ) {
+      onUpdate(getInitial());
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pampero_kanban_columns_updated', handleLocalSync);
+    window.addEventListener('storage', handleStorageSync);
   }
 
-  try {
-    const docRef = doc(firestoreDb, 'store_config', 'kanban_columns');
-    return onSnapshot(docRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        const rawVisits = Array.isArray(data?.visits) && data.visits.length > 0 ? data.visits : DEFAULT_VISIT_COLUMNS;
-        const rawCompanies = Array.isArray(data?.companies) && data.companies.length > 0 ? data.companies : DEFAULT_COMPANY_COLUMNS;
-        const rawTasks = Array.isArray(data?.tasks) && data.tasks.length > 0 ? data.tasks : DEFAULT_TASK_COLUMNS;
-        const visits = rawVisits.map(sanitizeObjectEncoding);
-        const companies = rawCompanies.map(sanitizeObjectEncoding);
-        const tasks = rawTasks.map(sanitizeObjectEncoding);
-        localStorage.setItem('pampero_kanban_visits_cols', JSON.stringify(visits));
-        localStorage.setItem('pampero_kanban_company_cols', JSON.stringify(companies));
-        localStorage.setItem('pampero_kanban_tasks_cols', JSON.stringify(tasks));
-        onUpdate({ visits, companies, tasks });
-      } else {
+  let unsubFirestore = () => {};
+  const firestoreDb = db || getFirebaseDb();
+  if (firestoreDb) {
+    try {
+      const docRef = doc(firestoreDb, 'store_config', 'kanban_columns');
+      unsubFirestore = onSnapshot(docRef, (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          const rawVisits = Array.isArray(data?.visits) && data.visits.length > 0 ? data.visits : DEFAULT_VISIT_COLUMNS;
+          const rawCompanies = Array.isArray(data?.companies) && data.companies.length > 0 ? data.companies : DEFAULT_COMPANY_COLUMNS;
+          const rawTasks = Array.isArray(data?.tasks) && data.tasks.length > 0 ? data.tasks : DEFAULT_TASK_COLUMNS;
+          const visits = rawVisits.map(sanitizeKanbanCol);
+          const companies = rawCompanies.map(sanitizeKanbanCol);
+          const tasks = rawTasks.map(sanitizeKanbanCol);
+          try {
+            localStorage.setItem('pampero_kanban_visits_cols', JSON.stringify(visits));
+            localStorage.setItem('pampero_kanban_company_cols', JSON.stringify(companies));
+            localStorage.setItem('pampero_kanban_tasks_cols', JSON.stringify(tasks));
+          } catch {}
+          onUpdate({ visits, companies, tasks });
+        } else {
+          onUpdate(getInitial());
+        }
+      }, () => {
         onUpdate(getInitial());
-      }
-    }, () => {
+      });
+    } catch {
       onUpdate(getInitial());
-    });
-  } catch {
-    onUpdate(getInitial());
-    return () => {};
+    }
   }
+
+  return () => {
+    unsubFirestore();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pampero_kanban_columns_updated', handleLocalSync);
+      window.removeEventListener('storage', handleStorageSync);
+    }
+  };
 }
 
 // ==========================================
@@ -5231,6 +5519,7 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
     return {
       id: uid || 'admin-master',
       role: 'admin',
+      isBranchAccount: false,
       email: MASTER_ADMIN_EMAIL,
       clientData: {
         fullName: 'Administrador Maestro Joaquín Nievas',
@@ -5274,6 +5563,7 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               branch: data.branch || data.nearestBranch,
               sellerName: data.name || data.repName,
               sellerRole: data.sellerRole,
+              isBranchAccount: role !== 'admin' && Boolean(data.isBranchAccount),
               crmScope: data.crmScope || (data.sellerRole === 'encargado' ? 'all' : undefined),
               canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
@@ -5334,6 +5624,7 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               branch: data.branch || data.nearestBranch,
               sellerName: data.name || data.repName,
               sellerRole: data.sellerRole,
+              isBranchAccount: role !== 'admin' && Boolean(data.isBranchAccount),
               crmScope: data.crmScope || (data.sellerRole === 'encargado' ? 'all' : undefined),
               canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
@@ -5384,6 +5675,7 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
           branch: match.branch || match.nearestBranch,
           sellerName: match.name || match.repName,
           sellerRole: match.sellerRole,
+          isBranchAccount: role !== 'admin' && Boolean(match.isBranchAccount),
           crmScope: match.crmScope || (match.sellerRole === 'encargado' ? 'all' : undefined),
           canControlTasks: Boolean(match.canControlTasks || role === 'admin' || match.sellerRole === 'local' || match.sellerRole === 'encargado'),
           allowedTabs: Array.isArray(match.allowedTabs) ? match.allowedTabs : undefined,

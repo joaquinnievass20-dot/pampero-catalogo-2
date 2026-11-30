@@ -23,6 +23,11 @@ import {
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
+import {
+  ensureBranchOperatorSession,
+  isBranchAccountSession,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
 import { PamperoLogo } from '../PamperoLogo';
 import {
   ArrowLeft,
@@ -354,10 +359,23 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
     setShowModal(true);
   };
 
+  const { employees: staffEmployees } = useIndividualCollaborators();
+  const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para guardar este contacto.'
+    );
+    if (!auth.ok) return;
+
     setIsSaving(true);
+    const verifiedActor = (isBranchPC && auth.operatorName)
+      ? auth.operatorName
+      : (userSession?.name || userSession?.email || 'Equipo Pampero');
     const payload: CRMContactRecord = {
       id: editingRecord?.id || '',
       category: formCategory,
@@ -371,7 +389,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
       branch: formBranch,
       address: formAddress.trim() || undefined,
       notes: formNotes.trim() || undefined,
-      createdBy: editingRecord?.createdBy || userSession?.name || userSession?.email || 'Equipo Pampero',
+      createdBy: editingRecord?.createdBy || verifiedActor,
       createdAt: editingRecord?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -382,6 +400,12 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
 
   const handleDelete = async (rec: CRMContactRecord) => {
     if (!confirm(`¿Eliminar el contacto "${rec.name}" de la agenda?`)) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para eliminar este contacto.'
+    );
+    if (!auth.ok) return;
     await deleteCRMContact(rec.id);
   };
 

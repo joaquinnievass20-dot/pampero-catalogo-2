@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { LeadVisit, ObservationHistoryEntry, ThemeConfig } from '../../types';
+import { LeadVisit, ObservationHistoryEntry, ThemeConfig, UserSession } from '../../types';
 import { 
   saveLeadVisit, 
   deleteLeadVisit, 
@@ -43,19 +43,30 @@ import {
   MessageSquarePlus,
   ArrowUp,
   ArrowDown,
+  Lock,
 } from 'lucide-react';
 import { exportVisitsToExcel, importVisitsFromExcel } from '../../utils/kanbanExcelUtils';
 import { normalizeLeadVisit } from '../../utils/crmNormalizers';
 import { CRMObservationsModal } from './CRMObservationsModal';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
+import {
+  useIndividualCollaborators,
+  isBranchAccountName,
+  isBranchAccountSession,
+  ensureBranchOperatorSession,
+  requestBranchOperatorUnlock,
+} from '../../utils/staffHelpers';
 
 interface CRMVisitsTabProps {
   visits: LeadVisit[];
   accentColor: string;
+  userSession?: UserSession | null;
   crmScope?: 'all' | 'branch_only' | 'own_only';
   assignedBranch?: string;
   assignedSellerName?: string;
+  activeOperatorName?: string;
+  collaboratorOptions?: string[];
   onPromoteToCompanies?: (visit: LeadVisit) => void;
   onVisitsUpdated?: (visits: LeadVisit[]) => void;
   theme?: ThemeConfig;
@@ -97,15 +108,29 @@ export const VISIT_COLUMNS: { id: VisitKanbanStep; label: string; description: s
 export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   visits,
   accentColor,
+  userSession = null,
   crmScope = 'all',
   assignedBranch = '',
   assignedSellerName = '',
+  activeOperatorName = '',
+  collaboratorOptions: collaboratorOptionsProp,
   onPromoteToCompanies,
   onVisitsUpdated,
   theme,
 }) => {
   const st = theme?.siteTexts;
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
+  const { collaborators: hookCollaborators, employees, activeOperator: hookActiveOperator } = useIndividualCollaborators();
+  const isBranchPC = isBranchAccountSession(userSession, employees);
+  const resolvedActiveOperator = isBranchPC ? (activeOperatorName || hookActiveOperator || '').trim() : '';
+  const resolvedCollaboratorOptions = React.useMemo(() => {
+    const set = new Map<string, string>();
+    [...(collaboratorOptionsProp || []), ...hookCollaborators].forEach((n) => {
+      const clean = fixUtf8Encoding(String(n || '').trim());
+      if (clean && !set.has(clean.toLowerCase())) set.set(clean.toLowerCase(), clean);
+    });
+    return Array.from(set.values()).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+  }, [collaboratorOptionsProp, hookCollaborators]);
   const [columns, setColumns] = useState<KanbanColumnConfig[]>(() => {
     try {
       const saved = localStorage.getItem('pampero_kanban_visits_cols');
@@ -225,14 +250,21 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
         });
       }
     } catch {}
+    resolvedCollaboratorOptions.forEach((n) => {
+      if (n) map.set(n.toLowerCase(), fixUtf8Encoding(n));
+    });
     localVisits.forEach((v) => {
       const nm = String(v.seller || '').trim();
       if (nm && nm.toLowerCase() !== 'sin asignar') {
         map.set(nm.toLowerCase(), fixUtf8Encoding(nm));
       }
+      const sec = String(v.secondaryCollaborator || '').trim();
+      if (sec && sec.toLowerCase() !== 'sin asignar') {
+        map.set(sec.toLowerCase(), fixUtf8Encoding(sec));
+      }
     });
     return Array.from(map.values());
-  }, [localVisits]);
+  }, [localVisits, resolvedCollaboratorOptions]);
 
   const handleExportVisits = () => {
     exportVisitsToExcel(localVisits);
@@ -268,6 +300,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [companyLocation, setCompanyLocation] = useState('');
   const [locationUrl, setLocationUrl] = useState('');
   const [seller, setSeller] = useState('Itatí');
+  const [secondaryCollaborator, setSecondaryCollaborator] = useState('');
   const [branch, setBranch] = useState(() => configuredBranchNames[0] || 'Pampero Maipú');
   const [step, setStep] = useState<VisitKanbanStep>('primer_contacto');
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -309,8 +342,13 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     setEmail('');
     setCompanyLocation('');
     setLocationUrl('');
-    setSeller('Itatí');
-    setBranch(configuredBranchNames[0] || 'Pampero Maipú');
+    setSeller(assignedSellerName || 'Itatí');
+    setSecondaryCollaborator(resolvedActiveOperator || '');
+    setBranch(
+      assignedBranch && assignedBranch.toLowerCase() !== 'todas'
+        ? resolveConfiguredBranch(assignedBranch, true)
+        : configuredBranchNames[0] || 'Pampero Maipú'
+    );
     setStep(targetStep as any);
     setDate(todayIso);
     setObjective('');
@@ -335,6 +373,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     setCompanyLocation(v.companyLocation || '');
     setLocationUrl(v.locationUrl || '');
     setSeller(v.seller || 'Sin asignar');
+    setSecondaryCollaborator(v.secondaryCollaborator || '');
     setBranch(resolveConfiguredBranch(v.branch, false));
     setStep(getVisitStep(v) as any);
     setDate(v.date || new Date().toISOString().split('T')[0]);
@@ -354,6 +393,15 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!companyName.trim()) return;
+
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para guardar esta visita comercial.'
+    );
+    if (!auth.ok) return;
+
+    const verifiedCollab = isBranchPC && auth.operatorName ? auth.operatorName : '';
 
     const chosenStep = step || columns[0]?.id || 'primer_contacto';
     // Los 4 dígitos DDMM corresponden a la fecha de alta en el sistema (createdAt o fecha actual), nunca a la fecha futura de visita
@@ -387,7 +435,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
               text: cleanNotes || activeReminderNote || 'Recordatorio programado',
               reminderDate: activeReminderDate,
               reminderTime: activeReminderTime,
-              author: seller.trim() || 'Equipo Pampero',
+              author: verifiedCollab || seller.trim() || 'Equipo Pampero',
               createdAt: new Date().toISOString(),
             },
             ...prevHistory,
@@ -404,6 +452,10 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       companyLocation: companyLocation.trim() || undefined,
       locationUrl: locationUrl.trim() || undefined,
       seller: seller.trim() || 'Sin asignar',
+      secondaryCollaborator: verifiedCollab || secondaryCollaborator.trim() || resolvedActiveOperator || undefined,
+      registeredByBranchAccount: isBranchPC || isBranchAccountName(seller, employees)
+        ? (seller.trim() || userSession?.name || userSession?.email)
+        : editingVisit?.registeredByBranchAccount,
       branch,
       status: (chosenStep === 'convertida' ? 'cerrada' : chosenStep === 'previo_cotizacion' ? 'presupuesto_enviado' : chosenStep === 'reunion' ? 'realizada' : 'programada') as any,
       columnId: chosenStep,
@@ -457,12 +509,20 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
 
   // Move visit to next or specific step
   const handleMoveStep = async (visit: LeadVisit, nextTargetStep: VisitKanbanStep) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para mover esta visita de etapa.'
+    );
+    if (!auth.ok) return;
+
     const updated: LeadVisit = sanitizeObjectEncoding({
       ...visit,
       status: (nextTargetStep === 'convertida' ? 'cerrada' : nextTargetStep === 'previo_cotizacion' ? 'presupuesto_enviado' : nextTargetStep === 'reunion' ? 'realizada' : 'programada') as any,
       columnId: nextTargetStep,
       step: nextTargetStep,
       kanbanStep: nextTargetStep,
+      ...(isBranchPC && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
       updatedAt: new Date().toISOString(),
     });
 
@@ -487,6 +547,13 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
 
   const handleDelete = async (id: string) => {
     if (confirm('¿Eliminar esta visita comercial?')) {
+      const auth = await ensureBranchOperatorSession(
+        userSession,
+        employees,
+        'Validá tu contraseña de colaborador para eliminar esta visita comercial.'
+      );
+      if (!auth.ok) return;
+
       // Force immediate local update to unblock UI
       setLocalVisits((prev) => {
         const next = prev.filter((v) => v.id !== id);
@@ -507,13 +574,14 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   };
 
   const handleDrop = async (targetStep: VisitKanbanStep) => {
-    if (!draggedVisitId) return;
-    const v = localVisits.find((item) => item.id === draggedVisitId);
+    const visitId = draggedVisitId;
+    setDraggedVisitId(null);
+    setDragOverCol(null);
+    if (!visitId) return;
+    const v = localVisits.find((item) => item.id === visitId);
     if (v) {
       await handleMoveStep(v, targetStep);
     }
-    setDraggedVisitId(null);
-    setDragOverCol(null);
   };
 
   // Filter visits from localVisits (con coerción segura a string y alcance RBAC)
@@ -521,11 +589,19 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     if (crmScope === 'branch_only' && assignedBranch && !branchMatches(v.branch, assignedBranch)) {
       return false;
     }
-    if (crmScope === 'own_only' && assignedSellerName && String(v.seller ?? '').toLowerCase() !== assignedSellerName.toLowerCase()) {
+    if (
+      crmScope === 'own_only' &&
+      assignedSellerName &&
+      String(v.seller ?? '').toLowerCase() !== assignedSellerName.toLowerCase() &&
+      String(v.secondaryCollaborator ?? '').toLowerCase() !== assignedSellerName.toLowerCase()
+    ) {
       return false;
     }
     const q = searchQuery.toLowerCase();
-    const matchesSeller = sellerFilter === 'todos' || String(v.seller ?? '').toLowerCase() === sellerFilter.toLowerCase();
+    const matchesSeller =
+      sellerFilter === 'todos' ||
+      String(v.seller ?? '').toLowerCase() === sellerFilter.toLowerCase() ||
+      String(v.secondaryCollaborator ?? '').toLowerCase() === sellerFilter.toLowerCase();
     const matchesBranch = branchFilter === 'todos' || branchMatches(v.branch, branchFilter);
     const matchesQuery =
       !q.trim() ||
@@ -535,6 +611,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       String(v.trackingCode ?? '').toLowerCase().includes(q) ||
       String(v.companyLocation ?? '').toLowerCase().includes(q) ||
       String(v.seller ?? '').toLowerCase().includes(q) ||
+      String(v.secondaryCollaborator ?? '').toLowerCase().includes(q) ||
       String(v.notes ?? '').toLowerCase().includes(q);
     return matchesSeller && matchesBranch && matchesQuery;
   });
@@ -695,8 +772,8 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       {/* Kanban Board with Dynamic Columns */}
       <div className="flex-1 overflow-x-auto pb-4">
         <div 
-          className="grid gap-4 min-w-[1000px]"
-          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(240px, 1fr))` }}
+          className="grid gap-4 min-w-[1100px]"
+          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(275px, 1fr))` }}
         >
           {columns.map((col) => {
             const sortDir = colSortDir[col.id] || 'desc';
@@ -720,14 +797,14 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                 }`}
               >
                 {/* Column Header */}
-                <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] bg-white rounded-t-sm space-y-0.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] bg-white rounded-t-sm space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
                       <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
                         style={{ backgroundColor: col.color }}
                       />
-                      <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] truncate">
+                      <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] leading-snug break-words">
                         {fixUtf8Encoding(col.label)}
                       </h4>
                     </div>
@@ -759,7 +836,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                     </div>
                   </div>
                   {col.description && (
-                    <p className="text-[10px] text-[#6F6860] leading-tight truncate">
+                    <p className="text-[10px] text-[#6F6860] leading-snug break-words">
                       {fixUtf8Encoding(col.description)}
                     </p>
                   )}
@@ -870,6 +947,11 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                               <span className="text-[#6F6860]">
                                 · Resp: <strong className="text-[#18231C]">{fixUtf8Encoding(visit.seller || 'Sin asignar')}</strong>
                               </span>
+                              {visit.secondaryCollaborator && (
+                                <span className="text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.2 rounded-xs font-semibold">
+                                  Col.: {fixUtf8Encoding(visit.secondaryCollaborator)}
+                                </span>
+                              )}
                               {visit.estimatedUnits && (
                                 <span className="text-[#18231C] font-bold font-mono tabular-nums">
                                   · Est. {visit.estimatedUnits} u.
@@ -1038,8 +1120,13 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                   <span className="font-bold text-[#18231C]">{fixUtf8Encoding(viewingVisit.contactName || 'Sin contacto')}</span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Vendedor Asignado</span>
+                  <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Vendedor / Cuenta Asignada</span>
                   <span className="font-bold text-[#18231C]">{fixUtf8Encoding(viewingVisit.seller || 'Sin asignar')}</span>
+                  {viewingVisit.secondaryCollaborator && (
+                    <span className="block text-[11px] font-bold text-teal-800 mt-0.5">
+                      Colaborador (Sec.): {fixUtf8Encoding(viewingVisit.secondaryCollaborator)}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Teléfono / WhatsApp</span>
@@ -1219,8 +1306,19 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           currentReminderTime={viewingVisit.reminderTime}
           currentReminderNote={viewingVisit.reminderNote}
           history={viewingVisit.observationHistory}
-          activeStaffUser={assignedSellerName || viewingVisit.seller || 'Equipo Pampero'}
+          activeStaffUser={(isBranchPC && resolvedActiveOperator) ? resolvedActiveOperator : (assignedSellerName || viewingVisit.seller || 'Equipo Pampero')}
           onSaveObservation={async (payload) => {
+            const auth = await ensureBranchOperatorSession(
+              userSession,
+              employees,
+              'Validá tu contraseña de colaborador para guardar esta observación en la visita.'
+            );
+            if (!auth.ok) return;
+            const authorOverride = isBranchPC && auth.operatorName ? auth.operatorName : undefined;
+            const nextHistory =
+              authorOverride && Array.isArray(payload.observationHistory) && payload.observationHistory.length > 0
+                ? payload.observationHistory.map((h, i) => (i === 0 ? { ...h, author: authorOverride } : h))
+                : payload.observationHistory;
             const updated: LeadVisit = sanitizeObjectEncoding({
               ...viewingVisit,
               notes: payload.observations,
@@ -1228,7 +1326,8 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
               reminderDate: payload.reminderDate,
               reminderTime: payload.reminderTime,
               reminderNote: payload.reminderNote,
-              observationHistory: payload.observationHistory,
+              observationHistory: nextHistory,
+              ...(authorOverride ? { secondaryCollaborator: authorOverride } : {}),
               updatedAt: new Date().toISOString(),
             });
             setViewingVisit(updated);
@@ -1247,7 +1346,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                 reminderNote: payload.reminderNote || payload.observations,
                 branch: updated.branch,
                 seller: updated.seller,
-                createdBy: assignedSellerName || updated.seller || 'Equipo Pampero',
+                createdBy: authorOverride || assignedSellerName || updated.seller || 'Equipo Pampero',
               });
             }
           }}
@@ -1338,15 +1437,15 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-neutral-700 mb-1">Vendedor Asignado</label>
+                  <label className="block font-bold text-neutral-700 mb-1">Cuenta / Responsable Principal</label>
                   <input
                     type="text"
                     list="visits-sellers-datalist"
                     value={seller}
                     onChange={(e) => setSeller(e.target.value)}
-                    placeholder="Nombre del vendedor"
+                    placeholder="Nombre del vendedor o cuenta local"
                     className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#B9522F]"
                   />
                   <datalist id="visits-sellers-datalist">
@@ -1355,6 +1454,45 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                     ))}
                   </datalist>
                 </div>
+                {(isBranchPC || secondaryCollaborator) && (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block font-bold text-teal-900">
+                        {isBranchPC ? 'Colaborador Individual (Secundario)' : 'Registrado desde sucursal por'}
+                      </label>
+                      {isBranchPC && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            requestBranchOperatorUnlock({
+                              reason: 'Ingresá tu contraseña personal para identificarte en esta visita.',
+                            }).then((verified) => {
+                              if (verified) setSecondaryCollaborator(verified);
+                            })
+                          }
+                          className="text-[10px] font-bold text-teal-800 hover:underline cursor-pointer flex items-center gap-1"
+                        >
+                          <Lock className="w-2.5 h-2.5" />
+                          {resolvedActiveOperator ? 'Cambiar' : 'Validar'}
+                        </button>
+                      )}
+                    </div>
+                    {isBranchPC ? (
+                      <div className="w-full px-2.5 py-2 border border-teal-300 rounded-xs bg-teal-50/40 font-semibold text-[#18231C] flex items-center justify-between">
+                        <span className="truncate">
+                          {resolvedActiveOperator
+                            ? `${resolvedActiveOperator} (validado)`
+                            : 'Se solicitará tu contraseña al guardar'}
+                        </span>
+                        <Lock className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                      </div>
+                    ) : (
+                      <div className="w-full px-2.5 py-2 border border-teal-200 rounded-xs bg-teal-50/30 font-bold text-[#18231C]">
+                        {secondaryCollaborator}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div>
                   <label className="block font-bold text-neutral-700 mb-1">Local / Sucursal</label>
                   <select

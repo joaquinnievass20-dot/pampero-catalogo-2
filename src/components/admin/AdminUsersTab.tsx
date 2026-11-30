@@ -121,6 +121,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
   const [newAccountLocation, setNewAccountLocation] = useState('');
   const [newAccountLocationUrl, setNewAccountLocationUrl] = useState('');
   const [newAccountBranch, setNewAccountBranch] = useState(() => branchOptions[0] || 'Pampero Maipú');
+  const [newAccountIsBranch, setNewAccountIsBranch] = useState(false);
   const [newAccountPassword, setNewAccountPassword] = useState('Pampero2026');
   const [showPassword, setShowPassword] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -316,6 +317,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
       ...user,
       type: isEncargado ? 'empleado' : newRoleType,
       role: determinedRole,
+      isBranchAccount: determinedRole === 'employee' ? Boolean(user.isBranchAccount) : false,
       sellerRole: isEncargado
         ? 'encargado'
         : newRoleType === 'empleado'
@@ -336,6 +338,30 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
           : isEncargado
           ? 'Encargado General (Colaborador con visibilidad en todos los locales)'
           : user.notes,
+    };
+    setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
+    await saveFirestoreUser(updatedUser);
+    triggerSaveNotice();
+  };
+
+  // Activar o desactivar explícitamente "Cuenta Suc." en cuentas de colaboradores/sucursales (nunca admin/clientes)
+  const handleToggleBranchAccount = async (user: RegisteredUser) => {
+    if (
+      user.id === 'admin-master' ||
+      user.id === MASTER_ADMIN_USER.id ||
+      user.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com' ||
+      user.email?.toLowerCase().includes('joaquinnievass20') ||
+      user.role === 'admin' ||
+      user.type === 'admin'
+    ) {
+      return;
+    }
+    const isStaff = user.role === 'employee' || user.type === 'empleado' || user.type === 'vendedor';
+    if (!isStaff) return;
+
+    const updatedUser: RegisteredUser = {
+      ...user,
+      isBranchAccount: !Boolean(user.isBranchAccount),
     };
     setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
     await saveFirestoreUser(updatedUser);
@@ -395,7 +421,8 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
       companyLocation: newAccountLocation.trim() || undefined,
       locationUrl: newAccountLocationUrl.trim() || undefined,
       branch: isEncargado ? 'Todas' : (newAccountType === 'empleado' ? resolveConfiguredBranch(newAccountBranch, false) : (newAccountType === 'admin' ? 'Administración Central' : resolveConfiguredBranch(newAccountBranch, false))),
-      sellerRole: isEncargado ? 'encargado' : (newAccountType === 'empleado' ? 'vendedor' : undefined),
+      sellerRole: isEncargado ? 'encargado' : (newAccountType === 'empleado' ? (newAccountIsBranch ? 'local' : 'vendedor') : undefined),
+      isBranchAccount: isStaffNew ? newAccountIsBranch : false,
       crmScope: isEncargado ? 'all' : (newAccountType === 'empleado' ? 'branch_only' : undefined),
       canControlTasks: isEncargado ? true : undefined,
       allowedTabs: isStaffNew ? ['crm'] : undefined,
@@ -410,7 +437,11 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
         ? 'Cuenta administradora con acceso y permisos totales' 
         : isEncargado
         ? 'Encargado General (Colaborador con acceso a todos los locales, sin permisos admin)'
-        : (newAccountType === 'empleado' ? `Operador en sucursal ${newAccountBranch}` : 'Cuenta creada por administrador'),
+        : (newAccountType === 'empleado'
+            ? (newAccountIsBranch
+                ? `Cuenta Suc. (${newAccountBranch}) — solicita contraseña de colaborador`
+                : `Operador en sucursal ${newAccountBranch}`)
+            : 'Cuenta creada por administrador'),
     };
 
     try {
@@ -448,6 +479,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
       setNewAccountPhone('');
       setNewAccountCuit('');
       setNewAccountAddress('');
+      setNewAccountIsBranch(false);
     } catch (err: any) {
       console.error('[CREATE USER ERROR]:', err);
       setCreateError(`Error al crear la cuenta en Firebase: ${err?.message || err}`);
@@ -929,6 +961,24 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                             </select>
                           )}
 
+                          {isStaff && !isAdmin && !isMasterAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleBranchAccount(u)}
+                              className={`mt-0.5 inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-xs border text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                                u.isBranchAccount
+                                  ? 'bg-teal-700 border-teal-800 text-white hover:bg-teal-800'
+                                  : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-teal-50 hover:border-teal-300 hover:text-teal-900'
+                              }`}
+                              title="Activar solo en cuentas compartidas de sucursal (Suc.) para pedir contraseña de colaborador cada 2 min"
+                            >
+                              <span>Cuenta Suc.</span>
+                              <span className={`px-1.5 py-0.2 rounded-xs text-[9px] font-black ${u.isBranchAccount ? 'bg-white text-teal-900' : 'bg-[#DCD4C9]/60 text-[#6F6860]'}`}>
+                                {u.isBranchAccount ? 'SÍ' : 'NO'}
+                              </span>
+                            </button>
+                          )}
+
                           <div className="text-[9px] text-[#6F6860]">
                             Alta: {u.createdAt || 'Registrado'}
                           </div>
@@ -1296,6 +1346,28 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                       </div>
                     ) : null}
                   </div>
+
+                  {(newAccountType === 'empleado' || newAccountType === 'encargado') && (
+                    <div className="p-3 bg-teal-50/70 border border-teal-300 rounded-xs flex items-center justify-between gap-3">
+                      <div className="text-xs text-[#18231C]">
+                        <span className="font-bold block">¿Es Cuenta Sucursal ("Suc.")?</span>
+                        <span className="text-[11px] text-[#6F6860]">
+                          Activalo únicamente en cuentas compartidas de local (Suc. Maipú, Luján o Ciudad) para exigir contraseña de colaborador.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNewAccountIsBranch((v) => !v)}
+                        className={`px-3 py-1.5 rounded-xs border text-xs font-black uppercase tracking-wider shrink-0 cursor-pointer transition-colors ${
+                          newAccountIsBranch
+                            ? 'bg-teal-700 border-teal-800 text-white'
+                            : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:bg-teal-100/50'
+                        }`}
+                      >
+                        {newAccountIsBranch ? 'SÍ · Cuenta Suc.' : 'NO · Individual'}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>

@@ -19,7 +19,7 @@ import {
   Wallet,
   MessageSquare,
 } from 'lucide-react';
-import { saveFirestoreStoreConfig, recordAuditLog } from '../../services/firebase';
+import { saveFirestoreStoreConfig, recordAuditLog, syncCompanyColumnLabelFromText } from '../../services/firebase';
 
 interface AdminSiteTextsTabProps {
   theme: ThemeConfig;
@@ -61,6 +61,22 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   heroPrimaryBtnText: 'VER CATÁLOGO',
   heroCorporateBtnText: 'CUENTA EMPRESA',
   heroWhatsAppBtnText: 'CONSULTAR POR WHATSAPP',
+  landingLookbookBadge: 'Campaña Oficial 2026 · Experiencia Visual',
+  landingLookbookTitle: 'Catálogo Interactivo',
+  landingLookbookDesc: 'Descubrí nuestras prendas oficiales sobre modelos en situaciones reales de trabajo y campo. Tocá los puntos interactivos para explorar detalles, talles y cotizar de inmediato.',
+  landingLookbookBtnText: 'Explorar Catálogo Interactivo',
+  landingTool1Badge: 'Herramienta Corporativa',
+  landingTool1Title: 'Armador de Uniformes Virtual',
+  landingTool1Desc: 'Subí el logo de tu empresa y mirá el preview bordado en chombas, camisas y camperas Pampero en tiempo real.',
+  landingTool1BtnText: 'Probar Simulador',
+  landingTool2Badge: 'Automatización Empresas',
+  landingTool2Title: 'Portal de Talles para Colaboradores',
+  landingTool2Desc: 'Enlace digital único por empresa para que tus colaboradores carguen sus talles de calzado, pantalón y abrigo sin planillas.',
+  landingTool2BtnText: 'Abrir Portal de Talles',
+  landingCatHombreDesc: 'Trabajo, campo y ciudad con la misma nobleza de siempre.',
+  landingCatMujerDesc: 'Prendas de carácter, pensadas para durar temporadas enteras.',
+  landingCatInfantilDesc: 'La misma resistencia, en talles chicos.',
+  landingCatCorporativaDesc: 'Equipamiento e indumentaria para equipos de trabajo.',
 
   // 3. Catálogo & Tarjetas
   catalogTitle: 'CATÁLOGO OFICIAL',
@@ -111,6 +127,9 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   hubCostsCardText: 'Costos & Finanzas',
   hubCostsCardDesc: 'Dashboard de situación y liquidez, cheques emitidos y recibidos, caja chica por local y control de costos.',
   hubCostsBtnText: 'Ir a Costos',
+  hubContactsCardText: 'Contactos & Directorio',
+  hubContactsCardDesc: 'Listado unificado con filtros de colaboradores, clientes, proveedores y cuentas importantes.',
+  hubContactsBtnText: 'Abrir Contactos',
   hubChatCardText: 'Chat Interno',
   hubChatCardDesc: 'Mensajería directa en tiempo real entre administradores, colaboradores de locales y clientes registrados.',
   hubChatBtnText: 'Abrir Chat',
@@ -125,6 +144,7 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   // 8. Gestión / CRM
   crmTitle: 'Gestión Pampero',
   crmSubtitle: 'Pampero Gran Mendoza',
+  crmTabOverviewText: 'Tablero General',
   crmBackBtnText: 'Volver al Hub',
   crmNewOrderBtnText: 'Nuevo Pedido',
   crmTabVisitsText: '1. Visitas Comerciales',
@@ -133,6 +153,8 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   crmTabCalendarText: '4. Calendario',
   crmTabSuppliersText: 'Pedidos Proveedor',
   crmTabCostsText: 'Control de Costos',
+  crmContactsTitle: 'Contactos & Directorio Integral',
+  crmContactsSubtitle: 'Base unificada de colaboradores, clientes, proveedores y cuentas clave.',
   crmColCotizacionText: 'Cotización Recibida',
   crmColProduccionText: 'En Producción',
   crmColListoText: 'Listo para Retiro',
@@ -149,6 +171,7 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   crmSuppliersSubtitle: 'Agrupación automática de faltantes del catálogo y reposición por proveedor.',
   crmShortagesTitle: 'Faltantes & Pedido a Proveedor',
   crmShortagesBtnText: 'Faltantes',
+  crmShortagePendingText: 'faltante(s) pendiente(s) de recepción',
   crmObservationsBtnText: 'Observaciones',
   crmNotifBtnText: 'Notificaciones',
   crmNotifTitle: 'Centro de Alertas & Notificaciones',
@@ -244,6 +267,14 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
       localStorage.setItem('pampero_catalog_theme', JSON.stringify(updatedTheme));
       localStorage.setItem('pampero_theme_config', JSON.stringify(updatedTheme));
     } catch {}
+
+    if (field === 'crmColCotizacionText') {
+      syncCompanyColumnLabelFromText('cotizacion', val);
+    } else if (field === 'crmColProduccionText') {
+      syncCompanyColumnLabelFromText('produccion', val);
+    } else if (field === 'crmColListoText') {
+      syncCompanyColumnLabelFromText('listo', val);
+    }
   };
 
   const handleSaveAll = async () => {
@@ -439,6 +470,22 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Texto del Botón Primario', 'heroPrimaryBtnText', 'VER CATÁLOGO')}
             {renderInput('Texto del Botón Corporativo / Empresas', 'heroCorporateBtnText', 'CUENTA EMPRESA')}
             {renderInput('Texto del Botón WhatsApp Portada', 'heroWhatsAppBtnText', 'CONSULTAR POR WHATSAPP')}
+            {renderInput('Lookbook — Etiqueta Superior', 'landingLookbookBadge', 'Campaña Oficial 2026 · Experiencia Visual')}
+            {renderInput('Lookbook — Título', 'landingLookbookTitle', 'Catálogo Interactivo')}
+            {renderInput('Lookbook — Botón', 'landingLookbookBtnText', 'Explorar Catálogo Interactivo')}
+            {renderInput('Lookbook — Descripción', 'landingLookbookDesc', DEFAULT_SITE_TEXTS.landingLookbookDesc || '', undefined, true, true)}
+            {renderInput('Herramienta 1 — Etiqueta', 'landingTool1Badge', 'Herramienta Corporativa')}
+            {renderInput('Herramienta 1 — Título', 'landingTool1Title', 'Armador de Uniformes Virtual')}
+            {renderInput('Herramienta 1 — Botón', 'landingTool1BtnText', 'Probar Simulador')}
+            {renderInput('Herramienta 1 — Descripción', 'landingTool1Desc', DEFAULT_SITE_TEXTS.landingTool1Desc || '', undefined, true, true)}
+            {renderInput('Herramienta 2 — Etiqueta', 'landingTool2Badge', 'Automatización Empresas')}
+            {renderInput('Herramienta 2 — Título', 'landingTool2Title', 'Portal de Talles para Colaboradores')}
+            {renderInput('Herramienta 2 — Botón', 'landingTool2BtnText', 'Abrir Portal de Talles')}
+            {renderInput('Herramienta 2 — Descripción', 'landingTool2Desc', DEFAULT_SITE_TEXTS.landingTool2Desc || '', undefined, true, true)}
+            {renderInput('Tarjeta Hombre — Descripción', 'landingCatHombreDesc', DEFAULT_SITE_TEXTS.landingCatHombreDesc || '')}
+            {renderInput('Tarjeta Mujer — Descripción', 'landingCatMujerDesc', DEFAULT_SITE_TEXTS.landingCatMujerDesc || '')}
+            {renderInput('Tarjeta Infantil — Descripción', 'landingCatInfantilDesc', DEFAULT_SITE_TEXTS.landingCatInfantilDesc || '')}
+            {renderInput('Tarjeta Venta Corporativa — Descripción', 'landingCatCorporativaDesc', DEFAULT_SITE_TEXTS.landingCatCorporativaDesc || '')}
           </div>
         </div>
       )}
@@ -554,6 +601,10 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Tarjeta Costos — Botón', 'hubCostsBtnText', 'Ir a Costos')}
             {renderInput('Tarjeta Costos — Descripción', 'hubCostsCardDesc', DEFAULT_SITE_TEXTS.hubCostsCardDesc || '', undefined, true, true)}
 
+            {renderInput('Tarjeta Contactos — Título', 'hubContactsCardText', 'Contactos & Directorio')}
+            {renderInput('Tarjeta Contactos — Botón', 'hubContactsBtnText', 'Abrir Contactos')}
+            {renderInput('Tarjeta Contactos — Descripción', 'hubContactsCardDesc', DEFAULT_SITE_TEXTS.hubContactsCardDesc || '', undefined, true, true)}
+
             {renderInput('Tarjeta Chat Interno — Título', 'hubChatCardText', 'Chat Interno')}
             {renderInput('Tarjeta Chat Interno — Botón', 'hubChatBtnText', 'Abrir Chat')}
             {renderInput('Tarjeta Chat Interno — Descripción', 'hubChatCardDesc', DEFAULT_SITE_TEXTS.hubChatCardDesc || '', undefined, true, true)}
@@ -583,6 +634,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Subtítulo cabecera CRM', 'crmSubtitle', 'Pampero Gran Mendoza')}
             {renderInput('Texto botón volver al Hub', 'crmBackBtnText', 'Volver al Hub')}
             {renderInput('Texto botón Nuevo Pedido', 'crmNewOrderBtnText', 'Nuevo Pedido')}
+            {renderInput('Pestaña 0 (Tablero General)', 'crmTabOverviewText', 'Tablero General')}
             {renderInput('Pestaña 1 (Visitas)', 'crmTabVisitsText', '1. Visitas Comerciales')}
             {renderInput('Pestaña 2 (Tablero Empresas)', 'crmTabBoardText', '2. Seguimiento Empresas')}
             {renderInput('Pestaña 3 (Tareas)', 'crmTabTasksText', '3. Tareas')}
@@ -596,6 +648,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Título modal Notificaciones', 'crmNotifTitle', 'Centro de Alertas & Notificaciones')}
             {renderInput('Botón Faltantes', 'crmShortagesBtnText', 'Faltantes')}
             {renderInput('Título modal Faltantes', 'crmShortagesTitle', 'Faltantes & Pedido a Proveedor')}
+            {renderInput('Etiqueta faltantes pendientes en tarjeta', 'crmShortagePendingText', 'faltante(s) pendiente(s) de recepción', 'Se muestra junto a la cantidad (podés usar {n} para ubicar el número).')}
             {renderInput('Botón Observaciones', 'crmObservationsBtnText', 'Observaciones')}
             {renderInput('Visitas — Título', 'crmVisitsTitle', 'Visitas Comerciales')}
             {renderInput('Visitas — Botón nueva visita', 'crmNewVisitBtnText', 'Registrar Visita')}
@@ -608,6 +661,8 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Calendario — Subtítulo', 'crmCalendarSubtitle', DEFAULT_SITE_TEXTS.crmCalendarSubtitle || '', undefined, true, true)}
             {renderInput('Proveedores — Título', 'crmSuppliersTitle', 'Pedidos a Proveedores & Stock')}
             {renderInput('Proveedores — Subtítulo', 'crmSuppliersSubtitle', DEFAULT_SITE_TEXTS.crmSuppliersSubtitle || '', undefined, true, true)}
+            {renderInput('Contactos — Título', 'crmContactsTitle', 'Contactos & Directorio Integral')}
+            {renderInput('Contactos — Subtítulo', 'crmContactsSubtitle', DEFAULT_SITE_TEXTS.crmContactsSubtitle || '', undefined, true, true)}
           </div>
         </div>
       )}

@@ -93,7 +93,8 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
-  Receipt
+  Receipt,
+  Lock
 } from 'lucide-react';
 import { exportOrdersToExcel, importOrdersFromExcel } from '../../utils/kanbanExcelUtils';
 import { normalizeCRMOrder, normalizeLeadVisit, normalizeSupplierOrder } from '../../utils/crmNormalizers';
@@ -108,6 +109,12 @@ import { CRMObservationsModal } from './CRMObservationsModal';
 import { CRMOrderShortagesModal } from './CRMOrderShortagesModal';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
+import {
+  useIndividualCollaborators,
+  isBranchAccountSession,
+  ensureBranchOperatorSession,
+  requestBranchOperatorUnlock,
+} from '../../utils/staffHelpers';
 
 interface CRMTabErrorBoundaryProps {
   tabKey: string;
@@ -189,6 +196,8 @@ export interface BoardFieldConfig {
   showEmbroideryNotes: boolean;
 }
 
+export type CRMTabKey = 'overview' | 'visits' | 'board' | 'tasks' | 'calendar' | 'suppliers';
+
 interface CRMViewProps {
   userSession: UserSession | null;
   onClose: () => void;
@@ -198,6 +207,9 @@ interface CRMViewProps {
   unreadChatThreads?: InternalChatThread[];
   onOpenChat?: (threadId?: string) => void;
   onOpenAuth?: () => void;
+  initialTab?: CRMTabKey;
+  activeTab?: CRMTabKey;
+  onTabChange?: (tab: CRMTabKey) => void;
 }
 
 const STATUS_COLUMNS: { id: CRMOrderStatus; label: string; color: string; bgColor: string }[] = [
@@ -217,6 +229,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
   unreadChatThreads = [],
   onOpenChat,
   onOpenAuth,
+  initialTab,
+  activeTab: activeTabProp,
+  onTabChange: onTabChangeProp,
 }) => {
   const [orders, setOrders] = useState<CRMOrder[]>([]);
   const [visits, setVisits] = useState<LeadVisit[]>([]);
@@ -227,12 +242,33 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const [employeeSizes, setEmployeeSizes] = useState<EmployeeSizeEntry[]>([]);
 
   // Dynamic Kanban Columns for Visitas, Seguimiento Empresas & Tareas
-  const [visitColumns, setVisitColumns] = useState<KanbanColumnConfig[]>(DEFAULT_VISIT_COLUMNS);
-  const [taskColumns, setTaskColumns] = useState<KanbanColumnConfig[]>(DEFAULT_TASK_COLUMNS);
+  const [visitColumns, setVisitColumns] = useState<KanbanColumnConfig[]>(() => {
+    try {
+      const saved = localStorage.getItem('pampero_kanban_visits_cols');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(sanitizeObjectEncoding);
+      }
+    } catch {}
+    return DEFAULT_VISIT_COLUMNS;
+  });
+  const [taskColumns, setTaskColumns] = useState<KanbanColumnConfig[]>(() => {
+    try {
+      const saved = localStorage.getItem('pampero_kanban_tasks_cols');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(sanitizeObjectEncoding);
+      }
+    } catch {}
+    return DEFAULT_TASK_COLUMNS;
+  });
   const [companyColumns, setCompanyColumns] = useState<KanbanColumnConfig[]>(() => {
     try {
       const saved = localStorage.getItem('pampero_kanban_company_cols');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(sanitizeObjectEncoding);
+      }
     } catch {}
     return DEFAULT_COMPANY_COLUMNS;
   });
@@ -342,11 +378,20 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
   const activeStaffUser = userSession?.clientData?.fullName || (userSession?.role === 'admin' ? 'Administrador General' : userSession?.email?.split('@')[0] || 'Personal Pampero');
 
+  const {
+    collaborators: individualCollaborators,
+    employees: allStaffEmployees,
+    activeOperator,
+    remainingSeconds,
+    lockOperatorNow,
+  } = useIndividualCollaborators();
+  const isCurrentBranchAccount = isBranchAccountSession(userSession, allStaffEmployees);
+
   // Allowed CRM tabs based on Admin or Employee Permissions
   const crmTabsStr = currentEmployee?.crmTabs?.join(',') || '';
   const crmTasksConfigured = Boolean(currentEmployee?.crmTasksConfigured);
   const crmCalendarConfigured = Boolean(currentEmployee?.crmCalendarConfigured);
-  const allowedCrmTabs: ('overview' | 'visits' | 'board' | 'tasks' | 'calendar' | 'suppliers')[] = React.useMemo(() => {
+  const allowedCrmTabs: CRMTabKey[] = React.useMemo(() => {
     if (userSession?.role === 'admin') return ['overview', 'visits', 'board', 'tasks', 'calendar', 'suppliers'];
     if (currentEmployee?.crmTabs && Array.isArray(currentEmployee.crmTabs) && currentEmployee.crmTabs.length > 0) {
       const nextTabs: string[] = currentEmployee.crmTabs.filter((t) => t !== 'costs');
@@ -357,7 +402,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
         nextTabs.push('calendar');
       }
       const withOverview = nextTabs.includes('overview') ? nextTabs : ['overview', ...nextTabs];
-      return withOverview as ('overview' | 'visits' | 'board' | 'tasks' | 'calendar' | 'suppliers')[];
+      return withOverview as CRMTabKey[];
     }
     return ['overview', 'visits', 'board', 'tasks', 'calendar', 'suppliers'];
   }, [userSession?.role, crmTabsStr, crmTasksConfigured, crmCalendarConfigured]);
@@ -369,7 +414,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
     currentEmployee?.canControlTasks
   );
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'visits' | 'board' | 'tasks' | 'calendar' | 'suppliers'>('overview');
+  const [internalActiveTab, setInternalActiveTab] = useState<CRMTabKey>(initialTab || 'overview');
+  const activeTab = activeTabProp ?? internalActiveTab;
+  const setActiveTab = React.useCallback(
+    (tab: CRMTabKey) => {
+      setInternalActiveTab(tab);
+      onTabChangeProp?.(tab);
+    },
+    [onTabChangeProp]
+  );
   const [colSortDir, setColSortDir] = useState<Record<string, 'desc' | 'asc'>>({});
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
@@ -409,6 +462,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
   // Promote visit that passes "Previo a cotización" directly into "Seguimiento empresas"
   const handlePromoteVisitToCompanyOrder = async (visit: LeadVisit) => {
     try {
+      const auth = await ensureBranchOperatorSession(
+        userSession,
+        allStaffEmployees,
+        'Validá tu contraseña de colaborador para pasar esta visita a Seguimiento de Pedidos.'
+      );
+      if (!auth.ok) return;
+
       const firstColId = companyColumns[0]?.id || 'cotizacion';
       const { number: orderNum } = await getNextCorrelativeOrderNumber();
       const visitRegDate = visit.createdAt ? new Date(visit.createdAt) : new Date();
@@ -443,6 +503,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
         status: firstColId as CRMOrderStatus,
         columnId: firstColId,
         seller: visit.seller || 'Sin asignar',
+        secondaryCollaborator:
+          (isCurrentBranchAccount ? auth.operatorName : undefined) ||
+          visit.secondaryCollaborator ||
+          activeOperator ||
+          undefined,
+        registeredByBranchAccount:
+          visit.registeredByBranchAccount || (isCurrentBranchAccount ? activeStaffUser : undefined),
         branch: visit.branch || 'Maipú',
         totalUnits: visit.estimatedUnits || 1,
         totalEstimated: 0,
@@ -626,16 +693,25 @@ export const CRMView: React.FC<CRMViewProps> = ({
     if (order) {
       const currentOrderCol = (order as any).columnId || order.status;
       if (currentOrderCol !== newStatus) {
+        const auth = await ensureBranchOperatorSession(
+          userSession,
+          allStaffEmployees,
+          'Validá tu contraseña de colaborador para mover este pedido de columna.'
+        );
+        if (!auth.ok) return;
+
         const updated = sanitizeObjectEncoding({ 
           ...order, 
           status: newStatus, 
           columnId: newStatus, 
+          ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
           updatedAt: new Date().toISOString() 
         });
         setOrders((prev) => [updated, ...prev.filter((o) => o.id !== orderId)]);
         try {
           await saveCRMOrder(updated);
           recordAuditLog({
+            userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
             module: 'CRM / Kanban',
             action: 'Mover Tarjeta',
             details: `Pedido #${order.orderNumber || order.id} (${order.clientName || 'Cliente'}) movido a etapa "${newStatus}"`,
@@ -710,7 +786,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
         return false;
       }
       if (crmScope === 'own_only' && assignedSellerName) {
-        return (o.seller || '').toLowerCase() === assignedSellerName.toLowerCase();
+        const target = assignedSellerName.toLowerCase();
+        return (
+          (o.seller || '').toLowerCase() === target ||
+          (o.secondaryCollaborator || '').toLowerCase() === target
+        );
       }
       return true;
     });
@@ -722,7 +802,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
         return false;
       }
       if (crmScope === 'own_only' && assignedSellerName) {
-        return (v.seller || '').toLowerCase() === assignedSellerName.toLowerCase();
+        const target = assignedSellerName.toLowerCase();
+        return (
+          (v.seller || '').toLowerCase() === target ||
+          (v.secondaryCollaborator || '').toLowerCase() === target
+        );
       }
       return true;
     });
@@ -810,11 +894,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
         .forEach((o) => {
           const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
           const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
+          const colId = resolveOrderColumnId(o);
+          const stageLabel = fixUtf8Encoding(companyColumns.find((c) => c.id === colId)?.label || (o.status === 'cotizacion' ? 'Cotización' : 'Seña 50%'));
           items.push({
             id: `delayed-${o.id}`,
             category: 'delayed',
             title: `${fixUtf8Encoding(o.clientName)} (${code})`,
-            subtitle: `Lleva ${daysOld} días sin avanzar de "${o.status === 'cotizacion' ? 'Cotización' : 'Seña 50%'}"`,
+            subtitle: `Lleva ${daysOld} días sin avanzar de "${stageLabel}"`,
             meta: `${o.totalUnits || 0} prendas · Vendedor: ${o.seller || 'Sin asignar'}`,
             badgeText: `${daysOld}d demora`,
             badgeClass: 'bg-amber-50 border-amber-300 text-amber-800',
@@ -948,13 +1034,20 @@ export const CRMView: React.FC<CRMViewProps> = ({
         return false;
       }
     } else if (crmScope === 'own_only' && assignedSellerName) {
-      if ((o.seller || '').toLowerCase() !== assignedSellerName.toLowerCase()) {
+      const target = assignedSellerName.toLowerCase();
+      if (
+        (o.seller || '').toLowerCase() !== target &&
+        (o.secondaryCollaborator || '').toLowerCase() !== target
+      ) {
         return false;
       }
     }
 
     // 2. Interactive UI Filters
-    const matchesSeller = sellerFilter === 'todos' || (o.seller || '').toLowerCase().includes(sellerFilter.toLowerCase());
+    const matchesSeller =
+      sellerFilter === 'todos' ||
+      (o.seller || '').toLowerCase().includes(sellerFilter.toLowerCase()) ||
+      (o.secondaryCollaborator || '').toLowerCase().includes(sellerFilter.toLowerCase());
     const matchesBranch = branchFilter === 'todos' || branchMatches(o.branch, branchFilter);
     const matchesSearch =
       !searchQuery ||
@@ -962,6 +1055,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
       (o.trackingCode || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (o.orderNumber || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (o.companyLocation || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (o.secondaryCollaborator || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (o.id || '').toLowerCase().includes(searchQuery.toLowerCase());
 
     const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
@@ -973,30 +1067,45 @@ export const CRMView: React.FC<CRMViewProps> = ({
     return matchesSeller && matchesBranch && matchesSearch;
   });
 
-  // Lista combinada de vendedores para filtros & selects (incluye nombres libres de Excel)
+  // Lista combinada de vendedores para filtros & selects (incluye nombres libres de Excel y colaboradores secundarios)
   const allOrderSellerNames = React.useMemo(() => {
     const map = new Map<string, string>();
     sellersList.forEach((s) => {
       if (s?.name) map.set(s.name.toLowerCase(), fixUtf8Encoding(s.name));
+    });
+    individualCollaborators.forEach((c) => {
+      if (c) map.set(c.toLowerCase(), fixUtf8Encoding(c));
     });
     orders.forEach((o) => {
       const nm = String(o.seller || '').trim();
       if (nm && nm.toLowerCase() !== 'sin asignar') {
         map.set(nm.toLowerCase(), fixUtf8Encoding(nm));
       }
+      const sec = String(o.secondaryCollaborator || '').trim();
+      if (sec) {
+        map.set(sec.toLowerCase(), fixUtf8Encoding(sec));
+      }
     });
     return Array.from(map.values());
-  }, [sellersList, orders]);
+  }, [sellersList, individualCollaborators, orders]);
 
   // Create manual order with guaranteed columnId, structured tracking code, and immediate local React update
   const handleCreateManualOrder = async (formData: any) => {
     try {
+      const auth = await ensureBranchOperatorSession(
+        userSession,
+        allStaffEmployees,
+        'Validá tu contraseña de colaborador para crear este pedido en la sucursal.'
+      );
+      if (!auth.ok) return;
+
       const firstColId = companyColumns[0]?.id || 'cotizacion';
       const { number: orderNum } = await getNextCorrelativeOrderNumber();
       const targetBranch = resolveConfiguredBranch(formData.branch || assignedBranch || '', false);
       const targetClientType = formData.clientType || 'empresa';
       const trackingCode = await getNextStructuredTrackingCode(targetClientType, targetBranch);
       const orderId = `PED-${orderNum}`;
+      const verifiedAuthor = (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : '';
       const newOrder: CRMOrder = sanitizeObjectEncoding({
         id: orderId,
         date: new Date().toISOString(),
@@ -1010,6 +1119,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
         status: (formData.status || firstColId) as CRMOrderStatus,
         columnId: formData.columnId || formData.status || firstColId,
         seller: String(formData.seller || assignedSellerName || 'Sin asignar').trim(),
+        secondaryCollaborator: verifiedAuthor || (isCurrentBranchAccount ? String(formData.secondaryCollaborator ?? activeOperator ?? '').trim() : '') || undefined,
+        registeredByBranchAccount: isCurrentBranchAccount ? activeStaffUser : undefined,
         branch: targetBranch,
         totalUnits: Number(formData.totalUnits) || 0,
         totalEstimated: Number(formData.totalEstimated) || 0,
@@ -1027,7 +1138,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                   text: formData.observations?.trim() || formData.reminderNote || 'Recordatorio programado',
                   reminderDate: formData.reminderDate || undefined,
                   reminderTime: formData.reminderTime || undefined,
-                  author: String(formData.seller || assignedSellerName || activeStaffUser).trim(),
+                  author: verifiedAuthor || String(formData.seller || assignedSellerName || activeStaffUser).trim(),
                   createdAt: new Date().toISOString(),
                 },
               ]
@@ -1048,11 +1159,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
           reminderNote: newOrder.reminderNote || newOrder.observations,
           branch: newOrder.branch,
           seller: newOrder.seller,
-          createdBy: activeStaffUser,
+          createdBy: verifiedAuthor || activeStaffUser,
           createdByEmail: userSession?.email,
         });
       }
       recordAuditLog({
+        userName: verifiedAuthor || activeStaffUser,
         module: 'CRM / Kanban',
         action: 'Crear Pedido',
         details: `Nuevo pedido ${newOrder.trackingCode || newOrder.orderNumber || newOrder.id} (${newOrder.clientName}) creado en etapa "${newOrder.status}"`,
@@ -1414,14 +1526,95 @@ export const CRMView: React.FC<CRMViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0">
+            {/* Selector de Operador Individual solo en cuentas de sucursal */}
+            {isCurrentBranchAccount && (
+              <div
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xs border text-xs ${
+                  !activeOperator
+                    ? 'bg-amber-50 border-amber-400 text-amber-950'
+                    : 'bg-emerald-50/70 border-emerald-300 text-[#18231C]'
+                }`}
+                title="Colaborador validado en esta sucursal (se cierra automáticamente tras 2 minutos sin actividad)"
+              >
+                {activeOperator ? (
+                  <>
+                    <User className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span className="font-bold text-[#18231C] max-w-[120px] truncate">{activeOperator}</span>
+                    <span className="px-1.5 py-0.5 rounded-xs bg-white border border-emerald-200 text-emerald-800 font-mono text-[10px] font-bold flex items-center gap-0.5 tabular-nums">
+                      <Clock className="w-2.5 h-2.5" />
+                      {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        requestBranchOperatorUnlock({
+                          reason: 'Validá tu contraseña personal para cambiar de colaborador.',
+                        })
+                      }
+                      className="px-1.5 py-0.5 bg-[#18231C] text-[#FDB813] text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                    >
+                      Cambiar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={lockOperatorNow}
+                      className="px-1.5 py-0.5 bg-white border border-[#DCD4C9] text-[#6F6860] hover:text-red-700 text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                      title="Cerrar sesión de colaborador"
+                    >
+                      Cerrar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-3.5 h-3.5 text-[#B9522F] shrink-0" />
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val) {
+                          requestBranchOperatorUnlock({
+                            preferredCollaborator: val,
+                            reason: `Ingresá la contraseña personal de ${val} para operar.`,
+                          });
+                        }
+                      }}
+                      className="bg-transparent text-xs font-bold text-[#18231C] outline-none cursor-pointer max-w-[140px]"
+                    >
+                      <option value="">Identificar colaborador...</option>
+                      {individualCollaborators.map((col) => (
+                        <option key={col} value={col}>
+                          {col}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        requestBranchOperatorUnlock({
+                          reason: 'Ingresá tu usuario y contraseña personal para operar.',
+                        })
+                      }
+                      className="px-2 py-0.5 bg-[#18231C] text-[#FDB813] text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                    >
+                      Validar
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {onOpenChat && (
               <button
                 type="button"
                 onClick={() => onOpenChat()}
+                style={{
+                  backgroundColor: theme?.crmSecondaryButtonBg || undefined,
+                  color: theme?.crmSecondaryButtonText || undefined,
+                }}
                 className="relative px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-bold"
                 title="Chat Interno"
               >
-                <MessageSquare className="w-3.5 h-3.5 text-[#18231C]" />
+                <MessageSquare className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{st?.chatNavBtnText || 'Chat'}</span>
                 {unreadChatThreads.length > 0 && (
                   <span className="px-1.5 py-0.5 bg-blue-600 text-white rounded-xs text-[10px] font-mono font-black tabular-nums leading-none">
@@ -1434,10 +1627,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
             <button
               type="button"
               onClick={() => setShowNotificationsModal(true)}
+              style={{
+                backgroundColor: theme?.crmSecondaryButtonBg || undefined,
+                color: theme?.crmSecondaryButtonText || undefined,
+              }}
               className="relative px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-bold"
               title="Notificaciones del Equipo"
             >
-              <Bell className="w-3.5 h-3.5 text-[#18231C]" />
+              <Bell className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{st?.crmNotifBtnText || 'Notificaciones'}</span>
               {unreadNotificationsCount > 0 && (
                 <span className="px-1.5 py-0.5 bg-red-600 text-white rounded-xs text-[10px] font-mono font-black tabular-nums leading-none">
@@ -1450,6 +1647,10 @@ export const CRMView: React.FC<CRMViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowNewOrderModal(true)}
+                style={{
+                  backgroundColor: theme?.crmButtonBg || undefined,
+                  color: theme?.crmButtonTextColor || undefined,
+                }}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1460,6 +1661,10 @@ export const CRMView: React.FC<CRMViewProps> = ({
             <button
               type="button"
               onClick={onClose}
+              style={{
+                backgroundColor: theme?.crmSecondaryButtonBg || undefined,
+                color: theme?.crmSecondaryButtonText || undefined,
+              }}
               className="px-3 py-1.5 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -1702,8 +1907,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
               className="flex-1 overflow-x-auto pb-4"
             >
               <div 
-                className="grid gap-4 min-w-[1100px]"
-                style={{ gridTemplateColumns: `repeat(${companyColumns.length}, minmax(260px, 1fr))` }}
+                className="grid gap-4 min-w-[1150px]"
+                style={{ gridTemplateColumns: `repeat(${companyColumns.length}, minmax(280px, 1fr))` }}
               >
                 {companyColumns.map((col) => {
                   const sortDir = colSortDir[col.id] || 'desc';
@@ -1729,40 +1934,49 @@ export const CRMView: React.FC<CRMViewProps> = ({
                       onDrop={(e) => handleDrop(e, col.id as CRMOrderStatus)}
                     >
                       {/* Clean Column Header */}
-                      <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] rounded-t-sm font-bold text-xs uppercase tracking-wider text-[#18231C] flex justify-between items-center gap-1.5 bg-white">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: col.color }}
-                          />
-                          <span className="truncate">{fixUtf8Encoding(col.label)}</span>
+                      <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] rounded-t-sm bg-white space-y-1">
+                        <div className="flex justify-between items-start gap-2">
+                          <div className="flex items-start gap-2 min-w-0 flex-1">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
+                              style={{ backgroundColor: col.color }}
+                            />
+                            <span className="font-bold text-xs uppercase tracking-wider text-[#18231C] leading-snug break-words">
+                              {fixUtf8Encoding(col.label)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setColSortDir((prev) => ({
+                                  ...prev,
+                                  [col.id]: sortDir === 'desc' ? 'asc' : 'desc',
+                                }))
+                              }
+                              className="p-1 rounded-xs bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C] cursor-pointer transition-colors"
+                              title={
+                                sortDir === 'desc'
+                                  ? 'Ordenado: Más nuevo primero (clic para cambiar a más viejo primero)'
+                                  : 'Ordenado: Más viejo primero (clic para cambiar a más nuevo primero)'
+                              }
+                            >
+                              {sortDir === 'desc' ? (
+                                <ArrowDown className="w-3 h-3" />
+                              ) : (
+                                <ArrowUp className="w-3 h-3" />
+                              )}
+                            </button>
+                            <span className="px-2 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[11px] font-mono font-bold tabular-nums shrink-0">
+                              {columnOrders.length}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setColSortDir((prev) => ({
-                                ...prev,
-                                [col.id]: sortDir === 'desc' ? 'asc' : 'desc',
-                              }))
-                            }
-                            className="p-1 rounded-xs bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C] cursor-pointer transition-colors"
-                            title={
-                              sortDir === 'desc'
-                                ? 'Ordenado: Más nuevo primero (clic para cambiar a más viejo primero)'
-                                : 'Ordenado: Más viejo primero (clic para cambiar a más nuevo primero)'
-                            }
-                          >
-                            {sortDir === 'desc' ? (
-                              <ArrowDown className="w-3 h-3" />
-                            ) : (
-                              <ArrowUp className="w-3 h-3" />
-                            )}
-                          </button>
-                          <span className="px-2 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[11px] font-mono font-bold tabular-nums shrink-0">
-                            {columnOrders.length}
-                          </span>
-                        </div>
+                        {col.description && (
+                          <p className="text-[10px] text-[#6F6860] leading-snug break-words">
+                            {fixUtf8Encoding(col.description)}
+                          </p>
+                        )}
                       </div>
 
                       {/* Cards */}
@@ -1899,6 +2113,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                     </strong>
                                     {' · '}
                                     {fixUtf8Encoding(order.seller || 'Sin asignar')}
+                                    {order.secondaryCollaborator ? ` · Col.: ${fixUtf8Encoding(order.secondaryCollaborator)}` : ''}
                                     {order.branch ? ` · ${fixUtf8Encoding(order.branch)}` : ''}
                                   </span>
                                   <span className="font-mono font-bold text-[#18231C] tabular-nums shrink-0" title={moneyInfo.amountLabel}>
@@ -1951,12 +2166,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                     </div>
                                   )}
 
-                                  {pendingShortagesCount > 0 && (
-                                    <div className="flex items-center gap-1.5 text-amber-900 font-semibold text-[10px]">
-                                      <PackageX className="w-3 h-3 shrink-0 text-amber-700" />
-                                      <span>{pendingShortagesCount} faltante(s) pendiente(s) de arribo</span>
-                                    </div>
-                                  )}
+                                  {pendingShortagesCount > 0 && (() => {
+                                    const pendingTemplate = (st?.crmShortagePendingText || 'faltante(s) pendiente(s) de recepción').trim();
+                                    const pendingText = pendingTemplate.includes('{n}')
+                                      ? pendingTemplate.replace(/\{n\}/g, String(pendingShortagesCount))
+                                      : `${pendingShortagesCount} ${pendingTemplate}`;
+                                    return (
+                                      <div className="flex items-center gap-1.5 text-amber-900 font-semibold text-[10px]">
+                                        <PackageX className="w-3 h-3 shrink-0 text-amber-700" />
+                                        <span>{pendingText}</span>
+                                      </div>
+                                    );
+                                  })()}
 
                                   {(order.companyLocation || order.locationUrl) && (
                                     <div className="flex items-center justify-between gap-1.5">
@@ -2046,12 +2267,25 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                   return (
                                     <button
                                       type="button"
-                                      onClick={(e) => {
+                                      onClick={async (e) => {
                                         e.stopPropagation();
-                                        const updated = sanitizeObjectEncoding({ ...order, status: nextCol.id as CRMOrderStatus, columnId: nextCol.id, updatedAt: new Date().toISOString() });
+                                        const auth = await ensureBranchOperatorSession(
+                                          userSession,
+                                          allStaffEmployees,
+                                          `Validá tu contraseña de colaborador para avanzar el pedido a "${fixUtf8Encoding(nextCol.label)}".`
+                                        );
+                                        if (!auth.ok) return;
+                                        const updated = sanitizeObjectEncoding({
+                                          ...order,
+                                          status: nextCol.id as CRMOrderStatus,
+                                          columnId: nextCol.id,
+                                          ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
+                                          updatedAt: new Date().toISOString(),
+                                        });
                                         setOrders((prev) => [updated, ...prev.filter((o) => o.id !== order.id)]);
                                         saveCRMOrder(updated).catch(console.error);
                                         recordAuditLog({
+                                          userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
                                           module: 'CRM / Kanban',
                                           action: 'Avanzar Fase',
                                           details: `Pedido ${order.trackingCode || order.orderNumber || order.id} (${order.clientName || 'Cliente'}) avanzado a etapa "${nextCol.label}"`,
@@ -2107,9 +2341,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
             <CRMVisitsTab
               visits={visits}
               accentColor={accent}
+              userSession={userSession}
               crmScope={crmScope}
               assignedBranch={assignedBranch}
               assignedSellerName={assignedSellerName}
+              activeOperatorName={activeOperator}
+              collaboratorOptions={individualCollaborators}
               onPromoteToCompanies={handlePromoteVisitToCompanyOrder}
               onVisitsUpdated={setVisits}
               theme={theme}
@@ -2125,6 +2362,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
             assignedBranch={assignedBranch}
             assignedSellerName={assignedSellerName}
             activeStaffUser={activeStaffUser}
+            activeOperatorName={isCurrentBranchAccount ? activeOperator : ''}
+            collaboratorOptions={individualCollaborators}
             isManager={isManager}
             canControlTasks={canControlTasks}
             crmScope={crmScope}
@@ -2230,8 +2469,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
                   </span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Vendedor Asignado</span>
+                  <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Vendedor / Colaborador</span>
                   <span className="font-bold text-[#18231C]">{fixUtf8Encoding(viewingOrder.seller || 'Sin asignar')}</span>
+                  {viewingOrder.secondaryCollaborator && (
+                    <span className="block text-[11px] font-semibold text-indigo-800 mt-0.5">
+                      Col. Individual: {fixUtf8Encoding(viewingOrder.secondaryCollaborator)}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Prendas</span>
@@ -2485,8 +2729,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
           currentReminderTime={viewingOrder.reminderTime}
           currentReminderNote={viewingOrder.reminderNote}
           history={viewingOrder.observationHistory}
-          activeStaffUser={activeStaffUser}
+          activeStaffUser={(isCurrentBranchAccount && activeOperator) ? activeOperator : activeStaffUser}
           onSaveObservation={async (payload) => {
+            const auth = await ensureBranchOperatorSession(
+              userSession,
+              allStaffEmployees,
+              'Validá tu contraseña de colaborador para guardar esta observación en la ficha.'
+            );
+            if (!auth.ok) return;
+            const authorOverride = isCurrentBranchAccount && auth.operatorName ? auth.operatorName : undefined;
+            const nextHistory =
+              authorOverride && Array.isArray(payload.observationHistory) && payload.observationHistory.length > 0
+                ? payload.observationHistory.map((h, i) => (i === 0 ? { ...h, author: authorOverride } : h))
+                : payload.observationHistory;
             const updated = sanitizeObjectEncoding({
               ...viewingOrder,
               observations: payload.observations,
@@ -2494,7 +2749,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
               reminderDate: payload.reminderDate,
               reminderTime: payload.reminderTime,
               reminderNote: payload.reminderNote,
-              observationHistory: payload.observationHistory,
+              observationHistory: nextHistory,
+              ...(authorOverride ? { secondaryCollaborator: authorOverride } : {}),
               updatedAt: new Date().toISOString(),
             });
             setViewingOrder(updated);
@@ -2509,7 +2765,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 reminderNote: payload.reminderNote || payload.observations,
                 branch: updated.branch,
                 seller: updated.seller,
-                createdBy: activeStaffUser,
+                createdBy: authorOverride || activeStaffUser,
                 createdByEmail: userSession?.email,
               });
             }
@@ -2526,12 +2782,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
           products={catalogProducts}
           categories={categories}
           knownSuppliers={knownSuppliers}
-          activeStaffUser={activeStaffUser}
+          activeStaffUser={(isCurrentBranchAccount && activeOperator) ? activeOperator : activeStaffUser}
           theme={theme}
           onUpdateShortages={async (ord, nextShortages, removedIds) => {
+            const auth = await ensureBranchOperatorSession(
+              userSession,
+              allStaffEmployees,
+              'Validá tu contraseña de colaborador para actualizar los faltantes de este pedido.'
+            );
+            if (!auth.ok) return;
             const updated: CRMOrder = sanitizeObjectEncoding({
               ...ord,
               shortages: nextShortages,
+              ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
               updatedAt: new Date().toISOString(),
             });
             setViewingOrder(updated);
@@ -2552,12 +2815,24 @@ export const CRMView: React.FC<CRMViewProps> = ({
           onClose={() => setSelectedOrderForDetail(null)}
           theme={theme}
           activeStaffUser={activeStaffUser}
+          activeOperatorName={isCurrentBranchAccount ? activeOperator : ''}
+          isBranchAccount={isCurrentBranchAccount}
+          collaboratorOptions={individualCollaborators}
           sellersList={sellersList}
           companyColumns={companyColumns}
           branchOptions={configuredBranchNames}
           resolveBranch={(val) => resolveConfiguredBranch(val, true)}
           onSave={async (updated) => {
-            const cleanUpdated = sanitizeObjectEncoding(updated);
+            const auth = await ensureBranchOperatorSession(
+              userSession,
+              allStaffEmployees,
+              'Validá tu contraseña de colaborador para guardar cambios en este pedido.'
+            );
+            if (!auth.ok) return;
+            const cleanUpdated = sanitizeObjectEncoding({
+              ...updated,
+              ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
+            });
             setOrders((prev) => [cleanUpdated, ...prev.filter((o) => o.id !== cleanUpdated.id)]);
             try {
               await saveCRMOrder(cleanUpdated);
@@ -2569,16 +2844,16 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 reminderNote: cleanUpdated.reminderNote || cleanUpdated.observations,
                 branch: cleanUpdated.branch,
                 seller: cleanUpdated.seller,
-                createdBy: activeStaffUser,
+                createdBy: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
                 createdByEmail: userSession?.email,
               });
               recordAuditLog({
                 userEmail: userSession?.email || 'operador@pampero.com.ar',
-                userName: activeStaffUser,
+                userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
                 userRole: userSession?.role || 'employee',
                 module: 'CRM',
                 action: 'Editar',
-                details: `Modificó pedido ${cleanUpdated.orderNumber || cleanUpdated.id} (${cleanUpdated.clientName}) - Fase: ${cleanUpdated.status}, Sucursal: ${cleanUpdated.branch}, Asesor: ${cleanUpdated.seller}${cleanUpdated.quotePdfUrl ? ' [PDF cargado]' : ''}`,
+                details: `Modificó pedido ${cleanUpdated.orderNumber || cleanUpdated.id} (${cleanUpdated.clientName}) - Fase: ${cleanUpdated.status}, Sucursal: ${cleanUpdated.branch}, Asesor: ${cleanUpdated.seller}${cleanUpdated.secondaryCollaborator ? `, Col.: ${cleanUpdated.secondaryCollaborator}` : ''}${cleanUpdated.quotePdfUrl ? ' [PDF cargado]' : ''}`,
               });
             } catch (err) {
               console.error('Error al guardar orden:', err);
@@ -2586,13 +2861,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
             setSelectedOrderForDetail(null);
           }}
           onDelete={async (id) => {
+            const auth = await ensureBranchOperatorSession(
+              userSession,
+              allStaffEmployees,
+              'Validá tu contraseña de colaborador para eliminar este pedido.'
+            );
+            if (!auth.ok) return;
             const ord = orders.find((o) => o.id === id);
             setOrders((prev) => prev.filter((o) => o.id !== id));
             try {
               await deleteCRMOrder(id);
               recordAuditLog({
                 userEmail: userSession?.email || 'operador@pampero.com.ar',
-                userName: activeStaffUser,
+                userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
                 userRole: userSession?.role || 'employee',
                 module: 'CRM',
                 action: 'Eliminar',
@@ -2613,6 +2894,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
           onSave={handleCreateManualOrder}
           accent={accent}
           branchOptions={configuredBranchNames}
+          activeOperatorName={isCurrentBranchAccount ? activeOperator : ''}
+          isBranchAccount={isCurrentBranchAccount}
+          collaboratorOptions={individualCollaborators}
         />
       )}
     </div>
@@ -2629,11 +2913,14 @@ const OrderDetailModal: React.FC<{
   onDelete: (id: string) => void;
   theme?: ThemeConfig;
   activeStaffUser?: string;
+  activeOperatorName?: string;
+  isBranchAccount?: boolean;
+  collaboratorOptions?: string[];
   sellersList?: Seller[];
   companyColumns: KanbanColumnConfig[];
   branchOptions: string[];
   resolveBranch: (val?: string) => string;
-}> = ({ order, onClose, onSave, onDelete, theme, activeStaffUser = 'Personal Pampero', sellersList = [], companyColumns, branchOptions, resolveBranch }) => {
+}> = ({ order, onClose, onSave, onDelete, theme, activeStaffUser = 'Personal Pampero', activeOperatorName = '', isBranchAccount = false, collaboratorOptions = [], sellersList = [], companyColumns, branchOptions, resolveBranch }) => {
   const resolveCol = (raw?: string): string => {
     const val = String(raw || '').trim();
     const norm = val.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
@@ -2658,6 +2945,7 @@ const OrderDetailModal: React.FC<{
   });
   const [status, setStatus] = useState<string>(() => resolveCol((order as any).columnId || order.status));
   const [seller, setSeller] = useState(order.seller || 'Sin asignar');
+  const [secondaryCollaborator, setSecondaryCollaborator] = useState(order.secondaryCollaborator || '');
   const [branch, setBranch] = useState(() => resolveBranch(order.branch) || branchOptions[0] || 'Pampero Ciudad de Mendoza');
   const [companyLocation, setCompanyLocation] = useState(order.companyLocation || '');
   const [locationUrl, setLocationUrl] = useState(order.locationUrl || '');
@@ -2777,6 +3065,7 @@ const OrderDetailModal: React.FC<{
       status: status as CRMOrderStatus,
       columnId: status,
       seller: seller.trim() || 'Sin asignar',
+      secondaryCollaborator: secondaryCollaborator.trim() || undefined,
       branch,
       companyLocation: companyLocation.trim() || undefined,
       locationUrl: locationUrl.trim() || undefined,
@@ -3037,6 +3326,51 @@ const OrderDetailModal: React.FC<{
               </select>
             </div>
           </div>
+
+          {/* Colaborador Individual Secundario (solo editable en cuentas Suc.) */}
+          {(isBranchAccount || secondaryCollaborator) && (
+            <div className="p-2.5 bg-indigo-50/60 border border-indigo-200 rounded-xs space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[10px] text-indigo-950 uppercase font-bold">
+                  {isBranchAccount
+                    ? 'Colaborador Individual (Secundario · Operador de PC)'
+                    : 'Registrado desde sucursal por'}
+                </label>
+                {isBranchAccount && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      requestBranchOperatorUnlock({
+                        reason: 'Ingresá tu contraseña personal para validar o cambiar el colaborador activo.',
+                      }).then((verified) => {
+                        if (verified) setSecondaryCollaborator(verified);
+                      })
+                    }
+                    className="text-[10px] font-bold text-indigo-700 hover:underline cursor-pointer flex items-center gap-1"
+                  >
+                    <Lock className="w-2.5 h-2.5" />
+                    {activeOperatorName ? 'Cambiar colaborador validado' : 'Validar colaborador con contraseña'}
+                  </button>
+                )}
+              </div>
+              {isBranchAccount ? (
+                <div className="w-full px-2.5 py-1.5 text-xs border border-indigo-200 rounded-xs bg-white/80 text-[#18231C] font-semibold flex items-center justify-between">
+                  <span>
+                    {activeOperatorName
+                      ? `${activeOperatorName} (validado con contraseña)`
+                      : secondaryCollaborator
+                      ? `${secondaryCollaborator} (se asociará tu usuario al guardar)`
+                      : 'Se solicitará tu contraseña de colaborador al guardar'}
+                  </span>
+                  <Lock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                </div>
+              ) : (
+                <div className="text-xs font-bold text-[#18231C]">
+                  {secondaryCollaborator}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Ubicación de la empresa para entregas / cadetería */}
           <div className="p-2.5 bg-blue-50/60 border border-blue-200 rounded-xs space-y-2">
@@ -3437,10 +3771,14 @@ const NewOrderModal: React.FC<{
   onSave: (data: any) => void;
   accent: string;
   branchOptions: string[];
-}> = ({ onClose, onSave, branchOptions }) => {
+  activeOperatorName?: string;
+  isBranchAccount?: boolean;
+  collaboratorOptions?: string[];
+}> = ({ onClose, onSave, branchOptions, activeOperatorName = '', isBranchAccount = false, collaboratorOptions = [] }) => {
   const [clientName, setClientName] = useState('');
   const [clientType, setClientType] = useState<'empresa' | 'consumidor_final'>('empresa');
   const [seller, setSeller] = useState('Itatí');
+  const [secondaryCollaborator, setSecondaryCollaborator] = useState(activeOperatorName || '');
   const [branch, setBranch] = useState(branchOptions[0] || 'Pampero Maipú');
   const [companyLocation, setCompanyLocation] = useState('');
   const [locationUrl, setLocationUrl] = useState('');
@@ -3460,6 +3798,7 @@ const NewOrderModal: React.FC<{
       clientName,
       clientType,
       seller,
+      secondaryCollaborator: secondaryCollaborator.trim() || undefined,
       branch,
       companyLocation,
       locationUrl,
@@ -3530,6 +3869,38 @@ const NewOrderModal: React.FC<{
               </datalist>
             </div>
           </div>
+
+          {isBranchAccount && (
+            <div className="p-2.5 bg-indigo-50/60 border border-indigo-200 rounded-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[10px] text-indigo-950 uppercase font-bold">
+                  Colaborador Individual (Secundario)
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    requestBranchOperatorUnlock({
+                      reason: 'Validá tu contraseña personal para identificarte en este pedido.',
+                    }).then((verified) => {
+                      if (verified) setSecondaryCollaborator(verified);
+                    })
+                  }
+                  className="text-[10px] font-bold text-indigo-700 hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  <Lock className="w-2.5 h-2.5" />
+                  {activeOperatorName ? 'Cambiar colaborador' : 'Validar con contraseña'}
+                </button>
+              </div>
+              <div className="w-full px-2.5 py-1.5 text-xs border border-indigo-200 rounded-xs bg-white/80 font-semibold text-[#18231C] flex items-center justify-between">
+                <span>
+                  {activeOperatorName
+                    ? `${activeOperatorName} (validado con contraseña)`
+                    : 'Se solicitará tu contraseña de colaborador al guardar'}
+                </span>
+                <Lock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#FAF8F5] p-2.5 rounded-xs border border-[#DCD4C9]">
             <div>

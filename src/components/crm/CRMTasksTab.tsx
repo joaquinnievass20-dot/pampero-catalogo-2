@@ -30,6 +30,13 @@ import { formatDateTime } from '../../utils/dateUtils';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
 import {
+  useIndividualCollaborators,
+  isBranchAccountName,
+  isBranchAccountSession,
+  ensureBranchOperatorSession,
+  requestBranchOperatorUnlock,
+} from '../../utils/staffHelpers';
+import {
   AlertTriangle,
   ArrowRight,
   Calendar,
@@ -55,6 +62,7 @@ import {
   Target,
   Trash2,
   TrendingUp,
+  UserCheck,
   UserPlus,
   Users,
   X,
@@ -66,6 +74,8 @@ interface CRMTasksTabProps {
   assignedBranch: string;
   assignedSellerName: string;
   activeStaffUser: string;
+  activeOperatorName?: string;
+  collaboratorOptions?: string[];
   isManager: boolean;
   canControlTasks?: boolean;
   crmScope: 'all' | 'branch_only' | 'own_only';
@@ -302,12 +312,27 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   assignedBranch,
   assignedSellerName,
   activeStaffUser,
+  activeOperatorName = '',
+  collaboratorOptions: collaboratorOptionsProp,
   isManager,
   canControlTasks: canControlProp,
   crmScope,
   theme,
 }) => {
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
+  const { collaborators: hookCollaborators, employees, activeOperator: hookActiveOperator } = useIndividualCollaborators();
+  const isBranchPC = isBranchAccountSession(userSession, employees);
+  const resolvedActiveOperator = isBranchPC ? (activeOperatorName || hookActiveOperator || '').trim() : '';
+  const individualCollaboratorsList = useMemo(() => {
+    const map = new Map<string, string>();
+    [...(collaboratorOptionsProp || []), ...hookCollaborators].forEach((n) => {
+      const clean = fixUtf8Encoding(String(n || '').trim());
+      if (clean && !isBranchAccountName(clean, employees) && !map.has(clean.toLowerCase())) {
+        map.set(clean.toLowerCase(), clean);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+  }, [collaboratorOptionsProp, hookCollaborators, employees]);
   const [columns, setColumns] = useState<KanbanColumnConfig[]>(() => {
     try {
       const saved = localStorage.getItem('pampero_kanban_tasks_cols');
@@ -366,6 +391,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         });
       }
     } catch {}
+    individualCollaboratorsList.forEach((n) => names.add(fixUtf8Encoding(n)));
     if (activeStaffUser) names.add(fixUtf8Encoding(activeStaffUser));
     if (assignedSellerName) names.add(fixUtf8Encoding(assignedSellerName));
     tasks.forEach((t) => {
@@ -373,9 +399,13 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       (t.assignedToList || []).forEach((r) => {
         if (r) names.add(fixUtf8Encoding(r));
       });
+      if (t.secondaryCollaborator) names.add(fixUtf8Encoding(t.secondaryCollaborator));
+      (t.secondaryCollaborators || []).forEach((r) => {
+        if (r) names.add(fixUtf8Encoding(r));
+      });
     });
     return Array.from(names).filter(Boolean);
-  }, [sellersList, activeStaffUser, assignedSellerName, tasks]);
+  }, [sellersList, individualCollaboratorsList, activeStaffUser, assignedSellerName, tasks]);
 
   const currentUserLabel = useMemo(() => {
     return (assignedSellerName || activeStaffUser || 'Personal Pampero').trim();
@@ -413,6 +443,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [importance, setImportance] = useState<CRMTaskImportance>('media');
   const [assignedToList, setAssignedToList] = useState<string[]>([currentUserLabel]);
   const [customAssigneeInput, setCustomAssigneeInput] = useState('');
+  const [secondaryCollaborators, setSecondaryCollaborators] = useState<string[]>([]);
   const [branch, setBranch] = useState(() =>
     assignedBranch && assignedBranch.toLowerCase() !== 'todas'
       ? resolveConfiguredBranch(assignedBranch, true)
@@ -519,12 +550,30 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       { name: string; total: number; completed: number; avgProgress: number; overdue: number }
     >();
     activeScoped.forEach((t) => {
-      const whoList =
+      const rawAssignees =
         Array.isArray(t.assignedToList) && t.assignedToList.length > 0
           ? t.assignedToList
           : [t.assignedTo || 'Sin asignar'];
-      whoList.forEach((rawWho) => {
-        const who = fixUtf8Encoding(rawWho || 'Sin asignar');
+      const secondaryList = Array.from(
+        new Set(
+          [
+            ...(Array.isArray(t.secondaryCollaborators) ? t.secondaryCollaborators : []),
+            t.secondaryCollaborator || '',
+          ]
+            .map((x) => fixUtf8Encoding(String(x || '').trim()))
+            .filter(Boolean)
+        )
+      );
+      const nonBranchAssignees = rawAssignees
+        .map((x) => fixUtf8Encoding(x || 'Sin asignar'))
+        .filter((x) => !isBranchAccountName(x, employees) && x.toLowerCase() !== 'sin asignar');
+      const combinedIndividuals = Array.from(new Set([...nonBranchAssignees, ...secondaryList]));
+      const whoList =
+        combinedIndividuals.length > 0
+          ? combinedIndividuals
+          : rawAssignees.map((x) => fixUtf8Encoding(x || 'Sin asignar'));
+
+      whoList.forEach((who) => {
         const prev = byUserMap.get(who) || { name: who, total: 0, completed: 0, avgProgress: 0, overdue: 0 };
         const isComp = getEffectiveColumnId(t) === lastColId;
         const isOv = getDeadlineStatus(t.dueDate, t.dueTime, isComp).kind === 'overdue';
@@ -548,7 +597,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       urgentCount,
       byUser: Array.from(byUserMap.values()).sort((a, b) => b.total - a.total),
     };
-  }, [roleScopedTasks, lastColId, columns]);
+  }, [roleScopedTasks, lastColId, columns, employees]);
 
   // Filtros UI aplicados sobre roleScopedTasks
   const filteredTasks = useMemo(() => {
@@ -560,6 +609,8 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       const assignees = [
         t.assignedTo || '',
         ...(Array.isArray(t.assignedToList) ? t.assignedToList : []),
+        t.secondaryCollaborator || '',
+        ...(Array.isArray(t.secondaryCollaborators) ? t.secondaryCollaborators : []),
       ].map((x) => x.toLowerCase());
 
       const matchesAssignee =
@@ -643,6 +694,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     setImportance('media');
     setAssignedToList([currentUserLabel]);
     setCustomAssigneeInput('');
+    setSecondaryCollaborators(resolvedActiveOperator ? [resolvedActiveOperator] : []);
     setBranch(
       assignedBranch && assignedBranch.toLowerCase() !== 'todas'
         ? resolveConfiguredBranch(assignedBranch, true)
@@ -690,6 +742,17 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     );
     setAssignedToList(initialList.length > 0 ? initialList : [currentUserLabel]);
     setCustomAssigneeInput('');
+    const initialSecondary = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(task.secondaryCollaborators) ? task.secondaryCollaborators : []),
+          task.secondaryCollaborator,
+        ]
+          .map((x) => fixUtf8Encoding(String(x || '').trim()))
+          .filter(Boolean)
+      )
+    );
+    setSecondaryCollaborators(initialSecondary);
     setBranch(resolveConfiguredBranch(task.branch || assignedBranch || '', true));
     setTaskScope(task.taskScope || 'local');
     const hasMulti = Array.isArray(task.targetBranches) && task.targetBranches.length > 1;
@@ -737,12 +800,19 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     setCustomAssigneeInput('');
   };
 
-  const handleAddAdvanceLogInline = () => {
+  const handleAddAdvanceLogInline = async () => {
     const cleanNote = newAdvanceNote.trim();
     if (!cleanNote) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para registrar este avance.'
+    );
+    if (!auth.ok) return;
+    const actor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
     const entry: CRMTaskAdvanceLog = sanitizeObjectEncoding({
       id: `adv-${Date.now()}`,
-      author: currentUserLabel,
+      author: actor,
       authorRole: userSession?.role === 'admin' ? 'admin' : isManager ? 'local' : 'vendedor',
       note: cleanNote,
       progressPercent,
@@ -756,9 +826,16 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const handleAddImmutableComment = async () => {
     const cleanText = newCommentText.trim();
     if (!cleanText) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para publicar este comentario.'
+    );
+    if (!auth.ok) return;
+    const actor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
     const commentEntry: CRMTaskComment = sanitizeObjectEncoding({
       id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      author: currentUserLabel,
+      author: actor,
       authorEmail: userSession?.email,
       authorRole: userSession?.role === 'admin' ? 'admin' : isManager ? 'local' : 'vendedor',
       text: cleanText,
@@ -799,7 +876,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           id: `ev-${Date.now()}-${i}`,
           url: compressedUrl,
           caption: f.name,
-          uploadedBy: currentUserLabel,
+          uploadedBy: (isBranchPC && resolvedActiveOperator) ? resolvedActiveOperator : currentUserLabel,
           uploadedByEmail: userSession?.email,
           createdAt: new Date().toISOString(),
         });
@@ -817,6 +894,15 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     e.preventDefault();
     if (!title.trim()) return;
 
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para guardar esta tarea.'
+    );
+    if (!auth.ok) return;
+
+    const verifiedActor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
+
     const chosenCol = columnId || columns[0]?.id || 'pendiente';
     const finalProgress = chosenCol === lastColId && progressPercent === 0 ? 100 : progressPercent;
 
@@ -825,7 +911,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       nextLogs = [
         sanitizeObjectEncoding({
           id: `adv-${Date.now()}`,
-          author: currentUserLabel,
+          author: verifiedActor,
           authorRole: userSession?.role === 'admin' ? 'admin' : isManager ? 'local' : 'vendedor',
           note: newAdvanceNote.trim(),
           progressPercent: finalProgress,
@@ -842,7 +928,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     if (newCommentText.trim()) {
       const inlineCmt: CRMTaskComment = sanitizeObjectEncoding({
         id: `cmt-${Date.now()}`,
-        author: currentUserLabel,
+        author: verifiedActor,
         authorEmail: userSession?.email,
         authorRole: userSession?.role === 'admin' ? 'admin' : isManager ? 'local' : 'vendedor',
         text: newCommentText.trim(),
@@ -863,6 +949,16 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       : (editingTask?.targetProgressPercent ?? 100);
 
     const finalAssignees = assignedToList.length > 0 ? assignedToList : [currentUserLabel];
+    const finalSecondary: string[] = Array.from(
+      new Set<string>(
+        [
+          ...(isBranchPC && auth.operatorName ? [auth.operatorName] : []),
+          ...secondaryCollaborators,
+        ]
+          .map((x) => String(fixUtf8Encoding(String(x || '').trim()) || '').trim())
+          .filter(Boolean)
+      )
+    );
     const basePct = Math.max(0, Math.min(100, Number(finalProgress) || 0));
 
     // Caso 1: Nueva tarea enviada a múltiples locales en modo DUPLICAR por local
@@ -877,7 +973,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           importance,
           assignedTo: finalAssignees[0],
           assignedToList: finalAssignees,
-          createdBy: currentUserLabel,
+          secondaryCollaborator: finalSecondary[0] || undefined,
+          secondaryCollaborators: finalSecondary.length > 0 ? finalSecondary : undefined,
+          createdBy: verifiedActor,
           createdByEmail: userSession?.email,
           branch: resolvedBr,
           taskScope,
@@ -916,7 +1014,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           action: 'Duplicar Tarea por Local',
           details: `Tarea "${title.trim()}" duplicada para ${selectedBranches.join(', ')}`,
           userEmail: userSession?.email,
-          userName: currentUserLabel,
+          userName: verifiedActor,
           userRole: userSession?.role || 'employee',
         }).catch(() => {});
       } catch (err) {
@@ -941,7 +1039,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           nextMap[b] = {
             progressPercent: basePct,
             completed: chosenCol === lastColId || basePct >= 100,
-            updatedBy: currentUserLabel,
+            updatedBy: verifiedActor,
             updatedAt: new Date().toISOString(),
           };
         }
@@ -965,7 +1063,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       importance,
       assignedTo: finalAssignees[0],
       assignedToList: finalAssignees,
-      createdBy: editingTask ? editingTask.createdBy : currentUserLabel,
+      secondaryCollaborator: finalSecondary[0] || undefined,
+      secondaryCollaborators: finalSecondary.length > 0 ? finalSecondary : undefined,
+      createdBy: editingTask ? editingTask.createdBy : verifiedActor,
       createdByEmail: editingTask ? editingTask.createdByEmail : userSession?.email,
       branch: isSharedMulti ? 'Todas' : resolveConfiguredBranch(branch, true),
       taskScope,
@@ -1005,7 +1105,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         action: editingTask ? 'Actualizar Tarea' : 'Crear Tarea',
         details: `Tarea "${draftTask.title}" (${IMPORTANCE_META[draftTask.importance].shortLabel}, ${draftTask.progressPercent}%) en "${chosenCol}"`,
         userEmail: userSession?.email,
-        userName: currentUserLabel,
+        userName: verifiedActor,
         userRole: userSession?.role || 'employee',
       }).catch(() => {});
     } catch (err) {
@@ -1019,13 +1119,21 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     pct: number,
     note?: string
   ) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para actualizar el avance de esta tarea.'
+    );
+    if (!auth.ok) return;
+    const verifiedActor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
+
     const cleanPct = Math.max(0, Math.min(100, Number(pct) || 0));
     const currentMap: Record<string, CRMTaskBranchProgress> = { ...(task.branchProgress || {}) };
     currentMap[targetBranch] = {
       progressPercent: cleanPct,
       note: note ?? currentMap[targetBranch]?.note,
       completed: cleanPct >= 100,
-      updatedBy: currentUserLabel,
+      updatedBy: verifiedActor,
       updatedAt: new Date().toISOString(),
     };
     const branchesList = task.targetBranches && task.targetBranches.length > 0 ? task.targetBranches : Object.keys(currentMap);
@@ -1038,6 +1146,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       branchProgress: currentMap,
       progressPercent: avgPct,
       columnId: allCompleted ? lastColId : task.columnId,
+      ...(isBranchPC && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
       updatedAt: new Date().toISOString(),
     });
     setTasks((prev) => [updated, ...prev.filter((t) => t.id !== updated.id)]);
@@ -1046,12 +1155,27 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   };
 
   const handleMoveTask = async (task: CRMTask, targetColId: string) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para mover esta tarea de etapa.'
+    );
+    if (!auth.ok) return;
+    const verifiedActor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
+
     const nextProgress =
       targetColId === lastColId && task.progressPercent < 100 ? 100 : task.progressPercent;
+    const nextSecondary =
+      isBranchPC && auth.operatorName
+        ? Array.from(new Set([auth.operatorName, ...(task.secondaryCollaborators || [])]))
+        : task.secondaryCollaborators;
     const updated: CRMTask = sanitizeObjectEncoding({
       ...task,
       columnId: targetColId,
       progressPercent: nextProgress,
+      ...(isBranchPC && auth.operatorName
+        ? { secondaryCollaborator: auth.operatorName, secondaryCollaborators: nextSecondary }
+        : {}),
       updatedAt: new Date().toISOString(),
     });
 
@@ -1063,7 +1187,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         action: 'Mover Tarea',
         details: `Tarea "${updated.title}" movida a "${targetColId}" (${updated.progressPercent}%)`,
         userEmail: userSession?.email,
-        userName: currentUserLabel,
+        userName: verifiedActor,
         userRole: userSession?.role || 'employee',
       }).catch(() => {});
     } catch (err) {
@@ -1073,6 +1197,14 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
 
   const handleDeleteTask = async (task: CRMTask) => {
     if (!confirm(`¿Eliminar la tarea "${task.title}"?`)) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para eliminar esta tarea.'
+    );
+    if (!auth.ok) return;
+    const verifiedActor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
+
     setTasks((prev) => prev.filter((t) => t.id !== task.id));
     try {
       await deleteCRMTask(task.id);
@@ -1081,7 +1213,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         action: 'Eliminar Tarea',
         details: `Tarea "${task.title}" eliminada del tablero.`,
         userEmail: userSession?.email,
-        userName: currentUserLabel,
+        userName: verifiedActor,
         userRole: userSession?.role || 'employee',
       }).catch(() => {});
     } catch (err) {
@@ -1090,13 +1222,14 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   };
 
   const handleDropOnColumn = async (targetColId: string) => {
-    if (!draggedTaskId) return;
-    const t = tasks.find((item) => item.id === draggedTaskId);
+    const taskId = draggedTaskId;
+    setDraggedTaskId(null);
+    setDragOverCol(null);
+    if (!taskId) return;
+    const t = tasks.find((item) => item.id === taskId);
     if (t && getEffectiveColumnId(t) !== targetColId) {
       await handleMoveTask(t, targetColId);
     }
-    setDraggedTaskId(null);
-    setDragOverCol(null);
   };
 
   const canModifyDeadlineAndGoal = !editingTask || hasControlPermission;
@@ -1336,8 +1469,8 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       {/* Kanban Board */}
       <div className="flex-1 overflow-x-auto pb-4">
         <div
-          className="grid gap-4 min-w-[1000px]"
-          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(260px, 1fr))` }}
+          className="grid gap-4 min-w-[1100px]"
+          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(275px, 1fr))` }}
         >
           {columns.map((col, colIdx) => {
             const rawColTasks = filteredTasks.filter((t) => getEffectiveColumnId(t) === col.id);
@@ -1358,14 +1491,14 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                   isDragTarget ? 'border-[#18231C] bg-amber-50/40 shadow-sm' : 'border-[#DCD4C9]'
                 }`}
               >
-                <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] bg-white rounded-t-sm space-y-0.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] bg-white rounded-t-sm space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
                       <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
                         style={{ backgroundColor: col.color }}
                       />
-                      <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] truncate">
+                      <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] leading-snug break-words">
                         {fixUtf8Encoding(col.label)}
                       </h4>
                     </div>
@@ -1374,7 +1507,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                     </span>
                   </div>
                   {col.description && (
-                    <p className="text-[10px] text-[#6F6860] leading-tight truncate">
+                    <p className="text-[10px] text-[#6F6860] leading-snug break-words">
                       {fixUtf8Encoding(col.description)}
                     </p>
                   )}
@@ -1597,11 +1730,25 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
 
                           {/* Line 5: Unified Footer */}
                           <div className="pt-1.5 border-t border-[#ECE5DC] flex items-center justify-between gap-1.5">
-                            <div className="flex items-center gap-1 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                               <Users className="w-3 h-3 text-[#6F6860] shrink-0" />
                               <span className="text-[10px] font-bold text-[#18231C] truncate">
                                 {assignees.join(', ') || 'Sin asignar'}
                               </span>
+                              {(Array.isArray(task.secondaryCollaborators) && task.secondaryCollaborators.length > 0
+                                ? task.secondaryCollaborators
+                                : task.secondaryCollaborator
+                                  ? [task.secondaryCollaborator]
+                                  : []
+                              ).map((sec) => (
+                                <span
+                                  key={sec}
+                                  className="text-[9px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.2 rounded-xs truncate"
+                                  title="Colaborador Individual Secundario"
+                                >
+                                  Col.: {fixUtf8Encoding(sec)}
+                                </span>
+                              ))}
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0">
@@ -2002,6 +2149,64 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Colaborador Individual (Secundario) solo en cuentas de sucursal */}
+              {(isBranchPC || secondaryCollaborators.length > 0) && (
+                <div className="p-3.5 bg-teal-50/50 border border-teal-200 rounded-xs space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <label className="text-[11px] font-black uppercase tracking-wider text-teal-950 flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 text-teal-700" />
+                      <span>
+                        {isBranchPC
+                          ? 'Colaborador Individual / Secundario'
+                          : 'Registrado desde sucursal por'}
+                      </span>
+                    </label>
+                    {isBranchPC && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          requestBranchOperatorUnlock({
+                            reason: 'Ingresá tu contraseña personal para identificarte en esta tarea.',
+                          }).then((verified) => {
+                            if (verified) {
+                              setSecondaryCollaborators((prev) =>
+                                Array.from(new Set([verified, ...prev]))
+                              );
+                            }
+                          })
+                        }
+                        className="text-[10px] font-bold text-teal-800 hover:underline cursor-pointer flex items-center gap-1"
+                      >
+                        <Lock className="w-3 h-3" />
+                        {resolvedActiveOperator ? 'Cambiar colaborador validado' : 'Validar con contraseña'}
+                      </button>
+                    )}
+                  </div>
+
+                  {isBranchPC ? (
+                    <div className="px-3 py-2 bg-white border border-teal-200 rounded-xs text-xs font-semibold text-[#18231C] flex items-center justify-between">
+                      <span>
+                        {resolvedActiveOperator
+                          ? `${resolvedActiveOperator} (validado con contraseña)`
+                          : 'Se solicitará tu contraseña personal de colaborador al guardar o mover esta tarea'}
+                      </span>
+                      <Lock className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {secondaryCollaborators.map((person) => (
+                        <span
+                          key={person}
+                          className="px-2.5 py-1 rounded-xs text-[11px] font-bold bg-teal-800 text-white border border-teal-800"
+                        >
+                          {person}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Programación por Fecha, Período o Mes */}
               <div className="p-3.5 bg-indigo-50/50 border border-indigo-200 rounded-xs space-y-2.5">
@@ -2525,6 +2730,22 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                     <span className="font-bold text-[#18231C]">
                       {assignees.join(', ') || 'Sin asignar'}
                     </span>
+                    {(Array.isArray(viewingTask.secondaryCollaborators) && viewingTask.secondaryCollaborators.length > 0
+                      ? viewingTask.secondaryCollaborators
+                      : viewingTask.secondaryCollaborator
+                        ? [viewingTask.secondaryCollaborator]
+                        : []
+                    ).length > 0 && (
+                      <span className="block text-[11px] font-bold text-teal-800 mt-1">
+                        Colaborador (Sec.):{' '}
+                        {(Array.isArray(viewingTask.secondaryCollaborators) && viewingTask.secondaryCollaborators.length > 0
+                          ? viewingTask.secondaryCollaborators
+                          : [viewingTask.secondaryCollaborator!]
+                        )
+                          .map((s) => fixUtf8Encoding(s))
+                          .join(', ')}
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Fecha / Hora Límite</span>

@@ -3,7 +3,8 @@ import {
   MainCategory, 
   Promotion, 
   UserSession, 
-  ThemeConfig 
+  ThemeConfig,
+  NavCustomButton 
 } from '../types';
 import { CATEGORY_HIERARCHY } from '../data/categories';
 import { CorporateServicesDropdown } from './CorporateServicesDropdown';
@@ -134,7 +135,62 @@ export const Navbar: React.FC<NavbarProps> = ({
     isNavDark ? 'rgba(24, 35, 28, 0.46)' : 'rgba(255, 255, 255, 0.46)'
   );
 
-  const mainCategories: MainCategory[] = ['Hombre', 'Mujer', 'Infantil', 'Venta Corporativa'];
+  const baseMainCategories: MainCategory[] = ['Hombre', 'Mujer', 'Infantil', 'Venta Corporativa'];
+  const orderedCategories = (theme.navbarCategoryOrder && theme.navbarCategoryOrder.length > 0)
+    ? [
+        ...theme.navbarCategoryOrder.filter((c): c is MainCategory => baseMainCategories.includes(c as MainCategory)),
+        ...baseMainCategories.filter((c) => !theme.navbarCategoryOrder!.includes(c)),
+      ]
+    : baseMainCategories;
+  const hiddenCategoriesSet = new Set(theme.hiddenNavbarCategories || []);
+  const mainCategories: MainCategory[] = orderedCategories.filter((c) => !hiddenCategoriesSet.has(c));
+
+  const visibleCustomButtons = (theme.customNavbarButtons || []).filter((b) => b.visible !== false);
+
+  const handleCustomNavButtonClick = (btn: NavCustomButton) => {
+    setMobileMenuOpen(false);
+    setActiveDropdown(null);
+    switch (btn.actionType) {
+      case 'catalog':
+        onSelectCategory(currentCategory || 'Hombre');
+        onSelectSection('Todos');
+        onSelectSubCategory('Todos');
+        break;
+      case 'category':
+        onSelectCategory((btn.actionValue as MainCategory) || 'Hombre');
+        onSelectSection('Todos');
+        onSelectSubCategory('Todos');
+        break;
+      case 'lookbook':
+        if (onOpenLookbook) onOpenLookbook();
+        break;
+      case 'simulator':
+        if (onOpenUniformSimulator) onOpenUniformSimulator();
+        break;
+      case 'sizing':
+        if (onOpenSizingPortal) onOpenSizingPortal();
+        break;
+      case 'whatsapp': {
+        const msg = btn.actionValue || 'Hola Pampero Gran Mendoza! Quisiera realizar una consulta.';
+        window.open(`https://wa.me/${(theme.whatsappNumber || '5492615276713').replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`, '_blank');
+        break;
+      }
+      case 'url':
+        if (btn.actionValue) {
+          if (btn.actionValue.startsWith('http')) {
+            window.open(btn.actionValue, '_blank');
+          } else {
+            window.location.href = btn.actionValue;
+          }
+        }
+        break;
+      case 'auth':
+        onOpenAuth();
+        break;
+      default:
+        break;
+    }
+  };
 
   const getCategoryLabel = (cat: MainCategory) => {
     if (cat === 'Hombre') return theme.siteTexts?.navHombreText || 'Hombre';
@@ -357,6 +413,28 @@ export const Navbar: React.FC<NavbarProps> = ({
                 theme={theme}
               />
             </div>
+
+            {/* Botones Personalizados de Navbar */}
+            {visibleCustomButtons.map((btn) => {
+              const isOutline = btn.style === 'outline';
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => handleCustomNavButtonClick(btn)}
+                  style={{
+                    backgroundColor: isOutline ? 'transparent' : (btn.bgColor || theme.navbarButtonBg || accent),
+                    color: btn.textColor || (isOutline ? navTextColor : (theme.navbarButtonTextColor || '#FFFFFF')),
+                    borderColor: btn.bgColor || (isOutline ? navTextColor : 'transparent'),
+                  }}
+                  className={`ml-1 px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap hover:brightness-110 ${
+                    isOutline ? 'border' : 'shadow-2xs'
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
@@ -429,7 +507,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     }}
                     className="w-full text-left py-2 px-3 rounded-lg font-bold text-xs uppercase tracking-wider flex justify-between items-center text-neutral-800"
                   >
-                    <span>{cat}</span>
+                    <span>{getCategoryLabel(cat)}</span>
                     <span className="text-[10px] text-neutral-400">Ver Todo →</span>
                   </button>
 
@@ -520,6 +598,28 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <ArrowRight className="w-3.5 h-3.5 text-neutral-400" />
                 </button>
               )}
+              {visibleCustomButtons.length > 0 && (
+                <div className="pt-2 space-y-1.5">
+                  {visibleCustomButtons.map((btn) => (
+                    <button
+                      key={`mob-nav-${btn.id}`}
+                      type="button"
+                      onClick={() => handleCustomNavButtonClick(btn)}
+                      style={{
+                        backgroundColor: btn.style === 'outline' ? 'transparent' : (btn.bgColor || theme.navbarButtonBg || accent),
+                        color: btn.textColor || (btn.style === 'outline' ? '#18231C' : (theme.navbarButtonTextColor || '#FFFFFF')),
+                        borderColor: btn.bgColor || '#DCD4C9',
+                      }}
+                      className={`w-full py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider flex items-center justify-between ${
+                        btn.style === 'outline' ? 'border' : 'shadow-2xs'
+                      }`}
+                    >
+                      <span>{btn.label}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
@@ -544,10 +644,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   setMobileMenuOpen(false);
                   onOpenAuth();
                 }}
-                style={{ backgroundColor: accent }}
-                className="w-full py-2 text-white text-xs font-bold rounded-lg shadow-xs"
+                style={{
+                  backgroundColor: theme.navbarButtonBg || accent,
+                  color: theme.navbarButtonTextColor || '#FFFFFF',
+                }}
+                className="w-full py-2 text-xs font-bold rounded-lg shadow-xs"
               >
-                Iniciar Sesión / Crear Cuenta
+                {theme.siteTexts?.loginButtonText || 'Iniciar Sesión / Crear Cuenta'}
               </button>
             )}
           </div>

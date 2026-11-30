@@ -17,6 +17,8 @@ import {
   MousePointer, 
   ExternalLink, 
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
   Loader2,
   CheckCircle2,
   AlertCircle
@@ -157,6 +159,7 @@ export const AdminPromosTab: React.FC<AdminPromosTabProps> = ({
       actionType: 'catalog',
       actionValue: '',
       style: (form.buttons?.length || 0) === 0 ? 'primary' : 'outline',
+      visible: true,
     };
     setForm((prev) => ({
       ...prev,
@@ -169,6 +172,16 @@ export const AdminPromosTab: React.FC<AdminPromosTabProps> = ({
       ...prev,
       buttons: (prev.buttons || []).map((b) => (b.id === id ? { ...b, ...updates } : b)),
     }));
+  };
+
+  const handleMoveButton = (index: number, direction: -1 | 1) => {
+    setForm((prev) => {
+      const list = [...(prev.buttons || [])];
+      const target = index + direction;
+      if (target < 0 || target >= list.length) return prev;
+      [list[index], list[target]] = [list[target], list[index]];
+      return { ...prev, buttons: list };
+    });
   };
 
   const handleRemoveButton = (id: string) => {
@@ -505,15 +518,18 @@ export const AdminPromosTab: React.FC<AdminPromosTabProps> = ({
                   {/* Buttons Preview inside Live Banner */}
                   <div className="mt-3 flex flex-wrap items-center gap-2 pt-1">
                     {(form.buttons && form.buttons.length > 0
-                      ? form.buttons
-                      : [{ id: 'b-default', label: form.primaryBtnText || 'VER CATÁLOGO', style: 'primary' as const }]
+                      ? form.buttons.filter((b) => b.visible !== false)
+                      : [{ id: 'b-default', label: form.primaryBtnText || 'VER CATÁLOGO', style: 'primary' as const, bgColor: undefined, textColor: undefined }]
                     ).map((btn) => (
                       <span
                         key={btn.id}
+                        style={{
+                          backgroundColor: btn.bgColor || (btn.style === 'primary' ? '#FDB813' : btn.style === 'secondary' ? '#FFFFFF' : 'rgba(0,0,0,0.4)'),
+                          color: btn.textColor || (btn.style === 'primary' || btn.style === 'secondary' ? '#18231C' : '#FFFFFF'),
+                          borderColor: btn.bgColor || 'rgba(255,255,255,0.7)',
+                        }}
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xs text-[10px] font-bold uppercase tracking-wider ${
-                          btn.style === 'primary'
-                            ? 'bg-[#FDB813] text-[#18231C]'
-                            : 'border border-white/70 text-white bg-black/40'
+                          btn.style === 'outline' && !btn.bgColor ? 'border' : ''
                         }`}
                       >
                         {btn.label}
@@ -891,23 +907,55 @@ export const AdminPromosTab: React.FC<AdminPromosTabProps> = ({
                   {form.buttons.map((btn, index) => (
                     <div
                       key={btn.id}
-                      className="p-3.5 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs space-y-3"
+                      className={`p-3.5 rounded-xs border shadow-2xs space-y-3 ${
+                        btn.visible === false ? 'bg-neutral-50 border-neutral-300 opacity-75' : 'bg-white border-[#DCD4C9]'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2 border-b border-[#DCD4C9]/40 pb-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9]/40 pb-2">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
                           <span className="w-4 h-4 rounded-full bg-[#18231C] text-white text-[9px] flex items-center justify-center font-mono">
                             {index + 1}
                           </span>
                           Botón {index + 1}: "{btn.label}"
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveButton(btn.id)}
-                          className="text-[11px] text-red-600 hover:text-red-800 font-semibold flex items-center gap-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          Quitar botón
-                        </button>
+
+                        <div className="flex items-center gap-2">
+                          <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4A453F] cursor-pointer mr-1">
+                            <input
+                              type="checkbox"
+                              checked={btn.visible !== false}
+                              onChange={(e) => handleUpdateButton(btn.id, { visible: e.target.checked })}
+                              className="accent-[#18231C]"
+                            />
+                            <span>Visible</span>
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveButton(index, -1)}
+                            disabled={index === 0}
+                            className="p-1 rounded-xs border border-[#DCD4C9] text-[#4A453F] hover:bg-[#FAF8F5] disabled:opacity-30 cursor-pointer"
+                            title="Subir orden"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveButton(index, 1)}
+                            disabled={index === (form.buttons?.length || 0) - 1}
+                            className="p-1 rounded-xs border border-[#DCD4C9] text-[#4A453F] hover:bg-[#FAF8F5] disabled:opacity-30 cursor-pointer"
+                            title="Bajar orden"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveButton(btn.id)}
+                            className="text-[11px] text-red-600 hover:text-red-800 font-semibold flex items-center gap-1 cursor-pointer ml-1"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Quitar
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -987,7 +1035,7 @@ export const AdminPromosTab: React.FC<AdminPromosTabProps> = ({
                         {/* 4. Estilo Visual */}
                         <div className="space-y-1">
                           <label className="block text-[10px] uppercase tracking-wider font-bold text-[#4A453F]">
-                            Estilo Visual
+                            Estilo Visual Base
                           </label>
                           <select
                             value={btn.style || 'primary'}
@@ -998,6 +1046,68 @@ export const AdminPromosTab: React.FC<AdminPromosTabProps> = ({
                             <option value="outline">Secundario (Borde Blanco)</option>
                             <option value="secondary">Blanco Opaco con Sombra</option>
                           </select>
+                        </div>
+
+                        {/* 5. Color Fondo Personalizado */}
+                        <div className="space-y-1">
+                          <label className="block text-[10px] uppercase tracking-wider font-bold text-[#4A453F]">
+                            Color de Fondo (opcional)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={btn.bgColor || '#FDB813'}
+                              onChange={(e) => handleUpdateButton(btn.id, { bgColor: e.target.value })}
+                              className="w-7 h-7 rounded-xs border border-[#DCD4C9] cursor-pointer p-0.5 bg-white shrink-0"
+                            />
+                            <input
+                              type="text"
+                              value={btn.bgColor || ''}
+                              onChange={(e) => handleUpdateButton(btn.id, { bgColor: e.target.value })}
+                              placeholder="Auto"
+                              className="flex-1 min-w-0 px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-mono text-[#18231C]"
+                            />
+                            {btn.bgColor && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateButton(btn.id, { bgColor: undefined })}
+                                className="text-[10px] text-[#6F6860] hover:text-[#18231C] px-1.5 py-1 border border-[#DCD4C9] rounded-xs"
+                              >
+                                Auto
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 6. Color Texto Personalizado */}
+                        <div className="space-y-1">
+                          <label className="block text-[10px] uppercase tracking-wider font-bold text-[#4A453F]">
+                            Color de Texto (opcional)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={btn.textColor || '#FFFFFF'}
+                              onChange={(e) => handleUpdateButton(btn.id, { textColor: e.target.value })}
+                              className="w-7 h-7 rounded-xs border border-[#DCD4C9] cursor-pointer p-0.5 bg-white shrink-0"
+                            />
+                            <input
+                              type="text"
+                              value={btn.textColor || ''}
+                              onChange={(e) => handleUpdateButton(btn.id, { textColor: e.target.value })}
+                              placeholder="Auto"
+                              className="flex-1 min-w-0 px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-mono text-[#18231C]"
+                            />
+                            {btn.textColor && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateButton(btn.id, { textColor: undefined })}
+                                className="text-[10px] text-[#6F6860] hover:text-[#18231C] px-1.5 py-1 border border-[#DCD4C9] rounded-xs"
+                              >
+                                Auto
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1234,7 +1344,9 @@ export const AdminPromosTab: React.FC<AdminPromosTabProps> = ({
                         <span
                           key={btn.id}
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-xs uppercase tracking-wider ${
-                            btn.style === 'primary'
+                            btn.visible === false
+                              ? 'bg-neutral-50 text-neutral-400 border border-neutral-200 line-through'
+                              : btn.style === 'primary'
                               ? 'bg-amber-100 text-amber-900 border border-amber-300'
                               : 'bg-neutral-100 text-neutral-800 border border-neutral-300'
                           }`}

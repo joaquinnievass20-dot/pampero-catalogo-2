@@ -2,6 +2,88 @@ import { CRMOrder, LeadVisit, SupplierOrder } from '../types';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from './encodingUtils';
 import { resolveConfiguredBranchName } from './rrhhBranches';
 
+export function excelSerialToIsoDate(serial: number): string {
+  if (!isFinite(serial) || serial < 20000 || serial > 80000) return '';
+  try {
+    const utcMs = Date.UTC(1899, 11, 30) + Math.round(serial) * 86400000;
+    const d = new Date(utcMs);
+    if (isNaN(d.getTime())) return '';
+    const y = d.getUTCFullYear();
+    if (y < 1990 || y > 2100) return '';
+    return d.toISOString().split('T')[0];
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeCRMDateValue(val: any, fallbackIso = ''): string {
+  if (val === null || val === undefined || val === '') return fallbackIso;
+  if (val instanceof Date) {
+    if (isNaN(val.getTime())) return fallbackIso;
+    const y = val.getFullYear();
+    return y >= 1990 && y <= 2100 ? val.toISOString().split('T')[0] : fallbackIso;
+  }
+  if (typeof val === 'number') {
+    const fromSerial = excelSerialToIsoDate(val);
+    return fromSerial || fallbackIso;
+  }
+  if (typeof val === 'object' && typeof val.toDate === 'function') {
+    try {
+      const d = val.toDate();
+      if (d instanceof Date && !isNaN(d.getTime()) && d.getFullYear() >= 1990 && d.getFullYear() <= 2100) {
+        return d.toISOString().split('T')[0];
+      }
+    } catch {}
+    return fallbackIso;
+  }
+
+  const s = fixUtf8Encoding(String(val)).trim();
+  if (!s) return fallbackIso;
+
+  // Guard against corrupt strings saved from Excel serials like "46295" or "46295-01" or "46295.0"
+  const serialMatch = s.match(/^(\d{5})(?:[-/.]\d+)?$/);
+  if (serialMatch) {
+    const conv = excelSerialToIsoDate(Number(serialMatch[1]));
+    if (conv) return conv;
+  }
+
+  // Standard YYYY-MM-DD or ISO datetime
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (year >= 1990 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${isoMatch[1]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // DD/MM/YYYY or D/M/YY
+  const slashMatch = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (slashMatch) {
+    const day = Number(slashMatch[1]);
+    const month = Number(slashMatch[2]);
+    let year = Number(slashMatch[3]);
+    if (slashMatch[3].length === 2) year += 2000;
+    if (year >= 1990 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // Numeric float string
+  if (/^\d{5}(?:\.\d+)?$/.test(s)) {
+    const conv = excelSerialToIsoDate(Math.floor(Number(s)));
+    if (conv) return conv;
+  }
+
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime()) && parsed.getFullYear() >= 1990 && parsed.getFullYear() <= 2100) {
+    return parsed.toISOString().split('T')[0];
+  }
+
+  return fallbackIso;
+}
+
 export function safeCellString(val: any): string {
   if (val === null || val === undefined) return '';
   if (val instanceof Date) {
@@ -92,11 +174,13 @@ export function normalizeLeadVisit(raw: any, indexFallback?: number): LeadVisit 
       ? Math.max(0, Math.round(safeCellNumber(rawUnits)))
       : undefined;
 
+  const todayIso = new Date().toISOString().split('T')[0];
+
   return {
     ...sanitized,
     id,
     trackingCode: safeCellString(sanitized.trackingCode) || undefined,
-    date: safeCellString(sanitized.date) || new Date().toISOString().split('T')[0],
+    date: normalizeCRMDateValue(sanitized.date, '') || normalizeCRMDateValue(sanitized.createdAt, todayIso),
     companyName: safeCellString(sanitized.companyName) || 'Empresa',
     contactName: safeCellString(sanitized.contactName),
     phone: safeCellString(sanitized.phone),
@@ -104,6 +188,8 @@ export function normalizeLeadVisit(raw: any, indexFallback?: number): LeadVisit 
     companyLocation: safeCellString(sanitized.companyLocation) || undefined,
     locationUrl: safeCellString(sanitized.locationUrl) || undefined,
     seller: safeCellString(sanitized.seller) || 'Sin asignar',
+    secondaryCollaborator: safeCellString(sanitized.secondaryCollaborator) || undefined,
+    registeredByBranchAccount: safeCellString(sanitized.registeredByBranchAccount) || undefined,
     branch: resolveConfiguredBranchName(safeCellString(sanitized.branch) || 'Pampero Maipú', undefined, false),
     status: (safeCellString(sanitized.status) || statusValue) as any,
     columnId: safeCellString(sanitized.columnId) || resolvedStep,
@@ -111,11 +197,11 @@ export function normalizeLeadVisit(raw: any, indexFallback?: number): LeadVisit 
     kanbanStep: safeCellString(sanitized.kanbanStep) || resolvedStep,
     objective: safeCellString(sanitized.objective),
     nextStep: safeCellString(sanitized.nextStep),
-    nextStepDate: safeCellString(sanitized.nextStepDate),
+    nextStepDate: normalizeCRMDateValue(sanitized.nextStepDate, ''),
     estimatedUnits: parsedUnits,
     notes: safeCellString(sanitized.notes),
-    observationDate: safeCellString(sanitized.observationDate) || undefined,
-    reminderDate: safeCellString(sanitized.reminderDate) || undefined,
+    observationDate: normalizeCRMDateValue(sanitized.observationDate, '') || undefined,
+    reminderDate: normalizeCRMDateValue(sanitized.reminderDate, '') || undefined,
     reminderTime: safeCellString(sanitized.reminderTime) || undefined,
     reminderNote: safeCellString(sanitized.reminderNote) || undefined,
     observationHistory: Array.isArray(sanitized.observationHistory) ? sanitized.observationHistory : undefined,
@@ -129,6 +215,7 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
   const sanitized = raw && typeof raw === 'object' ? sanitizeObjectEncoding(raw) : {};
   const id = sanitizeFirestoreDocId(sanitized.id, 'ord', indexFallback);
   const statusStr = safeCellString(sanitized.status || sanitized.columnId || 'cotizacion') || 'cotizacion';
+  const todayIso = new Date().toISOString().split('T')[0];
 
   return {
     ...sanitized,
@@ -136,7 +223,7 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
     orderNumber: safeCellString(sanitized.orderNumber) || safeCellString(sanitized.trackingCode) || id,
     trackingCode: safeCellString(sanitized.trackingCode) || undefined,
     originVisitId: safeCellString(sanitized.originVisitId) || undefined,
-    date: safeCellString(sanitized.date) || new Date().toISOString().split('T')[0],
+    date: normalizeCRMDateValue(sanitized.date, '') || normalizeCRMDateValue(sanitized.createdAt, todayIso),
     clientName: safeCellString(sanitized.clientName) || 'Cliente',
     clientPhone: safeCellString(sanitized.clientPhone),
     clientEmail: safeCellString(sanitized.clientEmail),
@@ -147,6 +234,8 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
     status: statusStr as any,
     columnId: safeCellString(sanitized.columnId) || statusStr,
     seller: safeCellString(sanitized.seller) || 'Sin asignar',
+    secondaryCollaborator: safeCellString(sanitized.secondaryCollaborator) || undefined,
+    registeredByBranchAccount: safeCellString(sanitized.registeredByBranchAccount) || undefined,
     branch: resolveConfiguredBranchName(safeCellString(sanitized.branch) || 'Pampero Maipú', undefined, false),
     totalUnits: Math.max(0, Math.round(safeCellNumber(sanitized.totalUnits))),
     totalEstimated: Math.max(0, Math.round(safeCellNumber(sanitized.totalEstimated))),
@@ -166,8 +255,8 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
     invoicePdfUploadedBy: safeCellString(sanitized.invoicePdfUploadedBy) || undefined,
     prepTags: Array.isArray(sanitized.prepTags) ? sanitized.prepTags : undefined,
     observations: safeCellString(sanitized.observations),
-    observationDate: safeCellString(sanitized.observationDate) || undefined,
-    reminderDate: safeCellString(sanitized.reminderDate) || undefined,
+    observationDate: normalizeCRMDateValue(sanitized.observationDate, '') || undefined,
+    reminderDate: normalizeCRMDateValue(sanitized.reminderDate, '') || undefined,
     reminderTime: safeCellString(sanitized.reminderTime) || undefined,
     reminderNote: safeCellString(sanitized.reminderNote) || undefined,
     observationHistory: Array.isArray(sanitized.observationHistory) ? sanitized.observationHistory : undefined,
@@ -180,15 +269,16 @@ export function normalizeSupplierOrder(raw: any, indexFallback?: number): Suppli
   const sanitized = raw && typeof raw === 'object' ? sanitizeObjectEncoding(raw) : {};
   const id = sanitizeFirestoreDocId(sanitized.id, 'sup', indexFallback);
   const statusStr = (safeCellString(sanitized.status) || 'borrador') as any;
+  const todayIso = new Date().toISOString().split('T')[0];
 
   return {
     ...sanitized,
     id,
     orderNumber: safeCellString(sanitized.orderNumber) || `PROV-${id.slice(-4)}`,
     supplierName: safeCellString(sanitized.supplierName) || 'Macata',
-    orderDate: safeCellString(sanitized.orderDate) || new Date().toISOString().split('T')[0],
-    estimatedArrivalDate: safeCellString(sanitized.estimatedArrivalDate),
-    actualArrivalDate: safeCellString(sanitized.actualArrivalDate) || undefined,
+    orderDate: normalizeCRMDateValue(sanitized.orderDate, todayIso),
+    estimatedArrivalDate: normalizeCRMDateValue(sanitized.estimatedArrivalDate, ''),
+    actualArrivalDate: normalizeCRMDateValue(sanitized.actualArrivalDate, '') || undefined,
     status: statusStr,
     itemsCount: Math.max(0, Math.round(safeCellNumber(sanitized.itemsCount))),
     totalAmount: Math.max(0, Math.round(safeCellNumber(sanitized.totalAmount))),

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { UserSession, ThemeConfig, InternalChatThread } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, User, ArrowRight, Users, Wallet, MessageSquare, Phone } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock } from 'lucide-react';
 import { subscribeToFirestoreEmployees } from '../services/firebase';
 import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
+import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock } from '../utils/staffHelpers';
 
 interface HubViewProps {
   userSession: UserSession;
@@ -20,6 +21,22 @@ interface HubViewProps {
   unreadChatCount?: number;
   unreadChatThreads?: InternalChatThread[];
   onOpenChat?: (threadId?: string) => void;
+}
+
+interface HubCardDescriptor {
+  id: string;
+  title: string;
+  description: string;
+  btnText: string;
+  btnId: string;
+  onClick: () => void;
+  hoverBorderClass: string;
+  iconBoxClass: string;
+  iconEl: React.ReactNode;
+  defaultBtnBg: string;
+  defaultBtnText: string;
+  defaultArrowColor: string;
+  badgeCount?: number;
 }
 
 export const HubView: React.FC<HubViewProps> = ({
@@ -38,7 +55,6 @@ export const HubView: React.FC<HubViewProps> = ({
   onOpenChat,
 }) => {
   const accent = theme?.accentColor || '#FDB813';
-  // Hub Pampero oficial: Verde profundo #18231C con acentos dorados
   const hubBg = (theme?.hubBgColor && theme.hubBgColor !== '#FAF8F5' && theme.hubBgColor !== '#FFFFFF' && theme.hubBgColor !== '#F5F2EC')
     ? theme.hubBgColor
     : '#18231C';
@@ -46,6 +62,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const hubText = theme?.hubTextColor || (isHubDark ? '#F5F2EC' : '#18231C');
 
   const [livePermTick, setLivePermTick] = useState(0);
+  const { collaborators, employees, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators();
 
   useEffect(() => {
     if (userSession.role !== 'employee') return;
@@ -60,17 +77,176 @@ export const HubView: React.FC<HubViewProps> = ({
   const canSeeRRHH = hasRRHHAccess(userSession) && Boolean(onOpenRRHH);
   const canSeeCosts = hasCostsAccess(userSession) && Boolean(onOpenCosts);
   const canSeeAdminPanel = hasAdminPanelAccess(userSession);
-
   const canSeeContacts = Boolean(onOpenContacts);
 
-  const visibleCardsCount =
-    (canSeeCRM ? 1 : 0) +
-    (canSeeRRHH ? 1 : 0) +
-    (canSeeCosts ? 1 : 0) +
-    (canSeeContacts ? 1 : 0) +
-    (canSeeAdminPanel ? 1 : 0) +
-    (onOpenChat ? 1 : 0) +
-    1; // Catálogo Público siempre visible
+  const operatorName =
+    userSession.clientData?.fullName ||
+    (userSession.role === 'admin' ? 'Administrador Maestro Joaquín Nievas' : userSession.email?.split('@')[0] || 'Operador');
+
+  const operatorBranch = (userSession as any).branch || 'Gran Mendoza';
+  const st = theme?.siteTexts;
+  const isBranchPC = isBranchAccountSession(userSession, employees);
+
+  const orderedCards = useMemo(() => {
+    const cards: HubCardDescriptor[] = [];
+
+    if (canSeeCRM) {
+      cards.push({
+        id: 'crm',
+        title: st?.hubCrmCardText || 'Gestión / CRM',
+        description: st?.hubCrmCardDesc || 'Tablero Kanban con cotizaciones entrantes, pedidos en curso, visitas a empresas y seguimiento comercial.',
+        btnText: st?.hubCrmBtnText || 'Ir a Gestión / CRM',
+        btnId: 'btn-hub-crm',
+        onClick: onOpenCRM,
+        hoverBorderClass: 'hover:border-[#B9522F]',
+        iconBoxClass: 'bg-amber-50 text-[#B9522F] border-amber-200',
+        iconEl: <LayoutDashboard className="w-8 h-8" />,
+        defaultBtnBg: '#B9522F',
+        defaultBtnText: '#FFFFFF',
+        defaultArrowColor: '#FFFFFF',
+      });
+    }
+
+    if (canSeeRRHH && onOpenRRHH) {
+      cards.push({
+        id: 'rrhh',
+        title: st?.hubRrhhCardText || 'RRHH',
+        description: st?.hubRrhhCardDesc || 'Legajos de personal, fichaje de llegada con horario y GPS exacto por local, horarios y vacaciones.',
+        btnText: st?.hubRrhhBtnText || 'Ir a RRHH',
+        btnId: 'btn-hub-rrhh',
+        onClick: onOpenRRHH,
+        hoverBorderClass: 'hover:border-emerald-700',
+        iconBoxClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        iconEl: <Users className="w-8 h-8" />,
+        defaultBtnBg: '#047857',
+        defaultBtnText: '#FFFFFF',
+        defaultArrowColor: '#FFFFFF',
+      });
+    }
+
+    if (canSeeCosts && onOpenCosts) {
+      cards.push({
+        id: 'costs',
+        title: st?.hubCostsCardText || 'Costos & Finanzas',
+        description: st?.hubCostsCardDesc || 'Dashboard de situación y liquidez, cheques emitidos y recibidos, caja chica por local y control de costos.',
+        btnText: st?.hubCostsBtnText || 'Ir a Costos',
+        btnId: 'btn-hub-costs',
+        onClick: onOpenCosts,
+        hoverBorderClass: 'hover:border-[#18231C]',
+        iconBoxClass: 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]',
+        iconEl: <Wallet className="w-8 h-8" />,
+        defaultBtnBg: '#18231C',
+        defaultBtnText: '#F5F2EC',
+        defaultArrowColor: '#FDB813',
+      });
+    }
+
+    if (canSeeContacts && onOpenContacts) {
+      cards.push({
+        id: 'contacts',
+        title: st?.hubContactsCardText || 'Contactos',
+        description: st?.hubContactsCardDesc || 'Base unificada con filtros dinámicos para colaboradores, clientes, proveedores y cuentas importantes (ARCA, ATM, bancos y servicios).',
+        btnText: st?.hubContactsBtnText || 'Ir a Contactos',
+        btnId: 'btn-hub-contacts',
+        onClick: onOpenContacts,
+        hoverBorderClass: 'hover:border-teal-700',
+        iconBoxClass: 'bg-teal-50 text-teal-800 border-teal-200',
+        iconEl: <Phone className="w-8 h-8" />,
+        defaultBtnBg: '#0F766E',
+        defaultBtnText: '#FFFFFF',
+        defaultArrowColor: '#FFFFFF',
+      });
+    }
+
+    if (onOpenChat) {
+      cards.push({
+        id: 'chat',
+        title: st?.hubChatCardText || 'Chat Interno',
+        description: (st?.hubChatCardDesc || 'Mensajería directa en tiempo real entre administradores, colaboradores de locales y clientes registrados.').replace(/\bempleados\b/gi, 'colaboradores'),
+        btnText: st?.hubChatBtnText || 'Abrir Chat',
+        btnId: 'btn-hub-chat',
+        onClick: () => onOpenChat(),
+        hoverBorderClass: 'hover:border-blue-700',
+        iconBoxClass: 'bg-blue-50 text-blue-700 border-blue-200',
+        iconEl: <MessageSquare className="w-8 h-8" />,
+        defaultBtnBg: '#1D4ED8',
+        defaultBtnText: '#FFFFFF',
+        defaultArrowColor: '#FFFFFF',
+        badgeCount: unreadChatCount,
+      });
+    }
+
+    if (canSeeAdminPanel) {
+      cards.push({
+        id: 'admin',
+        title: st?.hubAdminCardText || 'Panel de Control',
+        description: st?.hubAdminCardDesc || 'Administración de catálogo, precios, promociones, operadores, locales y configuración integral.',
+        btnText: st?.hubAdminBtnText || 'Panel de Control',
+        btnId: 'btn-hub-admin',
+        onClick: onOpenAdmin,
+        hoverBorderClass: 'hover:border-[#18231C]',
+        iconBoxClass: 'bg-neutral-100 text-[#18231C] border-neutral-300',
+        iconEl: <Settings className="w-8 h-8" />,
+        defaultBtnBg: '#18231C',
+        defaultBtnText: '#F5F2EC',
+        defaultArrowColor: '#FDB813',
+      });
+    }
+
+    cards.push({
+      id: 'catalog',
+      title: st?.hubCatalogCardText || 'Catálogo Público',
+      description: st?.hubCatalogCardDesc || 'Acceso directo a la tienda y catálogo de productos para consultar prendas, precios y visualización desde la vista del cliente.',
+      btnText: st?.hubCatalogBtnText || 'Ver Catálogo',
+      btnId: 'btn-hub-catalog',
+      onClick: onOpenCatalog,
+      hoverBorderClass: 'hover:border-[#FDB813]',
+      iconBoxClass: 'bg-amber-50/60 text-[#18231C] border-amber-300',
+      iconEl: <ShoppingBag className="w-8 h-8" style={{ color: accent }} />,
+      defaultBtnBg: accent,
+      defaultBtnText: '#18231C',
+      defaultArrowColor: '#18231C',
+    });
+
+    const hiddenSet = new Set(Array.isArray(theme?.hubHiddenCards) ? theme.hubHiddenCards : []);
+    const visible = cards.filter((c) => !hiddenSet.has(c.id));
+
+    const useAlpha = theme?.hubUseAlphabeticalOrder !== false;
+    if (useAlpha) {
+      return [...visible].sort((a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base' }));
+    }
+
+    const customOrder = Array.isArray(theme?.hubCardsOrder) ? theme.hubCardsOrder : [];
+    return [...visible].sort((a, b) => {
+      const ia = customOrder.indexOf(a.id);
+      const ib = customOrder.indexOf(b.id);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.title.localeCompare(b.title, 'es', { sensitivity: 'base' });
+    });
+  }, [
+    canSeeCRM,
+    canSeeRRHH,
+    canSeeCosts,
+    canSeeContacts,
+    canSeeAdminPanel,
+    onOpenCRM,
+    onOpenRRHH,
+    onOpenCosts,
+    onOpenContacts,
+    onOpenChat,
+    onOpenAdmin,
+    onOpenCatalog,
+    unreadChatCount,
+    accent,
+    st,
+    theme?.hubHiddenCards,
+    theme?.hubUseAlphabeticalOrder,
+    theme?.hubCardsOrder,
+  ]);
+
+  const visibleCardsCount = orderedCards.length;
 
   const gridColsClass =
     visibleCardsCount >= 5
@@ -80,13 +256,6 @@ export const HubView: React.FC<HubViewProps> = ({
         : visibleCardsCount === 3
           ? 'grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8'
           : 'grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 max-w-3xl mx-auto w-full';
-
-  const operatorName =
-    userSession.clientData?.fullName ||
-    (userSession.role === 'admin' ? 'Administrador Maestro Joaquín Nievas' : userSession.email?.split('@')[0] || 'Operador');
-
-  const operatorBranch = (userSession as any).branch || 'Gran Mendoza';
-  const st = theme?.siteTexts;
 
   return (
     <div className="min-h-screen bg-[#F5F2EC] flex flex-col font-sans selection:bg-[#FDB813] selection:text-black">
@@ -184,7 +353,7 @@ export const HubView: React.FC<HubViewProps> = ({
       {/* Main Hub Content */}
       <main className="flex-1 flex flex-col justify-center max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10 sm:py-16">
         {/* Welcome Banner */}
-        <div className="text-center mb-10 sm:mb-14">
+        <div className="text-center mb-8 sm:mb-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#18231C] text-amber-400 text-xs font-extrabold uppercase tracking-widest mb-4 shadow-xs">
             <span>Sesión Autorizada · {userSession.role === 'admin' ? 'Modo Administración' : 'Modo Operador'}</span>
           </div>
@@ -196,6 +365,95 @@ export const HubView: React.FC<HubViewProps> = ({
               <>Bienvenido/a, <strong className="text-[#18231C]">{operatorName}</strong>. Seleccioná el área a la que deseás ingresar:</>
             )}
           </p>
+
+          {/* Selector de Colaborador Individual Activo solo en cuentas de sucursal */}
+          {isBranchPC && (
+            <div
+              className={`mt-5 max-w-2xl mx-auto p-3 rounded-xs border flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs ${
+                !activeOperator
+                  ? 'bg-amber-50 border-amber-400 text-amber-950 shadow-xs'
+                  : 'bg-emerald-50/70 border-emerald-300 text-[#18231C] shadow-2xs'
+              }`}
+            >
+              <div className="flex items-center gap-2 font-bold">
+                {activeOperator ? (
+                  <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                ) : (
+                  <Lock className="w-4 h-4 text-[#B9522F] shrink-0" />
+                )}
+                <span>
+                  {activeOperator
+                    ? `Colaborador validado: ${activeOperator}`
+                    : 'Cuenta de sucursal: identificá tu usuario con contraseña para operar'}
+                </span>
+              </div>
+
+              {activeOperator ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className="px-2 py-1 rounded-xs bg-white border border-emerald-300 text-emerald-800 font-mono text-[11px] font-bold flex items-center gap-1 tabular-nums"
+                    title="Se cierra automáticamente tras 2 minutos sin actividad"
+                  >
+                    <Clock className="w-3 h-3" />
+                    {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      requestBranchOperatorUnlock({
+                        reason: 'Ingresá tu contraseña personal para cambiar el colaborador activo en esta sucursal.',
+                      })
+                    }
+                    className="px-2.5 py-1.5 bg-[#18231C] text-[#FDB813] text-[10px] font-bold uppercase tracking-wider rounded-xs hover:bg-black cursor-pointer"
+                  >
+                    Cambiar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={lockOperatorNow}
+                    className="px-2.5 py-1.5 bg-white border border-[#DCD4C9] text-[#6F6860] hover:text-red-700 hover:border-red-300 text-[10px] font-bold uppercase tracking-wider rounded-xs cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val) {
+                        requestBranchOperatorUnlock({
+                          preferredCollaborator: val,
+                          reason: `Ingresá la contraseña personal de ${val} para habilitar su sesión en esta sucursal.`,
+                        });
+                      }
+                    }}
+                    className="flex-1 sm:w-52 px-2.5 py-1.5 rounded-xs border border-amber-300 bg-white text-xs font-bold text-[#18231C] outline-none cursor-pointer"
+                  >
+                    <option value="">Elegir colaborador...</option>
+                    {collaborators.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      requestBranchOperatorUnlock({
+                        reason: 'Ingresá tu usuario y contraseña personal para habilitar operaciones en esta sucursal.',
+                      })
+                    }
+                    className="px-3 py-1.5 bg-[#18231C] text-[#FDB813] text-[10px] font-bold uppercase tracking-wider rounded-xs hover:bg-black cursor-pointer shrink-0 flex items-center gap-1"
+                  >
+                    <Lock className="w-3 h-3" />
+                    Validar
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Notificación Banner de Mensajes Nuevos en Chat Interno */}
@@ -230,179 +488,53 @@ export const HubView: React.FC<HubViewProps> = ({
           </div>
         )}
 
-        {/* Dynamic Action Cards */}
+        {/* Dynamic Action Cards (Ordered Alphabetically or by Custom Order) */}
         <div className={`grid ${gridColsClass}`}>
-          {/* 1. Gestión / CRM */}
-          {canSeeCRM && (
-            <div className="bg-white rounded-xs border-2 border-[#DCD4C9] hover:border-[#B9522F] shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative">
-              <div className="relative w-16 h-16 rounded-xs bg-amber-50 text-[#B9522F] flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border border-amber-200">
-                <LayoutDashboard className="w-8 h-8" />
-              </div>
-              <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
-                {st?.hubCrmCardText || 'Gestión / CRM'}
-              </h2>
-              <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
-                {st?.hubCrmCardDesc || 'Tablero Kanban con cotizaciones entrantes, pedidos en curso, visitas a empresas y seguimiento comercial.'}
-              </p>
-              <button
-                type="button"
-                id="btn-hub-crm"
-                onClick={onOpenCRM}
-                className="w-full py-3.5 px-4 rounded-xs bg-[#B9522F] hover:bg-[#9E3E1E] text-white text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border border-[#B9522F]"
-              >
-                <span>{st?.hubCrmBtnText || 'Ir a Gestión / CRM'}</span>
-                <ArrowRight className="w-4 h-4 shrink-0 text-white group-hover:translate-x-1 transition-transform" />
-              </button>
-            </div>
-          )}
+          {orderedCards.map((card) => {
+            const customColors = theme?.hubCardBtnColors?.[card.id];
+            const btnBg = customColors?.bg || card.defaultBtnBg;
+            const btnText = customColors?.text || card.defaultBtnText;
+            const arrowColor = customColors?.text || card.defaultArrowColor;
 
-          {/* 2. RRHH */}
-          {canSeeRRHH && onOpenRRHH && (
-            <div className="bg-white rounded-xs border-2 border-[#DCD4C9] hover:border-emerald-700 shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative">
-              <div className="w-16 h-16 rounded-xs bg-emerald-50 text-emerald-800 flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border border-emerald-200">
-                <Users className="w-8 h-8" />
-              </div>
-              <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
-                {st?.hubRrhhCardText || 'RRHH'}
-              </h2>
-              <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
-                {st?.hubRrhhCardDesc || 'Legajos de personal, fichaje de llegada con horario y GPS exacto por local, horarios y vacaciones.'}
-              </p>
-              <button
-                type="button"
-                id="btn-hub-rrhh"
-                onClick={onOpenRRHH}
-                className="w-full py-3.5 px-4 rounded-xs bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border border-emerald-700"
+            return (
+              <div
+                key={card.id}
+                style={{
+                  backgroundColor: theme?.hubCardBgColor || '#FFFFFF',
+                  borderColor: theme?.hubBorderColor || '#DCD4C9',
+                }}
+                className={`bg-white rounded-xs border-2 ${card.hoverBorderClass} shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative`}
               >
-                <span>{st?.hubRrhhBtnText || 'Ir a RRHH'}</span>
-                <ArrowRight className="w-4 h-4 shrink-0 text-white group-hover:translate-x-1 transition-transform" />
-              </button>
-            </div>
-          )}
-
-          {/* 2B. Costos & Finanzas (Solo Administradores y Encargados autorizados) */}
-          {canSeeCosts && onOpenCosts && (
-            <div className="bg-white rounded-xs border-2 border-[#DCD4C9] hover:border-[#18231C] shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative">
-              <div className="w-16 h-16 rounded-xs bg-[#FAF8F5] text-[#18231C] flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border border-[#DCD4C9]">
-                <Wallet className="w-8 h-8" />
+                <div className={`relative w-16 h-16 rounded-xs flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border ${card.iconBoxClass}`}>
+                  {card.iconEl}
+                  {typeof card.badgeCount === 'number' && card.badgeCount > 0 && (
+                    <span className="absolute -top-2 -right-2 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider shadow-md border-2 border-white tabular-nums">
+                      {card.badgeCount}
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
+                  {card.title}
+                </h2>
+                <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
+                  {card.description}
+                </p>
+                <button
+                  type="button"
+                  id={card.btnId}
+                  onClick={card.onClick}
+                  style={{ backgroundColor: btnBg, color: btnText, borderColor: btnBg }}
+                  className="w-full py-3.5 px-4 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
+                >
+                  <span>{card.btnText}</span>
+                  <ArrowRight
+                    style={{ color: arrowColor }}
+                    className="w-4 h-4 shrink-0 group-hover:translate-x-1 transition-transform"
+                  />
+                </button>
               </div>
-              <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
-                {st?.hubCostsCardText || 'Costos & Finanzas'}
-              </h2>
-              <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
-                {st?.hubCostsCardDesc || 'Dashboard de situación y liquidez, cheques emitidos y recibidos, caja chica por local y control de costos.'}
-              </p>
-              <button
-                type="button"
-                id="btn-hub-costs"
-                onClick={onOpenCosts}
-                className="w-full py-3.5 px-4 rounded-xs bg-[#18231C] hover:bg-black text-[#F5F2EC] text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border border-[#18231C]"
-              >
-                <span>{st?.hubCostsBtnText || 'Ir a Costos'}</span>
-                <ArrowRight className="w-4 h-4 shrink-0 text-[#FDB813] group-hover:translate-x-1 transition-transform" />
-              </button>
-            </div>
-          )}
-
-          {/* 2C. Contactos (Base unificada: Colaboradores, Clientes, Proveedores, Cuentas Importantes) */}
-          {canSeeContacts && onOpenContacts && (
-            <div className="bg-white rounded-xs border-2 border-[#DCD4C9] hover:border-teal-700 shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative">
-              <div className="w-16 h-16 rounded-xs bg-teal-50 text-teal-800 flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border border-teal-200">
-                <Phone className="w-8 h-8" />
-              </div>
-              <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
-                Contactos
-              </h2>
-              <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
-                Base unificada con filtros dinámicos para colaboradores, clientes, proveedores y cuentas importantes (ARCA, ATM, bancos y servicios).
-              </p>
-              <button
-                type="button"
-                id="btn-hub-contacts"
-                onClick={onOpenContacts}
-                className="w-full py-3.5 px-4 rounded-xs bg-teal-700 hover:bg-teal-800 text-white text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border border-teal-700"
-              >
-                <span>Ir a Contactos</span>
-                <ArrowRight className="w-4 h-4 shrink-0 text-white group-hover:translate-x-1 transition-transform" />
-              </button>
-            </div>
-          )}
-
-          {/* 2D. Chat Interno (Mensajería directa Administradores / Colaboradores / Clientes) */}
-          {onOpenChat && (
-            <div className="bg-white rounded-xs border-2 border-[#DCD4C9] hover:border-blue-700 shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative">
-              <div className="relative w-16 h-16 rounded-xs bg-blue-50 text-blue-700 flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border border-blue-200">
-                <MessageSquare className="w-8 h-8" />
-                {unreadChatCount > 0 && (
-                  <span className="absolute -top-2 -right-2 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider shadow-md border-2 border-white tabular-nums">
-                    {unreadChatCount}
-                  </span>
-                )}
-              </div>
-              <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
-                {st?.hubChatCardText || 'Chat Interno'}
-              </h2>
-              <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
-                {(st?.hubChatCardDesc || 'Mensajería directa en tiempo real entre administradores, colaboradores de locales y clientes registrados.').replace(/\bempleados\b/gi, 'colaboradores')}
-              </p>
-              <button
-                type="button"
-                id="btn-hub-chat"
-                onClick={() => onOpenChat()}
-                className="w-full py-3.5 px-4 rounded-xs bg-blue-700 hover:bg-blue-800 text-white text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border border-blue-700"
-              >
-                <span>{st?.hubChatBtnText || 'Abrir Chat'}</span>
-                <ArrowRight className="w-4 h-4 shrink-0 text-white group-hover:translate-x-1 transition-transform" />
-              </button>
-            </div>
-          )}
-
-          {/* 3. Panel de Control (Oculto para colaboradores sin ventanas habilitadas) */}
-          {canSeeAdminPanel && (
-            <div className="bg-white rounded-xs border-2 border-[#DCD4C9] hover:border-[#18231C] shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group">
-              <div className="w-16 h-16 rounded-xs bg-neutral-100 text-[#18231C] flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border border-neutral-300">
-                <Settings className="w-8 h-8" />
-              </div>
-              <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
-                {st?.hubAdminCardText || 'Panel de Control'}
-              </h2>
-              <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
-                {st?.hubAdminCardDesc || 'Administración de catálogo, precios, promociones, operadores, locales y configuración integral.'}
-              </p>
-              <button
-                type="button"
-                id="btn-hub-admin"
-                onClick={onOpenAdmin}
-                className="w-full py-3.5 px-4 rounded-xs bg-[#18231C] hover:bg-black text-[#F5F2EC] text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border border-[#18231C]"
-              >
-                <span>{st?.hubAdminBtnText || 'Panel de Control'}</span>
-                <ArrowRight className="w-4 h-4 shrink-0 text-[#FDB813] group-hover:translate-x-1 transition-transform" />
-              </button>
-            </div>
-          )}
-
-          {/* 4. Catálogo Público */}
-          <div className="bg-white rounded-xs border-2 border-[#DCD4C9] hover:border-[#FDB813] shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group">
-            <div className="w-16 h-16 rounded-xs bg-amber-50/60 text-[#18231C] flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border border-amber-300">
-              <ShoppingBag className="w-8 h-8" style={{ color: accent }} />
-            </div>
-            <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
-              {st?.hubCatalogCardText || 'Catálogo Público'}
-            </h2>
-            <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
-              {st?.hubCatalogCardDesc || 'Acceso directo a la tienda y catálogo de productos para consultar prendas, precios y visualización desde la vista del cliente.'}
-            </p>
-            <button
-              type="button"
-              id="btn-hub-catalog"
-              onClick={onOpenCatalog}
-              style={{ backgroundColor: accent, borderColor: accent }}
-              className="w-full py-3.5 px-4 rounded-xs hover:brightness-105 text-[#18231C] text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
-            >
-              <span>{st?.hubCatalogBtnText || 'Ver Catálogo'}</span>
-              <ArrowRight className="w-4 h-4 shrink-0 text-[#18231C] group-hover:translate-x-1 transition-transform" />
-            </button>
-          </div>
+            );
+          })}
         </div>
       </main>
     </div>

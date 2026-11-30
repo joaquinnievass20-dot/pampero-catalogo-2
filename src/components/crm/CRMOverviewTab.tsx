@@ -10,6 +10,8 @@ import { KanbanColumnConfig } from '../../services/firebase';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
+import { normalizeCRMDateValue } from '../../utils/crmNormalizers';
+import { isBranchAccountName, useIndividualCollaborators } from '../../utils/staffHelpers';
 import {
   AlertTriangle,
   ArrowRight,
@@ -47,17 +49,12 @@ const MONTH_LABELS_ES = [
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
 
-function parseDateMonthKey(raw?: string): string {
-  if (!raw) return '';
-  const s = String(raw).trim();
-  if (/^\d{4}-\d{2}/.test(s)) return s.slice(0, 7);
-  const slash = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
-  if (slash) return `${slash[3]}-${slash[2]}`;
-  const d = new Date(s);
-  if (!isNaN(d.getTime())) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  }
-  return '';
+function parseDateMonthKey(raw?: any): string {
+  const iso = normalizeCRMDateValue(raw, '');
+  if (!iso || !/^\d{4}-\d{2}/.test(iso)) return '';
+  const year = Number(iso.slice(0, 4));
+  if (year < 1990 || year > 2100) return '';
+  return iso.slice(0, 7);
 }
 
 function formatMonthLabel(ym: string): string {
@@ -85,6 +82,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
   onSelectOrder,
 }) => {
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
+  const { employees } = useIndividualCollaborators();
 
   const [branchFilter, setBranchFilter] = useState<string>(() => {
     if (crmScope !== 'all' && assignedBranch && assignedBranch.toLowerCase() !== 'todas') {
@@ -116,9 +114,9 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
 
   const matchesDateRange = (raw?: string): boolean => {
     if (monthFilter === 'todos' && !fromDate && !toDate) return true;
-    const mk = parseDateMonthKey(raw);
+    const isoDay = normalizeCRMDateValue(raw, '');
+    const mk = isoDay ? isoDay.slice(0, 7) : '';
     if (monthFilter !== 'todos' && mk !== monthFilter) return false;
-    const isoDay = raw && /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
     if (fromDate && isoDay && isoDay < fromDate) return false;
     if (toDate && isoDay && isoDay > toDate) return false;
     if ((fromDate || toDate) && !isoDay) return false;
@@ -149,7 +147,21 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
     const n = normKey(raw);
     if (n === 'cancelado') return 'cancelado';
     const match = companyColumns.find((c) => c.id === raw || normKey(c.id) === n || normKey(c.label) === n);
-    return match ? match.id : companyColumns[0]?.id || 'cotizacion';
+    if (match) return match.id;
+    if (n.includes('cotiz')) return companyColumns[0]?.id || 'cotizacion';
+    if (n.includes('sena') || n.includes('aprob')) return companyColumns[1]?.id || 'sena_50';
+    if (n.includes('prod') || n.includes('bordad') || n.includes('taller')) return companyColumns[2]?.id || 'produccion';
+    if (n.includes('listo') || n.includes('retir')) return companyColumns[3]?.id || 'listo';
+    if (n.includes('entreg') || n.includes('cerrad')) return companyColumns[companyColumns.length - 1]?.id || 'entregado';
+    return companyColumns[0]?.id || 'cotizacion';
+  };
+
+  const resolveTaskCol = (t: CRMTask): string => {
+    const raw = String(t.columnId || '').trim();
+    const n = normKey(raw);
+    const match = taskColumns.find((c) => c.id === raw || normKey(c.id) === n || normKey(c.label) === n);
+    if (match) return match.id;
+    return taskColumns[0]?.id || 'pendiente';
   };
 
   const filteredVisits = useMemo(() => {
@@ -207,35 +219,115 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
     });
   }, [companyColumns, filteredOrders]);
 
-  // Collaborator task summary
-  const tasksByCollaborator = useMemo(() => {
-    const map = new Map<string, { name: string; total: number; completed: number; overdue: number; sumPct: number }>();
+  const tasksByStage = useMemo(() => {
+    return taskColumns.map((col) => {
+      const items = filteredTasks.filter((t) => resolveTaskCol(t) === col.id);
+      return { col, count: items.length };
+    });
+  }, [taskColumns, filteredTasks]);
+
+  // Collaborator performance summary across Visits, Orders & Tasks (prioritizing secondary individual collaborator over store PC accounts)
+  const collaboratorPerformance = useMemo(() => {
+    type CollabRow = {
+      name: string;
+      isUnassignedBucket: boolean;
+      visitsCount: number;
+      ordersCount: number;
+      tasksTotal: number;
+      tasksCompleted: number;
+      tasksOverdue: number;
+      sumPct: number;
+    };
+    const map = new Map<string, CollabRow>();
     const todayStr = new Date().toISOString().split('T')[0];
 
+    const ensureRow = (label: string, isUnassignedBucket = false): CollabRow => {
+      const existing = map.get(label);
+      if (existing) return existing;
+      const created: CollabRow = {
+        name: label,
+        isUnassignedBucket,
+        visitsCount: 0,
+        ordersCount: 0,
+        tasksTotal: 0,
+        tasksCompleted: 0,
+        tasksOverdue: 0,
+        sumPct: 0,
+      };
+      map.set(label, created);
+      return created;
+    };
+
+    const resolveSingleIndividual = (secondary?: string, primary?: string): { label: string; unassigned: boolean } => {
+      const sec = fixUtf8Encoding(String(secondary || '')).trim();
+      if (sec && sec.toLowerCase() !== 'sin asignar' && !isBranchAccountName(sec, employees)) {
+        return { label: sec, unassigned: false };
+      }
+      const pri = fixUtf8Encoding(String(primary || '')).trim();
+      if (pri && pri.toLowerCase() !== 'sin asignar' && !isBranchAccountName(pri, employees)) {
+        return { label: pri, unassigned: false };
+      }
+      if (pri && isBranchAccountName(pri, employees)) {
+        return { label: `Sin operador (${pri})`, unassigned: true };
+      }
+      return { label: 'Sin operador asignado', unassigned: true };
+    };
+
+    filteredVisits.forEach((v) => {
+      const { label, unassigned } = resolveSingleIndividual(v.secondaryCollaborator, v.seller);
+      ensureRow(label, unassigned).visitsCount += 1;
+    });
+
+    filteredOrders.forEach((o) => {
+      const { label, unassigned } = resolveSingleIndividual(o.secondaryCollaborator, o.seller);
+      ensureRow(label, unassigned).ordersCount += 1;
+    });
+
     filteredTasks.forEach((t) => {
-      const people = Array.from(
-        new Set([t.assignedTo, ...(Array.isArray(t.assignedToList) ? t.assignedToList : [])].map((x) => fixUtf8Encoding(String(x || '').trim())).filter(Boolean))
-      );
-      if (people.length === 0) people.push('Sin asignar');
+      const secIndividuals = [
+        t.secondaryCollaborator,
+        ...(Array.isArray(t.secondaryCollaborators) ? t.secondaryCollaborators : []),
+      ]
+        .map((x) => fixUtf8Encoding(String(x || '')).trim())
+        .filter((x) => Boolean(x) && x.toLowerCase() !== 'sin asignar' && !isBranchAccountName(x, employees));
+
+      const primaryAll = [t.assignedTo, ...(Array.isArray(t.assignedToList) ? t.assignedToList : [])]
+        .map((x) => fixUtf8Encoding(String(x || '')).trim())
+        .filter((x) => Boolean(x) && x.toLowerCase() !== 'sin asignar');
+
+      const primaryIndividuals = primaryAll.filter((x) => !isBranchAccountName(x, employees));
+      const people = Array.from(new Set([...secIndividuals, ...primaryIndividuals]));
+
+      let isUnassigned = false;
+      if (people.length === 0) {
+        isUnassigned = true;
+        const branchAcct = primaryAll.find((x) => isBranchAccountName(x, employees));
+        people.push(branchAcct ? `Sin operador (${branchAcct})` : 'Sin operador asignado');
+      }
+
       const isDone = (t.columnId || '') === lastTaskColId || Number(t.progressPercent) >= 100;
       const isOv = !isDone && Boolean(t.dueDate) && String(t.dueDate) < todayStr;
+
       people.forEach((p) => {
-        const cur = map.get(p) || { name: p, total: 0, completed: 0, overdue: 0, sumPct: 0 };
-        cur.total += 1;
-        if (isDone) cur.completed += 1;
-        if (isOv) cur.overdue += 1;
+        const cur = ensureRow(p, isUnassigned);
+        cur.tasksTotal += 1;
+        if (isDone) cur.tasksCompleted += 1;
+        if (isOv) cur.tasksOverdue += 1;
         cur.sumPct += Math.max(0, Math.min(100, Number(t.progressPercent) || 0));
-        map.set(p, cur);
       });
     });
 
     return Array.from(map.values())
       .map((item) => ({
         ...item,
-        avgPct: item.total > 0 ? Math.round(item.sumPct / item.total) : 0,
+        avgPct: item.tasksTotal > 0 ? Math.round(item.sumPct / item.tasksTotal) : 0,
+        activityScore: item.visitsCount + item.ordersCount + item.tasksTotal,
       }))
-      .sort((a, b) => b.total - a.total);
-  }, [filteredTasks, lastTaskColId]);
+      .sort((a, b) => {
+        if (a.isUnassignedBucket !== b.isUnassignedBucket) return a.isUnassignedBucket ? 1 : -1;
+        return b.activityScore - a.activityScore;
+      });
+  }, [filteredTasks, filteredVisits, filteredOrders, lastTaskColId, employees]);
 
   // Branch task summary
   const tasksByBranch = useMemo(() => {
@@ -562,13 +654,13 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
         </div>
       </div>
 
-      {/* Funnels: Visitas Comerciales & Seguimiento de Pedidos */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+      {/* Funnels: Visitas Comerciales, Seguimiento de Pedidos & Tareas */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Visitas Comerciales */}
         <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-3">
           <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
-            <div className="flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-[#18231C]" />
+            <div className="flex items-center gap-2 min-w-0">
+              <Building2 className="w-4 h-4 text-[#18231C] shrink-0" />
               <h3 className="font-bold text-xs uppercase tracking-wider text-[#18231C]">
                 Etapas · Visitas Comerciales ({filteredVisits.length})
               </h3>
@@ -577,9 +669,9 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('visits')}
-                className="text-[11px] font-bold text-[#B9522F] hover:underline flex items-center gap-1 cursor-pointer"
+                className="text-[11px] font-bold text-[#B9522F] hover:underline flex items-center gap-1 cursor-pointer shrink-0"
               >
-                <span>Abrir tablero</span>
+                <span>Abrir</span>
                 <ArrowRight className="w-3 h-3" />
               </button>
             )}
@@ -590,12 +682,12 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
               const pct = filteredVisits.length > 0 ? Math.round((count / filteredVisits.length) * 100) : 0;
               return (
                 <div key={col.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#18231C] flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: col.color }} />
-                      <span>{fixUtf8Encoding(col.label)}</span>
+                  <div className="flex items-start justify-between text-xs gap-2">
+                    <span className="font-semibold text-[#18231C] flex items-start gap-2 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0 mt-1.5" style={{ backgroundColor: col.color }} />
+                      <span className="break-words">{fixUtf8Encoding(col.label)}</span>
                     </span>
-                    <span className="font-mono font-bold text-[#18231C] tabular-nums">
+                    <span className="font-mono font-bold text-[#18231C] tabular-nums shrink-0">
                       {count} <span className="text-[10px] text-[#6F6860]">({pct}%)</span>
                     </span>
                   </div>
@@ -611,8 +703,8 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
         {/* Seguimiento de Pedidos */}
         <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-3">
           <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
-            <div className="flex items-center gap-2">
-              <LayoutDashboard className="w-4 h-4 text-[#18231C]" />
+            <div className="flex items-center gap-2 min-w-0">
+              <LayoutDashboard className="w-4 h-4 text-[#18231C] shrink-0" />
               <h3 className="font-bold text-xs uppercase tracking-wider text-[#18231C]">
                 Etapas · Seguimiento de Pedidos ({filteredOrders.length})
               </h3>
@@ -621,9 +713,9 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigateTab('board')}
-                className="text-[11px] font-bold text-[#B9522F] hover:underline flex items-center gap-1 cursor-pointer"
+                className="text-[11px] font-bold text-[#B9522F] hover:underline flex items-center gap-1 cursor-pointer shrink-0"
               >
-                <span>Abrir tablero</span>
+                <span>Abrir</span>
                 <ArrowRight className="w-3 h-3" />
               </button>
             )}
@@ -634,13 +726,57 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
               const pct = filteredOrders.length > 0 ? Math.round((count / filteredOrders.length) * 100) : 0;
               return (
                 <div key={col.id} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-semibold text-[#18231C] flex items-center gap-2 truncate">
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: col.color }} />
-                      <span className="truncate">{fixUtf8Encoding(col.label)}</span>
+                  <div className="flex items-start justify-between text-xs gap-2">
+                    <span className="font-semibold text-[#18231C] flex items-start gap-2 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0 mt-1.5" style={{ backgroundColor: col.color }} />
+                      <span className="break-words">{fixUtf8Encoding(col.label)}</span>
                     </span>
                     <span className="font-mono font-bold text-[#18231C] tabular-nums shrink-0">
                       {count} · $ {amount.toLocaleString('es-AR')}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-full overflow-hidden">
+                    <div className="h-full transition-all" style={{ width: `${pct}%`, backgroundColor: col.color }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Tareas por Etapa */}
+        <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckSquare className="w-4 h-4 text-[#18231C] shrink-0" />
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[#18231C]">
+                Etapas · Tareas ({filteredTasks.length})
+              </h3>
+            </div>
+            {canJump('tasks') && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('tasks')}
+                className="text-[11px] font-bold text-[#B9522F] hover:underline flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <span>Abrir</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {tasksByStage.map(({ col, count }) => {
+              const pct = filteredTasks.length > 0 ? Math.round((count / filteredTasks.length) * 100) : 0;
+              return (
+                <div key={col.id} className="space-y-1">
+                  <div className="flex items-start justify-between text-xs gap-2">
+                    <span className="font-semibold text-[#18231C] flex items-start gap-2 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0 mt-1.5" style={{ backgroundColor: col.color }} />
+                      <span className="break-words">{fixUtf8Encoding(col.label)}</span>
+                    </span>
+                    <span className="font-mono font-bold text-[#18231C] tabular-nums shrink-0">
+                      {count} <span className="text-[10px] text-[#6F6860]">({pct}%)</span>
                     </span>
                   </div>
                   <div className="w-full h-1.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-full overflow-hidden">
@@ -661,7 +797,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-[#18231C]" />
               <h3 className="font-bold text-xs uppercase tracking-wider text-[#18231C]">
-                Desempeño por Colaborador (Tareas)
+                Desempeño por Colaborador
               </h3>
             </div>
             {canJump('tasks') && (
@@ -675,30 +811,34 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
             )}
           </div>
 
-          {tasksByCollaborator.length === 0 ? (
-            <p className="text-xs text-[#6F6860] py-4 text-center">Sin tareas registradas en el período seleccionado.</p>
+          {collaboratorPerformance.length === 0 ? (
+            <p className="text-xs text-[#6F6860] py-4 text-center">Sin actividad de colaboradores registrada en el período.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b border-[#DCD4C9] text-[10px] uppercase text-[#6F6860]">
                     <th className="py-2 pr-2 font-bold">Colaborador</th>
-                    <th className="py-2 px-2 font-bold text-right">Asignadas</th>
-                    <th className="py-2 px-2 font-bold text-right">Completas</th>
-                    <th className="py-2 px-2 font-bold text-right">Vencidas</th>
-                    <th className="py-2 pl-2 font-bold text-right">Avance</th>
+                    <th className="py-2 px-1.5 font-bold text-right">Visitas</th>
+                    <th className="py-2 px-1.5 font-bold text-right">Pedidos</th>
+                    <th className="py-2 px-1.5 font-bold text-right">Tareas</th>
+                    <th className="py-2 px-1.5 font-bold text-right">Venc.</th>
+                    <th className="py-2 pl-1.5 font-bold text-right">Avance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECE5DC]">
-                  {tasksByCollaborator.map((c) => (
-                    <tr key={c.name} className="hover:bg-[#FAF8F5]">
+                  {collaboratorPerformance.map((c) => (
+                    <tr key={c.name} className={`hover:bg-[#FAF8F5] ${c.isUnassignedBucket ? 'opacity-75 bg-[#FAF8F5]/60' : ''}`}>
                       <td className="py-2 pr-2 font-semibold text-[#18231C]">{c.name}</td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums">{c.total}</td>
-                      <td className="py-2 px-2 text-right font-mono text-emerald-700 font-bold tabular-nums">{c.completed}</td>
-                      <td className="py-2 px-2 text-right font-mono tabular-nums">
-                        <span className={c.overdue > 0 ? 'text-rose-700 font-bold' : 'text-[#6F6860]'}>{c.overdue}</span>
+                      <td className="py-2 px-1.5 text-right font-mono tabular-nums">{c.visitsCount}</td>
+                      <td className="py-2 px-1.5 text-right font-mono tabular-nums">{c.ordersCount}</td>
+                      <td className="py-2 px-1.5 text-right font-mono tabular-nums">
+                        <span className="text-emerald-700 font-bold">{c.tasksCompleted}</span>/{c.tasksTotal}
                       </td>
-                      <td className="py-2 pl-2 text-right font-mono font-bold tabular-nums">{c.avgPct}%</td>
+                      <td className="py-2 px-1.5 text-right font-mono tabular-nums">
+                        <span className={c.tasksOverdue > 0 ? 'text-rose-700 font-bold' : 'text-[#6F6860]'}>{c.tasksOverdue}</span>
+                      </td>
+                      <td className="py-2 pl-1.5 text-right font-mono font-bold tabular-nums">{c.avgPct}%</td>
                     </tr>
                   ))}
                 </tbody>

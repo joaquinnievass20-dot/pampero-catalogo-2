@@ -61,7 +61,7 @@ import { ProductDetailView } from './components/ProductDetailView';
 import { LookbookView } from './components/LookbookView';
 import { AuthView } from './components/AuthView';
 import { AdminPanel } from './components/AdminPanel';
-import { CRMView } from './components/crm/CRMView';
+import { CRMView, CRMTabKey } from './components/crm/CRMView';
 import { RRHHView } from './components/rrhh/RRHHView';
 import { CostsHubView } from './components/costs/CostsHubView';
 import { ContactsHubView } from './components/contacts/ContactsHubView';
@@ -72,6 +72,8 @@ import { HubView } from './components/HubView';
 import { QuoteDrawer } from './components/QuoteDrawer';
 import { UserProfileModal } from './components/UserProfileModal';
 import { InternalChatModal } from './components/InternalChatModal';
+import { BranchOperatorAuthModal } from './components/BranchOperatorAuthModal';
+import { setActivePcOperator } from './utils/staffHelpers';
 import { Footer } from './components/Footer';
 import { PamperoLogo } from './components/PamperoLogo';
 import { CategoryMenuNav } from './components/CategoryMenuNav';
@@ -615,12 +617,96 @@ export default function App() {
     } catch {}
   }, [viewMode]);
 
-  // Filtering & Selected Product
+  // Filtering, Selected Product & CRM Active Tab
   const [currentCategory, setCurrentCategory] = useState<MainCategory>('Hombre');
   const [currentSection, setCurrentSection] = useState<string>('Todos');
   const [currentSubCategory, setCurrentSubCategory] = useState<string>('Todos');
   const [activePromoFilter, setActivePromoFilter] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [crmActiveTab, setCrmActiveTab] = useState<CRMTabKey>('overview');
+
+  // Browser History (Atrás / Adelante del navegador)
+  const productsRef = React.useRef<Product[]>(products);
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
+
+  const isRestoringHistoryRef = React.useRef<boolean>(false);
+  const hasInitializedHistoryRef = React.useRef<boolean>(false);
+  const replaceNextHistoryRef = React.useRef<boolean>(false);
+  const lastHistoryKeyRef = React.useRef<string>('');
+
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      const st = event.state;
+      if (!st || !st.__pamperoNav) return;
+      isRestoringHistoryRef.current = true;
+      setCurrentCategory(st.currentCategory || 'Hombre');
+      setCurrentSection(st.currentSection || 'Todos');
+      setCurrentSubCategory(st.currentSubCategory || 'Todos');
+      setActivePromoFilter(st.activePromoFilter ?? null);
+      if (st.crmActiveTab) {
+        setCrmActiveTab(st.crmActiveTab as CRMTabKey);
+      }
+      if (st.productId) {
+        const found = productsRef.current.find((p) => p.id === st.productId) || null;
+        setSelectedProduct(found);
+        setViewMode(found ? 'product_detail' : (st.viewMode === 'product_detail' ? 'catalog' : st.viewMode));
+      } else {
+        setSelectedProduct(null);
+        setViewMode(st.viewMode || 'landing');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    const navState = {
+      __pamperoNav: true,
+      viewMode,
+      crmActiveTab: viewMode === 'crm' ? crmActiveTab : 'overview',
+      productId: viewMode === 'product_detail' ? (selectedProduct?.id || null) : null,
+      currentCategory,
+      currentSection,
+      currentSubCategory,
+      activePromoFilter,
+    };
+    const stateKey = JSON.stringify(navState);
+    const currentUrl = window.location.pathname + window.location.search;
+
+    if (isRestoringHistoryRef.current) {
+      isRestoringHistoryRef.current = false;
+      lastHistoryKeyRef.current = stateKey;
+      return;
+    }
+
+    if (!hasInitializedHistoryRef.current) {
+      hasInitializedHistoryRef.current = true;
+      lastHistoryKeyRef.current = stateKey;
+      try {
+        window.history.replaceState(navState, '', currentUrl);
+      } catch {}
+      return;
+    }
+
+    if (stateKey === lastHistoryKeyRef.current) {
+      replaceNextHistoryRef.current = false;
+      return;
+    }
+
+    lastHistoryKeyRef.current = stateKey;
+    try {
+      if (replaceNextHistoryRef.current) {
+        replaceNextHistoryRef.current = false;
+        window.history.replaceState(navState, '', currentUrl);
+      } else {
+        window.history.pushState(navState, '', currentUrl);
+      }
+    } catch {}
+  }, [viewMode, crmActiveTab, selectedProduct?.id, currentCategory, currentSection, currentSubCategory, activePromoFilter]);
 
   // Quote Drawer
   const [isCartOpen, setIsCartOpen] = useState(false);
@@ -800,6 +886,12 @@ export default function App() {
           (userSession.id && e.id === userSession.id)
       );
       if (match) {
+        if (!match.isBranchAccount && localStorage.getItem('pampero_active_pc_operator')) {
+          try {
+            localStorage.removeItem('pampero_active_pc_operator');
+            localStorage.removeItem('pampero_active_pc_operator_last_active');
+          } catch {}
+        }
         setUserSession((prev) => {
           if (!prev) return prev;
           const changed =
@@ -809,6 +901,7 @@ export default function App() {
             Boolean(prev.rrhhConfigured) !== Boolean(match.rrhhConfigured) ||
             Boolean(prev.canManageRRHH) !== Boolean(match.canManageRRHH) ||
             Boolean(prev.canControlTasks) !== Boolean(match.canControlTasks) ||
+            Boolean(prev.isBranchAccount) !== Boolean(match.isBranchAccount) ||
             prev.sellerRole !== match.sellerRole ||
             prev.crmScope !== match.crmScope ||
             prev.branch !== match.branch;
@@ -821,6 +914,7 @@ export default function App() {
             rrhhConfigured: match.rrhhConfigured,
             canManageRRHH: match.canManageRRHH,
             canControlTasks: match.canControlTasks,
+            isBranchAccount: Boolean(match.isBranchAccount),
             sellerRole: match.sellerRole,
             crmScope: match.crmScope,
             branch: match.branch,
@@ -867,17 +961,22 @@ export default function App() {
         'order_tracking',
       ];
       if (!allowedViewsForStaff.includes(viewMode)) {
+        replaceNextHistoryRef.current = true;
         setViewMode('hub');
       } else if (viewMode === 'admin' && !hasAdminPanelAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
         setViewMode('hub');
       } else if (viewMode === 'costs' && !hasCostsAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
         setViewMode('hub');
       } else if (viewMode === 'rrhh' && !hasRRHHAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
         setViewMode('hub');
       }
     } else {
       const restrictedInternalViews: Array<typeof viewMode> = ['hub', 'admin', 'crm', 'rrhh', 'costs', 'contacts'];
       if (restrictedInternalViews.includes(viewMode)) {
+        replaceNextHistoryRef.current = true;
         setViewMode(userSession ? 'catalog' : 'landing');
       }
     }
@@ -887,6 +986,7 @@ export default function App() {
     try {
       localStorage.removeItem('pampero_explicit_logout');
     } catch {}
+    setActivePcOperator('');
     setUserSession(session);
     localStorage.setItem('pampero_user_session', JSON.stringify(session));
 
@@ -905,8 +1005,10 @@ export default function App() {
     if (isStaff) {
       // Redirección obligatoria post-login a vista interna:
       // Cuando un administrador o empleado inicia sesión, la primera pantalla obligatoria es el Menú Principal (Hub de trabajo)
+      replaceNextHistoryRef.current = true;
       setViewMode('hub');
     } else {
+      replaceNextHistoryRef.current = true;
       setViewMode('catalog');
     }
   };
@@ -923,6 +1025,7 @@ export default function App() {
       sessionStorage.setItem('pampero_active_view', 'landing');
     } catch {}
 
+    setActivePcOperator('');
     setIsChatOpen(false);
     setIsProfileOpen(false);
     setIsCartOpen(false);
@@ -931,6 +1034,7 @@ export default function App() {
     setChatThreads([]);
     setCart([]);
     setUserSession(null);
+    replaceNextHistoryRef.current = true;
     setViewMode('landing');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
@@ -1144,7 +1248,10 @@ export default function App() {
           onOpenAuth={() => openAuthScreen('login', 'consumidor')}
           onLogout={handleLogout}
           onOpenAdmin={() => setViewMode('admin')}
-          onOpenCRM={() => setViewMode('crm')}
+          onOpenCRM={() => {
+            setCrmActiveTab('overview');
+            setViewMode('crm');
+          }}
           onOpenRRHH={() => setViewMode('rrhh')}
           onOpenCosts={() => setViewMode('costs')}
           onOpenHub={() => setViewMode('hub')}
@@ -1181,7 +1288,10 @@ export default function App() {
             onOpenCart={() => setIsCartOpen(true)}
             onLogout={handleLogout}
             onOpenAdmin={() => setViewMode('admin')}
-            onOpenCRM={() => setViewMode('crm')}
+            onOpenCRM={() => {
+              setCrmActiveTab('overview');
+              setViewMode('crm');
+            }}
             onOpenHub={() => setViewMode('hub')}
             onOpenUniformSimulator={() => setViewMode('uniform_simulator')}
             onOpenSizingPortal={() => setViewMode('sizing_portal')}
@@ -1296,6 +1406,8 @@ export default function App() {
               onOpenAuth={() => openAuthScreen('admin', 'empresa')}
               unreadChatThreads={unreadChatThreads}
               onOpenChat={openChatModal}
+              activeTab={crmActiveTab}
+              onTabChange={setCrmActiveTab}
             />
           )}
 
@@ -1364,7 +1476,10 @@ export default function App() {
             <HubView
               userSession={userSession}
               theme={theme}
-              onOpenCRM={() => setViewMode('crm')}
+              onOpenCRM={() => {
+                setCrmActiveTab('overview');
+                setViewMode('crm');
+              }}
               onOpenRRHH={() => setViewMode('rrhh')}
               onOpenCosts={() => setViewMode('costs')}
               onOpenContacts={() => setViewMode('contacts')}
@@ -1396,7 +1511,10 @@ export default function App() {
               openAuthScreen('admin', 'empresa');
             }
           }}
-          onOpenCRM={() => setViewMode('crm')}
+          onOpenCRM={() => {
+            setCrmActiveTab('overview');
+            setViewMode('crm');
+          }}
           onOpenUniformSimulator={() => setViewMode('uniform_simulator')}
           onOpenSizingPortal={() => setViewMode('sizing_portal')}
           onSelectCategory={(cat) => openCatalogScreen(null, cat as MainCategory)}
@@ -1490,6 +1608,9 @@ export default function App() {
           theme={theme}
         />
       )}
+
+      {/* Branch Collaborator Password Verification & 2-min Idle Lock */}
+      <BranchOperatorAuthModal userSession={userSession} />
 
     </div>
     </AppErrorBoundary>

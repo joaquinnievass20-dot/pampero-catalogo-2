@@ -47,6 +47,7 @@ export interface UserSession {
   branch?: string;
   sellerName?: string;
   sellerRole?: 'admin' | 'encargado' | 'local' | 'vendedor';
+  isBranchAccount?: boolean;
   crmScope?: 'all' | 'branch_only' | 'own_only';
   canControlTasks?: boolean;
   allowedTabs?: string[];
@@ -82,6 +83,7 @@ export interface EmployeeAccount {
   canManageRRHH?: boolean; // Permite ver y editar legajos, horarios y vacaciones de todo el personal
   canControlTasks?: boolean; // Permite auditar tareas y cargar fotos de respaldo
   sellerRole?: 'admin' | 'encargado' | 'local' | 'vendedor';
+  isBranchAccount?: boolean;
   branch?: string; // 'Maipú' | 'Ciudad' | 'Luján' | 'Todas'
   sellerName?: string;
   crmScope?: 'all' | 'branch_only' | 'own_only'; // 'all': todos los locales/empresas, 'branch_only': sucursal, 'own_only': solo su cartera
@@ -192,6 +194,20 @@ export interface PromotionButton {
   actionType: 'catalog' | 'category' | 'whatsapp' | 'url' | 'auth';
   actionValue?: string; // Tag, category name, URL or message
   style?: 'primary' | 'secondary' | 'outline';
+  bgColor?: string;
+  textColor?: string;
+  visible?: boolean;
+}
+
+export interface NavCustomButton {
+  id: string;
+  label: string;
+  actionType: 'catalog' | 'category' | 'lookbook' | 'simulator' | 'sizing' | 'whatsapp' | 'url' | 'auth';
+  actionValue?: string;
+  bgColor?: string;
+  textColor?: string;
+  style?: 'primary' | 'secondary' | 'outline';
+  visible?: boolean;
 }
 
 export interface Promotion {
@@ -236,6 +252,7 @@ export interface RegisteredUser {
   companyLocation?: string;
   locationUrl?: string;
   sellerRole?: 'admin' | 'encargado' | 'local' | 'vendedor';
+  isBranchAccount?: boolean;
   crmScope?: 'all' | 'branch_only' | 'own_only';
   allowedTabs?: string[];
   crmTabs?: CRMTabKey[];
@@ -323,6 +340,22 @@ export interface SiteTextsConfig {
   heroCorporateBtnText?: string;
   heroWhatsAppBtnText?: string;
   landingTopNotice?: string;
+  landingLookbookBadge?: string;
+  landingLookbookTitle?: string;
+  landingLookbookDesc?: string;
+  landingLookbookBtnText?: string;
+  landingTool1Badge?: string;
+  landingTool1Title?: string;
+  landingTool1Desc?: string;
+  landingTool1BtnText?: string;
+  landingTool2Badge?: string;
+  landingTool2Title?: string;
+  landingTool2Desc?: string;
+  landingTool2BtnText?: string;
+  landingCatHombreDesc?: string;
+  landingCatMujerDesc?: string;
+  landingCatInfantilDesc?: string;
+  landingCatCorporativaDesc?: string;
   
   // 3. Catálogo Público (Filtros, Grilla, Tarjetas de Producto)
   catalogTitle?: string;
@@ -373,6 +406,9 @@ export interface SiteTextsConfig {
   hubCostsCardText?: string;
   hubCostsCardDesc?: string;
   hubCostsBtnText?: string;
+  hubContactsCardText?: string;
+  hubContactsCardDesc?: string;
+  hubContactsBtnText?: string;
   hubChatCardText?: string;
   hubChatCardDesc?: string;
   hubChatBtnText?: string;
@@ -387,6 +423,7 @@ export interface SiteTextsConfig {
   // 8. Módulo CRM y Tableros Kanban
   crmTitle?: string;
   crmSubtitle?: string;
+  crmTabOverviewText?: string;
   crmColCotizacionText?: string;
   crmColProduccionText?: string;
   crmColListoText?: string;
@@ -411,9 +448,12 @@ export interface SiteTextsConfig {
   crmSuppliersSubtitle?: string;
   crmShortagesTitle?: string;
   crmShortagesBtnText?: string;
+  crmShortagePendingText?: string;
   crmObservationsBtnText?: string;
   crmNotifBtnText?: string;
   crmNotifTitle?: string;
+  crmContactsTitle?: string;
+  crmContactsSubtitle?: string;
 
   // 9. Servicios Corporativos (Portal de Talles, Simulador)
   sizingPortalTitle?: string;
@@ -610,7 +650,7 @@ export interface ThemeConfig {
   footerButtonTextColor?: string;
   footerButtonHoverBg?: string;
 
-  // Secciones adicionales existentes
+  // Secciones adicionales existentes + Botones/Orden/Visibilidad avanzados
   announcementBgColor?: string;
   announcementTextColor?: string;
   announcementAccentColor?: string;
@@ -618,10 +658,38 @@ export interface ThemeConfig {
   heroTextColor?: string;
   heroButtonBg?: string;
   heroButtonText?: string;
+  heroSecondaryButtonBg?: string;
+  heroSecondaryButtonText?: string;
   heroAccentColor?: string;
+  heroDefaultButtons?: NavCustomButton[];
+  heroLookbookBg?: string;
+  heroLookbookText?: string;
+  heroLookbookBtnBg?: string;
+  heroLookbookBtnText?: string;
   cardTextColor?: string;
   cardButtonBg?: string;
   cardButtonText?: string;
+  catalogSecondaryButtonBg?: string;
+  catalogSecondaryButtonText?: string;
+  crmSecondaryButtonBg?: string;
+  crmSecondaryButtonText?: string;
+  footerSecondaryButtonBg?: string;
+  footerSecondaryButtonText?: string;
+  customNavbarButtons?: NavCustomButton[];
+  customFooterButtons?: NavCustomButton[];
+  navbarCategoryOrder?: string[];
+  hiddenNavbarCategories?: string[];
+  hubUseAlphabeticalOrder?: boolean;
+  hubCardsOrder?: string[];
+  hubHiddenCards?: string[];
+  hubCardBtnColors?: Record<string, { bg?: string; text?: string }>;
+  landingSectionOrder?: Array<'hero' | 'lookbook' | 'tools' | 'categories'>;
+  showLookbookBanner?: boolean;
+  showToolsSpotlight?: boolean;
+  showCategoryCardsSection?: boolean;
+  showFooterWhatsappBtn?: boolean;
+  showFooterInstagramBtn?: boolean;
+  showFooterAdminLink?: boolean;
 
   siteTexts?: SiteTextsConfig;
   screenTexts?: SiteTextsConfig;
@@ -722,6 +790,8 @@ export interface CRMOrder {
   columnId?: string;
   step?: string;
   seller: string;
+  secondaryCollaborator?: string;
+  registeredByBranchAccount?: string;
   branch: string;
   totalUnits: number;
   totalEstimated: number;
@@ -776,6 +846,8 @@ export interface LeadVisit {
   companyLocation?: string;
   locationUrl?: string;
   seller: string; // Nombre libre del vendedor asignado
+  secondaryCollaborator?: string;
+  registeredByBranchAccount?: string;
   branch: string;
   status: LeadVisitStatus;
   columnId?: string;
@@ -1054,6 +1126,8 @@ export interface CRMTask {
   importance: CRMTaskImportance;
   assignedTo: string;
   assignedToList?: string[]; // Múltiples responsables
+  secondaryCollaborator?: string;
+  secondaryCollaborators?: string[];
   assignedToEmail?: string;
   createdBy: string;
   createdByEmail?: string;
