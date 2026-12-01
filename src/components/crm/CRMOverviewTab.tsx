@@ -14,9 +14,11 @@ import { normalizeCRMDateValue } from '../../utils/crmNormalizers';
 import { isBranchAccountName, useIndividualCollaborators } from '../../utils/staffHelpers';
 import {
   AlertTriangle,
+  Archive,
   ArrowRight,
   Building2,
   Calendar,
+  CheckCircle2,
   CheckSquare,
   Clock,
   Filter,
@@ -202,6 +204,24 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
   }, [tasks, crmScope, assignedBranch, branchFilter, monthFilter, fromDate, toDate]);
 
   const lastTaskColId = taskColumns[taskColumns.length - 1]?.id || 'completada';
+  const lastOrderColId = companyColumns[companyColumns.length - 1]?.id || 'entregado';
+
+  const isClosedOrder = (o: CRMOrder): boolean => {
+    const colId = resolveOrderCol(o);
+    const n = normKey(colId);
+    if (n === 'cancelado') return false;
+    if (
+      Boolean(o.archivedToHistory) ||
+      n === 'entregado' ||
+      n.includes('entregad') ||
+      n.includes('retirad') ||
+      n.includes('cerrad') ||
+      n.includes('finaliz')
+    ) {
+      return true;
+    }
+    return companyColumns.length >= 4 && colId === lastOrderColId;
+  };
 
   // Stage summaries
   const visitsByStage = useMemo(() => {
@@ -373,15 +393,16 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
     });
   }, [configuredBranchNames, filteredTasks, filteredOrders, filteredVisits, lastTaskColId]);
 
-  // Blockers, delayed orders & shortages
+  // Blockers, delayed orders & shortages (excluding closed/archived orders)
   const blockedOrders = useMemo(
-    () => filteredOrders.filter((o) => Boolean(o.blockReason?.trim()) && resolveOrderCol(o) !== 'cancelado'),
+    () => filteredOrders.filter((o) => Boolean(o.blockReason?.trim()) && resolveOrderCol(o) !== 'cancelado' && !isClosedOrder(o)),
     [filteredOrders, companyColumns]
   );
 
   const delayedOrders = useMemo(() => {
     return filteredOrders
       .filter((o) => {
+        if (isClosedOrder(o)) return false;
         const colNorm = normKey(resolveOrderCol(o));
         if (colNorm !== 'cotizacion' && colNorm !== 'sena_50') return false;
         const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
@@ -462,6 +483,42 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
       ),
     [filteredOrders]
   );
+
+  const closedOrders = useMemo(
+    () => filteredOrders.filter((o) => isClosedOrder(o)),
+    [filteredOrders, companyColumns]
+  );
+
+  const closedOrdersAmount = useMemo(
+    () =>
+      closedOrders.reduce(
+        (acc, o) => acc + (Number(o.totalInvoiced) > 0 ? Number(o.totalInvoiced) : Number(o.totalEstimated) || 0),
+        0
+      ),
+    [closedOrders]
+  );
+
+  const closedOrdersUnits = useMemo(
+    () => closedOrders.reduce((acc, o) => acc + (Number(o.totalUnits) || 0), 0),
+    [closedOrders]
+  );
+
+  const avgClosedTicket = closedOrders.length > 0 ? Math.round(closedOrdersAmount / closedOrders.length) : 0;
+
+  const recentClosedOrders = useMemo(
+    () =>
+      [...closedOrders]
+        .sort((a, b) => {
+          const ta = new Date(a.retiredAt || a.archivedAt || a.updatedAt || a.date || 0).getTime() || 0;
+          const tb = new Date(b.retiredAt || b.archivedAt || b.updatedAt || b.date || 0).getTime() || 0;
+          return tb - ta;
+        })
+        .slice(0, 8),
+    [closedOrders]
+  );
+
+  const activeVisitsCount = useMemo(() => filteredVisits.filter((v) => !v.archivedToHistory).length, [filteredVisits]);
+  const archivedVisitsCount = useMemo(() => filteredVisits.filter((v) => Boolean(v.archivedToHistory)).length, [filteredVisits]);
 
   const avgTasksProgress = useMemo(() => {
     if (filteredTasks.length === 0) return 0;
@@ -614,18 +671,28 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
       </div>
 
       {/* Top KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
         <div className="bg-white border border-[#DCD4C9] rounded-xs p-3.5 space-y-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">Visitas Comerciales</span>
           <div className="text-2xl font-mono font-bold text-[#18231C] tabular-nums">{filteredVisits.length}</div>
-          <span className="text-[11px] text-[#6F6860] block">En período / filtro</span>
+          <span className="text-[11px] text-[#6F6860] tabular-nums block">
+            {activeVisitsCount} act. · {archivedVisitsCount} hist.
+          </span>
         </div>
 
         <div className="bg-white border border-[#DCD4C9] rounded-xs p-3.5 space-y-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">Pedidos Empresas</span>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">Pedidos Totales</span>
           <div className="text-2xl font-mono font-bold text-[#18231C] tabular-nums">{filteredOrders.length}</div>
           <span className="text-[11px] font-mono font-semibold text-emerald-700 tabular-nums block">
             $ {totalOrdersAmount.toLocaleString('es-AR')}
+          </span>
+        </div>
+
+        <div className="bg-emerald-50/40 border border-emerald-200 rounded-xs p-3.5 space-y-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-900 block">Cerrados / Retirados</span>
+          <div className="text-2xl font-mono font-bold text-emerald-800 tabular-nums">{closedOrders.length}</div>
+          <span className="text-[11px] font-mono font-semibold text-emerald-800 tabular-nums block">
+            $ {closedOrdersAmount.toLocaleString('es-AR')} · {closedOrdersUnits} u.
           </span>
         </div>
 
@@ -645,7 +712,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
           </span>
         </div>
 
-        <div className="bg-white border border-[#DCD4C9] rounded-xs p-3.5 space-y-1 col-span-2 lg:col-span-1">
+        <div className="bg-white border border-[#DCD4C9] rounded-xs p-3.5 space-y-1">
           <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">Faltantes Pendientes</span>
           <div className="text-2xl font-mono font-bold text-[#B9522F] tabular-nums">{activeShortages.length}</div>
           <span className="text-[11px] text-[#6F6860] tabular-nums block">
@@ -1044,6 +1111,94 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Historial & Estadísticas de Pedidos Cerrados */}
+      <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
+          <div className="flex items-center gap-2">
+            <Archive className="w-4 h-4 text-emerald-700" />
+            <div>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[#18231C]">
+                Resumen de Pedidos Cerrados / Retirados ({closedOrders.length})
+              </h3>
+              <p className="text-[11px] text-[#6F6860]">
+                Pedidos entregados que ya salieron del Kanban activo y permanecen contabilizados en las métricas históricas.
+              </p>
+            </div>
+          </div>
+          {canJump('board') && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('board')}
+              className="text-[11px] font-bold text-[#B9522F] hover:underline flex items-center gap-1 cursor-pointer"
+            >
+              <span>Ver Historial Completo</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="p-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs">
+            <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Pedidos Cerrados</span>
+            <span className="text-lg font-mono font-bold text-[#18231C] tabular-nums">{closedOrders.length}</span>
+          </div>
+          <div className="p-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs">
+            <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Prendas Entregadas</span>
+            <span className="text-lg font-mono font-bold text-[#18231C] tabular-nums">{closedOrdersUnits} u.</span>
+          </div>
+          <div className="p-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs">
+            <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Facturado / Cerrado</span>
+            <span className="text-lg font-mono font-bold text-emerald-800 tabular-nums">
+              $ {closedOrdersAmount.toLocaleString('es-AR')}
+            </span>
+          </div>
+          <div className="p-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs">
+            <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Ticket Promedio</span>
+            <span className="text-lg font-mono font-bold text-[#18231C] tabular-nums">
+              $ {avgClosedTicket.toLocaleString('es-AR')}
+            </span>
+          </div>
+        </div>
+
+        {recentClosedOrders.length === 0 ? (
+          <p className="text-xs text-[#6F6860] py-2">
+            Todavía no hay pedidos retirados / cerrados en el período seleccionado.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
+            {recentClosedOrders.map((ord) => {
+              const amt = Number(ord.totalInvoiced) > 0 ? Number(ord.totalInvoiced) : Number(ord.totalEstimated) || 0;
+              const retDate = String(ord.retiredAt || ord.archivedAt || ord.updatedAt || ord.date || '').slice(0, 10);
+              return (
+                <button
+                  key={`closed-${ord.id}`}
+                  type="button"
+                  onClick={() => (onSelectOrder ? onSelectOrder(ord) : onNavigateTab('board'))}
+                  className="text-left p-2.5 bg-[#FAF8F5] hover:bg-[#ECE5DC]/60 border border-[#DCD4C9] rounded-xs space-y-1 cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono font-bold text-[#18231C] bg-white px-1.5 py-0.5 border border-[#DCD4C9] rounded-xs truncate">
+                      {ord.trackingCode || ord.orderNumber || `#${ord.id.slice(-6)}`}
+                    </span>
+                    <span className="text-[10px] font-semibold text-emerald-700 flex items-center gap-1 shrink-0">
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>{retDate || 'Cerrado'}</span>
+                    </span>
+                  </div>
+                  <div className="font-bold text-xs text-[#18231C] truncate">{fixUtf8Encoding(ord.clientName)}</div>
+                  <div className="flex items-center justify-between text-[11px] text-[#6F6860]">
+                    <span className="truncate">{fixUtf8Encoding(ord.branch || 'Maipú')} · {ord.totalUnits || 0} u.</span>
+                    <span className="font-mono font-bold text-[#18231C] tabular-nums shrink-0">
+                      $ {amt.toLocaleString('es-AR')}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

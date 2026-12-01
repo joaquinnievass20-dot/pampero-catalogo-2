@@ -44,6 +44,8 @@ import {
   ArrowUp,
   ArrowDown,
   Lock,
+  Archive,
+  RotateCcw,
 } from 'lucide-react';
 import { exportVisitsToExcel, importVisitsFromExcel } from '../../utils/kanbanExcelUtils';
 import { normalizeLeadVisit } from '../../utils/crmNormalizers';
@@ -156,7 +158,15 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
         if (prev.length === normalized.length) {
           const hasDiff = normalized.some((v, idx) => {
             const p = prev[idx];
-            return !p || p.id !== v.id || p.status !== v.status || p.updatedAt !== v.updatedAt || p.phone !== v.phone;
+            return (
+              !p ||
+              p.id !== v.id ||
+              p.status !== v.status ||
+              p.updatedAt !== v.updatedAt ||
+              p.phone !== v.phone ||
+              Boolean(p.archivedToHistory) !== Boolean(v.archivedToHistory) ||
+              p.promotedOrderId !== v.promotedOrderId
+            );
           });
           if (!hasDiff) return prev;
         }
@@ -177,7 +187,15 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           if (prev.length === normalized.length) {
             const hasDiff = normalized.some((v, idx) => {
               const p = prev[idx];
-              return !p || p.id !== v.id || p.status !== v.status || p.updatedAt !== v.updatedAt || p.phone !== v.phone;
+              return (
+                !p ||
+                p.id !== v.id ||
+                p.status !== v.status ||
+                p.updatedAt !== v.updatedAt ||
+                p.phone !== v.phone ||
+                Boolean(p.archivedToHistory) !== Boolean(v.archivedToHistory) ||
+                p.promotedOrderId !== v.promotedOrderId
+              );
             });
             if (!hasDiff) return prev;
           }
@@ -203,6 +221,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [branchFilter, setBranchFilter] = useState('todos');
   const [searchQuery, setSearchQuery] = useState('');
   const [compactView, setCompactView] = useState(false);
+  const [visitSubTab, setVisitSubTab] = useState<'active' | 'history'>('active');
   const [showModal, setShowModal] = useState(false);
   const [editingVisit, setEditingVisit] = useState<LeadVisit | null>(null);
   const [viewingVisit, setViewingVisit] = useState<LeadVisit | null>(null);
@@ -616,6 +635,52 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     return matchesSeller && matchesBranch && matchesQuery;
   });
 
+  const activeFilteredVisits = filteredVisits.filter((v) => !v.archivedToHistory);
+  const historyFilteredVisits = filteredVisits
+    .filter((v) => Boolean(v.archivedToHistory))
+    .sort((a, b) => {
+      const ta = new Date(a.archivedAt || a.updatedAt || a.date || 0).getTime() || 0;
+      const tb = new Date(b.archivedAt || b.updatedAt || b.date || 0).getTime() || 0;
+      return tb - ta;
+    });
+
+  const handleReactivateVisitFromHistory = async (visit: LeadVisit) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para reactivar esta visita en el tablero.'
+    );
+    if (!auth.ok) return;
+
+    const firstColId = (columns[0]?.id || 'primer_contacto') as VisitKanbanStep;
+    const restored: LeadVisit = sanitizeObjectEncoding({
+      ...visit,
+      archivedToHistory: false,
+      restoredFromHistory: true,
+      status: 'programada',
+      columnId: firstColId,
+      step: firstColId,
+      kanbanStep: firstColId,
+      ...(isBranchPC && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+
+    setLocalVisits((prev) => {
+      const next = [restored, ...prev.filter((v) => v.id !== restored.id)];
+      if (onVisitsUpdated) onVisitsUpdated(next);
+      return next;
+    });
+
+    try {
+      await saveLeadVisit(restored);
+      setExcelNotice(`Visita de ${fixUtf8Encoding(restored.companyName)} reactivada en el Tablero Activo.`);
+      setTimeout(() => setExcelNotice(null), 4000);
+      setVisitSubTab('active');
+    } catch (err) {
+      console.error('Error reactivando visita desde historial:', err);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full space-y-4">
       {/* Top Banner and Filters */}
@@ -706,6 +771,39 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
         </div>
       )}
 
+      {/* Sub-Tabs: Tablero Activo vs Historial de Visitas */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-xs border border-[#DCD4C9] shadow-2xs">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setVisitSubTab('active')}
+            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+              visitSubTab === 'active'
+                ? 'bg-[#18231C] text-[#FDB813]'
+                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Tablero Activo ({activeFilteredVisits.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setVisitSubTab('history')}
+            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+              visitSubTab === 'history'
+                ? 'bg-[#18231C] text-[#FDB813]'
+                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5" />
+            <span>Historial Visitas ({historyFilteredVisits.length})</span>
+          </button>
+        </div>
+        <span className="text-[11px] text-[#6F6860]">
+          Las visitas convertidas pasan al historial automáticamente cuando su pedido avanza en Seguimiento.
+        </span>
+      </div>
+
       {/* Filters Bar */}
       <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs">
         <Filter className="w-4 h-4 text-[#8C827A]" />
@@ -751,25 +849,147 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           />
         </div>
 
-        <label
-          className={`flex items-center gap-2 px-3 py-1.5 rounded-xs border text-xs font-bold cursor-pointer select-none transition-colors ${
-            compactView
-              ? 'bg-[#18231C] text-white border-[#18231C]'
-              : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
-          }`}
-          title="Achicar tarjetas para ver solo los nombres de las empresas"
-        >
-          <input
-            type="checkbox"
-            checked={compactView}
-            onChange={(e) => setCompactView(e.target.checked)}
-            className="accent-[#FDB813] w-3.5 h-3.5 cursor-pointer"
-          />
-          <span>Solo nombres de empresas</span>
-        </label>
+        {visitSubTab === 'active' && (
+          <label
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-xs border text-xs font-bold cursor-pointer select-none transition-colors ${
+              compactView
+                ? 'bg-[#18231C] text-white border-[#18231C]'
+                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+            }`}
+            title="Achicar tarjetas para ver solo los nombres de las empresas"
+          >
+            <input
+              type="checkbox"
+              checked={compactView}
+              onChange={(e) => setCompactView(e.target.checked)}
+              className="accent-[#FDB813] w-3.5 h-3.5 cursor-pointer"
+            />
+            <span>Solo nombres de empresas</span>
+          </label>
+        )}
       </div>
 
-      {/* Kanban Board with Dynamic Columns */}
+      {visitSubTab === 'history' ? (
+        <div className="bg-white border border-[#DCD4C9] rounded-xs shadow-2xs overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#DCD4C9] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+                <Archive className="w-4 h-4 text-[#B9522F]" />
+                <span>Historial de Visitas Comerciales Convertidas ({historyFilteredVisits.length})</span>
+              </h4>
+              <p className="text-[11px] text-[#6F6860] mt-0.5">
+                Empresas que superaron la prospección y avanzaron en Seguimiento de Pedidos. Conservá su ficha para futuros contactos comerciales.
+              </p>
+            </div>
+          </div>
+
+          {historyFilteredVisits.length === 0 ? (
+            <div className="p-10 text-center text-xs text-[#6F6860]">
+              Todavía no hay visitas archivadas en el historial con los filtros actuales.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="border-b border-[#DCD4C9] bg-[#FAF8F5] text-[10px] uppercase text-[#6F6860]">
+                    <th className="py-2.5 px-3 font-bold">Fecha Visita / Archivo</th>
+                    <th className="py-2.5 px-3 font-bold">Código / Empresa</th>
+                    <th className="py-2.5 px-3 font-bold">Contacto / WhatsApp</th>
+                    <th className="py-2.5 px-3 font-bold">Local / Asesor</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Unid. Est.</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECE5DC]">
+                  {historyFilteredVisits.map((v) => {
+                    const cleanPhone = String(v.phone || '').replace(/\D/g, '');
+                    return (
+                      <tr key={v.id} className="hover:bg-[#FAF8F5]">
+                        <td className="py-2.5 px-3 whitespace-nowrap text-[11px] text-[#4A453F] font-mono">
+                          <div>{v.date ? String(v.date).slice(0, 10) : '-'}</div>
+                          {v.archivedAt && (
+                            <div className="text-[10px] text-emerald-700 font-semibold">
+                              Arch.: {String(v.archivedAt).slice(0, 10)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 min-w-[200px]">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {v.trackingCode && (
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813]">
+                                {v.trackingCode}
+                              </span>
+                            )}
+                            {v.promotedOrderId && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-xs bg-emerald-50 border border-emerald-200 text-emerald-800">
+                                {v.promotedOrderId}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-bold text-[#18231C] mt-0.5">{fixUtf8Encoding(v.companyName)}</div>
+                          {v.companyLocation && (
+                            <div className="text-[10px] text-[#6F6860] truncate max-w-[260px]">
+                              {fixUtf8Encoding(v.companyLocation)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-[#18231C]">{fixUtf8Encoding(v.contactName || 'Sin contacto')}</div>
+                          {cleanPhone ? (
+                            <a
+                              href={`https://wa.me/${cleanPhone}?text=${encodeURIComponent(`Hola ${v.contactName || ''}, te escribimos de Pampero Gran Mendoza para retomar el contacto comercial con ${v.companyName}.`)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline mt-0.5"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              <span>{v.phone}</span>
+                            </a>
+                          ) : (
+                            <span className="text-[10px] text-[#8C827A]">Sin teléfono</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-[11px]">
+                          <div className="font-semibold text-[#18231C]">{fixUtf8Encoding(v.branch || 'Maipú')}</div>
+                          <div className="text-[#6F6860]">
+                            {fixUtf8Encoding(v.seller || 'Sin asignar')}
+                            {v.secondaryCollaborator ? ` · ${fixUtf8Encoding(v.secondaryCollaborator)}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums text-[#18231C]">
+                          {v.estimatedUnits || 0} u.
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setViewingVisit(v)}
+                              className="px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-bold text-[#18231C] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Ver Ficha</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleReactivateVisitFromHistory(v)}
+                              className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              title="Volver a mostrar esta empresa en el tablero de Visitas Comerciales"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Reactivar en Visitas</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+      /* Kanban Board with Dynamic Columns */
       <div className="flex-1 overflow-x-auto pb-4">
         <div 
           className="grid gap-4 min-w-[1100px]"
@@ -777,7 +997,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
         >
           {columns.map((col) => {
             const sortDir = colSortDir[col.id] || 'desc';
-            const colVisits = filteredVisits
+            const colVisits = activeFilteredVisits
               .filter((v) => getVisitStep(v) === col.id)
               .sort((a, b) => {
                 const ta = new Date(a.date || a.createdAt || 0).getTime() || 0;
@@ -1083,6 +1303,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           })}
         </div>
       </div>
+      )}
 
       {/* Modal Ver Ficha Completa (con lápiz para editar adentro) */}
       {viewingVisit && (

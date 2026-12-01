@@ -231,7 +231,12 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
       setUsers((prev) => {
         const updated = prev.filter((u) => !targetIds.has(u.id) && !targetEmails.has((u.email || '').toLowerCase().trim()));
         try {
-          localStorage.setItem('pampero_registered_users', JSON.stringify(updated));
+          localStorage.setItem(
+            'pampero_registered_users',
+            JSON.stringify(
+              updated.map(({ password: _p, initialPassword: _ip, ...safe }: any) => safe)
+            )
+          );
         } catch {}
         return updated;
       });
@@ -242,9 +247,10 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
     }
   };
 
-  // Copiar mensaje oficial de acceso para enviar por WhatsApp
+  // Copiar mensaje oficial de acceso para enviar por WhatsApp (link limpio sin sesión previa)
   const handleCopyCredentialsMessage = (u: RegisteredUser) => {
-    const msg = `¡Hola ${u.name}! Ya tenés habilitada tu cuenta en el Catálogo Oficial Pampero Gran Mendoza.\n\n👤 Usuario / Email: ${u.email}\nTe enviamos un correo oficial para que configures tu contraseña de acceso directamente en Firebase Authentication de forma segura.\n🔗 Ingresá a la tienda: ${window.location.origin}`;
+    const cleanAccessUrl = `${window.location.origin}/?acceso=login`;
+    const msg = `¡Hola ${u.name}! Ya tenés habilitada tu cuenta en el Catálogo Oficial Pampero Gran Mendoza.\n\n👤 Usuario / Email: ${u.email}\nTe enviamos un correo oficial para que configures tu contraseña de acceso directamente en Firebase Authentication de forma segura.\n🔗 Ingresá desde aquí (acceso limpio sin sesión abierta): ${cleanAccessUrl}`;
     navigator.clipboard.writeText(msg);
     setCopiedId(`msg-${u.id}`);
     setTimeout(() => setCopiedId(null), 2500);
@@ -267,7 +273,12 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
       setUsers((prev) => {
         const updated = prev.filter((u) => u.id !== id && (!targetEmail || (u.email || '').toLowerCase().trim() !== targetEmail));
         try {
-          localStorage.setItem('pampero_registered_users', JSON.stringify(updated));
+          localStorage.setItem(
+            'pampero_registered_users',
+            JSON.stringify(
+              updated.map(({ password: _p, initialPassword: _ip, ...safe }: any) => safe)
+            )
+          );
         } catch {}
         return updated;
       });
@@ -1089,7 +1100,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                           {u.phone && (
                             <a
                               href={`https://wa.me/549${u.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                                `¡Hola ${u.name}! Tu cuenta en Pampero Catálogo está activa. Usuario: ${u.email}. Podés acceder en: ${window.location.origin}`
+                                `¡Hola ${u.name}! Tu cuenta en Pampero Catálogo está activa. Usuario: ${u.email}. Ingresá con tu clave desde este acceso limpio: ${window.location.origin}/?acceso=login`
                               )}`}
                               target="_blank"
                               rel="noreferrer"
@@ -1178,6 +1189,9 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                     <div><strong>Rol Asignado:</strong> {createdSuccessUser.type.toUpperCase()}</div>
                     {createdSuccessUser.branch && <div><strong>Sucursal:</strong> {createdSuccessUser.branch}</div>}
                     <div className="text-[11px] text-emerald-700 font-sans mt-1">✓ Enlace oficial de Firebase Auth enviado a {createdSuccessUser.email} para establecer contraseña</div>
+                    <div className="text-[11px] text-[#544E47] font-sans mt-1">
+                      🔗 Link seguro para compartir: <span className="font-mono font-bold text-[#18231C]">{window.location.origin}/?acceso=login</span> (cierra cualquier sesión previa y abre directamente el inicio de sesión limpio).
+                    </div>
                   </div>
                 </div>
 

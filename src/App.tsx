@@ -281,11 +281,49 @@ export default function App() {
     }
   };
 
+  // Detectar enlace de acceso limpio (?acceso=login / ?login=1 / ?auth=login / ?mode=resetPassword)
+  const [launchedWithCleanLogin] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const acceso = (params.get('acceso') || '').toLowerCase();
+      const login = (params.get('login') || '').toLowerCase();
+      const authParam = (params.get('auth') || '').toLowerCase();
+      const mode = (params.get('mode') || '').toLowerCase();
+      const isClean =
+        acceso === 'login' ||
+        login === '1' ||
+        login === 'true' ||
+        authParam === 'login' ||
+        mode === 'resetpassword';
+      if (isClean) {
+        localStorage.removeItem('pampero_user_session');
+        localStorage.removeItem('pampero_session');
+        localStorage.removeItem('pampero_active_pc_operator');
+        localStorage.removeItem('pampero_active_pc_operator_last_active');
+        localStorage.setItem('pampero_explicit_logout', 'true');
+        sessionStorage.removeItem('pampero_admin_session');
+        sessionStorage.removeItem('pampero_active_view');
+      }
+      return isClean;
+    } catch {
+      return false;
+    }
+  });
+
   // Sync products and store configuration in real-time across all devices and tabs
   useEffect(() => {
     console.log('%c🚀 PAMPERO GRAN MENDOZA v2.5.0-LIVE | Firestore Realtime, Storage & RBAC Activo', 'background: #18231C; color: #EAB308; font-weight: bold; font-size: 13px; padding: 4px 8px; border-radius: 4px;');
-    // 0. Ensure Master Admin Account ALWAYS exists (even on clean state / Vercel deployment)
+    // 0. Ensure Master Admin profile exists safely
     ensureMasterAdminInitialized();
+
+    if (launchedWithCleanLogin) {
+      logoutFirebaseAuth().catch(() => {});
+      try {
+        const cleanUrl = window.location.pathname;
+        window.history.replaceState(null, '', cleanUrl || '/');
+      } catch {}
+    }
 
     // Initial sync once on mount
     syncFromServer();
@@ -365,24 +403,29 @@ export default function App() {
       }
     });
 
-    // Listener de autenticación y persistencia de sesión:
-    // Mantiene la sesión viva al recargar (F5) recuperando perfil desde Firestore sin cierres inesperados
+    // Listener de autenticación y persistencia de sesión aislada
     const unsubscribeAuth = subscribeToAuthSession((session) => {
       if (session) {
+        const isAdminSess =
+          session.role === 'admin' ||
+          session.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com';
         setUserSession(session);
         try {
-          localStorage.setItem('pampero_user_session', JSON.stringify(session));
+          if (isAdminSess) {
+            sessionStorage.setItem('pampero_admin_session', JSON.stringify(session));
+            localStorage.removeItem('pampero_user_session');
+          } else {
+            localStorage.setItem('pampero_user_session', JSON.stringify(session));
+            sessionStorage.removeItem('pampero_admin_session');
+          }
         } catch {}
         setCart(loadCartFromStorage(session));
       } else {
-        setUserSession((prev) => {
-          const isExplicit = typeof window !== 'undefined' && localStorage.getItem('pampero_explicit_logout') === 'true';
-          if (!isExplicit && prev?.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com') return prev;
-          try {
-            localStorage.removeItem('pampero_user_session');
-          } catch {}
-          return null;
-        });
+        setUserSession(null);
+        try {
+          localStorage.removeItem('pampero_user_session');
+          sessionStorage.removeItem('pampero_admin_session');
+        } catch {}
       }
       setIsAuthResolving(false);
     });
@@ -443,15 +486,33 @@ export default function App() {
     }
   });
 
-  // 6. User Session - Restored synchronously from localStorage to prevent flash of guest state
+  // 6. User Session - Admin en sessionStorage (por pestaña), empleados/clientes en localStorage
   const [userSession, setUserSession] = useState<UserSession | null>(() => {
     try {
+      if (launchedWithCleanLogin) return null;
       if (typeof window !== 'undefined' && localStorage.getItem('pampero_explicit_logout') === 'true') {
         localStorage.removeItem('pampero_user_session');
+        sessionStorage.removeItem('pampero_admin_session');
         return null;
       }
+      const adminTabSaved = sessionStorage.getItem('pampero_admin_session');
+      if (adminTabSaved) {
+        const parsedAdmin: UserSession = JSON.parse(adminTabSaved);
+        if (parsedAdmin) return parsedAdmin;
+      }
       const saved = localStorage.getItem('pampero_user_session');
-      return saved ? JSON.parse(saved) : null;
+      if (saved) {
+        const parsed: UserSession = JSON.parse(saved);
+        if (
+          parsed &&
+          (parsed.role === 'admin' || parsed.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com')
+        ) {
+          localStorage.removeItem('pampero_user_session');
+          return null;
+        }
+        return parsed;
+      }
+      return null;
     } catch {
       return null;
     }
@@ -595,8 +656,13 @@ export default function App() {
   // 'order_tracking'    -> Client live order status view (Kanban phase tracking)
   // 'hub'               -> Internal staff & admin hub with large action cards
   const [viewMode, setViewMode] = useState<'landing' | 'auth' | 'catalog' | 'product_detail' | 'admin' | 'lookbook' | 'crm' | 'rrhh' | 'costs' | 'contacts' | 'uniform_simulator' | 'sizing_portal' | 'order_tracking' | 'hub'>(() => {
+    if (launchedWithCleanLogin) return 'auth';
     try {
       const saved = sessionStorage.getItem('pampero_active_view');
+      const internalViews = ['admin', 'hub', 'crm', 'rrhh', 'costs', 'contacts'];
+      if (saved && internalViews.includes(saved) && !userSession) {
+        return 'landing';
+      }
       if (saved && ['landing', 'auth', 'catalog', 'product_detail', 'admin', 'lookbook', 'crm', 'rrhh', 'costs', 'contacts', 'uniform_simulator', 'sizing_portal', 'order_tracking', 'hub'].includes(saved)) {
         return saved as any;
       }
@@ -983,12 +1049,22 @@ export default function App() {
   }, [userSession, viewMode, isAuthResolving]);
 
   const handleLogin = (session: UserSession) => {
+    const isAdminSess =
+      session.role === 'admin' ||
+      (session as any).type === 'admin' ||
+      session.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com';
     try {
       localStorage.removeItem('pampero_explicit_logout');
+      if (isAdminSess) {
+        sessionStorage.setItem('pampero_admin_session', JSON.stringify(session));
+        localStorage.removeItem('pampero_user_session');
+      } else {
+        localStorage.setItem('pampero_user_session', JSON.stringify(session));
+        sessionStorage.removeItem('pampero_admin_session');
+      }
     } catch {}
     setActivePcOperator('');
     setUserSession(session);
-    localStorage.setItem('pampero_user_session', JSON.stringify(session));
 
     // Cargar carrito específico del usuario autenticado
     const userCart = loadCartFromStorage(session);
@@ -1003,8 +1079,6 @@ export default function App() {
       session.email?.toLowerCase() === 'joaquinnievass20@gmail.com';
 
     if (isStaff) {
-      // Redirección obligatoria post-login a vista interna:
-      // Cuando un administrador o empleado inicia sesión, la primera pantalla obligatoria es el Menú Principal (Hub de trabajo)
       replaceNextHistoryRef.current = true;
       setViewMode('hub');
     } else {
@@ -1021,7 +1095,10 @@ export default function App() {
       localStorage.removeItem('pampero_quote_cart');
       localStorage.removeItem('pampero_user_session');
       localStorage.removeItem('pampero_session');
+      localStorage.removeItem('pampero_active_pc_operator');
+      localStorage.removeItem('pampero_active_pc_operator_last_active');
       localStorage.setItem('pampero_explicit_logout', 'true');
+      sessionStorage.removeItem('pampero_admin_session');
       sessionStorage.setItem('pampero_active_view', 'landing');
     } catch {}
 

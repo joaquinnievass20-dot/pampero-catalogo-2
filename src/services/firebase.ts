@@ -1548,11 +1548,15 @@ export const saveFirestoreUser = async (user: RegisteredUser): Promise<{ success
     syncUserPasswordToFirebaseAuth(cleanEmail, passwordToKeep).catch(() => {});
   }
 
-  // 1. Keep local backup as safety in pampero_registered_users
+  // 1. Keep local backup as safety in pampero_registered_users (without plaintext passwords)
   try {
+    const { password: _p1, initialPassword: _p2, ...userSafeForStorage } = sanitizedUser as RegisteredUser & {
+      password?: string;
+      initialPassword?: string;
+    };
     const local: RegisteredUser[] = JSON.parse(localStorage.getItem('pampero_registered_users') || '[]');
     const updated = [
-      sanitizedUser,
+      userSafeForStorage,
       ...local.filter((u) => u.id !== userId && (!u.email || u.email.toLowerCase() !== (sanitizedUser.email || '').toLowerCase()))
     ];
     localStorage.setItem('pampero_registered_users', JSON.stringify(updated));
@@ -1567,7 +1571,6 @@ export const saveFirestoreUser = async (user: RegisteredUser): Promise<{ success
         id: userId,
         name: sanitizedUser.name,
         email: sanitizedUser.email,
-        password: passwordToKeep || undefined,
         role: 'employee',
         sellerRole: sanitizedUser.sellerRole || 'vendedor',
         isBranchAccount: Boolean(sanitizedUser.isBranchAccount),
@@ -2509,7 +2512,24 @@ export async function sendUserPasswordResetEmail(email: string): Promise<{ succe
 
   try {
     console.log(`[FIREBASE AUTH] Solicitando restablecimiento de contraseña para: ${cleanEmail}`);
-    await sendPasswordResetEmail(fbAuth, cleanEmail);
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    if (origin.startsWith('http')) {
+      try {
+        await sendPasswordResetEmail(fbAuth, cleanEmail, {
+          url: `${origin}/?acceso=login`,
+          handleCodeInApp: false,
+        });
+      } catch (continueErr: any) {
+        const cCode = continueErr?.code || '';
+        if (cCode === 'auth/unauthorized-continue-uri' || cCode === 'auth/invalid-continue-uri') {
+          await sendPasswordResetEmail(fbAuth, cleanEmail);
+        } else {
+          throw continueErr;
+        }
+      }
+    } else {
+      await sendPasswordResetEmail(fbAuth, cleanEmail);
+    }
     console.log('[FIREBASE AUTH] Correo de recuperación de clave enviado exitosamente a:', cleanEmail);
     recordAuditLog({
       module: 'Autenticación',
@@ -2951,6 +2971,14 @@ export async function authenticateDualUser(
         { role: 'admin', totpSecret: customAdminTotp || 'JBSWY3DPEHPK3PXP' }
       );
       if (isTotpOk) {
+        try {
+          localStorage.removeItem('pampero_explicit_logout');
+          localStorage.removeItem('pampero_user_session');
+          const fbAuth = auth || getFirebaseAuth();
+          if (fbAuth?.currentUser) {
+            await signOut(fbAuth).catch(() => {});
+          }
+        } catch {}
         recordAuditLog({
           module: 'Autenticación',
           action: 'Login Admin',
@@ -2992,6 +3020,14 @@ export async function authenticateDualUser(
         (customPass && credClean === customPass);
 
       if (validPass) {
+        try {
+          localStorage.removeItem('pampero_explicit_logout');
+          localStorage.removeItem('pampero_user_session');
+          const fbAuth = auth || getFirebaseAuth();
+          if (fbAuth?.currentUser) {
+            await signOut(fbAuth).catch(() => {});
+          }
+        } catch {}
         recordAuditLog({
           module: 'Autenticación',
           action: 'Login Admin',
@@ -5718,6 +5754,9 @@ export async function logoutFirebaseAuth(): Promise<void> {
     localStorage.setItem('pampero_explicit_logout', 'true');
     localStorage.removeItem('pampero_user_session');
     localStorage.removeItem('pampero_session');
+    localStorage.removeItem('pampero_active_pc_operator');
+    localStorage.removeItem('pampero_active_pc_operator_last_active');
+    sessionStorage.removeItem('pampero_admin_session');
     sessionStorage.removeItem('pampero_active_view');
   } catch {}
 
@@ -5735,10 +5774,31 @@ export async function logoutFirebaseAuth(): Promise<void> {
   }
 }
 
+const isLoginResetLaunchUrl = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const acceso = (params.get('acceso') || '').toLowerCase();
+    const login = (params.get('login') || '').toLowerCase();
+    const authParam = (params.get('auth') || '').toLowerCase();
+    const mode = (params.get('mode') || '').toLowerCase();
+    return (
+      acceso === 'login' ||
+      login === '1' ||
+      login === 'true' ||
+      authParam === 'login' ||
+      mode === 'resetpassword'
+    );
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Listener global de persistencia de sesión:
  * Escucha el estado de Firebase Authentication y sincroniza el perfil desde Firestore.
- * Si la cuenta fue eliminada o revocada por un administrador, cierra la sesión inmediatamente.
+ * Aislamiento: Las sesiones de administrador se guardan SOLO en sessionStorage (por pestaña)
+ * y nunca permanecen abiertas en localStorage entre pestañas/enlaces nuevos.
  */
 export function subscribeToAuthSession(onSessionResolved: (session: UserSession | null) => void): () => void {
   const fbAuth = auth || getFirebaseAuth();
@@ -5756,10 +5816,11 @@ export function subscribeToAuthSession(onSessionResolved: (session: UserSession 
 
   const unsubAuth = onAuthStateChanged(fbAuth, async (firebaseUser) => {
     stopRevokeWatch();
+    const isLoginLaunch = isLoginResetLaunchUrl();
     const isExplicitLogout = typeof window !== 'undefined' && localStorage.getItem('pampero_explicit_logout') === 'true';
 
-    // Si el usuario realizó un cierre de sesión explícito, forzar signOut de Firebase Auth y no revivir la cuenta
-    if (isExplicitLogout) {
+    // Si el enlace pide abrir acceso limpio (?acceso=login / ?login=1) o se cerró sesión explícitamente, purgar sesiones
+    if (isLoginLaunch || isExplicitLogout) {
       if (firebaseUser && fbAuth) {
         try {
           await signOut(fbAuth);
@@ -5767,6 +5828,8 @@ export function subscribeToAuthSession(onSessionResolved: (session: UserSession 
       }
       try {
         localStorage.removeItem('pampero_user_session');
+        localStorage.removeItem('pampero_session');
+        sessionStorage.removeItem('pampero_admin_session');
       } catch {}
       onSessionResolved(null);
       return;
@@ -5776,8 +5839,17 @@ export function subscribeToAuthSession(onSessionResolved: (session: UserSession 
       console.log(`[AUTH LISTENER] Firebase Auth detectó sesión activa: ${firebaseUser.email} (UID: ${firebaseUser.uid})`);
       const session = await fetchUserProfileByUidOrEmail(firebaseUser.uid, firebaseUser.email);
       if (session) {
+        const isAdminSess =
+          session.role === 'admin' ||
+          session.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase();
         try {
-          localStorage.setItem('pampero_user_session', JSON.stringify(session));
+          if (isAdminSess) {
+            sessionStorage.setItem('pampero_admin_session', JSON.stringify(session));
+            localStorage.removeItem('pampero_user_session');
+          } else {
+            localStorage.setItem('pampero_user_session', JSON.stringify(session));
+            sessionStorage.removeItem('pampero_admin_session');
+          }
         } catch {}
         onSessionResolved(session);
 
@@ -5792,6 +5864,7 @@ export function subscribeToAuthSession(onSessionResolved: (session: UserSession 
                 if (fbAuth) await signOut(fbAuth).catch(() => {});
                 try {
                   localStorage.removeItem('pampero_user_session');
+                  sessionStorage.removeItem('pampero_admin_session');
                 } catch {}
                 onSessionResolved(null);
               }
@@ -5807,19 +5880,38 @@ export function subscribeToAuthSession(onSessionResolved: (session: UserSession 
       }
       try {
         localStorage.removeItem('pampero_user_session');
+        sessionStorage.removeItem('pampero_admin_session');
       } catch {}
       onSessionResolved(null);
       return;
     }
 
-    // Si Firebase Auth aún no tiene credenciales en memoria, verificar si existe sesión guardada válida del master admin
+    // Purgar cualquier sesión legacy de administrador guardada indebidamente en localStorage
     try {
-      const saved = localStorage.getItem('pampero_user_session');
-      if (saved) {
-        const parsed: UserSession = JSON.parse(saved);
-        if (parsed && parsed.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase()) {
-          console.log(`[AUTH LISTENER] Restaurando sesión activa de master admin: ${parsed.email}`);
-          onSessionResolved(parsed);
+      const legacySaved = localStorage.getItem('pampero_user_session');
+      if (legacySaved) {
+        const legacyParsed: UserSession = JSON.parse(legacySaved);
+        if (
+          legacyParsed &&
+          (legacyParsed.role === 'admin' ||
+            legacyParsed.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase())
+        ) {
+          localStorage.removeItem('pampero_user_session');
+        }
+      }
+    } catch {}
+
+    // Solo restaurar sesión admin dentro de la MISMA pestaña (sessionStorage) al presionar F5
+    try {
+      const adminTabSaved = sessionStorage.getItem('pampero_admin_session');
+      if (adminTabSaved) {
+        const parsedAdmin: UserSession = JSON.parse(adminTabSaved);
+        if (
+          parsedAdmin &&
+          (parsedAdmin.role === 'admin' ||
+            parsedAdmin.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase())
+        ) {
+          onSessionResolved(parsedAdmin);
           return;
         }
       }

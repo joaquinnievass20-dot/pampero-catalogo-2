@@ -756,6 +756,7 @@ export interface CRMOrderShortageItem {
   orderId: string;
   orderNumber?: string;
   trackingCode?: string;
+  shortageKind?: 'pedido' | 'stock';
   clientName: string;
   branch?: string;
   productCode: string;
@@ -763,6 +764,8 @@ export interface CRMOrderShortageItem {
   size: string;
   color: string;
   quantity: number;
+  receivedQuantity?: number;
+  parentShortageId?: string;
   supplier: string;
   status: ShortageStatus;
   supplierOrderId?: string;
@@ -821,6 +824,9 @@ export interface CRMOrder {
   clientApprovalStatus?: 'pendiente' | 'aprobada' | 'rechazada' | 'approved' | 'rejected';
   clientApprovalDate?: string;
   clientRejectionReason?: string;
+  archivedToHistory?: boolean;
+  archivedAt?: string;
+  retiredAt?: string;
 }
 
 export type LeadVisitStatus = 'programada' | 'realizada' | 'presupuesto_enviado' | 'cerrada' | 'cancelada';
@@ -863,6 +869,11 @@ export interface LeadVisit {
   reminderTime?: string; // HH:mm opcional
   reminderNote?: string;
   observationHistory?: ObservationHistoryEntry[];
+  archivedToHistory?: boolean;
+  archivedAt?: string;
+  promotedOrderId?: string;
+  promotedAt?: string;
+  restoredFromHistory?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -878,6 +889,8 @@ export interface SupplierOrder {
   actualArrivalDate?: string;
   status: SupplierOrderStatus;
   itemsCount: number;
+  receivedItemsCount?: number;
+  shortageIds?: string[];
   totalAmount: number;
   itemsDescription: string;
   trackingNumber?: string;

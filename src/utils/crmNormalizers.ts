@@ -206,6 +206,11 @@ export function normalizeLeadVisit(raw: any, indexFallback?: number): LeadVisit 
     reminderNote: safeCellString(sanitized.reminderNote) || undefined,
     observationHistory: Array.isArray(sanitized.observationHistory) ? sanitized.observationHistory : undefined,
     originVisitId: safeCellString(sanitized.originVisitId) || undefined,
+    archivedToHistory: typeof sanitized.archivedToHistory === 'boolean' ? sanitized.archivedToHistory : undefined,
+    archivedAt: safeCellString(sanitized.archivedAt) || undefined,
+    promotedOrderId: safeCellString(sanitized.promotedOrderId) || undefined,
+    promotedAt: safeCellString(sanitized.promotedAt) || undefined,
+    restoredFromHistory: typeof sanitized.restoredFromHistory === 'boolean' ? sanitized.restoredFromHistory : undefined,
     createdAt: safeCellString(sanitized.createdAt) || new Date().toISOString(),
     updatedAt: safeCellString(sanitized.updatedAt) || new Date().toISOString(),
   } as LeadVisit;
@@ -261,6 +266,9 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
     reminderNote: safeCellString(sanitized.reminderNote) || undefined,
     observationHistory: Array.isArray(sanitized.observationHistory) ? sanitized.observationHistory : undefined,
     shortages: Array.isArray(sanitized.shortages) ? sanitized.shortages : undefined,
+    archivedToHistory: typeof sanitized.archivedToHistory === 'boolean' ? sanitized.archivedToHistory : undefined,
+    archivedAt: safeCellString(sanitized.archivedAt) || undefined,
+    retiredAt: safeCellString(sanitized.retiredAt) || undefined,
     updatedAt: safeCellString(sanitized.updatedAt) || new Date().toISOString(),
   } as CRMOrder;
 }
@@ -281,6 +289,11 @@ export function normalizeSupplierOrder(raw: any, indexFallback?: number): Suppli
     actualArrivalDate: normalizeCRMDateValue(sanitized.actualArrivalDate, '') || undefined,
     status: statusStr,
     itemsCount: Math.max(0, Math.round(safeCellNumber(sanitized.itemsCount))),
+    receivedItemsCount:
+      sanitized.receivedItemsCount !== undefined && sanitized.receivedItemsCount !== null && sanitized.receivedItemsCount !== ''
+        ? Math.max(0, Math.round(safeCellNumber(sanitized.receivedItemsCount)))
+        : undefined,
+    shortageIds: Array.isArray(sanitized.shortageIds) ? sanitized.shortageIds : undefined,
     totalAmount: Math.max(0, Math.round(safeCellNumber(sanitized.totalAmount))),
     itemsDescription: safeCellString(sanitized.itemsDescription),
     trackingNumber: safeCellString(sanitized.trackingNumber) || undefined,

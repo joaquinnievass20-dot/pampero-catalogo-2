@@ -11,8 +11,6 @@ export const MASTER_ADMIN_USER: RegisteredUser = {
   name: 'Administrador Maestro Joaquín Nievas',
   repName: 'Administración Pampero Gran Mendoza',
   email: 'joaquinnievass20@gmail.com',
-  password: 'Jn05022000',
-  initialPassword: 'Jn05022000',
   phone: '2614980000',
   cuitOrDni: '30-11223344-9',
   address: 'Av. San Martín 1234',
@@ -23,15 +21,21 @@ export const MASTER_ADMIN_USER: RegisteredUser = {
   notes: 'Cuenta administradora maestra del sistema Pampero Gran Mendoza.',
 };
 
+const stripStoredPasswords = (u: RegisteredUser): RegisteredUser => {
+  const { password: _pw, initialPassword: _ipw, ...safe } = u as RegisteredUser & {
+    password?: string;
+    initialPassword?: string;
+  };
+  return safe;
+};
+
 /**
- * Ensures the Master Admin credentials and account are ALWAYS present
- * in localStorage and user lists on startup, even on fresh deployments (e.g. Vercel).
+ * Ensures the Master Admin profile is registered without storing plaintext credentials in localStorage.
  */
 export function ensureMasterAdminInitialized(): RegisteredUser[] {
-  // 1. Ensure master admin credentials in localStorage
+  // 1. Clean legacy plaintext passwords from pampero_admin_credentials
   try {
     const credsStr = localStorage.getItem('pampero_admin_credentials');
-    let needsUpdate = false;
     let creds: any = {};
     if (credsStr) {
       try {
@@ -40,35 +44,28 @@ export function ensureMasterAdminInitialized(): RegisteredUser[] {
         creds = {};
       }
     }
-    
-    // Always ensure master admin email and latest password are set
-    if (
-      !creds || 
-      !creds.email || 
-      !creds.password || 
-      creds.email.toLowerCase().trim() === 'admin@pampero.com' ||
-      creds.email.toLowerCase().trim() === 'admin@pampero.com.ar' ||
-      creds.password !== MASTER_ADMIN_PASSWORD
-    ) {
-      needsUpdate = true;
-    }
-    
-    if (needsUpdate || !credsStr) {
+
+    const legacyEmail = String(creds?.email || '').toLowerCase().trim();
+    const cleanEmail =
+      !legacyEmail || legacyEmail === 'admin@pampero.com' || legacyEmail === 'admin@pampero.com.ar'
+        ? MASTER_ADMIN_EMAIL
+        : creds.email;
+
+    if (!credsStr || creds.password || legacyEmail !== cleanEmail.toLowerCase()) {
       localStorage.setItem(
         'pampero_admin_credentials',
         JSON.stringify({
-          email: MASTER_ADMIN_EMAIL,
-          password: MASTER_ADMIN_PASSWORD,
+          email: cleanEmail,
           role: MASTER_ADMIN_ROLE,
           updatedAt: new Date().toISOString(),
         })
       );
     }
   } catch (e) {
-    console.warn('[AUTH INIT] Could not write pampero_admin_credentials:', e);
+    console.warn('[AUTH INIT] Could not update pampero_admin_credentials:', e);
   }
 
-  // 2. Ensure pampero_registered_users contains the Master Admin
+  // 2. Ensure pampero_registered_users contains the Master Admin (without passwords)
   let users: RegisteredUser[] = [];
   try {
     const stored = localStorage.getItem('pampero_registered_users');
@@ -78,14 +75,18 @@ export function ensureMasterAdminInitialized(): RegisteredUser[] {
         users = parsed;
       }
     }
-  } catch (e) {
+  } catch {
     users = [];
   }
 
   // Filter out any legacy admin@pampero.com entries
-  users = users.filter(
-    (u) => u.email?.toLowerCase().trim() !== 'admin@pampero.com' && u.email?.toLowerCase().trim() !== 'admin@pampero.com.ar'
-  );
+  users = users
+    .filter(
+      (u) =>
+        u.email?.toLowerCase().trim() !== 'admin@pampero.com' &&
+        u.email?.toLowerCase().trim() !== 'admin@pampero.com.ar'
+    )
+    .map(stripStoredPasswords);
 
   // Check if joaquinnievass20@gmail.com exists
   const hasMasterAdmin = users.some(
@@ -95,15 +96,12 @@ export function ensureMasterAdminInitialized(): RegisteredUser[] {
   if (!hasMasterAdmin) {
     users = [MASTER_ADMIN_USER, ...users];
   } else {
-    // Ensure it is set as admin with the exact master password
     users = users.map((u) => {
       if (u.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase()) {
         return {
           ...u,
           type: 'admin',
           role: 'admin',
-          password: MASTER_ADMIN_PASSWORD,
-          initialPassword: MASTER_ADMIN_PASSWORD,
           status: 'active',
         };
       }

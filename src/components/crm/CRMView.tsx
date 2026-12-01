@@ -94,7 +94,9 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Receipt,
-  Lock
+  Lock,
+  Archive,
+  RotateCcw,
 } from 'lucide-react';
 import { exportOrdersToExcel, importOrdersFromExcel } from '../../utils/kanbanExcelUtils';
 import { normalizeCRMOrder, normalizeLeadVisit, normalizeSupplierOrder } from '../../utils/crmNormalizers';
@@ -480,11 +482,16 @@ export const CRMView: React.FC<CRMViewProps> = ({
             !Number.isNaN(visitRegDate.getTime()) ? visitRegDate : new Date()
           );
 
-      if (!isValidStructuredTrackingCode(visit.trackingCode)) {
-        const updatedVisit = sanitizeObjectEncoding({ ...visit, trackingCode });
-        setVisits((prev) => [updatedVisit, ...prev.filter((v) => v.id !== visit.id)]);
-        saveLeadVisit(updatedVisit).catch(() => {});
-      }
+      const nowIso = new Date().toISOString();
+      const updatedVisit = sanitizeObjectEncoding({
+        ...visit,
+        trackingCode,
+        promotedOrderId: `PED-${orderNum}`,
+        promotedAt: visit.promotedAt || nowIso,
+        updatedAt: nowIso,
+      });
+      setVisits((prev) => [updatedVisit, ...prev.filter((v) => v.id !== visit.id)]);
+      saveLeadVisit(updatedVisit).catch(() => {});
 
       const orderId = `PED-${orderNum}`;
       const newOrder: CRMOrder = sanitizeObjectEncoding({
@@ -537,6 +544,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDelayedOnly, setFilterDelayedOnly] = useState(false);
   const [compactView, setCompactView] = useState(false);
+  const [boardSubTab, setBoardSubTab] = useState<'active' | 'history'>('active');
   const [showNewOrderModal, setShowNewOrderModal] = useState(false);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
@@ -614,7 +622,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
       const normalized = fetched.map((o, idx) => normalizeCRMOrder(o, idx));
       setOrders((prev) => {
         if (prev.length === normalized.length) {
-          const hasDiff = normalized.some((o, i) => !prev[i] || prev[i].id !== o.id || prev[i].status !== o.status || prev[i].updatedAt !== o.updatedAt);
+          const hasDiff = normalized.some(
+            (o, i) =>
+              !prev[i] ||
+              prev[i].id !== o.id ||
+              prev[i].status !== o.status ||
+              prev[i].updatedAt !== o.updatedAt ||
+              Boolean(prev[i].archivedToHistory) !== Boolean(o.archivedToHistory) ||
+              prev[i].retiredAt !== o.retiredAt
+          );
           if (!hasDiff) return prev;
         }
         return normalized;
@@ -624,7 +640,16 @@ export const CRMView: React.FC<CRMViewProps> = ({
       const normalized = fetched.map((v, idx) => normalizeLeadVisit(v, idx));
       setVisits((prev) => {
         if (prev.length === normalized.length) {
-          const hasDiff = normalized.some((v, i) => !prev[i] || prev[i].id !== v.id || prev[i].status !== v.status || prev[i].updatedAt !== v.updatedAt || prev[i].phone !== v.phone);
+          const hasDiff = normalized.some(
+            (v, i) =>
+              !prev[i] ||
+              prev[i].id !== v.id ||
+              prev[i].status !== v.status ||
+              prev[i].updatedAt !== v.updatedAt ||
+              prev[i].phone !== v.phone ||
+              Boolean(prev[i].archivedToHistory) !== Boolean(v.archivedToHistory) ||
+              prev[i].promotedOrderId !== v.promotedOrderId
+          );
           if (!hasDiff) return prev;
         }
         return normalized;
@@ -700,16 +725,24 @@ export const CRMView: React.FC<CRMViewProps> = ({
         );
         if (!auth.ok) return;
 
-        const updated = sanitizeObjectEncoding({ 
-          ...order, 
-          status: newStatus, 
-          columnId: newStatus, 
+        const baseUpdated = sanitizeObjectEncoding({
+          ...order,
+          status: newStatus,
+          columnId: newStatus,
           ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
-          updatedAt: new Date().toISOString() 
+          updatedAt: new Date().toISOString(),
         });
+        const updated = applyAutoArchiveFlags(baseUpdated, newStatus);
         setOrders((prev) => [updated, ...prev.filter((o) => o.id !== orderId)]);
         try {
           await saveCRMOrder(updated);
+          await archiveOriginVisitOnOrderAdvance(updated, newStatus);
+          if (updated.archivedToHistory) {
+            setExcelNotice(
+              `Pedido ${updated.trackingCode || updated.orderNumber || updated.id} (${updated.clientName}) marcado como retirado y movido al Historial.`
+            );
+            setTimeout(() => setExcelNotice(null), 5000);
+          }
           recordAuditLog({
             userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
             module: 'CRM / Kanban',
@@ -771,6 +804,167 @@ export const CRMView: React.FC<CRMViewProps> = ({
     [companyColumns]
   );
 
+  const isDeliveredArchiveCol = React.useCallback(
+    (colId: string): boolean => {
+      const norm = normalizeColKey(colId);
+      if (!norm || norm === 'cancelado') return false;
+      if (
+        norm === 'entregado' ||
+        norm.includes('entregad') ||
+        norm.includes('retirad') ||
+        norm.includes('cerrad') ||
+        norm.includes('finaliz')
+      ) {
+        return true;
+      }
+      const lastCol = companyColumns[companyColumns.length - 1];
+      return Boolean(lastCol && companyColumns.length >= 4 && colId === lastCol.id);
+    },
+    [companyColumns]
+  );
+
+  const applyAutoArchiveFlags = React.useCallback(
+    (ord: CRMOrder, targetColId: string): CRMOrder => {
+      const now = new Date().toISOString();
+      if (isDeliveredArchiveCol(targetColId)) {
+        return sanitizeObjectEncoding({
+          ...ord,
+          archivedToHistory: true,
+          archivedAt: ord.archivedAt || now,
+          retiredAt: ord.retiredAt || now,
+          updatedAt: now,
+        });
+      }
+      if (ord.archivedToHistory) {
+        return sanitizeObjectEncoding({
+          ...ord,
+          archivedToHistory: false,
+          updatedAt: now,
+        });
+      }
+      return ord;
+    },
+    [isDeliveredArchiveCol]
+  );
+
+  const archiveOriginVisitOnOrderAdvance = React.useCallback(
+    async (ord: CRMOrder, targetColId: string) => {
+      if (!targetColId || normalizeColKey(targetColId) === 'cancelado') return;
+      const idx = companyColumns.findIndex((c) => c.id === targetColId);
+      if (idx < 1) return; // Archivar visita cuando pasa a la 2da columna o superior de Seguimiento
+      const match = visits.find(
+        (v) =>
+          v.id === ord.originVisitId ||
+          (ord.trackingCode && v.trackingCode === ord.trackingCode) ||
+          v.promotedOrderId === ord.id
+      );
+      if (!match || match.archivedToHistory || match.restoredFromHistory) return;
+      const now = new Date().toISOString();
+      const lastVisitColId = visitColumns[visitColumns.length - 1]?.id || 'convertida';
+      const archivedVisit = sanitizeObjectEncoding({
+        ...match,
+        archivedToHistory: true,
+        archivedAt: now,
+        promotedOrderId: ord.id,
+        promotedAt: match.promotedAt || now,
+        status: 'cerrada' as const,
+        columnId: lastVisitColId,
+        step: lastVisitColId,
+        kanbanStep: lastVisitColId,
+        updatedAt: now,
+      });
+      setVisits((prev) => [archivedVisit, ...prev.filter((v) => v.id !== archivedVisit.id)]);
+      try {
+        await saveLeadVisit(archivedVisit);
+      } catch (err) {
+        console.error('Error archivando visita origen:', err);
+      }
+    },
+    [companyColumns, visits, visitColumns]
+  );
+
+  const handleRestoreOrderFromHistory = async (ord: CRMOrder) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      allStaffEmployees,
+      'Validá tu contraseña de colaborador para restaurar este pedido al Kanban activo.'
+    );
+    if (!auth.ok) return;
+
+    const targetCol = companyColumns[Math.max(0, companyColumns.length - 2)]?.id || 'listo';
+    const restored: CRMOrder = sanitizeObjectEncoding({
+      ...ord,
+      archivedToHistory: false,
+      status: targetCol as CRMOrderStatus,
+      columnId: targetCol,
+      ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+    setOrders((prev) => [restored, ...prev.filter((o) => o.id !== restored.id)]);
+    try {
+      await saveCRMOrder(restored);
+      setExcelNotice(`Pedido ${restored.trackingCode || restored.orderNumber || restored.id} restaurado al Kanban activo.`);
+      setTimeout(() => setExcelNotice(null), 4000);
+      setBoardSubTab('active');
+    } catch (err) {
+      console.error('Error restaurando pedido desde historial:', err);
+    }
+  };
+
+  const handleRepeatOrderFromHistory = async (ord: CRMOrder) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      allStaffEmployees,
+      'Validá tu contraseña de colaborador para crear un nuevo pedido para esta empresa.'
+    );
+    if (!auth.ok) return;
+
+    const firstColId = companyColumns[0]?.id || 'cotizacion';
+    const { number: orderNum } = await getNextCorrelativeOrderNumber();
+    const targetBranch = resolveConfiguredBranch(ord.branch || assignedBranch || '', false);
+    const targetClientType = ord.clientType || 'empresa';
+    const trackingCode = await getNextStructuredTrackingCode(targetClientType, targetBranch);
+    const orderId = `PED-${orderNum}`;
+    const now = new Date().toISOString();
+    const newOrder: CRMOrder = sanitizeObjectEncoding({
+      id: orderId,
+      date: now,
+      quoteId: trackingCode,
+      orderNumber: trackingCode,
+      trackingCode,
+      originVisitId: ord.originVisitId,
+      clientName: ord.clientName,
+      clientType: targetClientType,
+      clientPhone: ord.clientPhone || '',
+      clientEmail: ord.clientEmail || '',
+      companyLocation: ord.companyLocation,
+      locationUrl: ord.locationUrl,
+      status: firstColId as CRMOrderStatus,
+      columnId: firstColId,
+      seller: ord.seller || assignedSellerName || 'Sin asignar',
+      secondaryCollaborator:
+        (isCurrentBranchAccount && auth.operatorName ? auth.operatorName : undefined) ||
+        ord.secondaryCollaborator,
+      registeredByBranchAccount: isCurrentBranchAccount ? activeStaffUser : undefined,
+      branch: targetBranch,
+      totalUnits: 0,
+      totalEstimated: 0,
+      observations: `[Re-contacto desde Historial · Ref. anterior: ${ord.trackingCode || ord.orderNumber || ord.id}]`,
+      updatedAt: now,
+    });
+
+    setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
+    try {
+      await saveCRMOrder(newOrder);
+      setBoardSubTab('active');
+      setSelectedOrderForDetail(newOrder);
+      setExcelNotice(`Nuevo pedido ${trackingCode} creado para ${fixUtf8Encoding(ord.clientName)}.`);
+      setTimeout(() => setExcelNotice(null), 5000);
+    } catch (err) {
+      console.error('Error creando nuevo pedido desde historial:', err);
+    }
+  };
+
   const approvedStartIndex = React.useMemo(() => {
     const idx = companyColumns.findIndex((c) => {
       const idN = normalizeColKey(c.id);
@@ -815,16 +1009,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const delayedOrdersCount = React.useMemo(() => {
     if (!notifSettings.notifyStaleOrders) return 0;
     return scopedOrdersForNotif.filter((o) => {
+      const colId = resolveOrderColumnId(o);
+      if (o.archivedToHistory || isDeliveredArchiveCol(colId)) return false;
       const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
-      const colNorm = normalizeColKey(resolveOrderColumnId(o));
+      const colNorm = normalizeColKey(colId);
       return daysOld >= notifSettings.staleQuoteDays && (colNorm === 'cotizacion' || colNorm === 'sena_50');
     }).length;
-  }, [scopedOrdersForNotif, notifSettings, resolveOrderColumnId]);
+  }, [scopedOrdersForNotif, notifSettings, resolveOrderColumnId, isDeliveredArchiveCol]);
 
   const blockedOrdersCount = React.useMemo(() => {
     if (!notifSettings.notifyBlockedOrders) return 0;
-    return scopedOrdersForNotif.filter((o) => Boolean(o.blockReason)).length;
-  }, [scopedOrdersForNotif, notifSettings]);
+    return scopedOrdersForNotif.filter((o) => Boolean(o.blockReason) && !o.archivedToHistory && !isDeliveredArchiveCol(resolveOrderColumnId(o))).length;
+  }, [scopedOrdersForNotif, notifSettings, resolveOrderColumnId, isDeliveredArchiveCol]);
 
   const crmNotifications: CRMNotificationItem[] = React.useMemo(() => {
     const todayIso = new Date().toISOString().split('T')[0];
@@ -832,7 +1028,16 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
     // 1. Recordatorios de observaciones (Seguimiento Empresas)
     scopedOrdersForNotif
-      .filter((o) => Boolean(o.reminderDate) && (o.reminderDate || '') <= todayIso && o.status !== 'entregado' && o.status !== 'cancelado')
+      .filter((o) => {
+        const colId = resolveOrderColumnId(o);
+        return (
+          Boolean(o.reminderDate) &&
+          (o.reminderDate || '') <= todayIso &&
+          !o.archivedToHistory &&
+          !isDeliveredArchiveCol(colId) &&
+          colId !== 'cancelado'
+        );
+      })
       .forEach((o) => {
         const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
         items.push({
@@ -849,7 +1054,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
     // 2. Recordatorios de observaciones (Visitas Comerciales)
     scopedVisitsForNotif
-      .filter((v) => Boolean(v.reminderDate) && (v.reminderDate || '') <= todayIso && v.status !== 'cerrada' && v.status !== 'cancelada')
+      .filter((v) => !v.archivedToHistory && Boolean(v.reminderDate) && (v.reminderDate || '') <= todayIso && v.status !== 'cerrada' && v.status !== 'cancelada')
       .forEach((v) => {
         items.push({
           id: `rem-vis-${v.id}-${v.reminderDate}`,
@@ -868,7 +1073,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     // 3. Pedidos Bloqueados
     if (notifSettings.notifyBlockedOrders) {
       scopedOrdersForNotif
-        .filter((o) => Boolean(o.blockReason))
+        .filter((o) => Boolean(o.blockReason) && !o.archivedToHistory && !isDeliveredArchiveCol(resolveOrderColumnId(o)))
         .forEach((o) => {
           const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
           items.push({
@@ -888,8 +1093,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
     if (notifSettings.notifyStaleOrders) {
       scopedOrdersForNotif
         .filter((o) => {
+          const colId = resolveOrderColumnId(o);
+          if (o.archivedToHistory || isDeliveredArchiveCol(colId)) return false;
           const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
-          return daysOld >= notifSettings.staleQuoteDays && (o.status === 'cotizacion' || o.status === 'sena_50');
+          const colNorm = normalizeColKey(colId);
+          return daysOld >= notifSettings.staleQuoteDays && (colNorm === 'cotizacion' || colNorm === 'sena_50');
         })
         .forEach((o) => {
           const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
@@ -914,7 +1122,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     // 5. Visitas pendientes de seguimiento
     if (notifSettings.notifyPendingVisits) {
       scopedVisitsForNotif
-        .filter((v) => v.status === 'programada' || v.status === 'presupuesto_enviado')
+        .filter((v) => !v.archivedToHistory && (v.status === 'programada' || v.status === 'presupuesto_enviado'))
         .forEach((v) => {
           items.push({
             id: `visit-pending-${v.id}-${v.status}`,
@@ -963,11 +1171,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
     // Solo se notifica a la sucursal encargada del pedido (o administración general sin sucursal fija)
     if (notifSettings.notifyMissingOrderAmounts !== false) {
       scopedOrdersForNotif.forEach((o) => {
+        if (o.archivedToHistory) return;
         const colId = resolveOrderColumnId(o);
-        if (colId === 'cancelado') return;
+        if (colId === 'cancelado' || isDeliveredArchiveCol(colId)) return;
         const stageIdx = companyColumns.findIndex((c) => c.id === colId);
         if (stageIdx < approvedStartIndex) return;
-        if (Number(o.totalEstimated) > 0) return;
+        if (Number(o.totalEstimated) > 0 || Number(o.totalInvoiced) > 0) return;
 
         const stageLabel = fixUtf8Encoding(companyColumns[stageIdx]?.label || colId);
         const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
@@ -987,7 +1196,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     // 8. Nuevas cotizaciones recibidas (en la campanita, solo para la sucursal encargada del pedido)
     if (notifSettings.notifyNewQuotes) {
       scopedOrdersForNotif
-        .filter((o) => normalizeColKey(resolveOrderColumnId(o)) === 'cotizacion')
+        .filter((o) => !o.archivedToHistory && normalizeColKey(resolveOrderColumnId(o)) === 'cotizacion')
         .forEach((o) => {
           const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
           items.push({
@@ -1004,7 +1213,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     }
 
     return items;
-  }, [scopedOrdersForNotif, scopedVisitsForNotif, notifSettings, unreadChatThreads, userSession, companyColumns, approvedStartIndex, resolveOrderColumnId, resolveConfiguredBranch]);
+  }, [scopedOrdersForNotif, scopedVisitsForNotif, notifSettings, unreadChatThreads, userSession, companyColumns, approvedStartIndex, resolveOrderColumnId, resolveConfiguredBranch, isDeliveredArchiveCol]);
 
   const readNotifSet = React.useMemo(() => new Set(readNotifIds), [readNotifIds]);
   const unreadNotificationsCount = React.useMemo(
@@ -1066,6 +1275,17 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
     return matchesSeller && matchesBranch && matchesSearch;
   });
+
+  const activeKanbanOrders = filteredOrders.filter(
+    (o) => !o.archivedToHistory && !isDeliveredArchiveCol(resolveOrderColumnId(o))
+  );
+  const historyOrders = filteredOrders
+    .filter((o) => Boolean(o.archivedToHistory) || isDeliveredArchiveCol(resolveOrderColumnId(o)))
+    .sort((a, b) => {
+      const ta = new Date(a.retiredAt || a.archivedAt || a.updatedAt || a.date || 0).getTime() || 0;
+      const tb = new Date(b.retiredAt || b.archivedAt || b.updatedAt || b.date || 0).getTime() || 0;
+      return tb - ta;
+    });
 
   // Lista combinada de vendedores para filtros & selects (incluye nombres libres de Excel y colaboradores secundarios)
   const allOrderSellerNames = React.useMemo(() => {
@@ -1700,6 +1920,38 @@ export const CRMView: React.FC<CRMViewProps> = ({
         {/* === TAB 1: KANBAN BOARD === */}
         {activeTab === 'board' && (
           <div className="flex flex-col h-full space-y-4">
+            {/* Sub-Tabs: Tablero Activo vs Historial de Pedidos Cerrados */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-xs border border-[#DCD4C9] shadow-2xs">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBoardSubTab('active')}
+                  className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    boardSubTab === 'active'
+                      ? 'bg-[#18231C] text-[#FDB813]'
+                      : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                  }`}
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  <span>Tablero Activo ({activeKanbanOrders.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBoardSubTab('history')}
+                  className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    boardSubTab === 'history'
+                      ? 'bg-[#18231C] text-[#FDB813]'
+                      : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                  }`}
+                >
+                  <Archive className="w-3.5 h-3.5" />
+                  <span>Historial Pedidos ({historyOrders.length})</span>
+                </button>
+              </div>
+              <span className="text-[11px] text-[#6F6860]">
+                Al retirar / entregar un pedido pasa al historial automáticamente y sigue sumando en el Tablero General.
+              </span>
+            </div>
 
             {/* Filters Bar */}
             <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-xs">
@@ -1825,7 +2077,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
               </div>
 
               <div className="ml-auto text-[10px] font-bold text-[#8C827A] uppercase tabular-nums">
-                {filteredOrders.length} pedidos mostrados
+                {boardSubTab === 'history'
+                  ? `${historyOrders.length} en historial`
+                  : `${activeKanbanOrders.length} pedidos activos`}
               </div>
             </div>
 
@@ -1846,6 +2100,154 @@ export const CRMView: React.FC<CRMViewProps> = ({
               </div>
             )}
 
+            {boardSubTab === 'history' ? (
+              <div className="bg-white border border-[#DCD4C9] rounded-xs shadow-2xs overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#DCD4C9] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+                      <Archive className="w-4 h-4 text-[#B9522F]" />
+                      <span>Historial de Pedidos Retirados / Cerrados ({historyOrders.length})</span>
+                    </h4>
+                    <p className="text-[11px] text-[#6F6860] mt-0.5">
+                      Consultá pedidos ya entregados para saber cuándo compraron por última vez, re-contactar por WhatsApp o generar un nuevo pedido.
+                    </p>
+                  </div>
+                </div>
+
+                {historyOrders.length === 0 ? (
+                  <div className="p-10 text-center text-xs text-[#6F6860]">
+                    No hay pedidos cerrados o retirados en el historial con los filtros actuales.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead>
+                        <tr className="border-b border-[#DCD4C9] bg-[#FAF8F5] text-[10px] uppercase text-[#6F6860]">
+                          <th className="py-2.5 px-3 font-bold">Emisión / Retiro</th>
+                          <th className="py-2.5 px-3 font-bold">Código / Empresa</th>
+                          <th className="py-2.5 px-3 font-bold">Sucursal / Asesor</th>
+                          <th className="py-2.5 px-3 font-bold text-right">Unid.</th>
+                          <th className="py-2.5 px-3 font-bold text-right">Monto</th>
+                          <th className="py-2.5 px-3 font-bold text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#ECE5DC]">
+                        {historyOrders.map((ord) => {
+                          const moneyInfo = getOrderMoneyInfo(ord);
+                          const retiredIso = ord.retiredAt || ord.archivedAt || ord.updatedAt;
+                          const cleanPhone = String(ord.clientPhone || '').replace(/\D/g, '');
+                          const waHref = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(
+                            `Hola ${ord.clientName}, te escribimos de Pampero Gran Mendoza por tu pedido anterior ${ord.trackingCode || ord.orderNumber || `#${ord.id.slice(-6)}`}. ¿Cómo viene el stock de indumentaria? ¿Necesitás cotizar reposición?`
+                          )}`;
+                          return (
+                            <tr key={ord.id} className="hover:bg-[#FAF8F5]">
+                              <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px] text-[#4A453F]">
+                                <div>{ord.date ? String(ord.date).slice(0, 10) : '-'}</div>
+                                {retiredIso && (
+                                  <div className="text-[10px] text-emerald-700 font-semibold">
+                                    Ret.: {String(retiredIso).slice(0, 10)}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 min-w-[200px]">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813]">
+                                    {ord.trackingCode || ord.orderNumber || `#${ord.id.slice(-6)}`}
+                                  </span>
+                                  {ord.quotePdfUrl && (
+                                    <span className="text-[9px] font-bold px-1 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] text-[#4A453F]">
+                                      PDF
+                                    </span>
+                                  )}
+                                  {ord.invoicePdfUrl && (
+                                    <span className="text-[9px] font-bold px-1 py-0.5 rounded-xs bg-emerald-50 border border-emerald-300 text-emerald-800">
+                                      FAC
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-bold text-[#18231C] mt-0.5">{fixUtf8Encoding(ord.clientName)}</div>
+                                {ord.companyLocation && (
+                                  <div className="text-[10px] text-[#6F6860] truncate max-w-[240px]">
+                                    {fixUtf8Encoding(ord.companyLocation)}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-[11px]">
+                                <div className="font-semibold text-[#18231C]">{fixUtf8Encoding(ord.branch || 'Maipú')}</div>
+                                <div className="text-[#6F6860]">
+                                  {fixUtf8Encoding(ord.seller || 'Sin asignar')}
+                                  {ord.secondaryCollaborator ? ` · ${fixUtf8Encoding(ord.secondaryCollaborator)}` : ''}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums text-[#18231C]">
+                                {ord.totalUnits || 0} u.
+                              </td>
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono tabular-nums">
+                                <div className="font-bold text-[#18231C]">
+                                  $ {moneyInfo.displayAmount.toLocaleString('es-AR')}
+                                </div>
+                                <div className="text-[9px] font-sans uppercase text-[#6F6860]">
+                                  {moneyInfo.billingLabel || moneyInfo.shortTag}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1 flex-wrap justify-end">
+                                  <a
+                                    href={waHref}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 rounded-xs text-[10px] font-bold inline-flex items-center gap-1"
+                                    title="Re-contactar al cliente por WhatsApp"
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                    <span>Re-contactar</span>
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRepeatOrderFromHistory(ord)}
+                                    className="px-2 py-1 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    title="Crear una nueva cotización/pedido para este cliente"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    <span>Nuevo Pedido</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setViewingOrder(ord)}
+                                    className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Ficha</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedOrderForDetail(ord)}
+                                    className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    <span>Editar</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRestoreOrderFromHistory(ord)}
+                                    className="px-2 py-1 bg-[#FAF8F5] hover:bg-amber-50 border border-[#DCD4C9] text-[#B9522F] rounded-xs text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    title="Volver a mostrar este pedido en el Kanban activo"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Restaurar</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : (
+            <>
             {/* Top Horizontal Scrollbar Controls for Kanban */}
             <div className="bg-white border border-[#DCD4C9] rounded-xs px-3 py-2 shadow-2xs">
               <div className="flex items-center gap-2">
@@ -1912,7 +2314,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
               >
                 {companyColumns.map((col) => {
                   const sortDir = colSortDir[col.id] || 'desc';
-                  const columnOrders = filteredOrders
+                  const isArchiveCol = isDeliveredArchiveCol(col.id);
+                  const columnOrders = activeKanbanOrders
                     .filter((o) => resolveOrderColumnId(o) === col.id)
                     .sort((a, b) => {
                       const ta = new Date(a.date || a.createdAt || 0).getTime() || 0;
@@ -2267,31 +2670,39 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                   return (
                                     <button
                                       type="button"
-                                      onClick={async (e) => {
-                                        e.stopPropagation();
-                                        const auth = await ensureBranchOperatorSession(
-                                          userSession,
-                                          allStaffEmployees,
-                                          `Validá tu contraseña de colaborador para avanzar el pedido a "${fixUtf8Encoding(nextCol.label)}".`
-                                        );
-                                        if (!auth.ok) return;
-                                        const updated = sanitizeObjectEncoding({
-                                          ...order,
-                                          status: nextCol.id as CRMOrderStatus,
-                                          columnId: nextCol.id,
-                                          ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
-                                          updatedAt: new Date().toISOString(),
-                                        });
-                                        setOrders((prev) => [updated, ...prev.filter((o) => o.id !== order.id)]);
-                                        saveCRMOrder(updated).catch(console.error);
-                                        recordAuditLog({
-                                          userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
-                                          module: 'CRM / Kanban',
-                                          action: 'Avanzar Fase',
-                                          details: `Pedido ${order.trackingCode || order.orderNumber || order.id} (${order.clientName || 'Cliente'}) avanzado a etapa "${nextCol.label}"`,
-                                          metadata: { orderId: order.id, toStatus: nextCol.id }
-                                        });
-                                      }}
+                                        onClick={async (e) => {
+                                          e.stopPropagation();
+                                          const auth = await ensureBranchOperatorSession(
+                                            userSession,
+                                            allStaffEmployees,
+                                            `Validá tu contraseña de colaborador para avanzar el pedido a "${fixUtf8Encoding(nextCol.label)}".`
+                                          );
+                                          if (!auth.ok) return;
+                                          const baseUpdated = sanitizeObjectEncoding({
+                                            ...order,
+                                            status: nextCol.id as CRMOrderStatus,
+                                            columnId: nextCol.id,
+                                            ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
+                                            updatedAt: new Date().toISOString(),
+                                          });
+                                          const updated = applyAutoArchiveFlags(baseUpdated, nextCol.id);
+                                          setOrders((prev) => [updated, ...prev.filter((o) => o.id !== order.id)]);
+                                          saveCRMOrder(updated).catch(console.error);
+                                          archiveOriginVisitOnOrderAdvance(updated, nextCol.id).catch(console.error);
+                                          if (updated.archivedToHistory) {
+                                            setExcelNotice(
+                                              `Pedido ${updated.trackingCode || updated.orderNumber || updated.id} (${updated.clientName}) marcado como retirado y movido al Historial.`
+                                            );
+                                            setTimeout(() => setExcelNotice(null), 5000);
+                                          }
+                                          recordAuditLog({
+                                            userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
+                                            module: 'CRM / Kanban',
+                                            action: 'Avanzar Fase',
+                                            details: `Pedido ${order.trackingCode || order.orderNumber || order.id} (${order.clientName || 'Cliente'}) avanzado a etapa "${nextCol.label}"`,
+                                            metadata: { orderId: order.id, toStatus: nextCol.id }
+                                          });
+                                        }}
                                       className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-white rounded-xs text-[10px] font-bold uppercase tracking-tight flex items-center gap-1 transition-colors cursor-pointer shrink-0 max-w-full ml-auto"
                                       title={`Avanzar a ${fixUtf8Encoding(nextCol.label)}`}
                                     >
@@ -2307,11 +2718,27 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
                         {columnOrders.length === 0 && (
                           <div
-                            className={`p-6 text-center text-[11px] text-[#8C827A] border border-dashed rounded-sm ${
+                            className={`p-6 text-center text-[11px] text-[#8C827A] border border-dashed rounded-sm space-y-2 ${
                               isDragOver ? 'border-[#18231C] bg-[#18231C]/5' : 'border-[#DCD4C9]'
                             }`}
                           >
-                            {isDragOver ? 'Soltar aquí' : 'Sin pedidos en esta fase'}
+                            <div>
+                              {isDragOver
+                                ? 'Soltar aquí'
+                                : isArchiveCol
+                                  ? 'Soltá aquí un pedido retirado para enviarlo al Historial'
+                                  : 'Sin pedidos en esta fase'}
+                            </div>
+                            {isArchiveCol && historyOrders.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setBoardSubTab('history')}
+                                className="px-2.5 py-1 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-bold text-[#18231C] cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Archive className="w-3 h-3 text-[#B9522F]" />
+                                <span>Ver en Historial ({historyOrders.length})</span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2320,6 +2747,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 })}
               </div>
             </div>
+            </>
+            )}
           </div>
         )}
 
@@ -2394,6 +2823,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
             crmOrders={orders}
             accentColor={accent}
             theme={theme}
+            products={catalogProducts}
+            categories={categories}
+            activeStaffUser={(isCurrentBranchAccount && activeOperator) ? activeOperator : activeStaffUser}
             onUpdateCrmOrder={(updated) =>
               setOrders((prev) => [updated, ...prev.filter((o) => o.id !== updated.id)])
             }
@@ -2829,13 +3261,22 @@ export const CRMView: React.FC<CRMViewProps> = ({
               'Validá tu contraseña de colaborador para guardar cambios en este pedido.'
             );
             if (!auth.ok) return;
-            const cleanUpdated = sanitizeObjectEncoding({
+            const baseUpdated = sanitizeObjectEncoding({
               ...updated,
               ...(isCurrentBranchAccount && auth.operatorName ? { secondaryCollaborator: auth.operatorName } : {}),
             });
+            const resolvedCol = resolveOrderColumnId(baseUpdated);
+            const cleanUpdated = applyAutoArchiveFlags(baseUpdated, resolvedCol);
             setOrders((prev) => [cleanUpdated, ...prev.filter((o) => o.id !== cleanUpdated.id)]);
             try {
               await saveCRMOrder(cleanUpdated);
+              await archiveOriginVisitOnOrderAdvance(cleanUpdated, resolvedCol);
+              if (cleanUpdated.archivedToHistory && !updated.archivedToHistory) {
+                setExcelNotice(
+                  `Pedido ${cleanUpdated.trackingCode || cleanUpdated.orderNumber || cleanUpdated.id} (${cleanUpdated.clientName}) marcado como retirado y movido al Historial.`
+                );
+                setTimeout(() => setExcelNotice(null), 5000);
+              }
               await upsertObservationReminderCalendarEvent('order', {
                 sourceId: cleanUpdated.id,
                 title: `${cleanUpdated.clientName} (${cleanUpdated.trackingCode || cleanUpdated.orderNumber || cleanUpdated.id})`,
