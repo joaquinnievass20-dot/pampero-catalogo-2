@@ -1,0 +1,703 @@
+import React, { useMemo, useState } from 'react';
+import {
+  SalesBatchRecord,
+  SalesCompanyType,
+  SalesCuentaCorrienteRecord,
+  SalesGeneralRow,
+  UserSession,
+} from '../../types';
+import {
+  saveSalesBatch,
+  saveSalesCuentaCorrienteBulk,
+} from '../../services/firebase';
+import {
+  formatARS,
+  UnifiedProductDictionary,
+  SALES_COMPANY_TYPES,
+  SALES_IVA_CONDITIONS,
+  normalizeSalesLocal,
+  getTodayIsoLocal,
+  toSalesDisplayDate,
+  formatSalesMesAnio,
+  formatSalesMesAnioPago,
+  formatSalesDia,
+} from '../../utils/salesHelpers';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  FileText,
+  HelpCircle,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+
+interface SalesCargaEmpresasTabProps {
+  branchNames: string[];
+  productDict: UnifiedProductDictionary;
+  userSession: UserSession;
+}
+
+interface InvoiceLineDraft {
+  id: string;
+  codigo: string;
+  descripcion: string;
+  cantidad: string;
+  precioSinIva: string;
+  medioPago: string;
+}
+
+const createEmptyLine = (): InvoiceLineDraft => ({
+  id: `ln-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  codigo: '',
+  descripcion: '',
+  cantidad: '1',
+  precioSinIva: '',
+  medioPago: 'Cuenta Corriente',
+});
+
+const PAYMENT_OPTIONS = [
+  'Cuenta Corriente',
+  'Efectivo',
+  'Débito',
+  'Crédito',
+  'Mercado Pago',
+  'MODO',
+  'Cheque',
+];
+
+export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
+  branchNames,
+  productDict,
+  userSession,
+}) => {
+  const localOptions = useMemo(() => {
+    const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
+    branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
+    return Array.from(set);
+  }, [branchNames]);
+
+  const [fechaIso, setFechaIso] = useState<string>(getTodayIsoLocal());
+  const [local, setLocal] = useState<string>('');
+  const [comprobante, setComprobante] = useState<string>('');
+  const [razonSocial, setRazonSocial] = useState<string>('');
+  const [vendedor, setVendedor] = useState<string>('');
+  const [cuit, setCuit] = useState<string>('');
+  const [tipoEmpresa, setTipoEmpresa] = useState<SalesCompanyType>('');
+  const [condicionIva, setCondicionIva] = useState<string>('');
+  const [lines, setLines] = useState<InvoiceLineDraft[]>(() => [
+    createEmptyLine(),
+    createEmptyLine(),
+    createEmptyLine(),
+  ]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successModal, setSuccessModal] = useState<string | null>(null);
+
+  const ivaMultiplier = useMemo(() => {
+    const found = SALES_IVA_CONDITIONS.find((c) => c.value === condicionIva);
+    return found ? found.multiplier : 1;
+  }, [condicionIva]);
+
+  const totals = useMemo(() => {
+    let subtotal = 0;
+    lines.forEach((ln) => {
+      const qty = parseFloat(ln.cantidad) || 0;
+      const net = parseFloat(ln.precioSinIva) || 0;
+      subtotal += qty * net;
+    });
+    const mult = condicionIva ? ivaMultiplier : 1;
+    const totalConIva = subtotal * mult;
+    const ivaAmount = totalConIva - subtotal;
+    return { subtotal, ivaAmount, totalConIva };
+  }, [lines, condicionIva, ivaMultiplier]);
+
+  const updateLine = (id: string, patch: Partial<InvoiceLineDraft>) => {
+    setLines((prev) =>
+      prev.map((ln) => {
+        if (ln.id !== id) return ln;
+        const next = { ...ln, ...patch };
+        if (patch.codigo !== undefined) {
+          const hit = productDict.byCode.get(patch.codigo.trim().toUpperCase());
+          if (hit) {
+            if (hit.name) next.descripcion = hit.name;
+            if (!ln.precioSinIva && hit.corpPrice) {
+              // Precio lista/empresa sugerido neto de IVA 21% si corresponde o directo
+              next.precioSinIva = String(Math.round((hit.corpPrice / 1.21) * 100) / 100);
+            }
+          }
+        }
+        return next;
+      })
+    );
+  };
+
+  const handleInsertAdel50 = (negative = false) => {
+    setLines((prev) => [
+      ...prev.filter((l) => l.codigo || l.descripcion || l.precioSinIva),
+      {
+        id: `adel-${Date.now()}`,
+        codigo: 'ADEL50%',
+        descripcion: 'Adelanto 50%',
+        cantidad: '1',
+        precioSinIva: negative ? '-' : '',
+        medioPago: 'Cuenta Corriente',
+      },
+    ]);
+  };
+
+  const handleRegistrarFactura = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!condicionIva) {
+      setErrorMsg(
+        '⚠️ ERROR: Tenés que elegir una condición de IVA (IVA Exento, 21% o 10,5%) antes de guardar.'
+      );
+      return;
+    }
+    if (!fechaIso || !local || !comprobante.trim()) {
+      setErrorMsg('⚠️ Faltan datos obligatorios en la cabecera (Fecha, Local y Comprobante).');
+      return;
+    }
+
+    const batchId = `emp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const localNorm = normalizeSalesLocal(local);
+    const clienteFinal = razonSocial.trim() || 'Empresa';
+    const vendedorFinal = vendedor.trim() || 'General';
+    const cuitFinal = cuit.trim() || '-';
+
+    const rowsToInject: SalesGeneralRow[] = [];
+    let totalFactura = 0;
+    let totalCC = 0;
+
+    lines.forEach((ln, idx) => {
+      const cod = ln.codigo.trim();
+      const dictHit = productDict.byCode.get(cod.toUpperCase());
+      const desc = dictHit?.name || ln.descripcion.trim();
+      const cant = parseFloat(ln.cantidad) || 0;
+      const precioSinIva = parseFloat(ln.precioSinIva) || 0;
+      const precio = Math.round(precioSinIva * ivaMultiplier * 100) / 100;
+
+      if (!cod && !desc && cant === 0) return;
+
+      const subtotalFila = Math.round(cant * precio * 100) / 100;
+      totalFactura += subtotalFila;
+
+      const pagoTexto = (ln.medioPago || 'Cuenta Corriente').toUpperCase();
+      let ef = 0,
+        db = 0,
+        cr = 0,
+        mp = 0,
+        md = 0,
+        cc = 0,
+        ch = 0;
+
+      if (pagoTexto.includes('EFECTIVO') || pagoTexto.includes('PESOS')) ef = subtotalFila;
+      else if (pagoTexto.includes('DEBITO') || pagoTexto.includes('DÉBITO')) db = subtotalFila;
+      else if (pagoTexto.includes('CHEQUE') || pagoTexto.includes('CHQ')) ch = subtotalFila;
+      else if (pagoTexto.includes('MERCADO') || pagoTexto.includes('MP')) mp = subtotalFila;
+      else if (pagoTexto.includes('MODO') || pagoTexto.includes('MD')) md = subtotalFila;
+      else if (
+        pagoTexto.includes('CREDITO') ||
+        pagoTexto.includes('CRÉDITO') ||
+        pagoTexto.includes('TARJETA')
+      ) {
+        cr = subtotalFila;
+      } else {
+        cc = subtotalFila;
+        totalCC += cc;
+      }
+
+      const paymentDateIso = cc > 0 ? '' : fechaIso;
+
+      rowsToInject.push({
+        id: `${batchId}-r-${idx}`,
+        batchId,
+        dateIso: fechaIso,
+        fecha: toSalesDisplayDate(fechaIso),
+        local: localNorm,
+        vendedor: vendedorFinal,
+        factura: comprobante.trim(),
+        tipoCliente: 'Empresa',
+        cliente: clienteFinal,
+        codigo: cod,
+        detalle: desc,
+        cantidad: cant,
+        precioUnitario: precio,
+        efectivo: ef,
+        debito: db,
+        credito: cr,
+        mercadoPago: mp,
+        modo: md,
+        cuentaCorriente: cc,
+        cheque: ch,
+        tipoEmpresa,
+        paymentDateIso,
+        fechaPago: paymentDateIso ? toSalesDisplayDate(paymentDateIso) : '',
+        mesAnioPago: paymentDateIso ? formatSalesMesAnioPago(paymentDateIso) : '',
+        mesAnio: formatSalesMesAnio(fechaIso),
+        dia: formatSalesDia(fechaIso),
+        total: subtotalFila,
+        hora: '',
+        horaGraf: '',
+      });
+    });
+
+    if (rowsToInject.length === 0) {
+      setErrorMsg('⚠️ No cargaste ningún artículo válido en la tabla.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      const batch: SalesBatchRecord = {
+        id: batchId,
+        source: 'empresas',
+        branch: localNorm,
+        dateIso: fechaIso,
+        comprobante: comprobante.trim(),
+        rows: rowsToInject,
+        createdBy: userSession.clientData?.fullName || userSession.email || 'Operador',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const res = await saveSalesBatch(batch);
+      if (!res.success) {
+        setErrorMsg(`Error guardando factura: ${res.error || 'Error desconocido'}`);
+        return;
+      }
+
+      if (totalCC > 0) {
+        const ccRec: SalesCuentaCorrienteRecord = {
+          id: `cc-${batchId}`,
+          cuit: cuitFinal,
+          cliente: clienteFinal,
+          fechaFactura: toSalesDisplayDate(fechaIso),
+          fechaFacturaIso: fechaIso,
+          comprobante: comprobante.trim(),
+          origen: 'Empresa',
+          montoDeuda: Math.round(totalCC * 100) / 100,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        await saveSalesCuentaCorrienteBulk([ccRec]);
+      }
+
+      setSuccessModal(
+        `✅ Factura ${comprobante.trim()} cargada con éxito.\n\nTotal con IVA: ${formatARS(totalFactura)}` +
+          (totalCC > 0
+            ? `\n\n📒 Se registró en Cuenta Corriente por ${formatARS(totalCC)}.`
+            : '')
+      );
+
+      // Limpiar cabecera y filas igual que el script
+      setLocal('');
+      setComprobante('');
+      setRazonSocial('');
+      setVendedor('');
+      setCuit('');
+      setTipoEmpresa('');
+      setCondicionIva('');
+      setLines([createEmptyLine(), createEmptyLine(), createEmptyLine()]);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleRegistrarFactura} className="space-y-4">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        {/* Cabecera + Totales (izq + centro, estilo planilla Carga_Empresas) */}
+        <div className="xl:col-span-2 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4 sm:p-5 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Cabecera izquierda */}
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-3 items-center gap-2">
+                <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+                  FECHA *
+                </label>
+                <input
+                  type="date"
+                  value={fechaIso}
+                  onChange={(e) => setFechaIso(e.target.value)}
+                  className="col-span-2 px-3 py-1.5 text-xs font-bold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 items-center gap-2">
+                <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+                  LOCAL *
+                </label>
+                <select
+                  value={local}
+                  onChange={(e) => setLocal(e.target.value)}
+                  className="col-span-2 px-3 py-1.5 text-xs font-bold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none cursor-pointer"
+                >
+                  <option value="">Seleccionar sucursal...</option>
+                  {localOptions.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-3 items-center gap-2">
+                <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+                  COMPROBANTE *
+                </label>
+                <input
+                  type="text"
+                  value={comprobante}
+                  onChange={(e) => setComprobante(e.target.value)}
+                  placeholder="FA 0001-00000123 o R 00000-00000000"
+                  className="col-span-2 px-3 py-1.5 text-xs font-mono font-bold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 items-center gap-2">
+                <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+                  RAZÓN SOCIAL
+                </label>
+                <input
+                  type="text"
+                  value={razonSocial}
+                  onChange={(e) => setRazonSocial(e.target.value)}
+                  placeholder="Nombre de la empresa / cliente"
+                  className="col-span-2 px-3 py-1.5 text-xs font-semibold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 items-center gap-2">
+                <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+                  VENDEDOR
+                </label>
+                <input
+                  type="text"
+                  value={vendedor}
+                  onChange={(e) => setVendedor(e.target.value)}
+                  placeholder="Nombre del vendedor"
+                  className="col-span-2 px-3 py-1.5 text-xs font-semibold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 items-center gap-2">
+                <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+                  CUIT
+                </label>
+                <input
+                  type="text"
+                  value={cuit}
+                  onChange={(e) => setCuit(e.target.value)}
+                  placeholder="30-00000000-0"
+                  className="col-span-2 px-3 py-1.5 text-xs font-mono border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 items-center gap-2">
+                <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+                  TIPO
+                </label>
+                <select
+                  value={tipoEmpresa}
+                  onChange={(e) => setTipoEmpresa(e.target.value as SalesCompanyType)}
+                  className="col-span-2 px-3 py-1.5 text-xs font-bold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none cursor-pointer"
+                >
+                  <option value="">Seleccionar tipo...</option>
+                  {SALES_COMPANY_TYPES.map((tp) => (
+                    <option key={tp} value={tp}>
+                      {tp}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Cuadro Totales + Condición IVA + Botón Registrar */}
+            <div className="flex flex-col justify-between space-y-3">
+              <div className="border-2 border-[#18231C] rounded-xs overflow-hidden">
+                <div className="grid grid-cols-2 border-b border-[#DCD4C9]">
+                  <span className="bg-[#FDB813]/45 px-3 py-2 text-[11px] font-black uppercase text-[#18231C]">
+                    SUBTOTAL (SIN IVA)
+                  </span>
+                  <span className="px-3 py-2 text-xs font-bold text-right bg-amber-50/40 tabular-nums">
+                    {formatARS(totals.subtotal)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 border-b border-[#DCD4C9]">
+                  <span className="bg-[#FDB813]/45 px-3 py-2 text-[11px] font-black uppercase text-[#18231C]">
+                    IVA
+                  </span>
+                  <span className="px-3 py-2 text-xs font-bold text-right bg-amber-50/40 tabular-nums">
+                    {formatARS(totals.ivaAmount)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 border-b border-[#18231C] bg-[#FAF8F5]">
+                  <span className="bg-[#FDB813]/65 px-3 py-2.5 text-xs font-black uppercase text-[#18231C]">
+                    TOTAL
+                  </span>
+                  <span className="px-3 py-2.5 text-sm font-black text-right text-[#18231C] tabular-nums">
+                    {formatARS(totals.totalConIva)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 items-center">
+                  <label className="bg-[#FDB813]/45 px-3 py-2.5 text-[11px] font-black uppercase text-[#18231C]">
+                    CONDICIÓN IVA *
+                  </label>
+                  <select
+                    value={condicionIva}
+                    onChange={(e) => setCondicionIva(e.target.value)}
+                    className={`px-3 py-2.5 text-xs font-black outline-none cursor-pointer ${
+                      !condicionIva ? 'bg-red-50 text-red-900' : 'bg-amber-50 text-[#18231C]'
+                    }`}
+                  >
+                    <option value="">Elegir IVA...</option>
+                    {SALES_IVA_CONDITIONS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {errorMsg && (
+                <div className="p-2.5 bg-red-50 border border-red-300 text-red-900 rounded-xs text-[11px] font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="w-full py-3.5 px-5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border-2 border-[#18231C] font-black text-xs uppercase tracking-widest rounded-xs shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isSaving ? 'REGISTRANDO...' : 'REGISTRAR FACTURA'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Ayudas Operativas exactas de la Foto 2 */}
+        <div className="space-y-3">
+          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4 space-y-2.5">
+            <h4 className="font-black text-xs uppercase text-[#18231C] bg-[#FDB813]/45 px-2.5 py-1.5 border border-[#18231C]/30 rounded-xs flex items-center gap-1.5">
+              <HelpCircle className="w-4 h-4" />
+              <span>Caso Factura del 50%</span>
+            </h4>
+            <div className="text-[11px] text-[#5C534A] space-y-1.5 leading-snug">
+              <p>
+                <strong>1° Cargar la 1er factura así:</strong> Código{' '}
+                <code className="bg-neutral-100 px-1 font-bold">ADEL50%</code>, Descripción{' '}
+                <strong>Adelanto 50%</strong>, Cantidad <strong>1</strong>, monto sin IVA y medio{' '}
+                <strong>Cuenta Corriente</strong>.
+              </p>
+              <p>
+                <strong>2° Al facturar la entrega (50% restante):</strong> Cargá los artículos reales con su
+                precio sin IVA y al final agregá <code className="bg-neutral-100 px-1 font-bold">ADEL50%</code>{' '}
+                con el monto del adelanto sin IVA <strong>en negativo</strong>.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleInsertAdel50(false)}
+                className="flex-1 py-1.5 px-2 text-[10px] font-bold bg-[#FAF8F5] hover:bg-amber-50 border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer"
+              >
+                + ADEL50% (1er Factura)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInsertAdel50(true)}
+                className="flex-1 py-1.5 px-2 text-[10px] font-bold bg-[#FAF8F5] hover:bg-amber-50 border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer"
+              >
+                + ADEL50% Negativo
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4 space-y-2">
+            <h4 className="font-black text-xs uppercase text-[#18231C] bg-[#FDB813]/45 px-2.5 py-1.5 border border-[#18231C]/30 rounded-xs flex items-center gap-1.5">
+              <FileText className="w-4 h-4" />
+              <span>Caso Remito sin Factura</span>
+            </h4>
+            <p className="text-[11px] text-[#5C534A] leading-snug">
+              Cargá todo igual, excepto el N° de Comprobante con el formato:{' '}
+              <code className="bg-neutral-100 px-1.5 py-0.5 font-bold text-[#18231C]">R 00000-00000000</code>{' '}
+              según el remito emitido en Dragonfish.
+            </p>
+            {!comprobante.startsWith('R ') && (
+              <button
+                type="button"
+                onClick={() => setComprobante('R 00000-')}
+                className="py-1 px-2.5 text-[10px] font-bold bg-[#FAF8F5] hover:bg-amber-50 border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer"
+              >
+                Prefijo R 00000-...
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Tabla de Artículos */}
+      <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
+        <div className="p-3 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-[#B9522F]" />
+            <span className="text-xs font-black uppercase tracking-wider text-[#18231C]">
+              Artículos de la Factura (Se vincula con Base_Producto y Lista de Precios)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLines((prev) => [...prev, createEmptyLine()])}
+            className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Agregar Fila</span>
+          </button>
+        </div>
+
+        <datalist id="sales-product-codes-datalist">
+          {productDict.list.slice(0, 600).map((item) => (
+            <option key={item.code} value={item.code}>
+              {item.name}
+            </option>
+          ))}
+        </datalist>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#FDB813]/45 border-b border-[#18231C] text-[11px] font-black uppercase text-[#18231C]">
+              <tr>
+                <th className="py-2 px-3 w-36">CÓDIGO</th>
+                <th className="py-2 px-3">DESCRIPCIÓN</th>
+                <th className="py-2 px-3 w-24 text-right">CANTIDAD</th>
+                <th className="py-2 px-3 w-36 text-right">PRECIO UNITARIO (sin IVA)</th>
+                <th className="py-2 px-3 w-32 text-right">SUBTOTAL c/ IVA</th>
+                <th className="py-2 px-3 w-44">MEDIO DE PAGO</th>
+                <th className="py-2 px-2 w-10"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#ECE5DC]">
+              {lines.map((ln) => {
+                const qty = parseFloat(ln.cantidad) || 0;
+                const net = parseFloat(ln.precioSinIva) || 0;
+                const rowWithIva = qty * net * (condicionIva ? ivaMultiplier : 1);
+                return (
+                  <tr key={ln.id} className="hover:bg-amber-50/30">
+                    <td className="p-1.5">
+                      <input
+                        type="text"
+                        list="sales-product-codes-datalist"
+                        value={ln.codigo}
+                        onChange={(e) => updateLine(ln.id, { codigo: e.target.value })}
+                        placeholder="Código..."
+                        className="w-full px-2 py-1.5 text-xs font-mono border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="text"
+                        value={ln.descripcion}
+                        onChange={(e) => updateLine(ln.id, { descripcion: e.target.value })}
+                        placeholder="Descripción del artículo..."
+                        className="w-full px-2 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        step="1"
+                        value={ln.cantidad}
+                        onChange={(e) => updateLine(ln.id, { cantidad: e.target.value })}
+                        className="w-full px-2 py-1.5 text-xs text-right font-mono border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                      />
+                    </td>
+                    <td className="p-1.5">
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={ln.precioSinIva}
+                        onChange={(e) => updateLine(ln.id, { precioSinIva: e.target.value })}
+                        placeholder="0.00"
+                        className="w-full px-2 py-1.5 text-xs text-right font-mono border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                      />
+                    </td>
+                    <td className="px-3 py-1.5 text-right font-bold text-[#18231C] tabular-nums">
+                      {formatARS(rowWithIva)}
+                    </td>
+                    <td className="p-1.5">
+                      <select
+                        value={ln.medioPago}
+                        onChange={(e) => updateLine(ln.id, { medioPago: e.target.value })}
+                        className="w-full px-2 py-1.5 text-xs font-semibold border border-[#DCD4C9] rounded-xs bg-white outline-none cursor-pointer"
+                      >
+                        {PAYMENT_OPTIONS.map((pm) => (
+                          <option key={pm} value={pm}>
+                            {pm}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="p-1.5 text-center">
+                      {lines.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setLines((prev) => prev.filter((x) => x.id !== ln.id))}
+                          className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                          title="Quitar fila"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Modal éxito */}
+      {successModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="bg-[#18231C] px-4 py-3 flex items-center justify-between text-white">
+              <span className="font-bold text-xs uppercase tracking-wider text-[#FDB813]">
+                Factura Registrada
+              </span>
+              <button
+                type="button"
+                onClick={() => setSuccessModal(null)}
+                className="text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4">
+              <pre className="whitespace-pre-wrap font-sans text-xs text-[#18231C] bg-[#FAF8F5] p-3.5 rounded-xs border border-[#DCD4C9]">
+                {successModal}
+              </pre>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSuccessModal(null)}
+                  className="px-5 py-2 text-xs font-black bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs uppercase cursor-pointer"
+                >
+                  Aceptar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </form>
+  );
+};

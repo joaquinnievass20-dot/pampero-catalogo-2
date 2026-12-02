@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { EmployeeAccount } from '../../types';
+import { EmployeeAccount, SalesTabPermissionKey } from '../../types';
 import {
   saveFirestoreEmployee,
   subscribeToFirestoreEmployees,
@@ -7,6 +7,10 @@ import {
 import {
   ADMIN_PANEL_TAB_DEFINITIONS,
   ADMIN_PANEL_TAB_KEYS,
+  ALL_SALES_TAB_KEYS,
+  SALES_OPERATOR_DEFAULT_TABS,
+  SALES_TAB_DEFINITIONS,
+  SALES_TAB_KEY_SET,
 } from '../../utils/permissions';
 import {
   ShieldCheck,
@@ -20,6 +24,7 @@ import {
   Users,
   Clock,
   Wallet,
+  TrendingUp,
 } from 'lucide-react';
 
 interface AdminPermissionsTabProps {
@@ -76,6 +81,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   const [savingId, setSavingId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [expandedPanelEmpId, setExpandedPanelEmpId] = useState<string | null>(null);
+  const [expandedSalesEmpId, setExpandedSalesEmpId] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = subscribeToFirestoreEmployees((remote) => {
@@ -127,6 +133,22 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
 
   const getResolvedCostsAccess = (target: EmployeeAccount): boolean => {
     return Boolean((target.allowedTabs || []).includes('costs'));
+  };
+
+  const getResolvedSalesTabs = (target: EmployeeAccount): SalesTabPermissionKey[] => {
+    const hasFlag = Boolean((target.allowedTabs || []).includes('sales'));
+    if (target.salesTabsConfigured) {
+      return (target.salesTabs || []).filter((t): t is SalesTabPermissionKey =>
+        SALES_TAB_KEY_SET.has(t)
+      );
+    }
+    if (!hasFlag) return [];
+    if (Array.isArray(target.salesTabs) && target.salesTabs.length > 0) {
+      return target.salesTabs.filter((t): t is SalesTabPermissionKey =>
+        SALES_TAB_KEY_SET.has(t)
+      );
+    }
+    return [...ALL_SALES_TAB_KEYS];
   };
 
   const persistEmployeeUpdate = async (empId: string, updatedEmp: EmployeeAccount, msg: string) => {
@@ -270,6 +292,58 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     );
   };
 
+  const handleToggleSalesTab = async (empId: string, salesTabKey: SalesTabPermissionKey) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const currentSalesTabs = getResolvedSalesTabs(target);
+    const exists = currentSalesTabs.includes(salesTabKey);
+    const nextSalesTabs = exists
+      ? currentSalesTabs.filter((k) => k !== salesTabKey)
+      : [...currentSalesTabs, salesTabKey];
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'sales');
+    const nextAllowed = nextSalesTabs.length > 0 ? [...baseAllowed, 'sales'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      salesTabsConfigured: true,
+      salesTabs: nextSalesTabs,
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `Pestañas del Módulo Venta actualizadas para ${updatedEmp.name}`
+    );
+  };
+
+  const handleSetSalesPreset = async (
+    empId: string,
+    nextSalesTabs: SalesTabPermissionKey[],
+    presetLabel: string
+  ) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'sales');
+    const nextAllowed = nextSalesTabs.length > 0 ? [...baseAllowed, 'sales'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      salesTabsConfigured: true,
+      salesTabs: [...nextSalesTabs],
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `${presetLabel} aplicado a ${updatedEmp.name}`
+    );
+  };
+
   const handleTogglePanelTab = async (empId: string, panelTabKey: string) => {
     const target = employees.find((e) => e.id === empId);
     if (!target) return;
@@ -402,6 +476,8 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     const updatedEmp: EmployeeAccount = {
       ...target,
       crmTabs: [],
+      salesTabs: [],
+      salesTabsConfigured: true,
       crmTasksConfigured: true,
       crmCalendarConfigured: true,
       panelTabsConfigured: true,
@@ -486,6 +562,12 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     finanzas/caja
                   </span>
                 </th>
+                <th className="py-3.5 px-2.5 text-center">
+                  <div className="text-[#18231C]">Módulo Venta</div>
+                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                    cierres/tableros
+                  </span>
+                </th>
                 <th className="py-3.5 px-3 text-center">
                   <div className="text-[#18231C]">Panel de Control</div>
                   <span className="text-[9px] font-normal text-[#6F6860] lowercase">
@@ -499,10 +581,12 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
               {employees.map((emp) => {
                 const assignedTabs = getResolvedTabs(emp);
                 const resolvedPanelTabs = getResolvedPanelTabs(emp);
+                const resolvedSalesTabs = getResolvedSalesTabs(emp);
                 const hasRRHH = getResolvedRRHHAccess(emp);
                 const hasCosts = getResolvedCostsAccess(emp);
                 const managesRRHH = Boolean(emp.canManageRRHH || resolvedPanelTabs.includes('rrhh_admin'));
                 const isPanelExpanded = expandedPanelEmpId === emp.id;
+                const isSalesExpanded = expandedSalesEmpId === emp.id;
 
                 const resolvedSellerRole: 'vendedor' | 'local' | 'encargado' =
                   emp.sellerRole === 'encargado'
@@ -690,6 +774,32 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                         </button>
                       </td>
 
+                      {/* Módulo Venta Dropdown Checklist Trigger */}
+                      <td className="py-3.5 px-2.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedSalesEmpId(isSalesExpanded ? null : emp.id)}
+                          className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                            resolvedSalesTabs.length > 0
+                              ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
+                              : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                          }`}
+                          title="Elegir pestañas del Módulo Venta permitidas"
+                        >
+                          <TrendingUp className="w-3.5 h-3.5" />
+                          <span className="tabular-nums">
+                            {resolvedSalesTabs.length > 0
+                              ? `Venta (${resolvedSalesTabs.length}/${ALL_SALES_TAB_KEYS.length})`
+                              : 'Sin Venta'}
+                          </span>
+                          {isSalesExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </td>
+
                       {/* Panel de Control Dropdown Checklist Trigger */}
                       <td className="py-3.5 px-3 text-center">
                         <button
@@ -744,7 +854,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {/* Expandable Checklist Dropdown for Panel de Control Windows */}
                     {isPanelExpanded && (
                       <tr className="bg-[#FAF8F5]">
-                        <td colSpan={14} className="p-4 border-b border-[#DCD4C9]">
+                        <td colSpan={15} className="p-4 border-b border-[#DCD4C9]">
                           <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
@@ -827,6 +937,117 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                                   </div>
                                 </div>
                               ))}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* Expandable Checklist Dropdown for Módulo Venta Sub-Tabs */}
+                    {isSalesExpanded && (
+                      <tr className="bg-[#FAF8F5]">
+                        <td colSpan={15} className="p-4 border-b border-[#DCD4C9]">
+                          <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
+                              <div>
+                                <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+                                  <TrendingUp className="w-4 h-4 text-[#B9522F]" />
+                                  <span>
+                                    Pestañas del Módulo Venta habilitadas para {emp.name}
+                                  </span>
+                                </h4>
+                                <p className="text-[11px] text-[#6F6860] mt-0.5">
+                                  Elegí exactamente qué puede cargar o consultar cada operador. Si no hay ninguna tildada, "Venta" no aparecerá en su Hub.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetSalesPreset(emp.id, SALES_OPERATOR_DEFAULT_TABS, 'Perfil Solo Carga (Operador)')
+                                  }
+                                  className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Solo Carga (Operador)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetSalesPreset(
+                                      emp.id,
+                                      [...SALES_OPERATOR_DEFAULT_TABS, 'control_cierres'],
+                                      'Perfil Encargado (+Control Cierres)'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Encargado (+Control)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetSalesPreset(emp.id, ALL_SALES_TAB_KEYS, 'Acceso completo a Venta')
+                                  }
+                                  className="px-2.5 py-1 bg-[#18231C]/10 hover:bg-[#18231C]/20 border border-[#18231C]/30 text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Todas
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() => handleSetSalesPreset(emp.id, [], 'Módulo Venta deshabilitado')}
+                                  className="px-2.5 py-1 bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Ninguna
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedSalesEmpId(null)}
+                                  className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Cerrar
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                              {SALES_TAB_DEFINITIONS.map((tab) => {
+                                const checked = resolvedSalesTabs.includes(tab.key);
+                                return (
+                                  <label
+                                    key={tab.key}
+                                    className={`flex items-start gap-2.5 p-3 rounded-xs border cursor-pointer transition-colors ${
+                                      checked
+                                        ? 'bg-white border-[#18231C] shadow-2xs'
+                                        : 'bg-[#FAF8F5] border-[#DCD4C9] hover:bg-white'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={isSaving}
+                                      checked={checked}
+                                      onChange={() => handleToggleSalesTab(emp.id, tab.key)}
+                                      className="mt-0.5 accent-[#B9522F] cursor-pointer"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <span className="text-xs font-bold text-[#18231C] leading-tight">
+                                          {tab.label}
+                                        </span>
+                                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-amber-50 border border-amber-200 text-amber-900 shrink-0">
+                                          {tab.badge}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] text-[#6F6860] block leading-tight mt-1">
+                                        {tab.description}
+                                      </span>
+                                    </div>
+                                  </label>
+                                );
+                              })}
                             </div>
                           </div>
                         </td>

@@ -1,12 +1,17 @@
-import React, { useState, useEffect } from 'react';
-import { ShieldCheck, Lock, Mail, KeyRound, Check, AlertCircle, Eye, EyeOff, Sparkles, RefreshCw, Trash2, Smartphone, Copy } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ShieldCheck, Lock, Mail, KeyRound, Check, AlertCircle, Eye, EyeOff, Sparkles, RefreshCw, Trash2, Smartphone, Copy, Database, Download, Upload, AlertTriangle, X } from 'lucide-react';
 import { clearCatalogBackup } from '../../utils/backupManager';
 import { QRCodeSVG } from 'qrcode.react';
 import { 
   generateRandomBase32Secret, 
   buildTotpUri, 
   verifyAndEnrollUserTotp, 
-  disableUserTotp 
+  disableUserTotp,
+  FULL_BACKUP_COLLECTIONS,
+  FullSystemBackupFile,
+  exportFullSystemBackup,
+  validateSystemBackupPayload,
+  restoreFullSystemBackup,
 } from '../../services/firebase';
 import { UserSession } from '../../types';
 
@@ -37,6 +42,17 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
   const [mfaError, setMfaError] = useState<string | null>(null);
   const [mfaSuccess, setMfaSuccess] = useState<string | null>(null);
   const [mfaCopyFeedback, setMfaCopyFeedback] = useState(false);
+
+  // Full System Backup & Restore States (Admin only)
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [backupProgressText, setBackupProgressText] = useState<string | null>(null);
+  const [backupStatusMsg, setBackupStatusMsg] = useState<string | null>(null);
+  const [backupErrorMsg, setBackupErrorMsg] = useState<string | null>(null);
+  const [pendingRestoreBackup, setPendingRestoreBackup] = useState<FullSystemBackupFile | null>(null);
+  const [restoreConfirmWord, setRestoreConfirmWord] = useState('');
+  const [isRestoringBackup, setIsRestoringBackup] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const isAdminUser = userSession?.role === 'admin';
 
   // Load saved admin credentials and MFA status
   useEffect(() => {
@@ -567,6 +583,147 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
         )}
       </div>
 
+      {/* Copia de Seguridad Completa (Nube + Archivo .json) — Solo Admin */}
+      {isAdminUser && (
+        <div className="bg-white border-2 border-[#18231C] rounded-xs p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#DCD4C9] pb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-[#18231C] text-[#FDB813] rounded-xs shrink-0">
+                <Database className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-bold text-sm uppercase tracking-wider text-[#18231C]">
+                  Copia de Seguridad Total del Sistema (Backup Completo)
+                </h4>
+                <p className="text-xs text-[#6F6860] mt-0.5">
+                  Descargá en un solo archivo <code className="bg-[#FAF8F5] px-1 rounded text-[11px]">.json</code> todo el catálogo, CRM, pedidos, visitas, tareas, proveedores, RRHH, costos y módulo Venta (Base_General, No_Ventas y Cta. Cte.).
+                </p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 bg-amber-50 border border-amber-300 text-amber-900 rounded-xs text-[10px] font-black uppercase tracking-wider shrink-0 self-start sm:self-center">
+              Solo Administrador
+            </span>
+          </div>
+
+          {backupProgressText && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs text-xs font-bold text-amber-950 flex items-center gap-2">
+              <RefreshCw className="w-4 h-4 animate-spin text-amber-700 shrink-0" />
+              <span>{backupProgressText}</span>
+            </div>
+          )}
+
+          {backupStatusMsg && (
+            <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xs text-xs font-bold text-emerald-900 flex items-center gap-2">
+              <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>{backupStatusMsg}</span>
+            </div>
+          )}
+
+          {backupErrorMsg && (
+            <div className="p-3 bg-red-50 border border-red-300 rounded-xs text-xs font-bold text-red-800 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{backupErrorMsg}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={isExportingBackup || isRestoringBackup}
+              onClick={async () => {
+                if (!isAdminUser) return;
+                setBackupErrorMsg(null);
+                setBackupStatusMsg(null);
+                setIsExportingBackup(true);
+                setBackupProgressText('Iniciando descarga completa de Cloud Firestore...');
+                const res = await exportFullSystemBackup(
+                  userSession?.email,
+                  (label, idx, total) => {
+                    setBackupProgressText(`Respaldando (${idx}/${total}): ${label}...`);
+                  }
+                );
+                setBackupProgressText(null);
+                setIsExportingBackup(false);
+
+                if (!res.success || !res.backup) {
+                  setBackupErrorMsg(res.error || 'No se pudo generar la copia de seguridad.');
+                  return;
+                }
+
+                const now = new Date();
+                const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+                const blob = new Blob([JSON.stringify(res.backup, null, 2)], {
+                  type: 'application/json;charset=utf-8',
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `pampero_backup_${stamp}.json`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+
+                setBackupStatusMsg(
+                  `Copia de seguridad descargada con éxito: ${res.backup.totalDocuments} registros protegidos en ${Object.keys(res.backup.collections).length} tablas.`
+                );
+                triggerSaveNotice();
+              }}
+              className="px-5 py-2.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-2 cursor-pointer transition-all disabled:opacity-50 shadow-xs"
+            >
+              <Download className="w-4 h-4" />
+              <span>
+                {isExportingBackup ? 'Generando Copia...' : 'Descargar Copia de Seguridad Completa (.json)'}
+              </span>
+            </button>
+
+            <input
+              ref={restoreInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setBackupErrorMsg(null);
+                setBackupStatusMsg(null);
+                try {
+                  const text = await file.text();
+                  const parsed = JSON.parse(text);
+                  const validated = validateSystemBackupPayload(parsed);
+                  if (!validated) {
+                    setBackupErrorMsg(
+                      'El archivo seleccionado no es una copia de seguridad válida de Pampero Gran Mendoza o está vacío.'
+                    );
+                    return;
+                  }
+                  setRestoreConfirmWord('');
+                  setPendingRestoreBackup(validated);
+                } catch {
+                  setBackupErrorMsg('No se pudo leer el archivo .json de copia de seguridad.');
+                } finally {
+                  if (restoreInputRef.current) restoreInputRef.current.value = '';
+                }
+              }}
+            />
+
+            <button
+              type="button"
+              disabled={isExportingBackup || isRestoringBackup}
+              onClick={() => restoreInputRef.current?.click()}
+              className="px-4 py-2.5 bg-[#FAF8F5] hover:bg-amber-50 border border-[#DCD4C9] hover:border-[#B9522F] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <Upload className="w-4 h-4 text-[#B9522F]" />
+              <span>Restaurar desde Archivo (.json)</span>
+            </button>
+          </div>
+
+          <p className="text-[11px] text-[#6F6860] leading-relaxed">
+            <strong>Importante:</strong> Guardá el archivo descargado en tu computadora o Google Drive al menos una vez por semana. La restauración vuelve a escribir los registros por ID sin afectar tus claves de acceso privadas.
+          </p>
+        </div>
+      )}
+
       {/* Herramienta de Mantenimiento y Caché Local */}
       <div className="bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-5">
         <h4 className="text-xs font-bold text-[#18231C] uppercase tracking-wider mb-1 flex items-center gap-2">
@@ -597,6 +754,130 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
           Purgar Caché Local y Forzar Recarga Limpia
         </button>
       </div>
+
+      {/* Modal de Vista Previa y Confirmación de Restauración */}
+      {pendingRestoreBackup && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-[#18231C] rounded-xs max-w-2xl w-full shadow-2xl overflow-hidden animate-fadeIn">
+            <div className="bg-[#18231C] text-[#F5F2EC] px-5 py-3.5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-[#FDB813]" />
+                <h4 className="font-bold text-xs uppercase tracking-wider">
+                  Confirmar Restauración de Copia de Seguridad
+                </h4>
+              </div>
+              <button
+                type="button"
+                disabled={isRestoringBackup}
+                onClick={() => setPendingRestoreBackup(null)}
+                className="text-neutral-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs text-xs text-amber-950 space-y-1">
+                <div>
+                  <strong>Fecha del respaldo:</strong>{' '}
+                  {pendingRestoreBackup.exportedAt
+                    ? new Date(pendingRestoreBackup.exportedAt).toLocaleString('es-AR')
+                    : 'No informada'}
+                </div>
+                <div>
+                  <strong>Total de registros encontrados:</strong>{' '}
+                  {pendingRestoreBackup.totalDocuments} documentos válidos
+                </div>
+              </div>
+
+              <div className="border border-[#DCD4C9] rounded-xs overflow-hidden">
+                <div className="bg-[#FAF8F5] px-3 py-2 text-[10px] font-black uppercase tracking-wider text-[#18231C] border-b border-[#DCD4C9]">
+                  Detalle por módulo a restaurar
+                </div>
+                <div className="max-h-56 overflow-y-auto divide-y divide-[#DCD4C9] text-xs">
+                  {FULL_BACKUP_COLLECTIONS.filter(
+                    (c) => (pendingRestoreBackup.counts[c.key] || 0) > 0
+                  ).map((col) => (
+                    <div
+                      key={col.key}
+                      className="px-3 py-2 flex items-center justify-between"
+                    >
+                      <span>
+                        <span className="text-[10px] font-black uppercase text-[#B9522F] mr-2">
+                          [{col.group}]
+                        </span>
+                        <span className="font-semibold text-[#18231C]">{col.label}</span>
+                      </span>
+                      <span className="font-mono font-black text-[#18231C]">
+                        {pendingRestoreBackup.counts[col.key]} reg.
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold text-[#18231C] uppercase tracking-wider">
+                  Para confirmar la restauración en la nube, escribí{' '}
+                  <code className="bg-red-50 text-red-700 px-1.5 py-0.5 rounded">RESTAURAR</code>:
+                </label>
+                <input
+                  type="text"
+                  value={restoreConfirmWord}
+                  onChange={(e) => setRestoreConfirmWord(e.target.value.toUpperCase())}
+                  placeholder="RESTAURAR"
+                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs text-xs font-mono font-bold uppercase outline-none focus:border-[#18231C]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#DCD4C9]">
+                <button
+                  type="button"
+                  disabled={isRestoringBackup}
+                  onClick={() => setPendingRestoreBackup(null)}
+                  className="px-4 py-2 border border-[#DCD4C9] bg-white text-xs font-bold uppercase text-[#6F6860] rounded-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isRestoringBackup || restoreConfirmWord.trim() !== 'RESTAURAR'}
+                  onClick={async () => {
+                    if (!isAdminUser || !pendingRestoreBackup) return;
+                    setIsRestoringBackup(true);
+                    setBackupProgressText('Restaurando registros en Cloud Firestore...');
+                    const res = await restoreFullSystemBackup(
+                      pendingRestoreBackup,
+                      (colName, doneCount, total) => {
+                        setBackupProgressText(
+                          `Restaurando (${doneCount}/${total} documentos · ${colName})...`
+                        );
+                      }
+                    );
+                    setIsRestoringBackup(false);
+                    setBackupProgressText(null);
+                    setPendingRestoreBackup(null);
+
+                    if (!res.success) {
+                      setBackupErrorMsg(
+                        res.error || 'Error restaurando algunos documentos del respaldo.'
+                      );
+                      return;
+                    }
+                    setBackupStatusMsg(
+                      `✅ Restauración completada: ${res.restoredCount} registros sincronizados nuevamente en Cloud Firestore.`
+                    );
+                    triggerSaveNotice();
+                  }}
+                  className="px-5 py-2 bg-[#B9522F] hover:bg-[#9E3E1E] text-white text-xs font-black uppercase tracking-wider rounded-xs cursor-pointer disabled:opacity-40"
+                >
+                  {isRestoringBackup ? 'Restaurando...' : 'Confirmar y Restaurar'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

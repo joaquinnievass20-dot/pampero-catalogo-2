@@ -99,7 +99,12 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { exportOrdersToExcel, importOrdersFromExcel } from '../../utils/kanbanExcelUtils';
-import { normalizeCRMOrder, normalizeLeadVisit, normalizeSupplierOrder } from '../../utils/crmNormalizers';
+import {
+  normalizeCRMOrder,
+  normalizeLeadVisit,
+  normalizeSupplierOrder,
+  normalizeClientApprovalStatus,
+} from '../../utils/crmNormalizers';
 import { PamperoLogo } from '../PamperoLogo';
 import { CRMNotificationsModal, CRMNotificationItem } from './CRMNotificationsModal';
 import { CRMOverviewTab } from './CRMOverviewTab';
@@ -483,20 +488,28 @@ export const CRMView: React.FC<CRMViewProps> = ({
           );
 
       const nowIso = new Date().toISOString();
-      const updatedVisit = sanitizeObjectEncoding({
+      const orderId = `PED-${orderNum}`;
+      const lastVisitColId = visitColumns[visitColumns.length - 1]?.id || 'convertida';
+      const updatedVisit: LeadVisit = sanitizeObjectEncoding({
         ...visit,
         trackingCode,
-        promotedOrderId: `PED-${orderNum}`,
+        status: 'cerrada',
+        columnId: lastVisitColId,
+        step: lastVisitColId,
+        kanbanStep: lastVisitColId,
+        archivedToHistory: true,
+        archivedAt: visit.archivedAt || nowIso,
+        restoredFromHistory: false,
+        promotedOrderId: orderId,
         promotedAt: visit.promotedAt || nowIso,
         updatedAt: nowIso,
       });
       setVisits((prev) => [updatedVisit, ...prev.filter((v) => v.id !== visit.id)]);
-      saveLeadVisit(updatedVisit).catch(() => {});
+      await saveLeadVisit(updatedVisit);
 
-      const orderId = `PED-${orderNum}`;
       const newOrder: CRMOrder = sanitizeObjectEncoding({
         id: orderId,
-        date: new Date().toISOString(),
+        date: nowIso,
         quoteId: trackingCode,
         orderNumber: trackingCode,
         trackingCode,
@@ -526,12 +539,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
         reminderTime: visit.reminderTime,
         reminderNote: visit.reminderNote,
         observationHistory: visit.observationHistory,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       });
 
       // Immediate local state update
       setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
       await saveCRMOrder(newOrder);
+      setExcelNotice(`"${visit.companyName}" pasó a Seguimiento Empresas y quedó resguardada en Historial Visitas (sin borrarse).`);
+      setTimeout(() => setExcelNotice(null), 5000);
       setActiveTab('board');
     } catch (err) {
       console.error('Error promoviendo visita a orden:', err);
@@ -627,7 +642,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
               !prev[i] ||
               prev[i].id !== o.id ||
               prev[i].status !== o.status ||
+              prev[i].columnId !== o.columnId ||
               prev[i].updatedAt !== o.updatedAt ||
+              prev[i].clientApprovalStatus !== o.clientApprovalStatus ||
+              prev[i].clientRejectionReason !== o.clientRejectionReason ||
+              prev[i].quotePdfUrl !== o.quotePdfUrl ||
+              prev[i].blockReason !== o.blockReason ||
               Boolean(prev[i].archivedToHistory) !== Boolean(o.archivedToHistory) ||
               prev[i].retiredAt !== o.retiredAt
           );
@@ -1143,15 +1163,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
     const myParticipantKey = getChatParticipantKey(userSession);
     if (Array.isArray(unreadChatThreads) && unreadChatThreads.length > 0 && myParticipantKey) {
       unreadChatThreads.forEach((thread) => {
-        const unread = thread.unreadBy?.[myParticipantKey] || 0;
+        const unread = Number(thread.unreadCounts?.[myParticipantKey] || (thread as any).unreadBy?.[myParticipantKey] || 0);
         if (unread <= 0) return;
+        const otherParticipant = Array.isArray(thread.participants)
+          ? thread.participants.find((p) => p.id !== myParticipantKey)
+          : undefined;
         const otherKey = (thread.participantIds || []).find((id) => id !== myParticipantKey) || myParticipantKey;
-        const otherMeta = thread.participantMeta?.[otherKey];
-        const senderLabel = otherMeta?.name || thread.lastSenderName || 'Contacto';
+        const legacyMeta = (thread as any).participantMeta?.[otherKey];
+        const senderLabel = otherParticipant?.name || legacyMeta?.name || thread.lastSenderName || 'Contacto';
+        const otherRole = otherParticipant?.role || legacyMeta?.role;
         const roleLabel =
-          otherMeta?.role === 'admin'
+          otherRole === 'admin'
             ? 'Administrador'
-            : otherMeta?.role === 'employee'
+            : otherRole === 'employee'
               ? 'Colaborador'
               : 'Cliente';
         items.unshift({
@@ -1166,6 +1190,40 @@ export const CRMView: React.FC<CRMViewProps> = ({
         });
       });
     }
+
+    // 6B. Respuestas del Cliente sobre Cotizaciones (Aprobadas o Rechazadas)
+    scopedOrdersForNotif.forEach((o) => {
+      if (o.archivedToHistory) return;
+      const approval = normalizeClientApprovalStatus(o.clientApprovalStatus);
+      const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
+      if (approval === 'aprobada') {
+        items.unshift({
+          id: `client-approved-${o.id}-${o.clientApprovalDate || o.updatedAt}`,
+          category: 'new_quote',
+          title: `${fixUtf8Encoding(o.clientName)} (${code})`,
+          subtitle: `El cliente APROBÓ la cotización${o.clientApprovalDate ? ` el ${formatDateTime(o.clientApprovalDate)}` : ''}.`,
+          meta: `Sucursal: ${fixUtf8Encoding(resolveConfiguredBranch(o.branch, false))} · Asesor: ${o.seller || 'Sin asignar'}`,
+          badgeText: 'Cotiz. Aprobada',
+          badgeClass: 'bg-emerald-50 border-emerald-400 text-emerald-900',
+          order: o,
+          whatsappPhone: o.clientPhone,
+          whatsappText: `Hola ${o.clientName}, recibimos la confirmación de tu cotización ${code} en Pampero Gran Mendoza. ¡Avanzamos con tu pedido!`,
+        });
+      } else if (approval === 'rechazada') {
+        items.unshift({
+          id: `client-rejected-${o.id}-${o.clientRejectionDate || o.updatedAt}`,
+          category: 'blocked',
+          title: `${fixUtf8Encoding(o.clientName)} (${code})`,
+          subtitle: `Cotización RECHAZADA por el cliente${o.clientRejectionReason ? `: "${fixUtf8Encoding(o.clientRejectionReason)}"` : '.'}`,
+          meta: `Sucursal: ${fixUtf8Encoding(resolveConfiguredBranch(o.branch, false))} · Asesor: ${o.seller || 'Sin asignar'}`,
+          badgeText: 'Cotiz. Rechazada',
+          badgeClass: 'bg-rose-50 border-rose-300 text-rose-900',
+          order: o,
+          whatsappPhone: o.clientPhone,
+          whatsappText: `Hola ${o.clientName}, vimos tus comentarios sobre la cotización ${code} en Pampero Gran Mendoza y queremos ajustarla a lo que necesitás.`,
+        });
+      }
+    });
 
     // 7. Pedidos aprobados (desde Seña 50% inclusive en adelante) sin monto cargado ($ 0)
     // Solo se notifica a la sucursal encargada del pedido (o administración general sin sucursal fija)
@@ -1504,6 +1562,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
     return Array.from(map.values());
   };
 
+  const isOrderStage2OrLater = (ord: CRMOrder): boolean => {
+    const colId = resolveOrderColumnId(ord);
+    if (colId === 'cancelado') return false;
+    const idx = companyColumns.findIndex((c) => c.id === colId);
+    return idx >= 1;
+  };
+
   const isOrderApprovedOrLater = (ord: CRMOrder): boolean => {
     const colId = resolveOrderColumnId(ord);
     if (colId === 'cancelado') return false;
@@ -1512,28 +1577,34 @@ export const CRMView: React.FC<CRMViewProps> = ({
   };
 
   const isOrderInPrepStage = (ord: CRMOrder): boolean => {
-    const colNorm = normalizeColKey(resolveOrderColumnId(ord));
-    const colLabelNorm = normalizeColKey(companyColumns.find((c) => c.id === resolveOrderColumnId(ord))?.label);
+    const colId = resolveOrderColumnId(ord);
+    if (colId === 'cancelado') return false;
+    const stageIdx = companyColumns.findIndex((c) => c.id === colId);
+    if (stageIdx === 2) return true;
+    if (stageIdx < 2) return false;
+    const colNorm = normalizeColKey(colId);
+    const colLabelNorm = normalizeColKey(companyColumns[stageIdx]?.label);
     return (
       colNorm.includes('produccion') ||
       colNorm.includes('bordad') ||
       colNorm.includes('taller') ||
-      colNorm.includes('prepar') ||
+      colLabelNorm.includes('produccion') ||
       colLabelNorm.includes('bordad') ||
-      colLabelNorm.includes('taller') ||
-      colLabelNorm.includes('prepar')
+      colLabelNorm.includes('taller')
     );
   };
 
   const getOrderMoneyInfo = (ord: CRMOrder) => {
     const isApproved = isOrderApprovedOrLater(ord);
-    const hasInvoicedNum = (Number(ord.totalInvoiced) || 0) > 0;
-    const hasInvoice = Boolean(ord.invoicePdfUrl || hasInvoicedNum || (ord.billingStatus && ord.billingStatus !== 'sin_facturar'));
+    const canShowBilling = isOrderStage2OrLater(ord);
+    const hasInvoicedNum = canShowBilling && (Number(ord.totalInvoiced) || 0) > 0;
+    const hasInvoice = canShowBilling && Boolean(ord.invoicePdfUrl || hasInvoicedNum || (ord.billingStatus && ord.billingStatus !== 'sin_facturar'));
     const displayAmount = hasInvoice && hasInvoicedNum ? Number(ord.totalInvoiced) : (ord.totalEstimated || 0);
     const amountLabel = hasInvoice ? 'Monto Facturado' : isApproved ? 'Monto Cotizado' : 'Monto Estimado';
     const shortTag = hasInvoice ? 'Facturado' : isApproved ? 'Cotizado' : 'Est.';
-    const billingLabel =
-      ord.billingStatus === 'facturado_total'
+    const billingLabel = !canShowBilling
+      ? null
+      : ord.billingStatus === 'facturado_total'
         ? 'Facturado Total'
         : ord.billingStatus === 'facturado_parcial'
           ? 'Facturado Parcial'
@@ -2437,6 +2508,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
                           );
                           const moneyInfo = getOrderMoneyInfo(order);
 
+                          const normalizedApproval = normalizeClientApprovalStatus(order.clientApprovalStatus);
+
                           const hasCalmDetails = Boolean(
                             order.companyLocation ||
                             order.locationUrl ||
@@ -2444,7 +2517,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
                             order.observations ||
                             order.reminderDate ||
                             orderShortages.length > 0 ||
-                            moneyInfo.billingLabel
+                            moneyInfo.billingLabel ||
+                            normalizedApproval === 'aprobada' ||
+                            normalizedApproval === 'rechazada'
                           );
 
                           return (
@@ -2454,8 +2529,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
                               onDragStart={(e) => handleDragStart(e, order.id)}
                               onClick={() => setViewingOrder(order)}
                               className={`p-3 rounded-sm border bg-white shadow-2xs cursor-grab active:cursor-grabbing hover:shadow-sm transition-all select-none space-y-2 ${
-                                isDelayed
+                                normalizedApproval === 'rechazada'
+                                  ? 'border-rose-400 bg-rose-50/20 hover:border-rose-600'
+                                  : isDelayed
                                   ? 'border-rose-300 bg-rose-50/15 hover:border-rose-500'
+                                  : normalizedApproval === 'aprobada'
+                                  ? 'border-emerald-300 hover:border-emerald-600'
                                   : 'border-[#DCD4C9] hover:border-[#18231C]'
                               }`}
                             >
@@ -2485,16 +2564,20 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                       PDF
                                     </span>
                                   )}
-                                  {order.invoicePdfUrl && (
+                                  {isOrderStage2OrLater(order) && order.invoicePdfUrl && (
                                     <span className="text-emerald-800 font-bold" title="Factura adjunta">
                                       FAC
                                     </span>
                                   )}
-                                  {order.clientApprovalStatus === 'aprobada' && (
-                                    <span className="text-emerald-700 font-bold">✓ Aprobada</span>
+                                  {normalizedApproval === 'aprobada' && (
+                                    <span className="px-1.5 py-0.5 rounded-xs bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                                      ✓ Aceptada
+                                    </span>
                                   )}
-                                  {order.clientApprovalStatus === 'rechazada' && (
-                                    <span className="text-rose-700 font-bold">✕ Rechazada</span>
+                                  {normalizedApproval === 'rechazada' && (
+                                    <span className="px-1.5 py-0.5 rounded-xs bg-rose-50 border border-rose-200 text-rose-800 font-bold">
+                                      ✕ Rechazada
+                                    </span>
                                   )}
                                   {isDelayed && (
                                     <span className="text-rose-700 font-bold tabular-nums">
@@ -2527,8 +2610,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                   </span>
                                 </div>
 
-                                {/* Prep tags in En Bordados / Taller / Preparación */}
-                                {(inPrepStage || effectivePrepTags.length > 0) && effectivePrepTags.length > 0 && (
+                                {/* Prep tags solo activos en Producción (Etapa 3) */}
+                                {inPrepStage && effectivePrepTags.length > 0 && (
                                   <div className="flex flex-wrap gap-1 mt-1.5">
                                     {effectivePrepTags.includes('en_taller') && (
                                       <span className="px-1.5 py-0.5 rounded-xs text-[9px] font-bold uppercase bg-indigo-50 border border-indigo-200 text-indigo-900">
@@ -2552,6 +2635,30 @@ export const CRMView: React.FC<CRMViewProps> = ({
                               {/* Line 3: Single Quiet Neutral Details Block */}
                               {hasCalmDetails && (
                                 <div className="bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-2.5 py-2 space-y-1 text-[11px] text-[#4A453F]">
+                                  {normalizedApproval === 'aprobada' && (
+                                    <div className="flex items-center gap-1.5 text-emerald-800 font-bold text-[10px]">
+                                      <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-600" />
+                                      <span>
+                                        Cliente aceptó cotización
+                                        {order.clientApprovalDate ? ` (${formatDateTime(order.clientApprovalDate)})` : ''}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {normalizedApproval === 'rechazada' && (
+                                    <div className="text-rose-800 text-[10px] space-y-0.5">
+                                      <div className="flex items-center gap-1.5 font-bold">
+                                        <AlertTriangle className="w-3 h-3 shrink-0 text-rose-600" />
+                                        <span>Cotización rechazada por el cliente</span>
+                                      </div>
+                                      {order.clientRejectionReason && (
+                                        <p className="line-clamp-2 italic text-rose-700 pl-4">
+                                          "{fixUtf8Encoding(order.clientRejectionReason)}"
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+
                                   {moneyInfo.billingLabel && (
                                     <div className="flex items-center justify-between gap-1.5 text-[10px] font-bold text-emerald-800">
                                       <span className="flex items-center gap-1">
@@ -2932,6 +3039,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
               {(() => {
                 const viewShortages = getOrderShortagesList(viewingOrder);
                 const pendingCount = viewShortages.filter((s) => s.status !== 'recibido').length;
+                const viewInPrepStage = isOrderInPrepStage(viewingOrder);
                 const viewPrepTags = Array.from(
                   new Set([
                     ...(Array.isArray(viewingOrder.prepTags) ? viewingOrder.prepTags : []),
@@ -2940,7 +3048,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 );
                 return (
                   <>
-                    {viewPrepTags.length > 0 && (
+                    {viewInPrepStage && viewPrepTags.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {viewPrepTags.includes('en_taller') && (
                           <span className="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase bg-indigo-50 border border-indigo-200 text-indigo-900">
@@ -3040,6 +3148,48 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 </div>
               )}
 
+              {(() => {
+                const viewApproval = normalizeClientApprovalStatus(viewingOrder.clientApprovalStatus);
+                if (viewApproval === 'aprobada') {
+                  return (
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-xs text-emerald-950 flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div className="text-xs">
+                          <span className="font-bold block">✓ Cotización Aceptada por el Cliente</span>
+                          {viewingOrder.clientApprovalDate && (
+                            <span className="text-[10px] text-emerald-700">
+                              Confirmada el {formatDateTime(viewingOrder.clientApprovalDate)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+                if (viewApproval === 'rechazada') {
+                  return (
+                    <div className="p-2.5 bg-rose-50 border border-rose-300 rounded-xs text-rose-950 space-y-1.5">
+                      <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span>✕ Cotización Rechazada por el Cliente</span>
+                        {viewingOrder.clientRejectionDate && (
+                          <span className="text-[10px] font-normal text-rose-700">
+                            ({formatDateTime(viewingOrder.clientRejectionDate)})
+                          </span>
+                        )}
+                      </div>
+                      {viewingOrder.clientRejectionReason && (
+                        <p className="text-[11px] italic bg-white/80 border border-rose-200 rounded-xs p-2 text-rose-900">
+                          "{fixUtf8Encoding(viewingOrder.clientRejectionReason)}"
+                        </p>
+                      )}
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
               {viewingOrder.quotePdfUrl && (
                 <div className="p-2.5 bg-purple-50 border border-purple-200 rounded-xs flex items-center justify-between">
                   <span className="font-bold text-purple-950 truncate">Cotización: {viewingOrder.quotePdfName || 'Cotizacion_Oficial.pdf'}</span>
@@ -3055,7 +3205,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 </div>
               )}
 
-              {viewingOrder.invoicePdfUrl && (
+              {isOrderStage2OrLater(viewingOrder) && viewingOrder.invoicePdfUrl && (
                 <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xs flex items-center justify-between">
                   <span className="font-bold text-emerald-950 truncate">Factura: {viewingOrder.invoicePdfName || 'Factura.pdf'}</span>
                   <a
@@ -3309,12 +3459,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
             );
             if (!auth.ok) return;
             const ord = orders.find((o) => o.id === id);
+            const operatorLabel = (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser;
             setOrders((prev) => prev.filter((o) => o.id !== id));
             try {
-              await deleteCRMOrder(id);
+              await deleteCRMOrder(id, 'Eliminado desde Gestión CRM', ord, operatorLabel);
               recordAuditLog({
                 userEmail: userSession?.email || 'operador@pampero.com.ar',
-                userName: (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser,
+                userName: operatorLabel,
                 userRole: userSession?.role || 'employee',
                 module: 'CRM',
                 action: 'Eliminar',
@@ -3409,7 +3560,9 @@ const OrderDetailModal: React.FC<{
   const [quotePdfName, setQuotePdfName] = useState<string | undefined>(order.quotePdfName);
   const [invoicePdfUrl, setInvoicePdfUrl] = useState<string | undefined>(order.invoicePdfUrl);
   const [invoicePdfName, setInvoicePdfName] = useState<string | undefined>(order.invoicePdfName);
-  const [clientApprovalStatus, setClientApprovalStatus] = useState<'pendiente' | 'aprobada' | 'rechazada'>(order.clientApprovalStatus || 'pendiente');
+  const [clientApprovalStatus, setClientApprovalStatus] = useState<'pendiente' | 'aprobada' | 'rechazada'>(
+    () => normalizeClientApprovalStatus(order.clientApprovalStatus) || 'pendiente'
+  );
   const [clientRejectionReason, setClientRejectionReason] = useState<string>(order.clientRejectionReason || '');
 
   const stageIndex = companyColumns.findIndex((c) => c.id === status);
@@ -3421,6 +3574,19 @@ const OrderDetailModal: React.FC<{
     return idx >= 0 ? idx : 1;
   })();
   const isApprovedOrLater = status !== 'cancelado' && stageIndex >= approvedIdx;
+  const isStage2OrLater = status !== 'cancelado' && stageIndex >= 1;
+  const isStage3Produccion =
+    status !== 'cancelado' &&
+    (stageIndex === 2 ||
+      (stageIndex > 1 &&
+        (() => {
+          const c = companyColumns[stageIndex];
+          const k = `${c?.id || ''} ${c?.label || ''}`
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '');
+          return k.includes('produccion') || k.includes('bordad') || k.includes('taller');
+        })()));
 
   const handlePdfFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -3511,9 +3677,11 @@ const OrderDetailModal: React.FC<{
       companyLocation: companyLocation.trim() || undefined,
       locationUrl: locationUrl.trim() || undefined,
       totalEstimated: totalEstimated.trim() === '' ? (order.totalEstimated || 0) : Math.max(0, Number(totalEstimated) || 0),
-      totalInvoiced: totalInvoiced.trim() === '' ? (order.totalInvoiced || undefined) : Math.max(0, Number(totalInvoiced) || 0),
-      billingStatus,
-      prepTags,
+      totalInvoiced: isStage2OrLater
+        ? (totalInvoiced.trim() === '' ? (order.totalInvoiced || undefined) : Math.max(0, Number(totalInvoiced) || 0))
+        : order.totalInvoiced,
+      billingStatus: isStage2OrLater ? billingStatus : (order.billingStatus || 'sin_facturar'),
+      prepTags: isStage3Produccion ? prepTags : (Array.isArray(order.prepTags) ? order.prepTags : []),
       blockReason: blockReason.trim() || undefined,
       observations: cleanObs || undefined,
       observationDate: cleanObs || activeReminderDate ? (observationDate || new Date().toISOString().split('T')[0]) : undefined,
@@ -3525,10 +3693,14 @@ const OrderDetailModal: React.FC<{
       quotePdfName,
       quotePdfUploadedAt: quotePdfUrl ? (order.quotePdfUploadedAt || new Date().toISOString()) : undefined,
       quotePdfUploadedBy: quotePdfUrl ? (order.quotePdfUploadedBy || activeStaffUser) : undefined,
-      invoicePdfUrl,
-      invoicePdfName,
-      invoicePdfUploadedAt: invoicePdfUrl ? (order.invoicePdfUploadedAt || new Date().toISOString()) : undefined,
-      invoicePdfUploadedBy: invoicePdfUrl ? (order.invoicePdfUploadedBy || activeStaffUser) : undefined,
+      invoicePdfUrl: isStage2OrLater ? invoicePdfUrl : order.invoicePdfUrl,
+      invoicePdfName: isStage2OrLater ? invoicePdfName : order.invoicePdfName,
+      invoicePdfUploadedAt: isStage2OrLater
+        ? (invoicePdfUrl ? (order.invoicePdfUploadedAt || new Date().toISOString()) : undefined)
+        : order.invoicePdfUploadedAt,
+      invoicePdfUploadedBy: isStage2OrLater
+        ? (invoicePdfUrl ? (order.invoicePdfUploadedBy || activeStaffUser) : undefined)
+        : order.invoicePdfUploadedBy,
       clientApprovalStatus,
       clientRejectionReason: clientRejectionReason.trim() || undefined,
       updatedAt: new Date().toISOString(),
@@ -3675,41 +3847,55 @@ const OrderDetailModal: React.FC<{
             </div>
           </div>
 
-          {/* Etiquetas de Preparación / Taller / Bordados */}
-          <div className="p-2.5 bg-purple-50/60 border border-purple-200 rounded-xs space-y-1.5">
-            <span className="block text-[10px] text-purple-950 uppercase font-bold">
-              Etiquetas de Preparación (Taller / Bordado / Proveedor)
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {(
-                [
-                  { key: 'en_taller', label: 'En taller' },
-                  { key: 'en_bordados', label: 'En bordados' },
-                  { key: 'esperando_pedido', label: 'Esperando pedido' },
-                ] as const
-              ).map((tag) => {
-                const active = prepTags.includes(tag.key);
-                return (
-                  <button
-                    key={tag.key}
-                    type="button"
-                    onClick={() =>
-                      setPrepTags((prev) =>
-                        active ? prev.filter((t) => t !== tag.key) : [...prev, tag.key]
-                      )
-                    }
-                    className={`px-2.5 py-1 rounded-xs text-[11px] font-bold border cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                        : 'bg-white text-[#18231C] border-purple-200 hover:bg-purple-100'
-                    }`}
-                  >
-                    {active ? '✓ ' : '+ '}
-                    {tag.label}
-                  </button>
-                );
-              })}
+          {/* Etiquetas de Preparación / Taller / Bordados (Solo activas en Etapa 3 - Producción) */}
+          <div className={`p-2.5 rounded-xs border space-y-1.5 ${isStage3Produccion ? 'bg-purple-50/60 border-purple-200' : 'bg-[#FAF8F5] border-[#DCD4C9] opacity-80'}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="block text-[10px] text-purple-950 uppercase font-bold">
+                Etiquetas de Preparación (Taller / Bordado / Proveedor)
+              </span>
+              {!isStage3Produccion && (
+                <span className="text-[10px] font-bold text-[#6F6860] flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  <span>Solo Etapa 3 (Producción)</span>
+                </span>
+              )}
             </div>
+            {isStage3Produccion ? (
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { key: 'en_taller', label: 'En taller' },
+                    { key: 'en_bordados', label: 'En bordados' },
+                    { key: 'esperando_pedido', label: 'Esperando pedido' },
+                  ] as const
+                ).map((tag) => {
+                  const active = prepTags.includes(tag.key);
+                  return (
+                    <button
+                      key={tag.key}
+                      type="button"
+                      onClick={() =>
+                        setPrepTags((prev) =>
+                          active ? prev.filter((t) => t !== tag.key) : [...prev, tag.key]
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded-xs text-[11px] font-bold border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                          : 'bg-white text-[#18231C] border-purple-200 hover:bg-purple-100'
+                      }`}
+                    >
+                      {active ? '✓ ' : '+ '}
+                      {tag.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[11px] text-[#6F6860]">
+                Las etiquetas de preparación se activan únicamente cuando la ficha se encuentra en Producción (Etapa 3).
+              </p>
+            )}
           </div>
 
           {/* Asesor (texto libre con sugerencias) y Sucursal */}
@@ -3899,54 +4085,6 @@ const OrderDetailModal: React.FC<{
                   </div>
                 </div>
 
-                {/* Estado de Aprobación por el Cliente */}
-                <div className="pt-2 border-t border-neutral-200 text-xs">
-                  {clientApprovalStatus === 'aprobada' ? (
-                    <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xs text-emerald-900 flex items-center gap-2 font-medium">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <div>
-                        <span className="font-bold">✓ Cotización Aceptada y Confirmada por el Cliente</span>
-                        {order.clientApprovalDate && (
-                          <span className="text-[10px] text-emerald-700 block">
-                            Fecha: {formatDateTime(order.clientApprovalDate)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ) : clientApprovalStatus === 'rechazada' ? (
-                    <div className="p-2.5 bg-red-50 border border-red-200 rounded-xs text-red-950 space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-red-800">
-                          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                          <span>Cotización Rechazada por el Cliente</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setClientApprovalStatus('pendiente');
-                            setClientRejectionReason('');
-                          }}
-                          className="text-[10px] font-bold text-[#18231C] underline hover:text-[#B9522F] cursor-pointer"
-                        >
-                          Reiniciar ciclo
-                        </button>
-                      </div>
-                      {clientRejectionReason && (
-                        <p className="text-[11px] text-red-800 italic bg-white/60 p-2 rounded-xs border border-red-100">
-                          "{clientRejectionReason}"
-                        </p>
-                      )}
-                      <p className="text-[10px] text-red-700">
-                        Cargá un nuevo PDF corregido desde tus planillas para reiniciar el proceso de aprobación.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 text-[#6F6860] text-[11px]">
-                      <Clock className="w-3.5 h-3.5 text-amber-500" />
-                      <span>Esperando respuesta / confirmación del cliente en su panel.</span>
-                    </div>
-                  )}
-                </div>
               </div>
             ) : (
               <div>
@@ -3967,91 +4105,164 @@ const OrderDetailModal: React.FC<{
                 </p>
               </div>
             )}
+
+            {/* Estado de Aprobación / Rechazo por el Cliente (siempre visible, haya o no PDF adjunto) */}
+            <div className="pt-2 border-t border-neutral-200 text-xs">
+              {clientApprovalStatus === 'aprobada' ? (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xs text-emerald-900 flex items-center justify-between gap-2 font-medium">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div>
+                      <span className="font-bold">✓ Cotización Aceptada y Confirmada por el Cliente</span>
+                      {order.clientApprovalDate && (
+                        <span className="text-[10px] text-emerald-700 block">
+                          Fecha: {formatDateTime(order.clientApprovalDate)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setClientApprovalStatus('pendiente')}
+                    className="text-[10px] font-bold text-emerald-900 underline hover:text-[#B9522F] cursor-pointer shrink-0"
+                  >
+                    Reiniciar
+                  </button>
+                </div>
+              ) : clientApprovalStatus === 'rechazada' ? (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-xs text-red-950 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-red-800">
+                      <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                      <span>Cotización Rechazada por el Cliente</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClientApprovalStatus('pendiente');
+                        setClientRejectionReason('');
+                      }}
+                      className="text-[10px] font-bold text-[#18231C] underline hover:text-[#B9522F] cursor-pointer shrink-0"
+                    >
+                      Reiniciar ciclo
+                    </button>
+                  </div>
+                  {clientRejectionReason && (
+                    <p className="text-[11px] text-red-800 italic bg-white/70 p-2 rounded-xs border border-red-100">
+                      "{fixUtf8Encoding(clientRejectionReason)}"
+                    </p>
+                  )}
+                  <p className="text-[10px] text-red-700">
+                    Podés ajustar la propuesta o cargar un nuevo PDF corregido para reiniciar el proceso de aprobación.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 text-[#6F6860] text-[11px]">
+                  <Clock className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Esperando respuesta / confirmación del cliente en su panel.</span>
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Facturación: Monto Facturado, Estado y PDF de Factura */}
-          <div className="pt-3 border-t border-[#ECE5DC] space-y-2.5">
-            <div className="flex items-center justify-between">
+          {/* Facturación: Monto Facturado, Estado y PDF de Factura (Habilitado a partir de Etapa 2) */}
+          <div className={`pt-3 border-t border-[#ECE5DC] space-y-2.5 ${!isStage2OrLater ? 'opacity-80' : ''}`}>
+            <div className="flex items-center justify-between gap-2">
               <label className="block text-[10px] text-[#6F6860] uppercase font-bold flex items-center gap-1.5">
                 <Receipt className="w-3.5 h-3.5 text-emerald-700" />
                 <span>Facturación y Comprobante PDF</span>
               </label>
-              {invoicePdfUrl && (
-                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-xs flex items-center gap-1">
-                  <CheckCircle2 className="w-3 h-3" /> Factura Cargada
+              {!isStage2OrLater ? (
+                <span className="text-[10px] font-bold text-[#6F6860] bg-[#FAF8F5] border border-[#DCD4C9] px-2 py-0.5 rounded-xs flex items-center gap-1">
+                  <Lock className="w-3 h-3" /> Disponible desde Etapa 2
                 </span>
+              ) : (
+                invoicePdfUrl && (
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-xs flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" /> Factura Cargada
+                  </span>
+                )
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
-                  Estado de Facturación
-                </label>
-                <select
-                  value={billingStatus}
-                  onChange={(e) => setBillingStatus(e.target.value as any)}
-                  className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold text-[#18231C]"
-                >
-                  <option value="sin_facturar">Sin facturar</option>
-                  <option value="facturado_parcial">Facturado parcial</option>
-                  <option value="facturado_total">Facturado el total</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
-                  Monto Facturado $ (opcional)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={totalInvoiced}
-                  onChange={(e) => setTotalInvoiced(e.target.value)}
-                  placeholder="Si difiere del cotizado"
-                  className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold text-emerald-700"
-                />
-              </div>
-            </div>
-
-            {invoicePdfUrl ? (
-              <div className="p-2.5 bg-emerald-50/70 rounded-xs border border-emerald-200 flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-emerald-950 truncate font-mono">
-                  {invoicePdfName || 'Factura.pdf'}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <a
-                    href={invoicePdfUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    download={invoicePdfName || 'Factura.pdf'}
-                    className="px-2 py-1 bg-white border border-emerald-300 rounded-xs text-[11px] font-bold text-emerald-900"
-                  >
-                    Descargar
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInvoicePdfUrl(undefined);
-                      setInvoicePdfName(undefined);
-                    }}
-                    className="p-1 text-red-600 hover:bg-red-50 rounded-xs cursor-pointer"
-                    title="Quitar factura PDF"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+            {!isStage2OrLater ? (
+              <div className="p-3 bg-[#FAF8F5] border border-dashed border-[#DCD4C9] rounded-xs text-[11px] text-[#6F6860] flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5 shrink-0 text-[#8C827A]" />
+                <span>La carga de facturación y comprobante PDF se habilita a partir de la Etapa 2 de Seguimiento.</span>
               </div>
             ) : (
-              <label className="w-full py-2 px-3 bg-[#FAF8F5] hover:bg-[#ECE5DC] border-2 border-dashed border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] uppercase flex items-center justify-center gap-2 cursor-pointer transition-colors">
-                <Upload className="w-4 h-4 text-emerald-700" />
-                <span>Subir PDF de Factura</span>
-                <input
-                  type="file"
-                  accept=".pdf,application/pdf"
-                  className="hidden"
-                  onChange={handleInvoicePdfChange}
-                />
-              </label>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
+                      Estado de Facturación
+                    </label>
+                    <select
+                      value={billingStatus}
+                      onChange={(e) => setBillingStatus(e.target.value as any)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold text-[#18231C]"
+                    >
+                      <option value="sin_facturar">Sin facturar</option>
+                      <option value="facturado_parcial">Facturado parcial</option>
+                      <option value="facturado_total">Facturado el total</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
+                      Monto Facturado $ (opcional)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={totalInvoiced}
+                      onChange={(e) => setTotalInvoiced(e.target.value)}
+                      placeholder="Si difiere del cotizado"
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold text-emerald-700"
+                    />
+                  </div>
+                </div>
+
+                {invoicePdfUrl ? (
+                  <div className="p-2.5 bg-emerald-50/70 rounded-xs border border-emerald-200 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-emerald-950 truncate font-mono">
+                      {invoicePdfName || 'Factura.pdf'}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <a
+                        href={invoicePdfUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        download={invoicePdfName || 'Factura.pdf'}
+                        className="px-2 py-1 bg-white border border-emerald-300 rounded-xs text-[11px] font-bold text-emerald-900"
+                      >
+                        Descargar
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInvoicePdfUrl(undefined);
+                          setInvoicePdfName(undefined);
+                        }}
+                        className="p-1 text-red-600 hover:bg-red-50 rounded-xs cursor-pointer"
+                        title="Quitar factura PDF"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <label className="w-full py-2 px-3 bg-[#FAF8F5] hover:bg-[#ECE5DC] border-2 border-dashed border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] uppercase flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                    <Upload className="w-4 h-4 text-emerald-700" />
+                    <span>Subir PDF de Factura</span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      className="hidden"
+                      onChange={handleInvoicePdfChange}
+                    />
+                  </label>
+                )}
+              </>
             )}
           </div>
 

@@ -49,6 +49,8 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 
 interface RRHHViewProps {
@@ -155,6 +157,8 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   const [selectedBranch, setSelectedBranch] = useState<string>(() =>
     resolveConfiguredBranchName(userSession.branch, configuredBranches, false)
   );
+  const [fichajeMode, setFichajeMode] = useState<'entry' | 'exit'>('entry');
+  const [hasChosenFichajeMode, setHasChosenFichajeMode] = useState(false);
   const [note, setNote] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<RRHHCheckInRecord | null>(null);
@@ -273,7 +277,24 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
     );
   }, [checkIns, userSession.id, cleanEmail]);
 
-  const todayCheckIn = myCheckIns.find((c) => c.dateStr === todayStr);
+  const todayEntry = useMemo(
+    () => myCheckIns.find((c) => c.dateStr === todayStr && (c.type || 'entry') === 'entry'),
+    [myCheckIns, todayStr]
+  );
+  const todayExit = useMemo(
+    () => myCheckIns.find((c) => c.dateStr === todayStr && c.type === 'exit'),
+    [myCheckIns, todayStr]
+  );
+  const todayCheckIn = todayEntry || myCheckIns.find((c) => c.dateStr === todayStr);
+
+  useEffect(() => {
+    if (hasChosenFichajeMode) return;
+    if (todayEntry && !todayExit) {
+      setFichajeMode('exit');
+    } else if (!todayEntry) {
+      setFichajeMode('entry');
+    }
+  }, [todayEntry, todayExit, hasChosenFichajeMode]);
 
   const hubBg =
     theme?.hubBgColor &&
@@ -360,7 +381,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
     }
   };
 
-  const handleRegisterArrival = async () => {
+  const handleRegisterFichaje = async (mode: 'entry' | 'exit') => {
     if (isRecording || !canUsePersonalRRHH) return;
     setIsRecording(true);
     setGpsStatusMsg('Obteniendo ubicación GPS exacta...');
@@ -389,21 +410,37 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
           ? daySched.entry.branch
           : effectiveLegajo.assignedBranch || userSession.branch || selectedBranch;
       const expectedStart = daySched.entry.startTime || effectiveLegajo.scheduledStart || '08:30';
+      const expectedEnd = daySched.entry.endTime || effectiveLegajo.scheduledEnd || '17:30';
 
-      const expectedMins = parseHHMMToMinutes(expectedStart);
       const actualMins = now.getHours() * 60 + now.getMinutes();
-      const diffMins = expectedMins !== null ? actualMins - expectedMins : 0;
       const tolerance = rrhhConfig.lateToleranceMinutes ?? 10;
+      const isWrongBranch =
+        Boolean(expectedBranch) &&
+        expectedBranch !== 'Todas' &&
+        expectedBranch.toLowerCase() !== selectedBranch.toLowerCase();
 
       let status: RRHHCheckInRecord['status'] = 'on_time';
-      if (
-        expectedBranch &&
-        expectedBranch !== 'Todas' &&
-        expectedBranch.toLowerCase() !== selectedBranch.toLowerCase()
-      ) {
-        status = 'wrong_branch';
-      } else if (diffMins > tolerance) {
-        status = 'late';
+      let lateMinutes = 0;
+      let earlyLeaveMinutes = 0;
+
+      if (mode === 'entry') {
+        const expectedMins = parseHHMMToMinutes(expectedStart);
+        const diffMins = expectedMins !== null ? actualMins - expectedMins : 0;
+        lateMinutes = diffMins > 0 ? diffMins : 0;
+        if (isWrongBranch) {
+          status = 'wrong_branch';
+        } else if (diffMins > tolerance) {
+          status = 'late';
+        }
+      } else {
+        const expectedEndMins = parseHHMMToMinutes(expectedEnd);
+        const earlyMins = expectedEndMins !== null ? expectedEndMins - actualMins : 0;
+        earlyLeaveMinutes = earlyMins > 0 ? earlyMins : 0;
+        if (isWrongBranch) {
+          status = 'wrong_branch';
+        } else if (earlyMins > tolerance) {
+          status = 'early_exit';
+        }
       }
 
       const record: RRHHCheckInRecord = {
@@ -411,14 +448,18 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
         employeeId: userSession.id || cleanEmail || 'staff',
         employeeName: effectiveLegajo.fullName || displayName,
         employeeEmail: userSession.email,
+        type: mode,
         branch: selectedBranch,
         expectedBranch,
         expectedStart,
+        expectedEnd,
         timestamp: iso,
         dateStr: currentDateStr,
         timeStr,
         status,
-        lateMinutes: diffMins > 0 ? diffMins : 0,
+        lateMinutes: mode === 'entry' ? lateMinutes : undefined,
+        earlyLeaveMinutes: mode === 'exit' ? earlyLeaveMinutes : undefined,
+        pairedEntryId: mode === 'exit' ? todayEntry?.id : undefined,
         location: geo.location,
         locationError: geo.locationError,
         note: note.trim() || undefined,
@@ -427,10 +468,15 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
       await saveRRHHCheckIn(record);
       setLastReceipt(record);
       setNote('');
+      if (mode === 'entry') {
+        setFichajeMode('exit');
+        setHasChosenFichajeMode(true);
+      }
+      const actionLabel = mode === 'exit' ? 'Salida' : 'Entrada';
       setGpsStatusMsg(
         geo.location
-          ? 'Llegada registrada con horario y ubicación GPS exacta.'
-          : `Llegada registrada con horario exacto (${geo.locationError || 'sin GPS'}).`
+          ? `${actionLabel} registrada con horario y ubicación GPS exacta.`
+          : `${actionLabel} registrada con horario exacto (${geo.locationError || 'sin GPS'}).`
       );
     } finally {
       setIsRecording(false);
@@ -480,7 +526,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
 
   const st = theme?.siteTexts;
   const rrhhSections: Array<{ key: 'checkin' | 'my_legajo'; label: string; category: string; icon: any }> = [
-    { key: 'checkin', label: st?.rrhhFichajeTabText || 'Fichaje de Llegada', category: 'Asistencia & GPS', icon: Navigation },
+    { key: 'checkin', label: st?.rrhhFichajeTabText || 'Fichaje Entrada / Salida', category: 'Asistencia & GPS', icon: Navigation },
     { key: 'my_legajo', label: st?.rrhhLegajoTabText || 'Mi Legajo, Calendario y Vacaciones', category: 'Legajo Personal', icon: FileText },
   ];
   const activeSectionMeta = rrhhSections.find((s) => s.key === activeSection) || rrhhSections[0];
@@ -725,7 +771,9 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                     {st?.rrhhFichajeCardSubtitle || 'Asistencia Diaria con GPS'}
                   </span>
                   <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wide mt-0.5">
-                    {st?.rrhhFichajeCardTitle || 'Registrar Llegada'}
+                    {fichajeMode === 'exit'
+                      ? 'Registrar Salida'
+                      : (st?.rrhhFichajeCardTitle || 'Registrar Entrada')}
                   </h2>
                 </div>
                 <div className="text-right bg-[#18231C] text-[#FDB813] px-3 py-1.5 rounded-xs">
@@ -734,6 +782,46 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                   </div>
                   <div className="font-mono text-[10px] text-[#DCD4C9] mt-1">{todayStr}</div>
                 </div>
+              </div>
+
+              {/* Entry / Exit Mode Selector */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFichajeMode('entry');
+                    setHasChosenFichajeMode(true);
+                  }}
+                  className={`py-2 px-3 rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    fichajeMode === 'entry'
+                      ? 'bg-[#18231C] text-[#FDB813] shadow-2xs'
+                      : 'text-[#6F6860] hover:text-[#18231C] hover:bg-white'
+                  }`}
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Entrada</span>
+                  {todayEntry && (
+                    <span className="text-[9px] font-mono opacity-85">({todayEntry.timeStr.slice(0, 5)})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFichajeMode('exit');
+                    setHasChosenFichajeMode(true);
+                  }}
+                  className={`py-2 px-3 rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    fichajeMode === 'exit'
+                      ? 'bg-[#B9522F] text-white shadow-2xs'
+                      : 'text-[#6F6860] hover:text-[#18231C] hover:bg-white'
+                  }`}
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Salida</span>
+                  {todayExit && (
+                    <span className="text-[9px] font-mono opacity-85">({todayExit.timeStr.slice(0, 5)})</span>
+                  )}
+                </button>
               </div>
 
               {/* Today's Turn Preview from Calendar */}
@@ -863,7 +951,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               {/* Select Branch */}
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-[#18231C] mb-1.5">
-                  ¿A qué local llegaste?
+                  {fichajeMode === 'exit' ? '¿De qué local te retirás?' : '¿A qué local llegaste?'}
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {branchOptions.map((b) => {
@@ -904,13 +992,13 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-[#18231C] mb-1">
-                  Observación opcional (ej: apertura de caja, trámite)
+                  Observación opcional (ej: apertura/cierre de caja, trámite)
                 </label>
                 <input
                   type="text"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="Nota breve del ingreso..."
+                  placeholder={fichajeMode === 'exit' ? 'Nota breve de la salida...' : 'Nota breve del ingreso...'}
                   className="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none"
                 />
               </div>
@@ -918,18 +1006,27 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               <button
                 type="button"
                 disabled={isRecording}
-                onClick={handleRegisterArrival}
-                className="w-full py-3.5 px-4 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase tracking-widest rounded-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
+                onClick={() => handleRegisterFichaje(fichajeMode)}
+                className={`w-full py-3.5 px-4 text-xs font-black uppercase tracking-widest rounded-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors ${
+                  fichajeMode === 'exit'
+                    ? 'bg-[#B9522F] hover:bg-[#9E3E1E] text-white'
+                    : 'bg-[#18231C] hover:bg-black text-[#FDB813]'
+                }`}
               >
                 {isRecording ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Registrando GPS y Horario...</span>
                   </>
+                ) : fichajeMode === 'exit' ? (
+                  <>
+                    <LogOut className="w-4 h-4" />
+                    <span>Marcar Salida de {selectedBranch}</span>
+                  </>
                 ) : (
                   <>
                     <MapPin className="w-4 h-4" />
-                    <span>{st?.rrhhFichajeBtnText || `Marcar Llegada a ${selectedBranch}`}</span>
+                    <span>{st?.rrhhFichajeBtnText || `Marcar Entrada en ${selectedBranch}`}</span>
                   </>
                 )}
               </button>
@@ -941,24 +1038,38 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                 </div>
               )}
 
-              {(lastReceipt || todayCheckIn) && (() => {
-                const receipt = lastReceipt || todayCheckIn!;
+              {(lastReceipt || todayEntry || todayExit) && (() => {
+                const receipt = lastReceipt || todayExit || todayEntry!;
                 return (
-                  <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-1.5 text-xs">
+                  <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-bold uppercase tracking-wider text-[#18231C]">
-                        Último Fichaje de Hoy
+                        Resumen de Hoy ({todayStr})
                       </span>
-                      <span className="font-mono font-bold text-emerald-700 tabular-nums">
-                        {receipt.timeStr} hs
+                      <span className="font-mono font-bold text-[#18231C] tabular-nums">
+                        {receipt.type === 'exit' ? 'Salida' : 'Entrada'}: {receipt.timeStr} hs
                       </span>
                     </div>
-                    <div className="text-[#4A453F]">
-                      Local: <strong>{receipt.branch}</strong> · Fecha:{' '}
-                      <span className="font-mono">{receipt.dateStr}</span>
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div className="p-2 bg-white border border-[#ECE5DC] rounded-xs">
+                        <span className="text-[#6F6860] block uppercase text-[9px] font-bold">Entrada</span>
+                        {todayEntry ? (
+                          <strong className="font-mono text-emerald-700">{todayEntry.timeStr} hs · {todayEntry.branch}</strong>
+                        ) : (
+                          <span className="text-[#8C827A]">Sin registrar</span>
+                        )}
+                      </div>
+                      <div className="p-2 bg-white border border-[#ECE5DC] rounded-xs">
+                        <span className="text-[#6F6860] block uppercase text-[9px] font-bold">Salida</span>
+                        {todayExit ? (
+                          <strong className="font-mono text-[#B9522F]">{todayExit.timeStr} hs · {todayExit.branch}</strong>
+                        ) : (
+                          <span className="text-[#8C827A]">Pendiente de registro</span>
+                        )}
+                      </div>
                     </div>
                     {receipt.location ? (
-                      <div className="flex items-center justify-between pt-1">
+                      <div className="flex items-center justify-between pt-0.5">
                         <span className="font-mono text-[11px] text-[#6F6860] tabular-nums">
                           GPS: {receipt.location.lat.toFixed(5)}, {receipt.location.lng.toFixed(5)}
                         </span>
@@ -991,7 +1102,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                     Mi Historial de Fichajes
                   </h3>
                   <p className="text-[11px] text-[#6F6860]">
-                    Registro verificado de tus últimos fichajes de ingreso por sucursal.
+                    Registro verificado de tus últimos fichajes de entrada y salida por sucursal.
                   </p>
                 </div>
                 <span className="px-2.5 py-1 bg-white border border-[#DCD4C9] rounded-xs text-xs font-mono font-bold tabular-nums">
@@ -1004,6 +1115,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                   <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[11px] font-bold uppercase tracking-wider text-[#18231C]">
                     <tr>
                       <th className="py-2.5 px-4">Fecha & Hora</th>
+                      <th className="py-2.5 px-3">Tipo</th>
                       <th className="py-2.5 px-3">Local</th>
                       <th className="py-2.5 px-3">Estado</th>
                       <th className="py-2.5 px-4 text-right">Ubicación</th>
@@ -1012,8 +1124,8 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                   <tbody className="divide-y divide-[#DCD4C9]">
                     {myCheckIns.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="p-8 text-center text-[#6F6860]">
-                          Todavía no registraste llegadas. Marcá tu llegada desde el panel izquierdo.
+                        <td colSpan={5} className="p-8 text-center text-[#6F6860]">
+                          Todavía no registraste fichajes. Marcá tu entrada o salida desde el panel izquierdo.
                         </td>
                       </tr>
                     ) : (
@@ -1023,11 +1135,24 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                           rrhhConfig.branchColors,
                           configuredBranches
                         );
+                        const isExit = chk.type === 'exit';
                         return (
                           <tr key={chk.id} className="hover:bg-[#FAF8F5]/70">
                             <td className="py-2.5 px-4 font-mono tabular-nums">
                               <span className="font-bold text-[#18231C]">{chk.dateStr}</span>{' '}
                               <span className="text-[#B9522F] font-bold">{chk.timeStr} hs</span>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase border ${
+                                  isExit
+                                    ? 'bg-orange-50 border-orange-300 text-orange-900'
+                                    : 'bg-sky-50 border-sky-300 text-sky-900'
+                                }`}
+                              >
+                                {isExit ? <LogOut className="w-2.5 h-2.5" /> : <LogIn className="w-2.5 h-2.5" />}
+                                <span>{isExit ? 'Salida' : 'Entrada'}</span>
+                              </span>
                             </td>
                             <td className="py-2.5 px-3 font-semibold text-[#18231C]">
                               <span className="inline-flex items-center gap-1.5">
@@ -1043,16 +1168,18 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                                 className={`px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
                                   chk.status === 'on_time'
                                     ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                    : chk.status === 'late'
+                                    : chk.status === 'late' || chk.status === 'early_exit'
                                       ? 'bg-red-50 border-red-300 text-red-800'
                                       : 'bg-amber-50 border-amber-300 text-amber-800'
                                 }`}
                               >
                                 {chk.status === 'on_time'
-                                  ? 'En horario'
+                                  ? isExit ? 'Jornada cumplida' : 'En horario'
                                   : chk.status === 'late'
                                     ? `Tarde (+${chk.lateMinutes || 0}m)`
-                                    : 'Otro local'}
+                                    : chk.status === 'early_exit'
+                                      ? `Salida ant. (-${chk.earlyLeaveMinutes || 0}m)`
+                                      : 'Otro local'}
                               </span>
                             </td>
                             <td className="py-2.5 px-4 text-right">

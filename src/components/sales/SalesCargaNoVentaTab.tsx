@@ -1,0 +1,321 @@
+import React, { useMemo, useState } from 'react';
+import { SalesNoVentaRecord, UserSession } from '../../types';
+import { saveSalesNoVenta, deleteSalesNoVenta } from '../../services/firebase';
+import {
+  getTodayIsoLocal,
+  normalizeSalesLocal,
+  SALES_NO_VENTA_REASONS,
+  SALES_SECTORS,
+  toSalesDisplayDate,
+  UnifiedProductDictionary,
+} from '../../utils/salesHelpers';
+import { AlertTriangle, CheckCircle2, ClipboardList, Trash2 } from 'lucide-react';
+
+interface SalesCargaNoVentaTabProps {
+  branchNames: string[];
+  noVentas: SalesNoVentaRecord[];
+  productDict: UnifiedProductDictionary;
+  userSession: UserSession;
+}
+
+export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
+  branchNames,
+  noVentas,
+  productDict,
+  userSession,
+}) => {
+  const localOptions = useMemo(() => {
+    const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
+    branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
+    return Array.from(set);
+  }, [branchNames]);
+
+  const [local, setLocal] = useState<string>('');
+  const [vendedor, setVendedor] = useState<string>('');
+  const [codigo, setCodigo] = useState<string>('');
+  const [articulo, setArticulo] = useState<string>('');
+  const [sector, setSector] = useState<string>('');
+  const [razon, setRazon] = useState<string>('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleCodigoChange = (val: string) => {
+    setCodigo(val);
+    const trimmed = val.trim().toUpperCase();
+    if (!trimmed) {
+      setArticulo('');
+      return;
+    }
+    const hit = productDict.byCode.get(trimmed);
+    if (hit) {
+      setArticulo(hit.name || 'No encontrado');
+      if (hit.sector) setSector(hit.sector);
+    } else {
+      setArticulo((prev) => (prev === '' || prev === 'No encontrado' ? '' : prev));
+    }
+  };
+
+  const handleRegistrarNoVenta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setToastMsg(null);
+
+    if (!local || !vendedor.trim() || !sector || !razon) {
+      setErrorMsg('⚠️ Por favor, completá como mínimo el Local, Vendedor, Sector y la Razón.');
+      return;
+    }
+
+    const now = new Date();
+    const dateIso = getTodayIsoLocal();
+    const hora = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const horaGraf = now.getHours();
+
+    const record: SalesNoVentaRecord = {
+      id: `nv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      dateIso,
+      fecha: toSalesDisplayDate(dateIso),
+      hora,
+      horaGraf,
+      local: normalizeSalesLocal(local),
+      vendedor: vendedor.trim(),
+      codigo: codigo.trim(),
+      articulo: articulo.trim() || (codigo.trim() ? 'No encontrado' : ''),
+      sector,
+      razon,
+      createdBy: userSession.clientData?.fullName || userSession.email || vendedor.trim(),
+      createdAt: now.toISOString(),
+    };
+
+    setIsSaving(true);
+    try {
+      const res = await saveSalesNoVenta(record);
+      if (!res.success) {
+        setErrorMsg(`Error guardando registro: ${res.error || 'Error desconocido'}`);
+        return;
+      }
+
+      // Limpia igual que guardarNoVenta()
+      setLocal('');
+      setVendedor('');
+      setCodigo('');
+      setArticulo('');
+      setSector('');
+      setRazon('');
+      setToastMsg('✔️ Registro de NO Venta guardado con éxito.');
+      setTimeout(() => setToastMsg(null), 3500);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+      {/* Formulario estilo Foto 3 */}
+      <div className="lg:col-span-2 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-5 space-y-4">
+        <div className="border-b border-[#ECE5DC] pb-3">
+          <h3 className="font-bold text-sm uppercase tracking-wider text-[#18231C]">
+            Registro de No Venta (Oportunidades Perdidas)
+          </h3>
+          <p className="text-[11px] text-[#6F6860] mt-0.5">
+            Se guarda automáticamente con la fecha, hora exacta y franja horaria actual.
+          </p>
+        </div>
+
+        <datalist id="sales-noventa-codes">
+          {productDict.list.slice(0, 600).map((it) => (
+            <option key={it.code} value={it.code}>
+              {it.name} ({it.sector})
+            </option>
+          ))}
+        </datalist>
+
+        <form onSubmit={handleRegistrarNoVenta} className="space-y-2.5">
+          <div className="grid grid-cols-3 items-center gap-2">
+            <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2.5 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+              LOCAL *
+            </label>
+            <select
+              value={local}
+              onChange={(e) => setLocal(e.target.value)}
+              className="col-span-2 px-3 py-2 text-xs font-bold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none cursor-pointer"
+            >
+              <option value="">Seleccionar sucursal...</option>
+              {localOptions.map((loc) => (
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-3 items-center gap-2">
+            <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2.5 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+              VENDEDOR *
+            </label>
+            <input
+              type="text"
+              value={vendedor}
+              onChange={(e) => setVendedor(e.target.value)}
+              placeholder="Nombre del vendedor..."
+              className="col-span-2 px-3 py-2 text-xs font-semibold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 items-center gap-2">
+            <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2.5 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+              CÓDIGO
+            </label>
+            <input
+              type="text"
+              list="sales-noventa-codes"
+              value={codigo}
+              onChange={(e) => handleCodigoChange(e.target.value)}
+              placeholder="Ej: 412541013 (opcional)"
+              className="col-span-2 px-3 py-2 text-xs font-mono border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 items-center gap-2">
+            <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2.5 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+              NOMBRE ARTÍCULO
+            </label>
+            <input
+              type="text"
+              value={articulo}
+              onChange={(e) => setArticulo(e.target.value)}
+              placeholder="Se autocompleta por código..."
+              className="col-span-2 px-3 py-2 text-xs border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-3 items-center gap-2">
+            <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2.5 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+              SECTOR *
+            </label>
+            <select
+              value={sector}
+              onChange={(e) => setSector(e.target.value)}
+              className="col-span-2 px-3 py-2 text-xs font-bold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none cursor-pointer"
+            >
+              <option value="">Seleccionar sector...</option>
+              {SALES_SECTORS.map((sec) => (
+                <option key={sec} value={sec}>
+                  {sec}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-3 items-center gap-2">
+            <label className="text-[11px] font-black uppercase bg-[#FDB813]/45 px-2.5 py-2 border border-[#18231C]/40 rounded-xs text-[#18231C]">
+              RAZÓN *
+            </label>
+            <select
+              value={razon}
+              onChange={(e) => setRazon(e.target.value)}
+              className="col-span-2 px-3 py-2 text-xs font-bold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none cursor-pointer"
+            >
+              <option value="">Seleccionar razón...</option>
+              {SALES_NO_VENTA_REASONS.map((rz) => (
+                <option key={rz} value={rz}>
+                  {rz}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {errorMsg && (
+            <div className="p-2.5 bg-red-50 border border-red-300 text-red-900 rounded-xs text-xs font-bold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {toastMsg && (
+            <div className="p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xs text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{toastMsg}</span>
+            </div>
+          )}
+
+          <div className="pt-2">
+            <button
+              type="submit"
+              disabled={isSaving}
+              className="w-full py-3.5 px-5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border-2 border-[#18231C] font-black text-xs uppercase tracking-widest rounded-xs shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              {isSaving ? 'GUARDANDO...' : 'REGISTRAR NO VENTA'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Últimos registros cargados */}
+      <div className="lg:col-span-3 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col overflow-hidden">
+        <div className="p-4 border-b border-[#DCD4C9] bg-[#FAF8F5] flex items-center justify-between">
+          <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+            <ClipboardList className="w-4 h-4 text-[#B9522F]" />
+            <span>Últimos Registros de No Venta ({noVentas.length})</span>
+          </h4>
+        </div>
+
+        <div className="overflow-x-auto flex-1 max-h-[460px]">
+          <table className="w-full text-left text-[11px]">
+            <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0">
+              <tr>
+                <th className="py-2 px-3">Fecha / Hora</th>
+                <th className="py-2 px-3">Local</th>
+                <th className="py-2 px-3">Vendedor</th>
+                <th className="py-2 px-3">Artículo</th>
+                <th className="py-2 px-3">Sector</th>
+                <th className="py-2 px-3">Razón</th>
+                <th className="py-2 px-2"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#ECE5DC]">
+              {noVentas.slice(0, 35).map((nv) => (
+                <tr key={nv.id} className="hover:bg-amber-50/30">
+                  <td className="py-2 px-3 whitespace-nowrap font-mono">
+                    {nv.fecha} <span className="text-[#6F6860]">{nv.hora}</span>
+                  </td>
+                  <td className="py-2 px-3 font-bold text-[#18231C]">{nv.local}</td>
+                  <td className="py-2 px-3">{nv.vendedor}</td>
+                  <td className="py-2 px-3">
+                    {nv.codigo && <span className="font-mono text-[10px] text-[#6F6860] mr-1">[{nv.codigo}]</span>}
+                    <span>{nv.articulo || '-'}</span>
+                  </td>
+                  <td className="py-2 px-3 font-bold">{nv.sector}</td>
+                  <td className="py-2 px-3">
+                    <span className="px-1.5 py-0.5 rounded-xs bg-amber-50 border border-amber-200 text-amber-950 font-bold text-[10px]">
+                      {nv.razon}
+                    </span>
+                  </td>
+                  <td className="py-2 px-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirm('¿Eliminar este registro de No Venta?')) deleteSalesNoVenta(nv.id);
+                      }}
+                      className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                      title="Eliminar"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {noVentas.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-xs text-[#6F6860]">
+                    Todavía no hay registros de No Venta cargados.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

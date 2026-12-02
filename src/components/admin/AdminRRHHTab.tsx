@@ -59,6 +59,8 @@ import {
   Filter,
   ChevronLeft,
   ChevronRight,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 
 interface AdminRRHHTabProps {
@@ -104,7 +106,8 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
   const [search, setSearch] = useState('');
   const [branchFilter, setBranchFilter] = useState('Todas');
   const [dateFilter, setDateFilter] = useState('');
-  const [checkInStatusFilter, setCheckInStatusFilter] = useState<'all' | 'on_time' | 'late' | 'wrong_branch'>('all');
+  const [checkInTypeFilter, setCheckInTypeFilter] = useState<'all' | 'entry' | 'exit'>('all');
+  const [checkInStatusFilter, setCheckInStatusFilter] = useState<'all' | 'on_time' | 'late' | 'early_exit' | 'wrong_branch'>('all');
   const [vacationStatusFilter, setVacationStatusFilter] = useState<'all' | 'aprobada' | 'pendiente' | 'finalizada'>('all');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -323,10 +326,12 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
     const q = search.trim().toLowerCase();
     return checkIns.filter((c) => {
       const cBranch = resolveConfiguredBranchName(c.branch, configuredBranches, true);
+      const cType = c.type === 'exit' ? 'exit' : 'entry';
       const matchesBranch =
         branchFilter === 'Todas' ||
         cBranch.toLowerCase() === branchFilter.toLowerCase() ||
         (c.branch || '').toLowerCase() === branchFilter.toLowerCase();
+      const matchesType = checkInTypeFilter === 'all' || cType === checkInTypeFilter;
       const matchesDate = !dateFilter || c.dateStr === dateFilter;
       const matchesStatus =
         checkInStatusFilter === 'all' || c.status === checkInStatusFilter;
@@ -335,9 +340,9 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
         c.employeeName.toLowerCase().includes(q) ||
         c.employeeEmail.toLowerCase().includes(q) ||
         c.branch.toLowerCase().includes(q);
-      return matchesBranch && matchesDate && matchesStatus && matchesSearch;
+      return matchesBranch && matchesType && matchesDate && matchesStatus && matchesSearch;
     });
-  }, [checkIns, search, branchFilter, dateFilter, checkInStatusFilter, configuredBranches]);
+  }, [checkIns, search, branchFilter, dateFilter, checkInTypeFilter, checkInStatusFilter, configuredBranches]);
 
   const handleSaveLegajo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -839,37 +844,68 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                 );
               })}
 
-              {/* Status filters context-specific */}
+              {/* Status & Type filters context-specific */}
               {subTab === 'checkins' && (
-                <div className="flex items-center gap-1 pl-2 ml-1 border-l border-[#DCD4C9] flex-wrap">
-                  {[
-                    { key: 'all' as const, label: 'Todos', color: '#4A453F' },
-                    { key: 'on_time' as const, label: 'En horario', color: '#059669' },
-                    { key: 'late' as const, label: 'Tarde', color: '#DC2626' },
-                    { key: 'wrong_branch' as const, label: 'Otro local', color: '#D97706' },
-                  ].map((st) => {
-                    const isSt = checkInStatusFilter === st.key;
-                    return (
-                      <button
-                        key={st.key}
-                        type="button"
-                        onClick={() => setCheckInStatusFilter(st.key)}
-                        className="px-2 py-1 text-[10px] font-bold rounded-xs border cursor-pointer transition-colors"
-                        style={
-                          isSt
-                            ? { backgroundColor: st.color, borderColor: st.color, color: '#FFFFFF' }
-                            : {
-                                backgroundColor: `${st.color}10`,
-                                borderColor: `${st.color}40`,
-                                color: '#18231C',
-                              }
-                        }
-                      >
-                        {st.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <>
+                  <div className="flex items-center gap-1 pl-2 ml-1 border-l border-[#DCD4C9] flex-wrap">
+                    {[
+                      { key: 'all' as const, label: 'Todos', color: '#18231C' },
+                      { key: 'entry' as const, label: 'Entradas', color: '#0284C7' },
+                      { key: 'exit' as const, label: 'Salidas', color: '#B9522F' },
+                    ].map((tp) => {
+                      const isTp = checkInTypeFilter === tp.key;
+                      return (
+                        <button
+                          key={tp.key}
+                          type="button"
+                          onClick={() => setCheckInTypeFilter(tp.key)}
+                          className="px-2 py-1 text-[10px] font-bold rounded-xs border cursor-pointer transition-colors"
+                          style={
+                            isTp
+                              ? { backgroundColor: tp.color, borderColor: tp.color, color: '#FFFFFF' }
+                              : {
+                                  backgroundColor: `${tp.color}10`,
+                                  borderColor: `${tp.color}40`,
+                                  color: '#18231C',
+                                }
+                          }
+                        >
+                          {tp.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-1 pl-2 ml-1 border-l border-[#DCD4C9] flex-wrap">
+                    {[
+                      { key: 'all' as const, label: 'Todos', color: '#4A453F' },
+                      { key: 'on_time' as const, label: 'En horario', color: '#059669' },
+                      { key: 'late' as const, label: 'Tarde', color: '#DC2626' },
+                      { key: 'early_exit' as const, label: 'Sal. anticipada', color: '#E11D48' },
+                      { key: 'wrong_branch' as const, label: 'Otro local', color: '#D97706' },
+                    ].map((st) => {
+                      const isSt = checkInStatusFilter === st.key;
+                      return (
+                        <button
+                          key={st.key}
+                          type="button"
+                          onClick={() => setCheckInStatusFilter(st.key)}
+                          className="px-2 py-1 text-[10px] font-bold rounded-xs border cursor-pointer transition-colors"
+                          style={
+                            isSt
+                              ? { backgroundColor: st.color, borderColor: st.color, color: '#FFFFFF' }
+                              : {
+                                  backgroundColor: `${st.color}10`,
+                                  borderColor: `${st.color}40`,
+                                  color: '#18231C',
+                                }
+                          }
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               )}
 
               {subTab === 'vacations' && (
@@ -1640,6 +1676,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
               <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[#18231C] font-bold uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="py-3 px-4">Fecha & Hora Exacta</th>
+                  <th className="py-3 px-3">Tipo</th>
                   <th className="py-3 px-3">Colaborador</th>
                   <th className="py-3 px-3">Local Registrado</th>
                   <th className="py-3 px-3">Puntualidad</th>
@@ -1650,8 +1687,8 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
               <tbody className="divide-y divide-[#DCD4C9]">
                 {filteredCheckIns.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-[#6F6860]">
-                      No hay fichajes de llegada registrados con los filtros actuales.
+                    <td colSpan={7} className="p-8 text-center text-[#6F6860]">
+                      No hay fichajes registrados con los filtros actuales.
                     </td>
                   </tr>
                 ) : (
@@ -1661,11 +1698,24 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                       rrhhConfig.branchColors,
                       configuredBranches
                     );
+                    const isExit = chk.type === 'exit';
                     return (
                       <tr key={chk.id} className="hover:bg-[#FAF8F5]/70">
                         <td className="py-3 px-4 font-mono tabular-nums">
                           <div className="font-bold text-[#18231C]">{chk.dateStr}</div>
                           <div className="text-[11px] text-[#B9522F] font-bold">{chk.timeStr} hs</div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase border ${
+                              isExit
+                                ? 'bg-orange-50 border-orange-300 text-orange-900'
+                                : 'bg-sky-50 border-sky-300 text-sky-900'
+                            }`}
+                          >
+                            {isExit ? <LogOut className="w-3 h-3" /> : <LogIn className="w-3 h-3" />}
+                            <span>{isExit ? 'Salida' : 'Entrada'}</span>
+                          </span>
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-bold text-[#18231C]">{chk.employeeName}</div>
@@ -1698,21 +1748,31 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
                               chk.status === 'on_time'
                                 ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                : chk.status === 'late'
+                                : chk.status === 'late' || chk.status === 'early_exit'
                                   ? 'bg-red-50 border-red-300 text-red-800'
                                   : 'bg-amber-50 border-amber-300 text-amber-800'
                             }`}
                           >
                             {chk.status === 'on_time'
-                              ? 'En horario'
+                              ? isExit ? 'Jornada cumplida' : 'En horario'
                               : chk.status === 'late'
                                 ? `Tarde (+${chk.lateMinutes || 0} min)`
-                                : 'Otro local'}
+                                : chk.status === 'early_exit'
+                                  ? `Salida ant. (-${chk.earlyLeaveMinutes || 0} min)`
+                                  : 'Otro local'}
                           </span>
-                          {chk.expectedStart && (
-                            <div className="text-[10px] text-[#6F6860] font-mono mt-0.5">
-                              Ingreso: {chk.expectedStart} hs
-                            </div>
+                          {isExit ? (
+                            chk.expectedEnd && (
+                              <div className="text-[10px] text-[#6F6860] font-mono mt-0.5">
+                                Salida prev.: {chk.expectedEnd} hs
+                              </div>
+                            )
+                          ) : (
+                            chk.expectedStart && (
+                              <div className="text-[10px] text-[#6F6860] font-mono mt-0.5">
+                                Ingreso: {chk.expectedStart} hs
+                              </div>
+                            )
                           )}
                         </td>
                         <td className="py-3 px-3 font-mono text-[11px]">

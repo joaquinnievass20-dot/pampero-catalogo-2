@@ -1,0 +1,1393 @@
+function consolidarDragonfishUnificado() {
+  var lock = LockService.getDocumentLock();
+  if (!lock.tryLock(3000)) { 
+    SpreadsheetApp.getUi().alert("⏳ El sistema ya está procesando una carga. Hacé un solo clic y esperá unos segundos.");
+    return;
+  }
+
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var hojaActiva = ss.getActiveSheet();
+    var hojaBase = ss.getSheetByName("Base_General");
+    var hojaCC = ss.getSheetByName("Cuenta_Corriente") || ss.getSheetByName("Cuenta Corriente"); 
+    
+    // 🔥 NUEVO: CONEXIÓN A LA BASE DE PRODUCTOS
+    var hojaProductos = ss.getSheetByName("Base_Producto"); 
+
+    if (hojaActiva.getName() !== "Carga_Público") return;
+
+    var local = hojaActiva.getRange("B4").getValue() || "Público";
+    var vendedorfijo = hojaActiva.getRange("B6").getValue() || "General";
+    var ultimaFila = hojaActiva.getLastRow();
+    
+    if (ultimaFila < 11) {
+      SpreadsheetApp.getUi().alert("No hay datos para procesar.");
+      return;
+    }
+
+    // 🔥 NUEVO: DICCIONARIO DE PRODUCTOS EN MEMORIA
+    var diccionarioProductos = {};
+    if (hojaProductos) {
+      var ultimaFilaProd = hojaProductos.getLastRow();
+      if (ultimaFilaProd >= 2) {
+        var datosProd = hojaProductos.getRange(2, 1, ultimaFilaProd - 1, 2).getValues();
+        for (var p = 0; p < datosProd.length; p++) {
+          var codOficial = datosProd[p][0] ? datosProd[p][0].toString().trim() : "";
+          var nomOficial = datosProd[p][1] ? datosProd[p][1].toString().trim() : "";
+          if (codOficial !== "") {
+            diccionarioProductos[codOficial] = nomOficial;
+          }
+        }
+      }
+    } else {
+      SpreadsheetApp.getUi().alert("⚠️ Aviso: No se encontró la hoja 'Base_Producto'. Se usarán los nombres tipeados por el vendedor.");
+    }
+    // ---------------------------------------------------
+
+    var datos = hojaActiva.getRange(11, 1, ultimaFila - 10, hojaActiva.getLastColumn()).getValues();
+
+    var colA_Base = hojaBase.getRange("A:A").getValues();
+    var filaRealBase = 0;
+    for (var j = colA_Base.length - 1; j >= 0; j--) {
+      if (colA_Base[j][0] !== "") {
+        filaRealBase = j + 1;
+        break;
+      }
+    }
+
+    var facturas = [];
+    var facActual = null;
+    var totEf = 0, totDb = 0, totCr = 0, totMp = 0, totMd = 0, totCc = 0, totCh = 0, totGen = 0;
+    
+    var colCod = 0, colDesc = 1, colCant = 2, colPrecio = 3, colCliDesc = -1, colCliCuit = -1; 
+    var controlDuplicadoHecho = false;
+
+    function limpiarNumero(val) {
+      if (val === "" || val === null || val === undefined) return 0;
+      if (typeof val === 'number') return val;
+      var txt = val.toString().trim().toUpperCase().replace(/[^0-9\,\.\-]/g, ''); 
+      if (txt === "") return 0;
+
+      if (txt.includes('.') && txt.includes(',')) {
+          var ultimoPunto = txt.lastIndexOf('.');
+          var ultimaComa = txt.lastIndexOf(',');
+          if (ultimoPunto > ultimaComa) txt = txt.replace(/,/g, ''); 
+          else { txt = txt.replace(/\./g, ''); txt = txt.replace(',', '.'); }
+      } 
+      else if (txt.includes('.')) {
+          var partes = txt.split('.');
+          if (partes[partes.length - 1].length === 3 && partes.length > 1) txt = txt.replace(/\./g, ''); 
+      }
+      else if (txt.includes(',')) {
+          var partes = txt.split(',');
+          if (partes[partes.length - 1].length === 3 && partes.length > 1) txt = txt.replace(/,/g, ''); 
+          else txt = txt.replace(',', '.'); 
+      }
+      var n = parseFloat(txt);
+      return isNaN(n) ? 0 : n;
+    }
+
+    for (var i = 0; i < datos.length; i++) {
+      var fila = datos[i];
+      if (fila.join("").trim() === "") continue;
+
+      var txt = fila.join(" ").toUpperCase();
+      if (txt.includes("CONTROL STOCK") || txt.includes("ZOO LOGIC")) continue;
+
+      if (txt.includes("ART") && (txt.includes("CANT") || txt.includes("DESC"))) {
+         for (var c = 0; c < fila.length; c++) {
+            var cell = fila[c] ? fila[c].toString().trim().toUpperCase() : "";
+            if (cell === "") continue;
+            if (cell.includes("DESC") && !cell.includes("CLIENTE")) colDesc = c;
+            else if (cell === "ARTICULO" || cell === "ARTÍCULO" || cell === "CÓDIGO" || cell === "CODIGO" || cell === "ART.") colCod = c;
+            else if (cell.includes("CANT")) colCant = c;
+            else if (cell.includes("PRECIO") || cell.includes("IMPORTE") || cell.includes("UNITARIO")) colPrecio = c;
+         }
+      }
+
+      if (txt.includes("CLIENTE DESC")) {
+         for (var c = 0; c < fila.length; c++) {
+            var cellCli = fila[c] ? fila[c].toString().trim().toUpperCase() : "";
+            if (cellCli === "CLIENTE DESC." || cellCli === "CLIENTE DESC" || cellCli === "NOMBRE") colCliDesc = c;
+            if (cellCli === "CLIENTE" || cellCli === "CUIT" || cellCli === "DOC.") colCliCuit = c;
+         }
+      }
+
+      var compFound = "";
+      for (var c = 0; c < 20; c++) {
+          if (fila[c] instanceof Date) continue; 
+          var cellTxt = fila[c] ? fila[c].toString().trim().toUpperCase() : "";
+          if (cellTxt.includes("-") && !cellTxt.includes("GMT") && !cellTxt.includes("2026") && !cellTxt.includes("2025")) {
+             if (cellTxt.includes("FC") || cellTxt.includes("TK") || cellTxt.includes("FE") || cellTxt.includes("NC") || cellTxt.includes("FAC") || cellTxt.includes("CEN")) {
+                 compFound = cellTxt; break;
+             }
+          }
+      }
+
+      if (compFound !== "") {
+        if (facActual && facActual.comprobante === compFound) continue; 
+        if (facActual) facturas.push(facActual);
+        
+        var fechaReal = null;
+        if (fila[0] instanceof Date) { fechaReal = fila[0]; }
+        else if (fila[1] instanceof Date) { fechaReal = fila[1]; }
+        else {
+           var matchFecha = txt.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+           if (matchFecha) {
+               fechaReal = new Date(matchFecha[3], matchFecha[2] - 1, matchFecha[1]);
+           } else {
+               fechaReal = hojaActiva.getRange("B3").getValue();
+               if (!(fechaReal instanceof Date)) fechaReal = new Date(); 
+           }
+        }
+
+        var horaEncontrada = "";
+        for (var h = 0; h < fila.length; h++) {
+            var celdaVal = fila[h];
+            if (!celdaVal) continue;
+            if (celdaVal instanceof Date) {
+               if (celdaVal.getFullYear() === 1899) {
+                   horaEncontrada = Utilities.formatDate(celdaVal, Session.getScriptTimeZone(), "HH:mm:ss");
+               }
+            } else {
+               var txtCelda = celdaVal.toString().trim();
+               if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txtCelda)) {
+                   horaEncontrada = txtCelda;
+               }
+            }
+        }
+
+        if (!controlDuplicadoHecho && fechaReal) {
+            controlDuplicadoHecho = true;
+            var baseRows = Math.max(2, filaRealBase - 300);
+            var ultimosDatos = hojaBase.getRange(baseRows, 1, 300, 2).getValues();
+            var fechaStr = Utilities.formatDate(fechaReal, Session.getScriptTimeZone(), "dd/MM/yyyy");
+            var existe = ultimosDatos.some(function(r) { return r[1] === local && r[0] instanceof Date && Utilities.formatDate(r[0], Session.getScriptTimeZone(), "dd/MM/yyyy") === fechaStr; });
+            if (existe) {
+               var ui = SpreadsheetApp.getUi();
+               var resp = ui.alert("⚠️ CIERRE YA CARGADO", "El local " + local + " ya tiene un cierre cargado con fecha " + fechaStr + ".\n\n¿Deseás cargarlo de todas formas?", ui.ButtonSet.YES_NO);
+               if (resp !== ui.Button.YES) return;
+            }
+        }
+        
+        var nombreCli = "Consumidor Final";
+        var cuitCli = "-"; 
+
+        if (colCliDesc !== -1 && fila[colCliDesc]) nombreCli = fila[colCliDesc].toString().trim();
+        else if (fila[11] && isNaN(fila[11])) nombreCli = fila[11].toString().trim(); 
+        if (colCliCuit !== -1 && fila[colCliCuit]) cuitCli = fila[colCliCuit].toString().trim();
+
+        facActual = { fecha: fechaReal, hora: horaEncontrada, comprobante: compFound, cliente: nombreCli, cuit: cuitCli, items: [], pagos: { ef:0, db:0, cr:0, mp:0, md:0, cc:0, ch:0 }, enPagos: false };
+        continue;
+      }
+
+      if (!facActual) continue;
+
+      if (txt.includes("VALOR") && txt.includes("RECIBIDO")) { facActual.enPagos = true; continue; }
+
+      if (facActual.enPagos) {
+          var esFilaPago = (txt.includes("EFECTIVO") || txt.includes("PESOS") || txt.includes("DEBITO") || txt.includes("DÉBITO") || txt.includes("CREDITO") || txt.includes("CRÉDITO") || txt.includes("MERCADO") || txt.includes("MP") || txt.includes("MODO") || txt.includes("MD") || txt.includes("CUENTA") || txt.includes("CC") || txt.includes("CTA") || txt.includes("CTE") || txt.includes("CORRIENTE") || txt.includes("TARJETA") || txt.includes("VISA") || txt.includes("NARANJA") || txt.includes("MASTERCARD") || txt.includes("AMEX") || txt.includes("AMERICAN") || txt.includes("CABAL") || /\bCA\b/.test(txt) || txt.includes("CHEQUE") || txt.includes("CHQ") || txt.includes("VALOR"));
+          
+          if (esFilaPago && !txt.includes("TOTALES")) {
+              var monto = 0;
+              for (var c = fila.length - 1; c >= 0; c--) {
+                  var n = limpiarNumero(fila[c]);
+                  if (n !== 0 && Math.abs(n) < 99000000) { monto = n; break; } 
+              }
+              if (monto !== 0) {
+                  if (txt.includes("CUENTA") || txt.includes("CC") || txt.includes("CTA") || txt.includes("CTE") || txt.includes("CORRIENTE")) facActual.pagos.cc += monto;
+                  else if (txt.includes("CHEQUE") || txt.includes("CHQ") || txt.includes("VALOR")) facActual.pagos.ch += monto;
+                  else if (txt.includes("MERCADO") || txt.includes("MP") || txt.includes("PAGO")) facActual.pagos.mp += monto;
+                  else if (txt.includes("MODO") || txt.includes("MD")) facActual.pagos.md += monto;
+                  else if (txt.includes("EFECTIVO") || txt.includes("PESOS")) facActual.pagos.ef += monto;
+                  else if (txt.includes("DEBITO") || txt.includes("DÉBITO") || txt.includes("MAESTRO")) facActual.pagos.db += monto;
+                  else facActual.pagos.cr += monto; 
+              }
+          }
+      } else {
+          var codStr = fila[colCod] ? fila[colCod].toString().trim() : "";
+          var esBasura = txt.includes("TOTALES") || txt.includes("REGISTROS") || txt.includes("FECHA") || txt.includes("COMPROBANTE") || txt.includes("ARTICULO") || txt.includes("ARTÍCULO") || txt.includes("DESCRIPCION");
+
+          if (codStr !== "" && !esBasura) {
+              
+              // 🔥 ACÁ ACTÚA EL DICCIONARIO: Busca el nombre oficial
+              var descOriginal = fila[colDesc] ? fila[colDesc].toString().trim() : "Prenda";
+              var desc = diccionarioProductos[codStr] ? diccionarioProductos[codStr] : descOriginal;
+
+              var cant = limpiarNumero(fila[colCant]);
+              var precio = limpiarNumero(fila[colPrecio]);
+              
+              if (precio > 9900000) precio = 0; 
+              if (cant > 1000) cant = 1;
+              if (cant > 0) facActual.items.push({ cod: codStr, desc: desc, cant: cant, precio: precio });
+          }
+      }
+    }
+    
+    if (facActual) facturas.push(facActual);
+
+    var datosAInyectar = [];
+    var datosHora = []; 
+    var datosCC = []; 
+    var filaDestino = filaRealBase + 1;
+
+    facturas.forEach(function(f) {
+      var totPagosFac = f.pagos.ef + f.pagos.db + f.pagos.cr + f.pagos.mp + f.pagos.md + f.pagos.cc + f.pagos.ch;
+      
+      if (f.items.length === 0 && totPagosFac !== 0) {
+          f.items.push({ cod: "DEV", desc: "DEVOLUCIÓN / SALDO A FAVOR", cant: 1, precio: 0 });
+      }
+
+      if (f.pagos.cc > 0) {
+          datosCC.push([f.cuit, f.cliente, f.fecha, f.comprobante, "Salón", f.pagos.cc]);
+      }
+
+      var subtotal = f.items.reduce(function(a, b) { return a + (b.cant * b.precio); }, 0);
+      totEf += f.pagos.ef; totDb += f.pagos.db; totCr += f.pagos.cr; totMp += f.pagos.mp; totMd += f.pagos.md; totCc += f.pagos.cc; totCh += f.pagos.ch;
+      totGen += totPagosFac;
+
+      f.items.forEach(function(item) {
+         var prop = subtotal > 0 ? (item.cant * item.precio) / subtotal : (subtotal === 0 ? 1 / f.items.length : 0);
+         var fechaPagoPblico = (f.pagos.cc > 0) ? "" : f.fecha; 
+         var filaActualBase = filaDestino + datosAInyectar.length;
+         var descEscapada = item.desc.replace(/"/g, '""');
+         var formulaDetalle = '=IFERROR(VLOOKUP(G' + filaActualBase + ', Base_Producto!$A:$B, 2, FALSE), "' + descEscapada + '")';
+         
+         datosAInyectar.push([
+           f.fecha, local, vendedorfijo, f.comprobante, "Salón", f.cliente, 
+           item.cod, formulaDetalle, item.cant, item.precio, 
+           f.pagos.ef*prop, f.pagos.db*prop, f.pagos.cr*prop, f.pagos.mp*prop, f.pagos.md*prop, f.pagos.cc*prop, f.pagos.ch*prop,
+           "", fechaPagoPblico
+         ]);
+         
+         datosHora.push([f.hora]); 
+      });
+    });
+
+    if (datosAInyectar.length > 0) {
+      
+      hojaBase.getRange(filaDestino, 1, datosAInyectar.length, 19).setValues(datosAInyectar);
+      hojaBase.getRange(filaDestino, 24, datosHora.length, 1).setValues(datosHora);
+      
+      if (datosCC.length > 0 && hojaCC) {
+         var colB_CC = hojaCC.getRange("B:B").getValues();
+         var filaRealCC = 0;
+         for (var k = colB_CC.length - 1; k >= 0; k--) {
+           if (colB_CC[k][0] !== "") {
+             filaRealCC = k + 1;
+             break;
+           }
+         }
+         var proximaFilaCC = Math.max(2, filaRealCC + 1);
+         hojaCC.getRange(proximaFilaCC, 2, datosCC.length, datosCC[0].length).setValues(datosCC); 
+      }
+
+      hojaActiva.getRange(11, 1, ultimaFila - 10, hojaActiva.getLastColumn()).clearContent();
+      hojaActiva.getRange("B4").clearContent();
+
+      var frm = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
+      var msg = "¡Cierre de " + local + " procesado con éxito!\n\n" +
+                "💰 RESUMEN:\n" +
+                "💵 Efectivo: " + frm.format(totEf) + "\n" +
+                "💳 Débito: " + frm.format(totDb) + "\n" +
+                "💳 Crédito: " + frm.format(totCr) + "\n" +
+                "📱 MP: " + frm.format(totMp) + "\n" +
+                "📱 MODO: " + frm.format(totMd) + "\n" +
+                "📒 Cta. Cte: " + frm.format(totCc) + "\n" +
+                "🏦 Cheques: " + frm.format(totCh) + "\n" +
+                "--------------------------------\n" +
+                "📈 TOTAL: " + frm.format(totGen);
+
+      if (datosCC.length > 0) msg += "\n\n⚠️ Se enviaron " + datosCC.length + " facturas a la Cuenta Corriente.";
+      SpreadsheetApp.getUi().alert(msg);
+    } else {
+      SpreadsheetApp.getUi().alert("No se encontraron ventas válidas.");
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+
+
+
+function registrarFacturaEmpresa() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaCarga = ss.getActiveSheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+  var hojaCC = ss.getSheetByName("Cuenta_Corriente") || ss.getSheetByName("Cuenta Corriente"); 
+  var hojaProductos = ss.getSheetByName("Base_Producto"); // 🔥 Se agrega conexión a la base de ropa
+
+  if (hojaCarga.getName() !== "Carga_Empresas") {
+    SpreadsheetApp.getUi().alert("⚠️ Este botón solo funciona en la pestaña 'Carga_Empresas'.");
+    return;
+  }
+
+  // --- 1. MOTOR DE BÚSQUEDA (DICCIONARIO DE PRODUCTOS) ---
+  var diccionarioProductos = {};
+  if (hojaProductos) {
+    var ultimaFilaProd = hojaProductos.getLastRow();
+    if (ultimaFilaProd >= 2) {
+      var datosProd = hojaProductos.getRange(2, 1, ultimaFilaProd - 1, 2).getValues();
+      for (var p = 0; p < datosProd.length; p++) {
+        var codOficial = datosProd[p][0] ? datosProd[p][0].toString().trim() : "";
+        var nomOficial = datosProd[p][1] ? datosProd[p][1].toString().trim() : "";
+        if (codOficial !== "") {
+          diccionarioProductos[codOficial] = nomOficial; // Guarda el código y su nombre real en memoria
+        }
+      }
+    }
+  } else {
+    SpreadsheetApp.getUi().alert("⚠️ Aviso: No se encontró la hoja 'Base_Producto'. Se guardará lo que escriba el vendedor.");
+  }
+  // -------------------------------------------------------
+
+  // 2. LA TRABA DE SEGURIDAD DEL IVA
+  var condicionIva = hojaCarga.getRange("E6").getValue().toString().trim();
+  if (condicionIva === "") {
+    SpreadsheetApp.getUi().alert("⚠️ ERROR: Tenés que elegir una condición de IVA (Iva exento, 21% o 10,5%) en E6 antes de guardar.");
+    return;
+  }
+
+  // 3. DEFINIR MULTIPLICADOR DE IVA
+  var multiplicadorIva = 1;
+  if (condicionIva === "21%" || condicionIva === "0.21") {
+    multiplicadorIva = 1.21;
+  } else if (condicionIva === "10,5%" || condicionIva === "10.5%" || condicionIva === "0.105") {
+    multiplicadorIva = 1.105;
+  } else if (condicionIva.toLowerCase().includes("exento")) {
+    multiplicadorIva = 1.0;
+  } else {
+    SpreadsheetApp.getUi().alert("⚠️ ERROR: La condición de IVA en E6 no es válida.");
+    return;
+  }
+
+  // 4. LECTURA DE CABECERA
+  var fecha = hojaCarga.getRange("B3").getValue();
+  var local = hojaCarga.getRange("B4").getValue();
+  var comprobante = hojaCarga.getRange("B5").getValue();
+  var cliente = hojaCarga.getRange("B6").getValue(); 
+  var vendedor = hojaCarga.getRange("B7").getValue();
+  var cuit = hojaCarga.getRange("B8").getValue(); 
+  var tipoEmpresa = hojaCarga.getRange("B9").getValue(); 
+
+  if (!fecha || !local || !comprobante) {
+    SpreadsheetApp.getUi().alert("⚠️ Faltan datos obligatorios en la cabecera.");
+    return;
+  }
+
+  var ultimaFila = hojaCarga.getLastRow();
+  var filaInicioDatos = 12; 
+
+  if (ultimaFila < filaInicioDatos) {
+    SpreadsheetApp.getUi().alert("⚠️ No cargaste ningún artículo en la tabla.");
+    return;
+  }
+
+  var colA_Base = hojaBase.getRange("A:A").getValues();
+  var filaRealBase = 0;
+  for (var j = colA_Base.length - 1; j >= 0; j--) {
+    if (colA_Base[j][0] !== "") {
+      filaRealBase = j + 1;
+      break;
+    }
+  }
+  var filaDestino = filaRealBase + 1;
+
+  var datosArticulos = hojaCarga.getRange(filaInicioDatos, 1, ultimaFila - filaInicioDatos + 1, 6).getValues();
+  var datosAInyectar = [];
+  var totalFactura = 0;
+  var totalCC = 0; 
+
+  for (var i = 0; i < datosArticulos.length; i++) {
+    var cod = datosArticulos[i][0] ? datosArticulos[i][0].toString().trim() : "";
+    var descOriginal = datosArticulos[i][1] ? datosArticulos[i][1].toString().trim() : "";
+    
+    // 🔥 ACÁ ACTÚA EL BUSCARV INTERNO: Si existe el código, usa el nombre oficial. Si no, usa el original.
+    var desc = diccionarioProductos[cod] ? diccionarioProductos[cod] : descOriginal;
+
+    var cant = parseFloat(datosArticulos[i][2]) || 0;
+    var precioSinIva = parseFloat(datosArticulos[i][3]) || 0;
+    var precio = precioSinIva * multiplicadorIva;
+    
+    var textoE = datosArticulos[i][4] ? datosArticulos[i][4].toString().trim() : "";
+    var textoF = datosArticulos[i][5] ? datosArticulos[i][5].toString().trim() : "";
+    var pagoTexto = (textoE + " " + textoF).toUpperCase();
+
+    if ((cod === "" && desc === "" && cant === 0) || cod === "CÓDIGO" || desc === "DESCRIPCIÓN") continue;
+
+    var subtotalFila = cant * precio;
+    totalFactura += subtotalFila;
+
+    var ef = 0, db = 0, cr = 0, mp = 0, md = 0, cc = 0, ch = 0;
+
+    if (pagoTexto.includes("EFECTIVO") || pagoTexto.includes("PESOS")) ef = subtotalFila;
+    else if (pagoTexto.includes("DEBITO") || pagoTexto.includes("DÉBITO")) db = subtotalFila;
+    else if (pagoTexto.includes("CHEQUE") || pagoTexto.includes("CHQ")) ch = subtotalFila;
+    else if (pagoTexto.includes("MERCADO") || pagoTexto.includes("MP")) mp = subtotalFila;
+    else if (pagoTexto.includes("MODO") || pagoTexto.includes("MD")) md = subtotalFila;
+    else if (pagoTexto.includes("TARJETA") || pagoTexto.includes("CREDITO") || pagoTexto.includes("CRÉDITO") || pagoTexto.includes("VISA") || pagoTexto.includes("MASTERCARD") || pagoTexto.includes("AMEX") || pagoTexto.includes("CABAL") || pagoTexto.includes("NARANJA") || pagoTexto.includes("CA")) {
+       cr = subtotalFila; 
+    }
+    else {
+       cc = subtotalFila;
+       totalCC += cc; 
+    }
+
+    var fechaDePago = (cc > 0) ? "" : fecha;
+    var filaActualBase = filaDestino + datosAInyectar.length;
+    var descEscapada = desc.replace(/"/g, '""');
+    var formulaDetalle = '=IFERROR(VLOOKUP(G' + filaActualBase + ', Base_Producto!$A:$B, 2, FALSE), "' + descEscapada + '")';
+
+    // SE INYECTA EN EL ORDEN EXACTO (Columnas A a S) QUE TIENE TU BASE GENERAL EN LA FOTO
+    datosAInyectar.push([
+      fecha, local, vendedor, comprobante, "Empresa", cliente,
+      cod, formulaDetalle, cant, precio,
+      ef, db, cr, mp, md, cc, ch,
+      tipoEmpresa, fechaDePago 
+    ]);
+  }
+
+  if (datosAInyectar.length === 0) {
+    SpreadsheetApp.getUi().alert("⚠️ No se encontraron artículos válidos.");
+    return;
+  }
+
+  hojaBase.getRange(filaDestino, 1, datosAInyectar.length, datosAInyectar[0].length).setValues(datosAInyectar);
+
+  if (totalCC > 0 && hojaCC) {
+    var colB_CC = hojaCC.getRange("B:B").getValues();
+    var filaRealCC = 0;
+    
+    for (var k = colB_CC.length - 1; k >= 0; k--) {
+      if (colB_CC[k][0] !== "") {
+        filaRealCC = k + 1;
+        break;
+      }
+    }
+    var cuitFinal = cuit ? cuit : "-"; 
+    var proximaFilaCC = Math.max(2, filaRealCC + 1);
+    hojaCC.getRange(proximaFilaCC, 2, 1, 6).setValues([[cuitFinal, cliente, fecha, comprobante, "Empresa", totalCC]]);
+  }
+
+  // LIMPIA CABECERA (Ahora hasta B9 y E6)
+  hojaCarga.getRange("B3:B9").clearContent();
+  hojaCarga.getRange("E6").clearContent(); 
+  
+  hojaCarga.getRange(filaInicioDatos, 1, ultimaFila - filaInicioDatos + 1, 6).clearContent();
+
+  var frm = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
+  SpreadsheetApp.getUi().alert("✅ Factura " + comprobante + " cargada con éxito.\n\nTotal con IVA: " + frm.format(totalFactura));
+}
+
+
+
+
+
+
+
+
+
+function registrarFacturaEmpresa() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaCarga = ss.getActiveSheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+  var hojaCC = ss.getSheetByName("Cuenta_Corriente") || ss.getSheetByName("Cuenta Corriente"); 
+
+  if (hojaCarga.getName() !== "Carga_Empresas") {
+    SpreadsheetApp.getUi().alert("⚠️ Este botón solo funciona en la pestaña 'Carga_Empresas'.");
+    return;
+  }
+
+  // 1. LA TRABA DE SEGURIDAD DEL IVA (NUEVO)
+  var condicionIva = hojaCarga.getRange("E6").getValue().toString().trim();
+  if (condicionIva === "") {
+    SpreadsheetApp.getUi().alert("⚠️ ERROR: Tenés que elegir una condición de IVA (Iva exento, 21% o 10,5%) en E6 antes de guardar.");
+    return;
+  }
+
+  // 2. DEFINIR MULTIPLICADOR DE IVA
+  var multiplicadorIva = 1;
+  if (condicionIva === "21%" || condicionIva === "0.21") {
+    multiplicadorIva = 1.21;
+  } else if (condicionIva === "10,5%" || condicionIva === "10.5%" || condicionIva === "0.105") {
+    multiplicadorIva = 1.105;
+  } else if (condicionIva.toLowerCase().includes("exento")) {
+    multiplicadorIva = 1.0;
+  } else {
+    SpreadsheetApp.getUi().alert("⚠️ ERROR: La condición de IVA en E6 no es válida.");
+    return;
+  }
+
+  // LECTURA DE CABECERA
+  var fecha = hojaCarga.getRange("B3").getValue();
+  var local = hojaCarga.getRange("B4").getValue();
+  var comprobante = hojaCarga.getRange("B5").getValue();
+  var cliente = hojaCarga.getRange("B6").getValue(); 
+  var vendedor = hojaCarga.getRange("B7").getValue();
+  var cuit = hojaCarga.getRange("B8").getValue(); 
+  var tipoEmpresa = hojaCarga.getRange("B9").getValue(); 
+
+  if (!fecha || !local || !comprobante) {
+    SpreadsheetApp.getUi().alert("⚠️ Faltan datos obligatorios en la cabecera.");
+    return;
+  }
+
+  var ultimaFila = hojaCarga.getLastRow();
+  var filaInicioDatos = 12; 
+
+  if (ultimaFila < filaInicioDatos) {
+    SpreadsheetApp.getUi().alert("⚠️ No cargaste ningún artículo en la tabla.");
+    return;
+  }
+
+  // CORREGIDO: Se restauró el signo de resta
+  var datosArticulos = hojaCarga.getRange(filaInicioDatos, 1, ultimaFila - filaInicioDatos + 1, 6).getValues();
+  var datosAInyectar = [];
+  var totalFactura = 0;
+  var totalCC = 0; 
+
+  for (var i = 0; i < datosArticulos.length; i++) {
+    var cod = datosArticulos[i][0] ? datosArticulos[i][0].toString().trim() : "";
+    var desc = datosArticulos[i][1] ? datosArticulos[i][1].toString().trim() : "";
+    var cant = parseFloat(datosArticulos[i][2]) || 0;
+    
+    var precioSinIva = parseFloat(datosArticulos[i][3]) || 0;
+    
+    // CORREGIDO: Multiplicación dinámica por el IVA elegido
+    var precio = precioSinIva * multiplicadorIva;
+    
+    var textoE = datosArticulos[i][4] ? datosArticulos[i][4].toString().trim() : "";
+    var textoF = datosArticulos[i][5] ? datosArticulos[i][5].toString().trim() : "";
+    var pagoTexto = (textoE + " " + textoF).toUpperCase();
+
+    if ((cod === "" && desc === "" && cant === 0) || cod === "CÓDIGO" || desc === "DESCRIPCIÓN") continue;
+
+    // CORREGIDO: Se restauró la multiplicación
+    var subtotalFila = cant * precio;
+    totalFactura += subtotalFila;
+
+    var ef = 0, db = 0, cr = 0, mp = 0, md = 0, cc = 0, ch = 0;
+
+    if (pagoTexto.includes("EFECTIVO") || pagoTexto.includes("PESOS")) ef = subtotalFila;
+    else if (pagoTexto.includes("DEBITO") || pagoTexto.includes("DÉBITO")) db = subtotalFila;
+    else if (pagoTexto.includes("CHEQUE") || pagoTexto.includes("CHQ")) ch = subtotalFila;
+    else if (pagoTexto.includes("MERCADO") || pagoTexto.includes("MP")) mp = subtotalFila;
+    else if (pagoTexto.includes("MODO") || pagoTexto.includes("MD")) md = subtotalFila;
+    else if (pagoTexto.includes("TARJETA") || pagoTexto.includes("CREDITO") || pagoTexto.includes("CRÉDITO") || pagoTexto.includes("VISA") || pagoTexto.includes("MASTERCARD") || pagoTexto.includes("AMEX") || pagoTexto.includes("CABAL") || pagoTexto.includes("NARANJA") || pagoTexto.includes("CA")) {
+       cr = subtotalFila; 
+    }
+    else {
+       cc = subtotalFila;
+       totalCC += cc; 
+    }
+
+    var fechaDePago = (cc > 0) ? "" : fecha;
+
+    datosAInyectar.push([
+      fecha, local, vendedor, comprobante, "Empresa", cliente,
+      cod, desc, cant, precio,
+      ef, db, cr, mp, md, cc, ch,
+      tipoEmpresa, fechaDePago 
+    ]);
+  }
+
+  if (datosAInyectar.length === 0) {
+    SpreadsheetApp.getUi().alert("⚠️ No se encontraron artículos válidos.");
+    return;
+  }
+
+  var colA_Base = hojaBase.getRange("A:A").getValues();
+  var filaRealBase = 0;
+  
+  // CORREGIDO: Se restauró el signo de resta
+  for (var j = colA_Base.length - 1; j >= 0; j--) {
+    if (colA_Base[j][0] !== "") {
+      filaRealBase = j + 1;
+      break;
+    }
+  }
+  
+  var filaDestino = filaRealBase + 1;
+  hojaBase.getRange(filaDestino, 1, datosAInyectar.length, datosAInyectar[0].length).setValues(datosAInyectar);
+
+  if (totalCC > 0 && hojaCC) {
+    var colB_CC = hojaCC.getRange("B:B").getValues();
+    var filaRealCC = 0;
+    
+    // CORREGIDO: Se restauró el signo de resta
+    for (var k = colB_CC.length - 1; k >= 0; k--) {
+      if (colB_CC[k][0] !== "") {
+        filaRealCC = k + 1;
+        break;
+      }
+    }
+    var cuitFinal = cuit ? cuit : "-"; 
+    var proximaFilaCC = Math.max(2, filaRealCC + 1);
+    hojaCC.getRange(proximaFilaCC, 2, 1, 6).setValues([[cuitFinal, cliente, fecha, comprobante, "Empresa", totalCC]]);
+  }
+
+  // LIMPIA CABECERA (Ahora hasta B9 y E6)
+  hojaCarga.getRange("B3:B9").clearContent();
+  hojaCarga.getRange("E6").clearContent(); // Limpiamos el IVA para el próximo
+  
+  // CORREGIDO: Se restauró el signo de resta
+  hojaCarga.getRange(filaInicioDatos, 1, ultimaFila - filaInicioDatos + 1, 6).clearContent();
+
+  var frm = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
+  SpreadsheetApp.getUi().alert("✅ Factura " + comprobante + " cargada con éxito.\n\nTotal con IVA: " + frm.format(totalFactura));
+}
+
+
+
+
+function pintarCierresDuplicados() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Base_General");
+  var ultimaFila = sheet.getLastRow();
+  
+  if (ultimaFila < 2) return;
+  
+  var data = sheet.getRange(2, 4, ultimaFila - 1, 1).getValues(); // Columna D (Comprobante)
+  var mapaComprobantes = {};
+  
+  // 1. Anotar en qué renglones exactos aparece cada factura
+  for (var i = 0; i < data.length; i++) {
+    var comp = data[i][0] ? data[i][0].toString().trim() : "";
+    
+    if (comp === "" || comp.indexOf("-") === -1) continue; 
+    
+    var filaReal = i + 2;
+    if (!mapaComprobantes[comp]) {
+      mapaComprobantes[comp] = [];
+    }
+    mapaComprobantes[comp].push(filaReal);
+  }
+  
+  var celdasRojas = [];
+  
+  // 2. Si hay un salto gigante, pintamos TODAS las apariciones de esa factura
+  for (var comp in mapaComprobantes) {
+    var filas = mapaComprobantes[comp];
+    if (filas.length > 1) {
+      var esCierreDuplicado = false;
+      for (var j = 1; j < filas.length; j++) {
+        // Buscamos si la misma factura dio un salto de más de 20 renglones
+        if (filas[j] - filas[j-1] > 20) {
+          esCierreDuplicado = true;
+          break; // Con un solo salto nos alcanza para saber que está duplicada
+        }
+      }
+      
+      // Si está duplicada por un doble clic, guardamos TODOS sus renglones
+      if (esCierreDuplicado) {
+        for (var k = 0; k < filas.length; k++) {
+          celdasRojas.push("A" + filas[k] + ":Q" + filas[k]);
+        }
+      }
+    }
+  }
+  
+  // 3. Limpiar la base vieja y pintar
+  sheet.getRange("A2:Q" + ultimaFila).setBackground(null);
+  
+  if (celdasRojas.length > 0) {
+    sheet.getRangeList(celdasRojas).setBackground("#FF4C4C");
+    SpreadsheetApp.getUi().alert("⚠️ ATENCIÓN.\n\nPinté de ROJO absolutamente todos los renglones de los comprobantes duplicados (tanto los originales como las copias).\n\nFiltra por color y borrá el bloque que no corresponda.");
+  } else {
+    SpreadsheetApp.getUi().alert("✅ TODO LIMPIO. No hay cierres duplicados en la base.");
+  }
+}
+
+
+function importarHistorialCC() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+  var hojaCC = ss.getSheetByName("Cuenta_Corriente") || ss.getSheetByName("Cuenta Corriente");
+  
+  if (!hojaBase || !hojaCC) {
+    SpreadsheetApp.getUi().alert("Error: No se encontró la hoja Base_General o Cuenta_Corriente.");
+    return;
+  }
+  
+  var ultimaFilaBase = hojaBase.getLastRow();
+  if (ultimaFilaBase < 2) return;
+  
+  // Lee la Base General entera (desde A hasta Q)
+  var datosBase = hojaBase.getRange(2, 1, ultimaFilaBase - 1, 17).getValues();
+  
+  // Lee Cuenta Corriente para saber qué facturas YA están y no repetirlas
+  var ultimaFilaCC = hojaCC.getLastRow();
+  var comprobantesExistentes = {};
+  
+  if (ultimaFilaCC >= 2) {
+    // La columna E (índice 4 en la hoja, pero vamos a leerla directa)
+    var datosCC = hojaCC.getRange(2, 5, ultimaFilaCC - 1, 1).getValues(); 
+    for (var i = 0; i < datosCC.length; i++) {
+      var compCC = datosCC[i][0].toString().trim();
+      if (compCC) comprobantesExistentes[compCC] = true;
+    }
+  }
+  
+  var deudas = {};
+  
+  // Escanea todo el historial buscando pagos en Cta Cte
+  for (var i = 0; i < datosBase.length; i++) {
+    var fila = datosBase[i];
+    var comp = fila[3] ? fila[3].toString().trim() : "";
+    var montoCC = parseFloat(fila[15]) || 0; // Columna P es Cta. Cte.
+    
+    if (comp !== "" && montoCC > 0) {
+      if (!deudas[comp]) {
+        deudas[comp] = {
+          cuit: "-", // Como en el historial viejo no guardabas CUIT, le ponemos un guión
+          cliente: fila[5] ? fila[5].toString().trim() : "Consumidor Final",
+          fecha: fila[0],
+          origen: fila[4] ? fila[4].toString().trim() : "Salón",
+          monto: 0
+        };
+      }
+      deudas[comp].monto += montoCC; // Suma los montos de esa factura
+    }
+  }
+  
+  var datosAInyectar = [];
+  var cantidadNuevos = 0;
+  
+  // Prepara solo los que faltan
+  for (var c in deudas) {
+    if (!comprobantesExistentes[c]) {
+      datosAInyectar.push([
+        deudas[c].cuit,
+        deudas[c].cliente,
+        deudas[c].fecha,
+        c, // Comprobante
+        deudas[c].origen,
+        deudas[c].monto
+      ]);
+      cantidadNuevos++;
+    }
+  }
+  
+  // Los pega en la columna B a la G
+  if (datosAInyectar.length > 0) {
+    var proximaFila = Math.max(2, hojaCC.getLastRow() + 1);
+    hojaCC.getRange(proximaFila, 2, datosAInyectar.length, datosAInyectar[0].length).setValues(datosAInyectar);
+    SpreadsheetApp.getUi().alert("✅ Búsqueda finalizada.\n\nSe encontraron y agregaron " + cantidadNuevos + " facturas históricas a la Cuenta Corriente.");
+  } else {
+    SpreadsheetApp.getUi().alert("🔍 Búsqueda finalizada.\n\nNo se encontraron deudas históricas nuevas. Ya tenés todo al día.");
+  }
+}
+
+
+function saldarCuentasCorrientes() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaCC = ss.getSheetByName("Cuenta_Corriente") || ss.getSheetByName("Cuenta Corriente");
+  var hojaBase = ss.getSheetByName("Base_General");
+  
+  var hojaHistorial = ss.getSheetByName("Historial_Cobros");
+  if (!hojaHistorial) {
+    hojaHistorial = ss.insertSheet("Historial_Cobros");
+    hojaHistorial.appendRow(["CUIT", "Cliente", "Fecha Factura", "Comprobante", "Origen", "Monto", "Fecha Pago", "Medio de Pago"]);
+    hojaHistorial.getRange("A1:H1").setFontWeight("bold").setBackground("#d9ead3");
+  }
+
+  if (!hojaCC || !hojaBase) return;
+
+  var ultimaFilaCC = hojaCC.getLastRow();
+  if (ultimaFilaCC < 2) return;
+
+  var datosCC = hojaCC.getRange(1, 1, ultimaFilaCC, 10).getValues();
+  var datosBase = hojaBase.getDataRange().getValues();
+  
+  var filasABorrar = [];
+  var cobrosProcesados = 0;
+
+  for (var i = datosCC.length - 1; i >= 1; i--) {
+    var filaCC = datosCC[i];
+    var comprobanteCC = filaCC[4] ? filaCC[4].toString().trim() : ""; 
+    var fechaDeCobro = filaCC[6]; // Columna G en Cta Cte (Fecha de Pago)
+    var medioPagoCC = filaCC[7] ? filaCC[7].toString().trim().toUpperCase() : ""; // Columna H en Cta Cte (Medio)
+    
+    if (comprobanteCC !== "" && medioPagoCC !== "") {
+      
+      var m_ef = medioPagoCC.includes("EFECTIVO") || medioPagoCC.includes("PESOS");
+      var m_db = medioPagoCC.includes("DEBITO") || medioPagoCC.includes("DÉBITO");
+      var m_ch = medioPagoCC.includes("CHEQUE") || medioPagoCC.includes("CHQ");
+      var m_mp = medioPagoCC.includes("MERCADO") || medioPagoCC.includes("MP");
+      var m_md = medioPagoCC.includes("MODO") || medioPagoCC.includes("MD");
+      var m_cr = !m_ef && !m_db && !m_ch && !m_mp && !m_md; 
+
+      var encontrada = false;
+
+      for (var b = 1; b < datosBase.length; b++) {
+        var compBase = datosBase[b][3] ? datosBase[b][3].toString().trim() : "";
+        
+        if (compBase === comprobanteCC) {
+          encontrada = true;
+          var montoCCBase = parseFloat(datosBase[b][15]) || 0; 
+          
+          if (montoCCBase > 0) {
+            // 1. Ponemos la Cuenta Corriente en 0
+            hojaBase.getRange(b + 1, 16).setValue(0);
+            
+            // 2. Sumamos la plata al destino
+            var colDestino = 13; 
+            if (m_ef) colDestino = 11; 
+            else if (m_db) colDestino = 12; 
+            else if (m_mp) colDestino = 14; 
+            else if (m_md) colDestino = 15; 
+            else if (m_ch) colDestino = 17; 
+            
+            var montoPrevio = parseFloat(datosBase[b][colDestino - 1]) || 0;
+            hojaBase.getRange(b + 1, colDestino).setValue(montoPrevio + montoCCBase);
+            
+            // 3. NUEVO: Inyectamos la Fecha de Pago en la Columna S (Índice 19)
+            // Si el empleado olvidó poner la fecha de cobro en CC, usa la fecha de hoy
+            var fechaFinal = (fechaDeCobro instanceof Date) ? fechaDeCobro : new Date();
+            hojaBase.getRange(b + 1, 19).setValue(fechaFinal);
+          }
+        }
+      }
+
+      if (encontrada) {
+         hojaHistorial.appendRow([
+           filaCC[1], filaCC[2], filaCC[3], filaCC[4], filaCC[5], filaCC[6], filaCC[7], filaCC[8]
+         ]);
+         filasABorrar.push(i + 1); 
+         cobrosProcesados++;
+      }
+    }
+  }
+
+  for (var f = 0; f < filasABorrar.length; f++) {
+     hojaCC.deleteRow(filasABorrar[f]);
+  }
+
+  if (cobrosProcesados > 0) {
+    SpreadsheetApp.getUi().alert("✅ ¡COBRO LIQUIDADO!\n\nSe actualizó la Fecha de Pago en la Base General.");
+  }
+}
+
+
+function protegerBaseGeneral() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+
+  if (!hojaBase) {
+    SpreadsheetApp.getUi().alert("No se encontró la hoja Base_General.");
+    return;
+  }
+
+  // Ahora busca la última fila REAL mirando los datos de la Columna A
+  var datosA = hojaBase.getRange("A:A").getValues();
+  var ultimaFilaReal = 0;
+  for (var i = datosA.length - 1; i >= 0; i--) {
+    if (datosA[i][0] !== "") {
+      ultimaFilaReal = i + 1;
+      break;
+    }
+  }
+
+  if (ultimaFilaReal <= 1) {
+    SpreadsheetApp.getUi().alert("No hay datos nuevos para proteger.");
+    return;
+  }
+
+  var ultimaColumna = hojaBase.getLastColumn();
+  
+  // Magia para sacar la letra de la última columna (ejemplo: "R")
+  var letraColumna = hojaBase.getRange(1, ultimaColumna).getA1Notation().match(/([A-Z]+)/)[0];
+  var rangoTexto = "A2:" + letraColumna + ultimaFilaReal; 
+
+  var rangoProtegido = hojaBase.getRange(2, 1, ultimaFilaReal - 1, ultimaColumna);
+
+  // Limpiamos protecciones viejas hechas por este script
+  var protecciones = hojaBase.getProtections(SpreadsheetApp.ProtectionType.RANGE);
+  for (var i = 0; i < protecciones.length; i++) {
+    protecciones[i].remove();
+  }
+
+  // Creamos el nuevo candado
+  var proteccion = rangoProtegido.protect().setDescription('Historial Blindado');
+
+  // Removemos editores por defecto
+  proteccion.removeEditors(proteccion.getEditors());
+
+  // Te agregás a vos y al mail autorizado (ACORDATE DE CAMBIAR EL MAIL ACÁ ABAJO)
+  var me = Session.getEffectiveUser();
+  proteccion.addEditor(me);
+  proteccion.addEditor("pamperomaipu6713@gmail.com");
+
+  if (proteccion.canDomainEdit()) {
+    proteccion.setDomainEdit(false);
+  }
+
+  // El nuevo cartel hiper detallado que pediste
+  SpreadsheetApp.getUi().alert("🔒 ¡BASE GENERAL BLINDADA!\n\nRango bloqueado: " + rangoTexto + "\n(Hasta la fila " + ultimaFilaReal + " inclusive).\n\nSolo el personal autorizado podrá modificar estos datos. Las nuevas ventas entrarán sin problema en las filas de abajo.");
+}
+
+
+function pegarSinBlancos(hoja, arrayDatos) {
+  // Busca la última fila real leyendo solo la columna A
+  var columnaA = hoja.getRange("A:A").getValues();
+  var filaReal = 0;
+  
+  for (var i = columnaA.length - 1; i >= 0; i--) {
+    if (columnaA[i][0] !== "") {
+      filaReal = i + 1;
+      break;
+    }
+  }
+  
+  // Pega los datos exactamente en el renglón siguiente
+  hoja.getRange(filaReal + 1, 1, 1, arrayDatos.length).setValues([arrayDatos]);
+}
+
+
+function sincronizarFechasHistoricasDirecto() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+  var hojaHistorial = ss.getSheetByName("Historial_Cobros");
+
+  if (!hojaBase) {
+    SpreadsheetApp.getUi().alert("No se encontró la Base_General.");
+    return;
+  }
+
+  // 1. Asegurar la cabecera en S1
+  hojaBase.getRange("S1").setValue("FECHA DE PAGO");
+
+  var ultimaFila = hojaBase.getLastRow();
+  if (ultimaFila < 2) {
+    SpreadsheetApp.getUi().alert("La Base_General no tiene datos.");
+    return;
+  }
+
+  // 2. Traer solo lo indispensable: Columna A (Fecha), Columna D (Comp), Columna P (Cta Cte), Columna S (Fecha Pago)
+  var fechasVenta = hojaBase.getRange(2, 1, ultimaFila - 1, 1).getValues();
+  var comprobantes = hojaBase.getRange(2, 4, ultimaFila - 1, 1).getValues();
+  var ctaCtes = hojaBase.getRange(2, 16, ultimaFila - 1, 1).getValues();
+  var fechasPagoActuales = hojaBase.getRange(2, 19, ultimaFila - 1, 1).getValues();
+
+  // 3. Crear el mapa de cobros del historial (si existe)
+  var mapaCobros = {};
+  if (hojaHistorial) {
+    var ultimaFilaHist = hojaHistorial.getLastRow();
+    if (ultimaFilaHist >= 2) {
+      var datosHistorial = hojaHistorial.getRange(2, 1, ultimaFilaHist - 1, 8).getValues();
+      for (var h = 0; h < datosHistorial.length; h++) {
+        var compHist = datosHistorial[h][3] ? datosHistorial[h][3].toString().trim() : "";
+        var fechaReal = datosHistorial[h][6];
+        if (compHist !== "" && fechaReal) {
+          mapaCobros[compHist] = fechaReal;
+        }
+      }
+    }
+  }
+
+  var resultadoFechas = [];
+  var actualizadas = 0;
+
+  for (var i = 0; i < ultimaFila - 1; i++) {
+    var fVenta = fechasVenta[i][0];
+    var comp = comprobantes[i][0] ? comprobantes[i][0].toString().trim() : "";
+    var deuda = parseFloat(ctaCtes[i][0]) || 0;
+    var fActual = fechasPagoActuales[i][0];
+
+    // Si ya tiene fecha de pago, la respetamos
+    if (fActual !== "" && fActual !== null && fActual !== undefined) {
+      resultadoFechas.push([fActual]);
+      continue;
+    }
+
+    // Si tiene deuda en cuenta corriente, queda vacío
+    if (deuda > 0) {
+      resultadoFechas.push([""]);
+    } else {
+      // Si está paga, buscamos en historial o usamos la fecha de venta
+      if (mapaCobros[comp]) {
+        resultadoFechas.push([mapaCobros[comp]]);
+        actualizadas++;
+      } else if (fVenta) {
+        resultadoFechas.push([fVenta]);
+        actualizadas++;
+      } else {
+        resultadoFechas.push([""]);
+      }
+    }
+  }
+
+  // 4. ESCRITURA DIRECTA Y EXCLUSIVA EN LA COLUMNA S (Columna 19)
+  hojaBase.getRange(2, 19, resultadoFechas.length, 1).setValues(resultadoFechas);
+
+  SpreadsheetApp.getUi().alert("✅ ¡Listo! Se actualizaron " + actualizadas + " filas exactamente en la columna S.");
+}
+
+
+
+function guardarNoVenta() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaCarga = ss.getActiveSheet(); 
+  var hojaBase = ss.getSheetByName("Base_No_Ventas");
+
+  if (!hojaBase) {
+    SpreadsheetApp.getUi().alert("❌ Error: No se encontró la pestaña 'Base_No_Ventas'.");
+    return;
+  }
+
+  // Lectura de los datos
+  var local = hojaCarga.getRange("B3").getValue();
+  var vendedor = hojaCarga.getRange("B4").getValue();
+  var codigo = hojaCarga.getRange("B5").getValue(); 
+  var producto = hojaCarga.getRange("B6").getValue(); 
+  var sector = hojaCarga.getRange("B7").getValue(); 
+  var razon = hojaCarga.getRange("B8").getValue();
+
+  // Control estricto
+  if (local === "" || vendedor === "" || sector === "" || razon === "") {
+    SpreadsheetApp.getUi().alert("⚠️ Por favor, completá como mínimo el Local, Vendedor, Sector y la Razón.");
+    return;
+  }
+
+  var fechaHoy = new Date();
+  var fecha = Utilities.formatDate(fechaHoy, Session.getScriptTimeZone(), "dd/MM/yyyy");
+  var hora = Utilities.formatDate(fechaHoy, Session.getScriptTimeZone(), "HH:mm");
+  var horaGraf = Number(Utilities.formatDate(fechaHoy, Session.getScriptTimeZone(), "H"));
+
+  // INYECCIÓN CORREGIDA: Ahora guarda en [A(Fecha), B(Hora), C(Hora Graf), D(Local), E(Vendedor), F(Código), G(Artículo), H(Sector), I(Razón)]
+  hojaBase.appendRow([fecha, hora, horaGraf, local, vendedor, codigo, producto, sector, razon]);
+
+  // BORRADO Y RESTAURACIÓN
+  // 1. Limpiamos las celdas de carga
+  hojaCarga.getRange("B3:B5").clearContent();
+  hojaCarga.getRange("B8").clearContent();
+
+  // 2. MAGIA: Volvemos a inyectar las fórmulas (con TRIM/ESPACIOS por las dudas)
+  hojaCarga.getRange("B6").setFormula('=IF(B5="", "", IFERROR(VLOOKUP(TRIM(B5), Base_Producto!A:C, 2, FALSE), "No encontrado"))');
+  hojaCarga.getRange("B7").setFormula('=IF(B5="", "", IFERROR(VLOOKUP(TRIM(B5), Base_Producto!A:C, 3, FALSE), "Sin sector"))');
+
+  ss.toast("Registro de NO Venta guardado con éxito.", "✔️ Listo");
+}
+
+
+
+
+function completarFechasDePagoViejas() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+
+  if (!hojaBase) {
+    SpreadsheetApp.getUi().alert("No se encontró la Base_General.");
+    return;
+  }
+
+  var ultimaFila = hojaBase.getLastRow();
+  if (ultimaFila < 2) {
+    SpreadsheetApp.getUi().alert("La Base_General no tiene datos.");
+    return;
+  }
+
+  // Traemos las columnas A (Fecha Venta), P (Cuenta Corriente) y S (Fecha Pago)
+  var fechasVenta = hojaBase.getRange(2, 1, ultimaFila - 1, 1).getValues();
+  var ctaCtes = hojaBase.getRange(2, 16, ultimaFila - 1, 1).getValues();
+  var fechasPago = hojaBase.getRange(2, 19, ultimaFila - 1, 1).getValues();
+
+  var actualizadas = 0;
+
+  for (var i = 0; i < ultimaFila - 1; i++) {
+    var fVenta = fechasVenta[i][0];
+    var deuda = parseFloat(ctaCtes[i][0]) || 0;
+    var fPago = fechasPago[i][0];
+
+    // Si la fecha de pago está vacía, NO hay deuda de Cta Cte, y hay una fecha de venta válida...
+    if ((fPago === "" || fPago === null) && deuda === 0 && fVenta !== "") {
+      fechasPago[i][0] = fVenta; // Le sellamos la fecha de la venta original
+      actualizadas++;
+    }
+  }
+
+  // Inyectamos todo de golpe solo en la Columna S para que sea instantáneo
+  hojaBase.getRange(2, 19, ultimaFila - 1, 1).setValues(fechasPago);
+
+  SpreadsheetApp.getUi().alert("✅ HISTORIAL ACTUALIZADO\n\nSe completaron las fechas de pago automáticas en " + actualizadas + " renglones antiguos que estaban en blanco.");
+}
+
+
+
+
+
+
+function registrarFacturaEmpresa() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaCarga = ss.getActiveSheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+  var hojaCC = ss.getSheetByName("Cuenta_Corriente") || ss.getSheetByName("Cuenta Corriente"); 
+
+  if (hojaCarga.getName() !== "Carga_Empresas") {
+    SpreadsheetApp.getUi().alert("⚠️ Este botón solo funciona en la pestaña 'Carga_Empresas'.");
+    return;
+  }
+
+  var fecha = hojaCarga.getRange("B3").getValue();
+  var local = hojaCarga.getRange("B4").getValue();
+  var comprobante = hojaCarga.getRange("B5").getValue();
+  var cliente = hojaCarga.getRange("B6").getValue(); 
+  var vendedor = hojaCarga.getRange("B7").getValue();
+  var cuit = hojaCarga.getRange("B8").getValue(); 
+  var tipoEmpresa = hojaCarga.getRange("B9").getValue(); 
+
+  if (!fecha || !local || !comprobante) {
+    SpreadsheetApp.getUi().alert("⚠️ Faltan datos obligatorios en la cabecera.");
+    return;
+  }
+
+  var ultimaFila = hojaCarga.getLastRow();
+  var filaInicioDatos = 12; 
+
+  if (ultimaFila < filaInicioDatos) {
+    SpreadsheetApp.getUi().alert("⚠️ No cargaste ningún artículo en la tabla.");
+    return;
+  }
+
+  var datosArticulos = hojaCarga.getRange(filaInicioDatos, 1, ultimaFila - filaInicioDatos + 1, 6).getValues();
+  var datosAInyectar = [];
+  var datosHora = [];
+
+  var totalFactura = 0;
+  var totalCC = 0; 
+
+  for (var i = 0; i < datosArticulos.length; i++) {
+    var cod = datosArticulos[i][0] ? datosArticulos[i][0].toString().trim() : "";
+    var desc = datosArticulos[i][1] ? datosArticulos[i][1].toString().trim() : "";
+    var cant = parseFloat(datosArticulos[i][2]) || 0;
+    
+    var precioSinIva = parseFloat(datosArticulos[i][3]) || 0;
+    var precio = precioSinIva * 1.21;
+    
+    var textoE = datosArticulos[i][4] ? datosArticulos[i][4].toString().trim() : "";
+    var textoF = datosArticulos[i][5] ? datosArticulos[i][5].toString().trim() : "";
+    var pagoTexto = (textoE + " " + textoF).toUpperCase();
+
+    if ((cod === "" && desc === "" && cant === 0) || cod === "CÓDIGO" || desc === "DESCRIPCIÓN") continue;
+
+    var subtotalFila = cant * precio;
+    totalFactura += subtotalFila;
+
+    var ef = 0, db = 0, cr = 0, mp = 0, md = 0, cc = 0, ch = 0;
+
+    if (pagoTexto.includes("EFECTIVO") || pagoTexto.includes("PESOS")) ef = subtotalFila;
+    else if (pagoTexto.includes("DEBITO") || pagoTexto.includes("DÉBITO")) db = subtotalFila;
+    else if (pagoTexto.includes("CHEQUE") || pagoTexto.includes("CHQ")) ch = subtotalFila;
+    else if (pagoTexto.includes("MERCADO") || pagoTexto.includes("MP")) mp = subtotalFila;
+    else if (pagoTexto.includes("MODO") || pagoTexto.includes("MD")) md = subtotalFila;
+    else if (pagoTexto.includes("TARJETA") || pagoTexto.includes("CREDITO") || pagoTexto.includes("CRÉDITO") || pagoTexto.includes("VISA") || pagoTexto.includes("MASTERCARD") || pagoTexto.includes("AMEX") || pagoTexto.includes("CABAL") || pagoTexto.includes("NARANJA") || pagoTexto.includes("CA")) cr = subtotalFila; 
+    else { cc = subtotalFila; totalCC += cc; }
+
+    var fechaDePago = (cc > 0) ? "" : fecha;
+
+    datosAInyectar.push([
+      fecha, local, vendedor, comprobante, "Empresa", cliente,
+      cod, desc, cant, precio,
+      ef, db, cr, mp, md, cc, ch,
+      tipoEmpresa, fechaDePago
+    ]);
+    
+    datosHora.push([""]); // Como es carga manual, no viene con hora. Inyecta vacío en Columna X para no desfasar.
+  }
+
+  if (datosAInyectar.length === 0) {
+    SpreadsheetApp.getUi().alert("⚠️ No se encontraron artículos válidos.");
+    return;
+  }
+
+  var colA_Base = hojaBase.getRange("A:A").getValues();
+  var filaRealBase = 0;
+  for (var j = colA_Base.length - 1; j >= 0; j--) {
+    if (colA_Base[j][0] !== "") {
+      filaRealBase = j + 1;
+      break;
+    }
+  }
+  
+  var filaDestino = filaRealBase + 1;
+  
+  // 🔥 INYECCIÓN DIVIDIDA
+  hojaBase.getRange(filaDestino, 1, datosAInyectar.length, 19).setValues(datosAInyectar); // Columnas A-S
+  hojaBase.getRange(filaDestino, 24, datosHora.length, 1).setValues(datosHora); // Columna X
+
+  if (totalCC > 0 && hojaCC) {
+    var colB_CC = hojaCC.getRange("B:B").getValues();
+    var filaRealCC = 0;
+    for (var k = colB_CC.length - 1; k >= 0; k--) {
+      if (colB_CC[k][0] !== "") { filaRealCC = k + 1; break; }
+    }
+    var cuitFinal = cuit ? cuit : "-"; 
+    var proximaFilaCC = Math.max(2, filaRealCC + 1);
+    hojaCC.getRange(proximaFilaCC, 2, 1, 6).setValues([[cuitFinal, cliente, fecha, comprobante, "Empresa", totalCC]]);
+  }
+
+  hojaCarga.getRange("B3:B9").clearContent();
+  hojaCarga.getRange(filaInicioDatos, 1, ultimaFila - filaInicioDatos + 1, 6).clearContent();
+
+  var frm = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS' });
+  SpreadsheetApp.getUi().alert("✅ Factura " + comprobante + " cargada con éxito.\n\nTotal con IVA: " + frm.format(totalFactura));
+}
+
+
+
+
+
+function actualizarHorasHistoricas() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaCarga = ss.getActiveSheet();
+  var hojaBase = ss.getSheetByName("Base_General");
+
+  if (hojaCarga.getName() !== "Carga_Público") {
+    SpreadsheetApp.getUi().alert("⚠️ Por favor, parate en la hoja 'Carga_Público' donde pegaste el reporte mensual.");
+    return;
+  }
+
+  // 🔥 NUEVO: Lee el local desde la celda B4
+  var localCarga = hojaCarga.getRange("B4").getValue().toString().trim();
+  if (localCarga === "") {
+    SpreadsheetApp.getUi().alert("⚠️ Te olvidaste de poner el nombre del Local en la celda B4.");
+    return;
+  }
+
+  var ultimaFilaCarga = hojaCarga.getLastRow();
+  if (ultimaFilaCarga < 11) {
+    SpreadsheetApp.getUi().alert("⚠️ No hay datos pegados en la hoja de carga.");
+    return;
+  }
+
+  // 1. LECTURA DEL REPORTE MENSUAL PEGADO
+  var datos = hojaCarga.getRange(11, 1, ultimaFilaCarga - 10, hojaCarga.getLastColumn()).getValues();
+  var mapaHoras = {};
+  var comprobantesDetectados = 0;
+
+  for (var i = 0; i < datos.length; i++) {
+    var fila = datos[i];
+    if (fila.join("").trim() === "") continue;
+
+    var compFound = "";
+    for (var c = 0; c < 20; c++) {
+      if (fila[c] instanceof Date) continue; 
+      var cellTxt = fila[c] ? fila[c].toString().trim().toUpperCase() : "";
+      if (cellTxt.includes("-") && !cellTxt.includes("GMT") && !cellTxt.includes("2026") && !cellTxt.includes("2025")) {
+         if (cellTxt.includes("FC") || cellTxt.includes("TK") || cellTxt.includes("FE") || cellTxt.includes("NC") || cellTxt.includes("FAC") || cellTxt.includes("CEN")) {
+             compFound = cellTxt; break;
+         }
+      }
+    }
+
+    if (compFound !== "") {
+      var horaEncontrada = "";
+      for (var h = 0; h < fila.length; h++) {
+        var celdaVal = fila[h];
+        if (!celdaVal) continue;
+        
+        if (celdaVal instanceof Date) {
+           if (celdaVal.getFullYear() === 1899) {
+               horaEncontrada = Utilities.formatDate(celdaVal, Session.getScriptTimeZone(), "HH:mm:ss");
+           }
+        } else {
+           var txtCelda = celdaVal.toString().trim();
+           if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(txtCelda)) {
+               horaEncontrada = txtCelda;
+           }
+        }
+      }
+
+      if (horaEncontrada !== "") {
+        mapaHoras[compFound] = horaEncontrada;
+        comprobantesDetectados++;
+      }
+    }
+  }
+
+  if (comprobantesDetectados === 0) {
+    SpreadsheetApp.getUi().alert("⚠️ No pude detectar comprobantes con formato de hora en este reporte.");
+    return;
+  }
+
+  // 2. INYECCIÓN EN LA BASE GENERAL
+  var ultimaFilaBase = hojaBase.getLastRow();
+  if (ultimaFilaBase < 2) return;
+
+  // Traemos Locales (Col B=2), Comprobantes (Col D=4) y Horas actuales (Col X=24)
+  var localesBase = hojaBase.getRange(2, 2, ultimaFilaBase - 1, 1).getValues();
+  var comprobantesBase = hojaBase.getRange(2, 4, ultimaFilaBase - 1, 1).getValues();
+  var horasBase = hojaBase.getRange(2, 24, ultimaFilaBase - 1, 1).getValues();
+  
+  var actualizadas = 0;
+
+  // Cruzamos los datos
+  for (var j = 0; j < comprobantesBase.length; j++) {
+    var localBase = localesBase[j][0] ? localesBase[j][0].toString().trim() : "";
+    var compBase = comprobantesBase[j][0] ? comprobantesBase[j][0].toString().trim() : "";
+    
+    // 🔥 NUEVO: Valida que el ticket exista Y que el local coincida con el de B4
+    if (compBase !== "" && mapaHoras[compBase] && localBase === localCarga) {
+      if (horasBase[j][0] === "") {
+        horasBase[j][0] = mapaHoras[compBase];
+        actualizadas++;
+      }
+    }
+  }
+
+  // 3. GUARDAMOS LOS CAMBIOS DIRECTO EN LA COLUMNA X
+  if (actualizadas > 0) {
+    hojaBase.getRange(2, 24, horasBase.length, 1).setValues(horasBase);
+    SpreadsheetApp.getUi().alert("✅ ¡ÉXITO!\n\nSe cruzaron los datos validando el local '" + localCarga + "' y se inyectaron las horas a " + actualizadas + " filas en tu Base General.\n\nYa podés borrar la hoja de carga y pegar el siguiente.");
+  } else {
+    SpreadsheetApp.getUi().alert("🔍 Búsqueda finalizada.\n\nNo se encontraron ventas sin hora para actualizar del local '" + localCarga + "'.");
+  }
+}
+
+
+
+
+function registrarPagoGustavo() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hoja = ss.getSheetByName("Liq_Colaborador");
+  if (!hoja) return;
+
+  var ui = SpreadsheetApp.getUi();
+  var periodo = hoja.getRange("M9").getDisplayValue();
+  var bruto = hoja.getRange("C59").getValue();      // Subtotal a Liquidar
+  var descCtaCte = hoja.getRange("C60").getValue(); // Descuento Cta Cte
+  var descAdel = hoja.getRange("C61").getValue();   // Descuento Adelantos
+  var neto = hoja.getRange("C63").getValue();       // Total Neto a Transferir
+
+  var resp = ui.alert(
+    "Confirmar Registro de Pago",
+    "¿Querés registrar en el Historial el pago de " + periodo + " por un neto de $" + neto.toLocaleString("es-AR") + "?",
+    ui.ButtonSet.YES_NO
+  );
+  if (resp !== ui.Button.YES) return;
+
+  var medio = ui.prompt("Comprobante / Medio", "Ingresá el medio de pago o N° de transferencia:", ui.ButtonSet.OK_CANCEL);
+  if (medio.getSelectedButton() !== ui.Button.OK) return;
+
+  // Busca la última fila ocupada en la columna P (Historial de Pagos)
+  var colP = hoja.getRange("P8:P100").getValues();
+  var filaDestino = 8;
+  for (var i = colP.length - 1; i >= 0; i--) {
+    if (colP[i][0] !== "") {
+      filaDestino = 8 + i + 1;
+      break;
+    }
+  }
+
+  hoja.getRange(filaDestino, 16, 1, 6).setValues([[
+    new Date(),
+    periodo,
+    bruto,
+    descCtaCte + descAdel,
+    neto,
+    medio.getResponseText()
+  ]]);
+
+  ui.alert("✅ Pago registrado en el Historial (fila " + filaDestino + ").");
+}

@@ -1,5 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { UserSession, ThemeConfig, RegisteredUser, CRMOrder } from '../types';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  UserSession,
+  ThemeConfig,
+  RegisteredUser,
+  CRMOrder,
+  DeletedCRMOrderRecord,
+  ObservationHistoryEntry,
+} from '../types';
 import { 
   saveFirestoreUser,
   generateRandomBase32Secret,
@@ -7,9 +14,16 @@ import {
   verifyAndEnrollUserTotp,
   disableUserTotp,
   subscribeToCRMOrders,
+  subscribeToDeletedCRMOrders,
+  subscribeToKanbanColumns,
+  DEFAULT_COMPANY_COLUMNS,
+  KanbanColumnConfig,
   saveCRMOrder,
-  recordAuditLog
+  recordAuditLog,
+  sendClientOrderMessageToTeam,
 } from '../services/firebase';
+import { normalizeClientApprovalStatus } from '../utils/crmNormalizers';
+import { fixUtf8Encoding } from '../utils/encodingUtils';
 import { formatDateTime } from '../utils/dateUtils';
 import { QRCodeSVG } from 'qrcode.react';
 import { useConfiguredBranches } from '../utils/useConfiguredBranches';
@@ -41,7 +55,11 @@ import {
   Download,
   CheckCircle,
   XCircle,
-  Send
+  Send,
+  MessageCircle,
+  MessageSquare,
+  RotateCcw,
+  Receipt,
 } from 'lucide-react';
 
 interface UserProfileModalProps {
@@ -51,6 +69,7 @@ interface UserProfileModalProps {
   onUpdateSession: (updatedSession: UserSession) => void;
   theme: ThemeConfig;
   initialTab?: 'profile' | 'quotes' | 'security';
+  onOpenChat?: (threadId?: string) => void;
 }
 
 export const UserProfileModal: React.FC<UserProfileModalProps> = ({
@@ -60,6 +79,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   onUpdateSession,
   theme,
   initialTab = 'profile',
+  onOpenChat,
 }) => {
   const accent = theme?.accentColor || '#FDB813';
   const isCompany = userSession?.clientType === 'empresa';
@@ -67,7 +87,14 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
 
   const [activeTab, setActiveTab] = useState<'profile' | 'quotes' | 'security'>(initialTab);
-  const [quoteHistory, setQuoteHistory] = useState<any[]>([]);
+  const [liveCrmOrders, setLiveCrmOrders] = useState<CRMOrder[]>([]);
+  const [deletedOrders, setDeletedOrders] = useState<DeletedCRMOrderRecord[]>([]);
+  const [companyColumns, setCompanyColumns] = useState<KanbanColumnConfig[]>(DEFAULT_COMPANY_COLUMNS);
+  const [localLegacyTick, setLocalLegacyTick] = useState(0);
+  const [quoteFilter, setQuoteFilter] = useState<'all' | 'active' | 'approved' | 'rejected_deleted' | 'finished'>('all');
+  const [lastQuoteChatThreadId, setLastQuoteChatThreadId] = useState<string | null>(null);
+  const [followUpTexts, setFollowUpTexts] = useState<Record<string, string>>({});
+  const [sendingFollowUpId, setSendingFollowUpId] = useState<string | null>(null);
 
   // MFA / TOTP 2FA States
   const [isEnrolled, setIsEnrolled] = useState(false);
@@ -223,85 +250,208 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   const [isSubmittingQuoteAction, setIsSubmittingQuoteAction] = useState(false);
   const [quoteActionSuccess, setQuoteActionSuccess] = useState<string | null>(null);
 
-  // Load quote history for this user from live crm_orders collection + local storage
+  // Load live CRM orders, deleted order tombstones, and dynamic Kanban columns
   useEffect(() => {
     if (!isOpen || !userSession) return;
-    const unsub = subscribeToCRMOrders((orders: CRMOrder[]) => {
-      const uEmail = (userSession?.email || '').toLowerCase().trim();
-      const uId = userSession?.id;
-      const uComp = (userSession?.clientData?.companyName || '').toLowerCase().trim();
-      const uName = (userSession?.clientData?.fullName || userSession?.name || '').toLowerCase().trim();
-
-      const matchedCrmOrders = orders.filter((o) => {
-        const oUserId = (o as any).userId;
-        if (uId && oUserId && String(oUserId) === String(uId)) return true;
-        const oEmail = (o.clientEmail || '').toLowerCase().trim();
-        if (uEmail && oEmail && (oEmail === uEmail || oEmail.includes(uEmail) || uEmail.includes(oEmail))) return true;
-        const oName = (o.clientName || '').toLowerCase().trim();
-        if (uComp && oName && (oName.includes(uComp) || uComp.includes(oName))) return true;
-        if (uName && oName && (oName.includes(uName) || uName.includes(oName))) return true;
-        return false;
-      });
-
-      // Also retrieve any legacy local quotes
-      let localQuotes: any[] = [];
-      try {
-        const userKey = userSession?.email ? userSession.email.toLowerCase().trim() : 'guest';
-        const saved = localStorage.getItem(`pampero_quote_history_${userKey}`);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) localQuotes = parsed;
-        }
-      } catch {}
-
-      // Combine by ID, prioritizing CRM live orders
-      const combined = [...matchedCrmOrders];
-      localQuotes.forEach((lq) => {
-        const alreadyExists = combined.some((c) => (c.orderNumber && c.orderNumber === lq.id) || c.id === lq.id);
-        if (!alreadyExists) {
-          combined.push(lq);
-        }
-      });
-
-      // Sort newest first
-      combined.sort((a, b) => {
-        const timeA = new Date(a.date || a.createdAt || 0).getTime();
-        const timeB = new Date(b.date || b.createdAt || 0).getTime();
-        return timeB - timeA;
-      });
-
-      setQuoteHistory(combined);
+    const unsubOrders = subscribeToCRMOrders((orders: CRMOrder[]) => {
+      setLiveCrmOrders(Array.isArray(orders) ? orders : []);
+    });
+    const unsubDeleted = subscribeToDeletedCRMOrders((records: DeletedCRMOrderRecord[]) => {
+      setDeletedOrders(Array.isArray(records) ? records : []);
+    });
+    const unsubCols = subscribeToKanbanColumns((data) => {
+      if (Array.isArray(data.companies) && data.companies.length > 0) {
+        setCompanyColumns(data.companies);
+      }
     });
 
-    return () => unsub();
-  }, [isOpen, userSession?.id, userSession?.email, userSession?.name, userSession?.clientData?.companyName, userSession?.clientData?.fullName]);
+    return () => {
+      unsubOrders();
+      unsubDeleted();
+      unsubCols();
+    };
+  }, [isOpen, userSession?.id, userSession?.email]);
+
+  const normalizeKey = (val?: string) =>
+    String(val || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
+
+  const firstColId = companyColumns[0]?.id || 'cotizacion';
+  const approvedColId = useMemo(() => {
+    const match = companyColumns.find((c) => {
+      const k = normalizeKey(`${c.id} ${c.label}`);
+      return k.includes('sena') || k.includes('aprob');
+    });
+    return match?.id || companyColumns[1]?.id || 'sena_50';
+  }, [companyColumns]);
+
+  const rawWhatsapp = String(theme?.whatsappNumber || '5492615276713').replace(/\D/g, '');
+  const cleanWhatsapp = rawWhatsapp.startsWith('54') ? rawWhatsapp : `549${rawWhatsapp}`;
+
+  const quoteHistory = useMemo(() => {
+    if (!userSession) return [];
+    const uEmail = (userSession?.email || '').toLowerCase().trim();
+    const uId = userSession?.id;
+    const uComp = (userSession?.clientData?.companyName || '').toLowerCase().trim();
+    const uName = (userSession?.clientData?.fullName || userSession?.name || '').toLowerCase().trim();
+
+    const matchesUser = (o: { userId?: string; clientEmail?: string; clientName?: string }) => {
+      if (uId && o.userId && String(o.userId) === String(uId)) return true;
+      const oEmail = (o.clientEmail || '').toLowerCase().trim();
+      if (uEmail && oEmail && (oEmail === uEmail || oEmail.includes(uEmail) || uEmail.includes(oEmail))) return true;
+      const oName = (o.clientName || '').toLowerCase().trim();
+      if (uComp && oName && (oName.includes(uComp) || uComp.includes(oName))) return true;
+      if (uName && oName && (oName.includes(uName) || uName.includes(oName))) return true;
+      return false;
+    };
+
+    const matchedCrmOrders = liveCrmOrders
+      .filter((o) => matchesUser(o))
+      .map((o) => ({ ...o, _historyState: 'live' as const }));
+
+    const liveIds = new Set<string>();
+    matchedCrmOrders.forEach((o) => {
+      if (o.id) liveIds.add(String(o.id));
+      if (o.orderNumber) liveIds.add(String(o.orderNumber));
+      if (o.trackingCode) liveIds.add(String(o.trackingCode));
+    });
+
+    const combined: any[] = [...matchedCrmOrders];
+
+    // Add deleted tombstones matching this user (not present in live orders)
+    deletedOrders.forEach((del) => {
+      const alreadyLive =
+        liveIds.has(String(del.id)) ||
+        (del.orderNumber && liveIds.has(String(del.orderNumber))) ||
+        (del.trackingCode && liveIds.has(String(del.trackingCode)));
+      if (!alreadyLive && matchesUser(del)) {
+        combined.push({
+          ...del,
+          status: 'eliminado',
+          _historyState: 'deleted' as const,
+        });
+        liveIds.add(String(del.id));
+        if (del.orderNumber) liveIds.add(String(del.orderNumber));
+        if (del.trackingCode) liveIds.add(String(del.trackingCode));
+      }
+    });
+
+    // Reconcile local legacy history items so orphaned/deleted local items don't falsely look "active"
+    try {
+      const userKey = userSession?.email ? userSession.email.toLowerCase().trim() : 'guest';
+      const saved = localStorage.getItem(`pampero_quote_history_${userKey}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((lq) => {
+            const existsInLiveOrDeleted =
+              (lq.id && liveIds.has(String(lq.id))) ||
+              (lq.orderNumber && liveIds.has(String(lq.orderNumber))) ||
+              (lq.trackingCode && liveIds.has(String(lq.trackingCode)));
+            if (!existsInLiveOrDeleted) {
+              const delMatch = deletedOrders.find(
+                (d) =>
+                  d.id === lq.id ||
+                  (d.orderNumber && d.orderNumber === lq.id) ||
+                  (d.trackingCode && d.trackingCode === lq.id)
+              );
+              combined.push({
+                ...lq,
+                _historyState: delMatch ? ('deleted' as const) : ('unlinked_local' as const),
+                deletedAt: delMatch?.deletedAt,
+                deletedReason: delMatch?.deletedReason,
+                _localLegacyId: lq.id,
+              });
+            }
+          });
+        }
+      }
+    } catch {}
+
+    combined.sort((a, b) => {
+      const timeA = new Date(a.updatedAt || a.deletedAt || a.date || a.createdAt || 0).getTime();
+      const timeB = new Date(b.updatedAt || b.deletedAt || b.date || b.createdAt || 0).getTime();
+      return timeB - timeA;
+    });
+
+    return combined;
+  }, [liveCrmOrders, deletedOrders, userSession, localLegacyTick]);
+
+  const removeOrphanedLocalQuote = (legacyId: string) => {
+    try {
+      const userKey = userSession?.email ? userSession.email.toLowerCase().trim() : 'guest';
+      const key = `pampero_quote_history_${userKey}`;
+      const saved = JSON.parse(localStorage.getItem(key) || '[]');
+      if (Array.isArray(saved)) {
+        localStorage.setItem(key, JSON.stringify(saved.filter((x: any) => x.id !== legacyId)));
+        setLocalLegacyTick((t) => t + 1);
+      }
+    } catch {}
+  };
 
   if (!isOpen || !userSession) return null;
 
   const handleProfileAcceptQuote = async (order: CRMOrder) => {
-    if (!window.confirm('¿Confirmás la aprobación de esta cotización? Tu pedido pasará a preparación y reserva de stock.')) {
+    if (!window.confirm('¿Confirmás la aprobación de esta cotización? Tu pedido pasará a aprobado en Gestión Pampero.')) {
       return;
     }
     setIsSubmittingQuoteAction(true);
     setQuoteActionSuccess(null);
     try {
       const now = new Date().toISOString();
+      const todayIso = now.split('T')[0];
+      const currentCol = order.columnId || order.status;
+      const shouldAdvance =
+        normalizeKey(currentCol) === normalizeKey(firstColId) ||
+        normalizeKey(currentCol) === 'cotizacion' ||
+        normalizeKey(currentCol) === 'cancelado';
+      const nextStage = shouldAdvance ? approvedColId : currentCol;
+      const clientLabel = userSession.clientData?.fullName || userSession.name || userSession.email || 'Cliente';
+
+      const prevObs: ObservationHistoryEntry[] = Array.isArray(order.observationHistory)
+        ? order.observationHistory
+        : [];
+      const newEntry: ObservationHistoryEntry = {
+        id: `obs-cli-ok-${Date.now()}`,
+        observationDate: todayIso,
+        text: 'El cliente aceptó y confirmó la cotización desde su Historial de Cotizaciones.',
+        author: `${clientLabel} (Cliente)`,
+        createdAt: now,
+      };
+
       const updatedOrder: CRMOrder = {
         ...order,
-        clientApprovalStatus: 'approved',
+        clientApprovalStatus: 'aprobada',
         clientApprovalDate: now,
-        status: order.status === 'cotizacion' ? 'sena_50' : order.status,
+        clientRejectionReason: undefined,
+        status: nextStage as any,
+        columnId: nextStage,
+        observationHistory: [newEntry, ...prevObs],
+        updatedAt: now,
       };
       await saveCRMOrder(updatedOrder);
       await recordAuditLog({
-        user: userSession.clientData?.fullName || userSession.name || userSession.email || 'Cliente',
-        role: userSession.role || 'cliente',
+        userName: clientLabel,
+        userEmail: userSession.email || 'cliente@portal.pampero',
+        userRole: userSession.role || 'client',
         module: 'CRM_Cotizaciones',
         action: 'Aprobar_Cotizacion',
-        detail: `El cliente aprobó la cotización para el pedido ${order.orderNumber || order.id} desde su perfil.`,
+        details: `El cliente aprobó la cotización para el pedido ${order.trackingCode || order.orderNumber || order.id} desde su perfil.`,
         targetId: order.id,
       });
-      setQuoteActionSuccess('¡Cotización aprobada con éxito! El pedido avanzó a preparación.');
+
+      const chatRes = await sendClientOrderMessageToTeam({
+        order: updatedOrder,
+        userSession,
+        messageText: 'He aceptado la cotización desde mi historial. ¡Avanzamos!',
+        actionType: 'accept',
+      });
+      if (chatRes.threadId) setLastQuoteChatThreadId(chatRes.threadId);
+
+      setQuoteActionSuccess('¡Cotización aprobada con éxito! Ya se actualizó en Gestión Pampero y se notificó al asesor.');
       setTimeout(() => setQuoteActionSuccess(null), 5000);
     } catch (err: any) {
       alert('Error al confirmar cotización: ' + (err?.message || 'Error'));
@@ -311,36 +461,91 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
   };
 
   const handleProfileRejectQuote = async (order: CRMOrder) => {
-    if (!profileRejectionReason.trim()) {
-      alert('Por favor ingresá el motivo del rechazo para que el asesor pueda corregir la cotización.');
+    const cleanReason = profileRejectionReason.trim();
+    if (!cleanReason) {
+      alert('Por favor ingresá el motivo del rechazo o mensaje para que el asesor pueda ayudarte.');
       return;
     }
     setIsSubmittingQuoteAction(true);
     setQuoteActionSuccess(null);
     try {
+      const now = new Date().toISOString();
+      const todayIso = now.split('T')[0];
+      const clientLabel = userSession.clientData?.fullName || userSession.name || userSession.email || 'Cliente';
+
+      const prevObs: ObservationHistoryEntry[] = Array.isArray(order.observationHistory)
+        ? order.observationHistory
+        : [];
+      const newEntry: ObservationHistoryEntry = {
+        id: `obs-cli-rej-${Date.now()}`,
+        observationDate: todayIso,
+        text: `Cotización rechazada / no aceptada por el cliente: "${cleanReason}"`,
+        author: `${clientLabel} (Cliente)`,
+        createdAt: now,
+      };
+
       const updatedOrder: CRMOrder = {
         ...order,
-        clientApprovalStatus: 'rejected',
-        clientRejectionReason: profileRejectionReason.trim(),
-        status: 'cotizacion',
+        clientApprovalStatus: 'rechazada',
+        clientRejectionReason: cleanReason,
+        clientRejectionDate: now,
+        status: firstColId as any,
+        columnId: firstColId,
+        observationHistory: [newEntry, ...prevObs],
+        updatedAt: now,
       };
       await saveCRMOrder(updatedOrder);
       await recordAuditLog({
-        user: userSession.clientData?.fullName || userSession.name || userSession.email || 'Cliente',
-        role: userSession.role || 'cliente',
+        userName: clientLabel,
+        userEmail: userSession.email || 'cliente@portal.pampero',
+        userRole: userSession.role || 'client',
         module: 'CRM_Cotizaciones',
         action: 'Rechazar_Cotizacion',
-        detail: `El cliente rechazó la cotización para el pedido ${order.orderNumber || order.id} desde su perfil. Motivo: ${profileRejectionReason.trim()}`,
+        details: `El cliente rechazó la cotización para el pedido ${order.trackingCode || order.orderNumber || order.id} desde su perfil. Motivo: ${cleanReason}`,
         targetId: order.id,
       });
+
+      const chatRes = await sendClientOrderMessageToTeam({
+        order: updatedOrder,
+        userSession,
+        messageText: cleanReason,
+        actionType: 'reject',
+      });
+      if (chatRes.threadId) setLastQuoteChatThreadId(chatRes.threadId);
+
       setRejectingQuoteId(null);
       setProfileRejectionReason('');
-      setQuoteActionSuccess('Cotización rechazada. El asesor comercial ajustará la propuesta.');
-      setTimeout(() => setQuoteActionSuccess(null), 5000);
+      setQuoteActionSuccess(
+        `Cotización rechazada y mensaje enviado al equipo${chatRes.recipientName ? ` (${chatRes.recipientName})` : ''}.`
+      );
+      setTimeout(() => setQuoteActionSuccess(null), 6000);
     } catch (err: any) {
       alert('Error al rechazar cotización: ' + (err?.message || 'Error'));
     } finally {
       setIsSubmittingQuoteAction(false);
+    }
+  };
+
+  const handleProfileSendFollowUp = async (order: CRMOrder) => {
+    const key = order.id;
+    const msg = (followUpTexts[key] || '').trim();
+    if (!msg) return;
+    setSendingFollowUpId(key);
+    try {
+      const chatRes = await sendClientOrderMessageToTeam({
+        order,
+        userSession,
+        messageText: msg,
+        actionType: normalizeClientApprovalStatus(order.clientApprovalStatus) === 'rechazada' ? 'reject' : 'inquiry',
+      });
+      if (chatRes.threadId) setLastQuoteChatThreadId(chatRes.threadId);
+      setFollowUpTexts((prev) => ({ ...prev, [key]: '' }));
+      setQuoteActionSuccess(`Mensaje enviado por Chat Interno${chatRes.recipientName ? ` a ${chatRes.recipientName}` : ''}.`);
+      setTimeout(() => setQuoteActionSuccess(null), 5000);
+    } catch (err: any) {
+      alert('No se pudo enviar el mensaje: ' + (err?.message || 'Error'));
+    } finally {
+      setSendingFollowUpId(null);
     }
   };
 
@@ -906,9 +1111,24 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         {activeTab === 'quotes' && (
           <div className="p-6 overflow-y-auto space-y-4 flex-1">
             {quoteActionSuccess && (
-              <div className="p-3 bg-emerald-50 border border-emerald-400 rounded-xs text-emerald-900 text-xs font-bold flex items-center gap-2">
-                <CheckCircle className="w-4 h-4 text-emerald-600" />
-                <span>{quoteActionSuccess}</span>
+              <div className="p-3 bg-emerald-50 border border-emerald-400 rounded-xs text-emerald-900 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{quoteActionSuccess}</span>
+                </div>
+                {onOpenChat && lastQuoteChatThreadId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenChat(lastQuoteChatThreadId);
+                    }}
+                    className="px-2.5 py-1 bg-[#18231C] text-white text-[10px] uppercase font-bold rounded-xs flex items-center gap-1 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3 h-3 text-[#FDB813]" />
+                    <span>Abrir Chat</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -921,158 +1141,374 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                   No hay cotizaciones registradas
                 </h4>
                 <p className="text-xs text-[#6F6860] max-w-xs mx-auto">
-                  Cada vez que solicites un presupuesto o envíes una cotización por la web o WhatsApp, quedará registrada automáticamente en tu historial con todo el detalle de artículos y seguimiento en tiempo real.
+                  Cada vez que solicites un presupuesto o envíes una cotización por la web o WhatsApp, quedará registrada automáticamente en tu historial sincronizado en vivo con Gestión Pampero.
                 </p>
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="flex items-center justify-between pb-1 border-b border-[#DCD4C9]">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#DCD4C9]">
                   <span className="text-xs font-bold uppercase tracking-wider text-[#4A453F]">
                     {quoteHistory.length} {quoteHistory.length === 1 ? 'Cotización / Pedido' : 'Cotizaciones / Pedidos'}
                   </span>
-                  <span className="text-[11px] text-[#6F6860]">
-                    Sincronizado con CRM Pampero
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'all', label: 'Todos' },
+                        { id: 'active', label: 'En Gestión' },
+                        { id: 'approved', label: 'Aprobados' },
+                        { id: 'rejected_deleted', label: 'No Aceptados / Bajas' },
+                        { id: 'finished', label: 'Finalizados' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setQuoteFilter(f.id)}
+                        className={`px-2 py-1 text-[10px] font-bold uppercase rounded-xs border transition-colors cursor-pointer ${
+                          quoteFilter === f.id
+                            ? 'bg-[#18231C] text-white border-[#18231C]'
+                            : 'bg-[#FAF8F5] text-[#6F6860] border-[#DCD4C9] hover:text-[#18231C]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
-                {quoteHistory.map((q, idx) => {
+                {quoteHistory
+                  .filter((q) => {
+                    if (quoteFilter === 'all') return true;
+                    const isDeleted = q._historyState === 'deleted' || q._historyState === 'unlinked_local';
+                    const colNorm = normalizeKey(q.columnId || q.status);
+                    const approval = normalizeClientApprovalStatus(q.clientApprovalStatus);
+                    const isCancelled = colNorm === 'cancelado' || normalizeKey(q.status) === 'cancelado';
+                    const isFinished =
+                      Boolean(q.archivedToHistory || q.retiredAt) ||
+                      colNorm === 'entregado' ||
+                      colNorm.includes('cerrad') ||
+                      colNorm.includes('retir');
+                    if (quoteFilter === 'rejected_deleted') {
+                      return isDeleted || isCancelled || approval === 'rechazada';
+                    }
+                    if (quoteFilter === 'finished') return !isDeleted && isFinished;
+                    if (quoteFilter === 'approved') return !isDeleted && !isCancelled && approval === 'aprobada';
+                    if (quoteFilter === 'active') return !isDeleted && !isCancelled && !isFinished;
+                    return true;
+                  })
+                  .map((q, idx) => {
                   const dateStr = q.date ? formatDateTime(q.date) : 'Fecha reciente';
-                  const isCrmOrder = Boolean(q.orderNumber || q.stage || q.branch);
+                  const updatedStr = q.updatedAt ? formatDateTime(q.updatedAt) : null;
+                  const isDeleted = q._historyState === 'deleted';
+                  const isUnlinkedLocal = q._historyState === 'unlinked_local';
+                  const isLiveOrder = q._historyState === 'live';
+                  const approval = normalizeClientApprovalStatus(q.clientApprovalStatus);
+                  const colKey = normalizeKey(q.columnId || q.status);
+                  const isCancelled = colKey === 'cancelado' || normalizeKey(q.status) === 'cancelado';
+                  const isFinished =
+                    Boolean(q.archivedToHistory || q.retiredAt) ||
+                    colKey === 'entregado' ||
+                    colKey.includes('cerrad') ||
+                    colKey.includes('retir');
                   const isRejectingThis = rejectingQuoteId === (q.id || String(idx));
+
+                  const dynamicCol = companyColumns.find((c) => normalizeKey(c.id) === colKey);
+                  let statusLabel = dynamicCol ? fixUtf8Encoding(dynamicCol.label) : 'En Gestión';
+                  let statusCls = 'bg-amber-50 border-amber-200 text-amber-900';
+
+                  if (isDeleted) {
+                    statusLabel = 'Eliminado en Gestión';
+                    statusCls = 'bg-rose-100 border-rose-300 text-rose-900';
+                  } else if (isUnlinkedLocal) {
+                    statusLabel = 'No vigente / Eliminado';
+                    statusCls = 'bg-neutral-200 border-neutral-300 text-neutral-800';
+                  } else if (isCancelled) {
+                    statusLabel = 'Cancelado / No Aceptado';
+                    statusCls = 'bg-rose-100 border-rose-300 text-rose-900';
+                  } else if (approval === 'rechazada') {
+                    statusLabel = `Rechazada · ${dynamicCol ? fixUtf8Encoding(dynamicCol.label) : 'En revisión'}`;
+                    statusCls = 'bg-rose-50 border-rose-300 text-rose-900';
+                  } else if (isFinished) {
+                    statusLabel = 'Entregado / Finalizado';
+                    statusCls = 'bg-blue-100 border-blue-300 text-blue-900';
+                  } else if (approval === 'aprobada') {
+                    statusLabel = `Aceptada · ${dynamicCol ? fixUtf8Encoding(dynamicCol.label) : 'Aprobado'}`;
+                    statusCls = 'bg-emerald-100 border-emerald-300 text-emerald-900';
+                  } else if (dynamicCol) {
+                    statusCls = 'bg-emerald-50 border-emerald-200 text-emerald-800';
+                  } else if (q.status === 'enviada_whatsapp') {
+                    statusLabel = 'Enviada por WhatsApp';
+                  }
+
+                  const orderCode = q.trackingCode || q.orderNumber || q.id || `COT-#${idx + 1}`;
+                  const followUpMsg = followUpTexts[q.id] || '';
+                  const whatsappRejectUrl = `https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent(
+                    `Hola Pampero Gran Mendoza, te escribo por la cotización ${orderCode} (${q.clientName || userSession.name || ''}): ${
+                      followUpMsg.trim() || q.clientRejectionReason || 'Quisiera hacer una consulta.'
+                    }`
+                  )}`;
 
                   return (
                     <div
                       key={q.id || idx}
-                      className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-3 shadow-2xs hover:border-[#18231C] transition-colors"
+                      className={`bg-white border rounded-xs p-4 space-y-3 shadow-2xs transition-colors ${
+                        isDeleted || isCancelled || approval === 'rechazada'
+                          ? 'border-rose-300'
+                          : isUnlinkedLocal
+                          ? 'border-neutral-300 opacity-85'
+                          : 'border-[#DCD4C9] hover:border-[#18231C]'
+                      }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 border-b border-[#ECE5DC] pb-2">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono font-bold text-xs text-[#18231C] bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-xs">
-                              {q.orderNumber || q.id || `COT-#${idx + 1}`}
+                              {orderCode}
                             </span>
-                            <span className="px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase rounded-xs">
-                              {q.status === 'sena_50' ? 'Aprobado · Seña 50%' :
-                               q.status === 'produccion' ? 'En Taller / Confección' :
-                               q.status === 'listo' ? 'Listo para Retiro' :
-                               q.status === 'entregado' ? 'Entregado' :
-                               q.status === 'enviada_whatsapp' ? 'Enviada por WhatsApp' : 'Cotización Registrada'}
+                            <span className={`px-2 py-0.5 border text-[10px] font-bold uppercase rounded-xs ${statusCls}`}>
+                              {statusLabel}
                             </span>
                             {q.branch && (
                               <span className="px-1.5 py-0.5 bg-neutral-100 text-neutral-800 text-[10px] font-bold uppercase rounded-xs border border-neutral-300">
-                                Sucursal: {q.branch}
+                                Sucursal: {fixUtf8Encoding(q.branch)}
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] mt-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6F6860] mt-1.5">
                             <Clock className="w-3.5 h-3.5" style={{ color: accent }} />
-                            <span>{dateStr}</span>
+                            <span>Creado: {dateStr}</span>
+                            {updatedStr && <span>· Act.: {updatedStr}</span>}
                             {q.seller && (
-                              <span className="ml-2 font-medium">· Asesor: {q.seller}</span>
+                              <span className="ml-1 font-medium">· Asesor: {fixUtf8Encoding(q.seller)}</span>
                             )}
                           </div>
                         </div>
 
                         <div className="sm:text-right">
-                          <span className="text-[10px] text-[#6F6860] uppercase block font-bold">Total Estimado</span>
+                          <span className="text-[10px] text-[#6F6860] uppercase block font-bold">
+                            {Number(q.totalInvoiced) > 0 ? 'Total Facturado' : 'Total Estimado'}
+                          </span>
                           <span className="font-mono font-bold text-sm text-[#18231C]">
-                            ${(q.totalEstimated || 0).toLocaleString('es-AR')}
+                            ${(Number(q.totalInvoiced) > 0 ? Number(q.totalInvoiced) : (q.totalEstimated || 0)).toLocaleString('es-AR')}
                           </span>
                         </div>
                       </div>
 
-                      {/* Items list summary */}
-                      <div className="space-y-1.5 pt-1">
-                        <span className="text-[10px] uppercase font-bold text-[#6F6860] tracking-wider block">
-                          Artículos ({q.totalUnits || q.items?.length || 0} prendas):
-                        </span>
-                        <div className="space-y-1 max-h-36 overflow-y-auto">
-                          {Array.isArray(q.items) && q.items.map((it: any, itemIdx: number) => {
-                            const pName = it.product?.name || it.productName || 'Producto';
-                            const pCode = it.product?.code || it.productCode || '';
-                            const qty = it.quantity || 1;
-                            const size = it.selectedSize ? `Talle: ${it.selectedSize}` : '';
-                            const color = it.selectedColor ? `Color: ${it.selectedColor}` : '';
-                            const details = [size, color].filter(Boolean).join(' · ');
-
-                            return (
-                              <div key={itemIdx} className="flex items-center justify-between text-xs py-1 px-2 rounded-xs bg-[#FAF8F5]">
-                                <div className="truncate pr-2">
-                                  <span className="font-bold text-[#18231C]">{qty}x </span>
-                                  <span className="font-medium text-[#18231C]">{pName}</span>
-                                  {pCode && <span className="font-mono text-[10px] text-[#6F6860] ml-1">({pCode})</span>}
-                                  {details && <span className="text-[10px] text-[#6F6860] block">{details}</span>}
-                                </div>
-                              </div>
-                            );
-                          })}
+                      {/* Deleted / Unlinked explanation */}
+                      {(isDeleted || isUnlinkedLocal) && (
+                        <div className="p-2.5 bg-rose-50/70 border border-rose-200 rounded-xs text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <strong className="block">
+                              {isDeleted
+                                ? 'Este pedido fue eliminado o dado de baja en Gestión Pampero.'
+                                : 'Esta cotización ya no figura activa en Gestión (eliminada o sin sincronizar).'}
+                            </strong>
+                            {q.deletedReason && (
+                              <span className="text-[11px] text-rose-800">
+                                Motivo: {fixUtf8Encoding(q.deletedReason)}
+                                {q.deletedAt ? ` (${formatDateTime(q.deletedAt)})` : ''}
+                              </span>
+                            )}
+                          </div>
+                          {isUnlinkedLocal && q._localLegacyId && (
+                            <button
+                              type="button"
+                              onClick={() => removeOrphanedLocalQuote(q._localLegacyId)}
+                              className="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded-xs text-[10px] font-bold uppercase inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Quitar del historial</span>
+                            </button>
+                          )}
                         </div>
-                      </div>
+                      )}
+
+                      {/* Cancelled explanation */}
+                      {isCancelled && (
+                        <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xs text-xs text-rose-900 space-y-1">
+                          <strong>Pedido Cancelado / No Aceptado en Gestión</strong>
+                          {q.blockReason && (
+                            <p className="text-[11px] text-rose-800">Motivo: {fixUtf8Encoding(q.blockReason)}</p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Items list summary */}
+                      {Array.isArray(q.items) && q.items.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          <span className="text-[10px] uppercase font-bold text-[#6F6860] tracking-wider block">
+                            Artículos ({q.totalUnits || q.items?.length || 0} prendas):
+                          </span>
+                          <div className="space-y-1 max-h-36 overflow-y-auto">
+                            {q.items.map((it: any, itemIdx: number) => {
+                              const pName = it.product?.name || it.productName || it.name || 'Producto';
+                              const pCode = it.product?.code || it.productCode || '';
+                              const qty = it.quantity || 1;
+                              const size = it.selectedSize ? `Talle: ${it.selectedSize}` : '';
+                              const color = it.selectedColor ? `Color: ${it.selectedColor}` : '';
+                              const details = [size, color].filter(Boolean).join(' · ');
+
+                              return (
+                                <div key={itemIdx} className="flex items-center justify-between text-xs py-1 px-2 rounded-xs bg-[#FAF8F5]">
+                                  <div className="truncate pr-2">
+                                    <span className="font-bold text-[#18231C]">{qty}x </span>
+                                    <span className="font-medium text-[#18231C]">{pName}</span>
+                                    {pCode && <span className="font-mono text-[10px] text-[#6F6860] ml-1">({pCode})</span>}
+                                    {details && <span className="text-[10px] text-[#6F6860] block">{details}</span>}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       {q.observations && (
                         <p className="text-[11px] text-[#6F6860] bg-[#FAF8F5] p-2 rounded-xs italic">
-                          "{q.observations}"
+                          "{fixUtf8Encoding(q.observations)}"
                         </p>
                       )}
 
-                      {/* PDF Adjunto y Decisiones del Cliente */}
-                      {q.quotePdfUrl && (
+                      {/* PDF Adjunto (Cotización y Factura) */}
+                      {(q.quotePdfUrl || q.invoicePdfUrl) && (
                         <div className="pt-2 border-t border-[#ECE5DC] space-y-2">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                            <div className="flex items-center gap-2">
-                              <FileText className="w-4 h-4 text-red-600 shrink-0" />
-                              <span className="text-xs font-bold text-[#18231C] truncate max-w-xs">
-                                {q.quotePdfName || `Cotizacion_${q.orderNumber || q.id}.pdf`}
-                              </span>
-                            </div>
-
-                            <a
-                              href={q.quotePdfUrl}
-                              download={q.quotePdfName || `Cotizacion_${q.orderNumber || q.id}.pdf`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-[11px] font-bold uppercase rounded-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-                            >
-                              <Download className="w-3.5 h-3.5 text-[#FDB813]" />
-                              <span>Descargar PDF</span>
-                            </a>
-                          </div>
-
-                          {/* Approval Status */}
-                          {q.clientApprovalStatus === 'approved' ? (
-                            <div className="p-2 bg-emerald-50 border border-emerald-300 rounded-xs flex items-center gap-2 text-emerald-900 text-xs font-bold">
-                              <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-                              <span>Cotización Aprobada por vos</span>
-                              {q.clientApprovalDate && (
-                                <span className="text-[10px] text-emerald-700 font-normal">
-                                  ({formatDateTime(q.clientApprovalDate)})
+                          {q.quotePdfUrl && (
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <FileText className="w-4 h-4 text-red-600 shrink-0" />
+                                <span className="text-xs font-bold text-[#18231C] truncate max-w-xs">
+                                  {q.quotePdfName || `Cotizacion_${orderCode}.pdf`}
                                 </span>
-                              )}
+                              </div>
+                              <a
+                                href={q.quotePdfUrl}
+                                download={q.quotePdfName || `Cotizacion_${orderCode}.pdf`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-[11px] font-bold uppercase rounded-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5 text-[#FDB813]" />
+                                <span>Descargar Cotización PDF</span>
+                              </a>
                             </div>
-                          ) : q.clientApprovalStatus === 'rejected' ? (
-                            <div className="p-2 bg-red-50 border border-red-300 rounded-xs text-xs space-y-1">
-                              <div className="flex items-center gap-2 text-red-900 font-bold">
-                                <XCircle className="w-4 h-4 text-red-600 shrink-0" />
-                                <span>Cotización Rechazada por vos</span>
+                          )}
+
+                          {q.invoicePdfUrl && (
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-emerald-50 border border-emerald-200 rounded-xs">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Receipt className="w-4 h-4 text-emerald-700 shrink-0" />
+                                <span className="text-xs font-bold text-emerald-950 truncate max-w-xs">
+                                  Factura: {q.invoicePdfName || `Factura_${orderCode}.pdf`}
+                                </span>
+                              </div>
+                              <a
+                                href={q.invoicePdfUrl}
+                                download={q.invoicePdfName || `Factura_${orderCode}.pdf`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold uppercase rounded-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Descargar Factura</span>
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Decisiones del Cliente y Mensajería Directa (disponible para todo pedido vivo no eliminado/cancelado) */}
+                      {isLiveOrder && !isCancelled && (
+                        <div className="pt-2 border-t border-[#ECE5DC] space-y-2">
+                          {approval === 'aprobada' ? (
+                            <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-xs flex flex-wrap items-center justify-between gap-2 text-emerald-900 text-xs font-bold">
+                              <div className="flex items-center gap-2">
+                                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                                <span>Cotización Aceptada por vos (sincronizada con Gestión)</span>
+                                {q.clientApprovalDate && (
+                                  <span className="text-[10px] text-emerald-700 font-normal">
+                                    ({formatDateTime(q.clientApprovalDate)})
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : approval === 'rechazada' ? (
+                            <div className="p-3 bg-red-50 border border-red-300 rounded-xs text-xs space-y-2.5">
+                              <div className="flex items-center justify-between gap-2 text-red-900 font-bold">
+                                <div className="flex items-center gap-2">
+                                  <XCircle className="w-4 h-4 text-red-600 shrink-0" />
+                                  <span>Cotización Rechazada / No Aceptada por vos</span>
+                                </div>
+                                {q.clientRejectionDate && (
+                                  <span className="text-[10px] font-normal text-red-700">
+                                    {formatDateTime(q.clientRejectionDate)}
+                                  </span>
+                                )}
                               </div>
                               {q.clientRejectionReason && (
-                                <p className="text-[11px] text-red-800 italic">
-                                  "{q.clientRejectionReason}"
+                                <p className="text-[11px] text-red-900 italic bg-white/80 p-2 rounded-xs border border-red-200">
+                                  "{fixUtf8Encoding(q.clientRejectionReason)}"
                                 </p>
                               )}
-                            </div>
-                          ) : isCrmOrder ? (
-                            <div className="p-2.5 bg-amber-50/70 border border-amber-300 rounded-xs space-y-2">
-                              <p className="text-[11px] text-amber-950 font-medium">
-                                Podés aprobar el presupuesto para avanzar con la confección o solicitar correcciones:
-                              </p>
-                              {!isRejectingThis ? (
-                                <div className="flex items-center gap-2">
+
+                              {/* Enviar mensaje directo sobre el rechazo */}
+                              <div className="p-2.5 bg-white border border-red-200 rounded-xs space-y-2">
+                                <label className="block text-[10px] font-bold uppercase text-[#18231C]">
+                                  Enviar mensaje al asesor sobre esta cotización:
+                                </label>
+                                <textarea
+                                  rows={2}
+                                  value={followUpMsg}
+                                  onChange={(e) =>
+                                    setFollowUpTexts((prev) => ({ ...prev, [q.id]: e.target.value }))
+                                  }
+                                  placeholder="Escribí una aclaración o consulta para tu asesor..."
+                                  className="w-full p-2 text-xs border border-[#DCD4C9] rounded-xs bg-[#FAF8F5] outline-none text-[#18231C]"
+                                />
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleProfileSendFollowUp(q)}
+                                    disabled={sendingFollowUpId === q.id || !followUpMsg.trim()}
+                                    className="px-3 py-1.5 bg-[#18231C] hover:bg-black disabled:opacity-50 text-white text-[11px] font-bold uppercase rounded-xs inline-flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Send className="w-3 h-3 text-[#FDB813]" />
+                                    <span>{sendingFollowUpId === q.id ? 'Enviando...' : 'Enviar por Chat'}</span>
+                                  </button>
+                                  <a
+                                    href={whatsappRejectUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold uppercase rounded-xs inline-flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                    <span>WhatsApp</span>
+                                  </a>
                                   <button
                                     type="button"
                                     onClick={() => handleProfileAcceptQuote(q)}
                                     disabled={isSubmittingQuoteAction}
-                                    className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
+                                    className="px-2.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-[10px] font-bold uppercase rounded-xs inline-flex items-center gap-1 cursor-pointer ml-auto"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Aceptar</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : !isFinished ? (
+                            <div className="p-2.5 bg-amber-50/70 border border-amber-300 rounded-xs space-y-2">
+                              <p className="text-[11px] text-amber-950 font-medium">
+                                {q.quotePdfUrl
+                                  ? 'Revisaste el PDF? Podés aceptar la cotización o rechazarla enviando un mensaje:'
+                                  : 'Podés aceptar este presupuesto o rechazarlo enviando un mensaje directo al equipo:'}
+                              </p>
+                              {!isRejectingThis ? (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleProfileAcceptQuote(q)}
+                                    disabled={isSubmittingQuoteAction}
+                                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
                                   >
                                     <CheckCircle className="w-3.5 h-3.5" />
                                     <span>Aceptar Cotización</span>
@@ -1084,34 +1520,47 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                                       setProfileRejectionReason('');
                                     }}
                                     disabled={isSubmittingQuoteAction}
-                                    className="px-3 py-1 bg-white hover:bg-red-50 text-red-700 border border-red-300 text-xs font-bold uppercase rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
+                                    className="px-3 py-1.5 bg-white hover:bg-red-50 text-red-700 border border-red-300 text-xs font-bold uppercase rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
                                   >
                                     <XCircle className="w-3.5 h-3.5" />
-                                    <span>Rechazar</span>
+                                    <span>Rechazar y Enviar Mensaje</span>
                                   </button>
                                 </div>
                               ) : (
                                 <div className="p-2.5 bg-white border border-red-300 rounded-xs space-y-2">
                                   <label className="block text-[11px] font-bold uppercase text-red-900">
-                                    Motivo del rechazo (obligatorio): *
+                                    Motivo del rechazo / Mensaje al asesor (obligatorio): *
                                   </label>
                                   <textarea
                                     rows={2}
                                     value={profileRejectionReason}
                                     onChange={(e) => setProfileRejectionReason(e.target.value)}
-                                    placeholder="Indicá el motivo del rechazo..."
+                                    placeholder="Indicá el motivo del rechazo o lo que necesitás ajustar..."
                                     className="w-full p-2 text-xs border border-red-300 rounded-xs bg-[#FAF8F5] outline-none text-[#18231C]"
                                   />
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <button
                                       type="button"
                                       onClick={() => handleProfileRejectQuote(q)}
                                       disabled={isSubmittingQuoteAction || !profileRejectionReason.trim()}
-                                      className="px-3 py-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
+                                      className="px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
                                     >
                                       <Send className="w-3 h-3" />
-                                      <span>Enviar Rechazo</span>
+                                      <span>Enviar Rechazo y Mensaje</span>
                                     </button>
+                                    {profileRejectionReason.trim() && (
+                                      <a
+                                        href={`https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent(
+                                          `Hola Pampero Gran Mendoza, rechazo la cotización ${orderCode} por el siguiente motivo: ${profileRejectionReason.trim()}`
+                                        )}`}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold uppercase rounded-xs inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <MessageCircle className="w-3 h-3" />
+                                        <span>También WhatsApp</span>
+                                      </a>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => setRejectingQuoteId(null)}

@@ -216,6 +216,17 @@ export function normalizeLeadVisit(raw: any, indexFallback?: number): LeadVisit 
   } as LeadVisit;
 }
 
+export function normalizeClientApprovalStatus(
+  val: any
+): 'pendiente' | 'aprobada' | 'rechazada' | undefined {
+  const s = safeCellString(val).toLowerCase();
+  if (!s) return undefined;
+  if (s === 'aprobada' || s === 'approved' || s === 'aceptada' || s === 'accepted') return 'aprobada';
+  if (s === 'rechazada' || s === 'rejected' || s === 'no_aceptada') return 'rechazada';
+  if (s === 'pendiente' || s === 'pending') return 'pendiente';
+  return undefined;
+}
+
 export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
   const sanitized = raw && typeof raw === 'object' ? sanitizeObjectEncoding(raw) : {};
   const id = sanitizeFirestoreDocId(sanitized.id, 'ord', indexFallback);
@@ -228,7 +239,10 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
     orderNumber: safeCellString(sanitized.orderNumber) || safeCellString(sanitized.trackingCode) || id,
     trackingCode: safeCellString(sanitized.trackingCode) || undefined,
     originVisitId: safeCellString(sanitized.originVisitId) || undefined,
+    quoteId: safeCellString(sanitized.quoteId) || undefined,
+    userId: safeCellString(sanitized.userId) || undefined,
     date: normalizeCRMDateValue(sanitized.date, '') || normalizeCRMDateValue(sanitized.createdAt, todayIso),
+    createdAt: safeCellString(sanitized.createdAt) || undefined,
     clientName: safeCellString(sanitized.clientName) || 'Cliente',
     clientPhone: safeCellString(sanitized.clientPhone),
     clientEmail: safeCellString(sanitized.clientEmail),
@@ -236,6 +250,7 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
     nearestBranch: safeCellString(sanitized.nearestBranch) || undefined,
     companyLocation: safeCellString(sanitized.companyLocation) || undefined,
     locationUrl: safeCellString(sanitized.locationUrl) || undefined,
+    channel: sanitized.channel || undefined,
     status: statusStr as any,
     columnId: safeCellString(sanitized.columnId) || statusStr,
     seller: safeCellString(sanitized.seller) || 'Sin asignar',
@@ -254,11 +269,20 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
       sanitized.billingStatus === 'sin_facturar'
         ? sanitized.billingStatus
         : undefined,
+    quotePdfUrl: safeCellString(sanitized.quotePdfUrl) || undefined,
+    quotePdfName: safeCellString(sanitized.quotePdfName) || undefined,
+    quotePdfUploadedAt: safeCellString(sanitized.quotePdfUploadedAt) || undefined,
+    quotePdfUploadedBy: safeCellString(sanitized.quotePdfUploadedBy) || undefined,
     invoicePdfUrl: safeCellString(sanitized.invoicePdfUrl) || undefined,
     invoicePdfName: safeCellString(sanitized.invoicePdfName) || undefined,
     invoicePdfUploadedAt: safeCellString(sanitized.invoicePdfUploadedAt) || undefined,
     invoicePdfUploadedBy: safeCellString(sanitized.invoicePdfUploadedBy) || undefined,
     prepTags: Array.isArray(sanitized.prepTags) ? sanitized.prepTags : undefined,
+    blockReason: safeCellString(sanitized.blockReason) || undefined,
+    clientApprovalStatus: normalizeClientApprovalStatus(sanitized.clientApprovalStatus),
+    clientApprovalDate: safeCellString(sanitized.clientApprovalDate) || undefined,
+    clientRejectionReason: safeCellString(sanitized.clientRejectionReason) || undefined,
+    clientRejectionDate: safeCellString(sanitized.clientRejectionDate) || undefined,
     observations: safeCellString(sanitized.observations),
     observationDate: normalizeCRMDateValue(sanitized.observationDate, '') || undefined,
     reminderDate: normalizeCRMDateValue(sanitized.reminderDate, '') || undefined,

@@ -69,7 +69,7 @@ interface CRMVisitsTabProps {
   assignedSellerName?: string;
   activeOperatorName?: string;
   collaboratorOptions?: string[];
-  onPromoteToCompanies?: (visit: LeadVisit) => void;
+  onPromoteToCompanies?: (visit: LeadVisit) => void | Promise<void>;
   onVisitsUpdated?: (visits: LeadVisit[]) => void;
   theme?: ThemeConfig;
 }
@@ -234,6 +234,20 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [isExcelProcessing, setIsExcelProcessing] = useState(false);
   const fileInputVisitsRef = React.useRef<HTMLInputElement>(null);
   const backfilledVisitIdsRef = useRef<Set<string>>(new Set());
+  const localVisitsRef = useRef<LeadVisit[]>(localVisits);
+  localVisitsRef.current = localVisits;
+
+  const commitVisitsUpdate = React.useCallback(
+    (updater: (prev: LeadVisit[]) => LeadVisit[]) => {
+      const next = updater(localVisitsRef.current);
+      localVisitsRef.current = next;
+      setLocalVisits(next);
+      if (onVisitsUpdated) {
+        onVisitsUpdated(next);
+      }
+    },
+    [onVisitsUpdated]
+  );
 
   // Centralizar TODAS las visitas (incluidas iniciales/generales sin código estructurado)
   useEffect(() => {
@@ -246,6 +260,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     let cancelled = false;
     ensureVisitsHaveStructuredTrackingCodes(localVisits).then((enriched) => {
       if (cancelled) return;
+      localVisitsRef.current = enriched;
       setLocalVisits(enriched);
       if (onVisitsUpdated) onVisitsUpdated(enriched);
     }).catch(() => {});
@@ -431,7 +446,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
         ? editingVisit.trackingCode
         : await getNextStructuredTrackingCode('empresa', resolveConfiguredBranch(branch, false), validRegDate);
 
-    const visitId = editingVisit ? editingVisit.id : `VIS-${Date.now().toString().slice(-6)}`;
+    const visitId = editingVisit ? editingVisit.id : `VIS-${Date.now()}`;
     const activeReminderDate = generateReminder && reminderDate.trim() ? reminderDate.trim() : undefined;
     const activeReminderTime = generateReminder && reminderTime.trim() ? reminderTime.trim() : undefined;
     const activeReminderNote =
@@ -496,11 +511,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     });
 
     // Immediate local React state & parent state update (so Calendar & Overview reflect instantly)
-    setLocalVisits((prev) => {
-      const next = [updatedVisit, ...prev.filter((v) => v.id !== updatedVisit.id)];
-      if (onVisitsUpdated) onVisitsUpdated(next);
-      return next;
-    });
+    commitVisitsUpdate((prev) => [updatedVisit, ...prev.filter((v) => v.id !== updatedVisit.id)]);
 
     try {
       await saveLeadVisit(updatedVisit);
@@ -518,9 +529,20 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       console.error('Error guardando visita:', err);
     }
 
-    // If promoted to 'convertida', move automatically to Seguimiento empresas
-    if (chosenStep === 'convertida' && onPromoteToCompanies) {
-      onPromoteToCompanies(updatedVisit);
+    // If promoted to 'convertida', move automatically to Seguimiento empresas (sin borrar de historial)
+    if (chosenStep === 'convertida') {
+      if (onPromoteToCompanies) {
+        await onPromoteToCompanies(updatedVisit);
+      } else {
+        const archivedFallback: LeadVisit = sanitizeObjectEncoding({
+          ...updatedVisit,
+          archivedToHistory: true,
+          archivedAt: updatedVisit.archivedAt || new Date().toISOString(),
+          status: 'cerrada',
+        });
+        commitVisitsUpdate((prev) => [archivedFallback, ...prev.filter((v) => v.id !== archivedFallback.id)]);
+        saveLeadVisit(archivedFallback).catch(() => {});
+      }
     }
 
     setShowModal(false);
@@ -546,11 +568,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     });
 
     // Immediate optimistic local update + parent state sync
-    setLocalVisits((prev) => {
-      const next = [updated, ...prev.filter((v) => v.id !== updated.id)];
-      if (onVisitsUpdated) onVisitsUpdated(next);
-      return next;
-    });
+    commitVisitsUpdate((prev) => [updated, ...prev.filter((v) => v.id !== updated.id)]);
 
     try {
       await saveLeadVisit(updated);
@@ -558,13 +576,61 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       console.error('Error al mover paso de visita:', err);
     }
 
-    // If it reaches or surpasses "Previo a cotización", move automatically to "Seguimiento empresas"
-    if (nextTargetStep === 'convertida' && onPromoteToCompanies) {
-      onPromoteToCompanies(updated);
+    // If it reaches step 4 ('convertida'), move automatically to "Seguimiento empresas" and preserve in Historial Visitas
+    if (nextTargetStep === 'convertida') {
+      if (onPromoteToCompanies) {
+        await onPromoteToCompanies(updated);
+      } else {
+        const archivedFallback: LeadVisit = sanitizeObjectEncoding({
+          ...updated,
+          archivedToHistory: true,
+          archivedAt: updated.archivedAt || new Date().toISOString(),
+          status: 'cerrada',
+        });
+        commitVisitsUpdate((prev) => [archivedFallback, ...prev.filter((v) => v.id !== archivedFallback.id)]);
+        saveLeadVisit(archivedFallback).catch(() => {});
+      }
+    }
+  };
+
+  const handleArchiveToHistory = async (visit: LeadVisit) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para guardar esta visita en el Historial.'
+    );
+    if (!auth.ok) return;
+
+    const now = new Date().toISOString();
+    const lastColId = (columns[columns.length - 1]?.id || 'convertida') as VisitKanbanStep;
+    const archived: LeadVisit = sanitizeObjectEncoding({
+      ...visit,
+      archivedToHistory: true,
+      archivedAt: visit.archivedAt || now,
+      restoredFromHistory: false,
+      status: 'cerrada',
+      columnId: lastColId,
+      step: lastColId,
+      kanbanStep: lastColId,
+      updatedAt: now,
+    });
+
+    commitVisitsUpdate((prev) => [archived, ...prev.filter((v) => v.id !== archived.id)]);
+    try {
+      await saveLeadVisit(archived);
+      setExcelNotice(`Visita de ${fixUtf8Encoding(archived.companyName)} ocultada en Historial Visitas (sin borrarse).`);
+      setTimeout(() => setExcelNotice(null), 4000);
+    } catch (err) {
+      console.error('Error archivando visita comercial:', err);
     }
   };
 
   const handleDelete = async (id: string) => {
+    const target = localVisits.find((v) => v.id === id);
+    if (target && (getVisitStep(target) === 'convertida' || Boolean(target.promotedOrderId))) {
+      await handleArchiveToHistory(target);
+      return;
+    }
     if (confirm('¿Eliminar esta visita comercial?')) {
       const auth = await ensureBranchOperatorSession(
         userSession,
@@ -574,11 +640,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       if (!auth.ok) return;
 
       // Force immediate local update to unblock UI
-      setLocalVisits((prev) => {
-        const next = prev.filter((v) => v.id !== id);
-        if (onVisitsUpdated) onVisitsUpdated(next);
-        return next;
-      });
+      commitVisitsUpdate((prev) => prev.filter((v) => v.id !== id));
       try {
         await deleteLeadVisit(id);
       } catch (err) {
@@ -665,11 +727,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       updatedAt: new Date().toISOString(),
     });
 
-    setLocalVisits((prev) => {
-      const next = [restored, ...prev.filter((v) => v.id !== restored.id)];
-      if (onVisitsUpdated) onVisitsUpdated(next);
-      return next;
-    });
+    commitVisitsUpdate((prev) => [restored, ...prev.filter((v) => v.id !== restored.id)]);
 
     try {
       await saveLeadVisit(restored);
@@ -800,7 +858,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           </button>
         </div>
         <span className="text-[11px] text-[#6F6860]">
-          Las visitas convertidas pasan al historial automáticamente cuando su pedido avanza en Seguimiento.
+          Las visitas en Paso 4 que pasan a Seguimiento nunca se borran: se ocultan automáticamente en Historial Visitas.
         </span>
       </div>
 
@@ -1244,14 +1302,26 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                                 <Eye className="w-3 h-3" />
                                 <span>Ficha</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(visit.id)}
-                                className="p-1 bg-[#FAF8F5] hover:bg-red-50 rounded-xs text-[#6F6860] hover:text-red-600 border border-[#DCD4C9] cursor-pointer transition-colors"
-                                title="Eliminar"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
+                              {currentStep === 'convertida' || Boolean(visit.promotedOrderId) ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleArchiveToHistory(visit)}
+                                  className="px-2 py-1 bg-[#FAF8F5] hover:bg-emerald-50 rounded-xs text-emerald-800 border border-emerald-200 cursor-pointer flex items-center gap-1 text-[10px] font-bold transition-colors"
+                                  title="Ocultar en Historial Visitas (sin borrar)"
+                                >
+                                  <Archive className="w-3 h-3" />
+                                  <span>Historial</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(visit.id)}
+                                  className="p-1 bg-[#FAF8F5] hover:bg-red-50 rounded-xs text-[#6F6860] hover:text-red-600 border border-[#DCD4C9] cursor-pointer transition-colors"
+                                  title="Eliminar"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
                             </div>
 
                             {/* Column Navigation Buttons */}
@@ -1488,10 +1558,10 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                 {getVisitStep(viewingVisit) !== 'convertida' && onPromoteToCompanies && (
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       const target = viewingVisit;
                       setViewingVisit(null);
-                      handleMoveStep(target, 'convertida');
+                      await handleMoveStep(target, 'convertida');
                     }}
                     className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
@@ -1552,11 +1622,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
               updatedAt: new Date().toISOString(),
             });
             setViewingVisit(updated);
-            setLocalVisits((prev) => {
-              const next = [updated, ...prev.filter((v) => v.id !== updated.id)];
-              if (onVisitsUpdated) onVisitsUpdated(next);
-              return next;
-            });
+            commitVisitsUpdate((prev) => [updated, ...prev.filter((v) => v.id !== updated.id)]);
             await saveLeadVisit(updated);
             if (payload.reminderDate) {
               await upsertObservationReminderCalendarEvent('visit', {

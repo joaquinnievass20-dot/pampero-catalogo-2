@@ -71,6 +71,13 @@ import {
   InternalChatThread,
   InternalChatMessage,
   CRMContactRecord,
+  DeletedCRMOrderRecord,
+  SalesBatchRecord,
+  SalesNoVentaRecord,
+  SalesCuentaCorrienteRecord,
+  SalesHistorialCobroRecord,
+  SalesBaseProductoItem,
+  CustomSalesChartConfig,
 } from '../types';
 import {
   DEFAULT_ARGENTINA_MENDOZA_DATES,
@@ -1115,6 +1122,8 @@ import {
 } from '../data/initialCRMData';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../utils/encodingUtils';
 
+const DELETED_CRM_ORDERS_LS_KEY = 'pampero_crm_deleted_orders';
+
 // --- CRM FIREBASE INTEGRATION ---
 export const saveCRMOrder = async (orderData: any): Promise<{ success: boolean; id: string; error?: string }> => {
   const fullOrder = normalizeCRMOrder(orderData);
@@ -1123,6 +1132,17 @@ export const saveCRMOrder = async (orderData: any): Promise<{ success: boolean; 
     const local = JSON.parse(localStorage.getItem('pampero_crm_orders') || '[]');
     const updated = [fullOrder, ...local.filter((o: any) => o.id !== fullOrder.id)];
     localStorage.setItem('pampero_crm_orders', JSON.stringify(updated));
+
+    // Remove any stale tombstone if the same order ID is recreated/saved
+    const deletedLocal: DeletedCRMOrderRecord[] = JSON.parse(
+      localStorage.getItem(DELETED_CRM_ORDERS_LS_KEY) || '[]'
+    );
+    if (Array.isArray(deletedLocal) && deletedLocal.some((d) => d.id === fullOrder.id)) {
+      localStorage.setItem(
+        DELETED_CRM_ORDERS_LS_KEY,
+        JSON.stringify(deletedLocal.filter((d) => d.id !== fullOrder.id))
+      );
+    }
   } catch {}
 
   const firestoreDb = db || getFirebaseDb();
@@ -1131,6 +1151,7 @@ export const saveCRMOrder = async (orderData: any): Promise<{ success: boolean; 
       const docRef = doc(firestoreDb, 'crm_orders', fullOrder.id);
       const cleaned = JSON.parse(JSON.stringify(fullOrder, (k, v) => (v === undefined ? null : v)));
       await setDoc(docRef, cleaned, { merge: true });
+      deleteDoc(doc(firestoreDb, 'crm_deleted_orders', fullOrder.id)).catch(() => {});
       console.log('[FIREBASE] CRM Order Saved to crm_orders:', fullOrder.id);
       recordAuditLog({
         module: 'CRM / Kanban',
@@ -1147,22 +1168,62 @@ export const saveCRMOrder = async (orderData: any): Promise<{ success: boolean; 
   return { success: true, id: fullOrder.id };
 };
 
-export const deleteCRMOrder = async (orderId: string): Promise<{ success: boolean; error?: string }> => {
+export const deleteCRMOrder = async (
+  orderId: string,
+  reason?: string,
+  orderSnapshot?: Partial<CRMOrder>,
+  deletedBy?: string
+): Promise<{ success: boolean; error?: string }> => {
+  let existingSnapshot: Partial<CRMOrder> | undefined = orderSnapshot;
   try {
     const local = JSON.parse(localStorage.getItem('pampero_crm_orders') || '[]');
-    const updated = local.filter((o: any) => o.id !== orderId);
+    if (!existingSnapshot && Array.isArray(local)) {
+      existingSnapshot = local.find((o: any) => o.id === orderId);
+    }
+    const updated = Array.isArray(local) ? local.filter((o: any) => o.id !== orderId) : [];
     localStorage.setItem('pampero_crm_orders', JSON.stringify(updated));
+  } catch {}
+
+  const tombstone: DeletedCRMOrderRecord = sanitizeObjectEncoding({
+    id: orderId,
+    orderNumber: existingSnapshot?.orderNumber || existingSnapshot?.trackingCode || orderId,
+    trackingCode: existingSnapshot?.trackingCode || undefined,
+    date: existingSnapshot?.date || existingSnapshot?.createdAt || undefined,
+    clientName: existingSnapshot?.clientName || 'Cliente',
+    clientEmail: existingSnapshot?.clientEmail || undefined,
+    userId: existingSnapshot?.userId || undefined,
+    branch: existingSnapshot?.branch || undefined,
+    seller: existingSnapshot?.seller || undefined,
+    totalUnits: existingSnapshot?.totalUnits ?? undefined,
+    totalEstimated: existingSnapshot?.totalEstimated ?? undefined,
+    items: Array.isArray(existingSnapshot?.items) ? existingSnapshot?.items : undefined,
+    deletedAt: new Date().toISOString(),
+    deletedReason: reason?.trim() || 'Eliminado o dado de baja desde Gestión CRM',
+    deletedBy: deletedBy?.trim() || 'Equipo Pampero',
+  });
+
+  try {
+    const prevDeleted: DeletedCRMOrderRecord[] = JSON.parse(
+      localStorage.getItem(DELETED_CRM_ORDERS_LS_KEY) || '[]'
+    );
+    const nextDeleted = [
+      tombstone,
+      ...(Array.isArray(prevDeleted) ? prevDeleted.filter((d) => d.id !== orderId) : []),
+    ].slice(0, 200);
+    localStorage.setItem(DELETED_CRM_ORDERS_LS_KEY, JSON.stringify(nextDeleted));
   } catch {}
 
   const firestoreDb = db || getFirebaseDb();
   if (firestoreDb) {
     try {
+      const cleanedTombstone = JSON.parse(JSON.stringify(tombstone, (_k, v) => (v === undefined ? null : v)));
+      await setDoc(doc(firestoreDb, 'crm_deleted_orders', orderId), cleanedTombstone, { merge: true });
       await deleteDoc(doc(firestoreDb, 'crm_orders', orderId));
       console.log('[FIREBASE] CRM Order Deleted from crm_orders:', orderId);
       recordAuditLog({
         module: 'CRM / Kanban',
         action: 'Eliminar Pedido',
-        details: `Pedido #${orderId} eliminado del tablero CRM.`,
+        details: `Pedido #${tombstone.orderNumber || orderId} (${tombstone.clientName}) eliminado del tablero CRM.`,
         targetId: orderId,
       }).catch(() => {});
       return { success: true };
@@ -1172,6 +1233,49 @@ export const deleteCRMOrder = async (orderId: string): Promise<{ success: boolea
     }
   }
   return { success: true };
+};
+
+export const subscribeToDeletedCRMOrders = (
+  onUpdate: (records: DeletedCRMOrderRecord[]) => void
+): () => void => {
+  try {
+    const raw = localStorage.getItem(DELETED_CRM_ORDERS_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        onUpdate(parsed.map((r) => sanitizeObjectEncoding(r)));
+      }
+    } else {
+      onUpdate([]);
+    }
+  } catch {
+    onUpdate([]);
+  }
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'crm_deleted_orders'),
+      (snap) => {
+        if (!snap.empty || !snap.metadata.fromCache) {
+          const list: DeletedCRMOrderRecord[] = snap.docs
+            .map((d) => sanitizeObjectEncoding({ ...(d.data() as DeletedCRMOrderRecord), id: d.id }))
+            .sort((a, b) => (b.deletedAt || '').localeCompare(a.deletedAt || ''));
+          try {
+            localStorage.setItem(DELETED_CRM_ORDERS_LS_KEY, JSON.stringify(list));
+          } catch {}
+          onUpdate(list);
+        }
+      },
+      (err) => {
+        console.warn('Deleted CRM orders listener warning:', err?.message || err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
 };
 
 export const subscribeToCRMOrders = (onUpdate: (orders: any[]) => void): () => void => {
@@ -1184,6 +1288,8 @@ export const subscribeToCRMOrders = (onUpdate: (orders: any[]) => void): () => v
         const healed = parsed.map((o, i) => normalizeCRMOrder(o, i));
         localStorage.setItem('pampero_crm_orders', JSON.stringify(healed));
         onUpdate(healed);
+      } else if (Array.isArray(parsed) && parsed.length === 0) {
+        onUpdate([]);
       } else {
         const seeded = INITIAL_CRM_ORDERS.map((o, i) => normalizeCRMOrder(o, i));
         onUpdate(seeded);
@@ -1205,7 +1311,7 @@ export const subscribeToCRMOrders = (onUpdate: (orders: any[]) => void): () => v
   try {
     const colRef = collection(firestoreDb, 'crm_orders');
     return onSnapshot(colRef, (snapshot) => {
-      if (!snapshot.empty) {
+      if (!snapshot.empty || !snapshot.metadata.fromCache) {
         const orders = snapshot.docs.map((d, i) => normalizeCRMOrder({ id: d.id, ...d.data() }, i));
         localStorage.setItem('pampero_crm_orders', JSON.stringify(orders));
         onUpdate(orders);
@@ -7141,6 +7247,904 @@ export async function deleteCRMContact(id: string): Promise<{ success: boolean; 
     return { success: false, error: err?.message || String(err) };
   }
 }
+
+export async function resolveStaffChatTargetForOrder(order?: Partial<CRMOrder> | null): Promise<ChatParticipantInfo> {
+  const fallbackAdmin: ChatParticipantInfo = {
+    id: MASTER_ADMIN_EMAIL.toLowerCase(),
+    name: 'Administrador Maestro Joaquín Nievas',
+    email: MASTER_ADMIN_EMAIL.toLowerCase(),
+    role: 'admin',
+    subLabel: 'Administración Pampero',
+  };
+
+  try {
+    let employeesList: any[] = [];
+    try {
+      const rawEmp = localStorage.getItem('pampero_employees');
+      if (rawEmp) employeesList = JSON.parse(rawEmp);
+    } catch {}
+
+    if ((!Array.isArray(employeesList) || employeesList.length === 0) && (db || getFirebaseDb())) {
+      try {
+        const snap = await getDocs(collection(db || getFirebaseDb()!, 'employees'));
+        employeesList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch {}
+    }
+
+    const activeEmps = (Array.isArray(employeesList) ? employeesList : []).filter(
+      (e) => e && e.active !== false && e.email
+    );
+    const norm = (s?: string) =>
+      String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim();
+
+    const sellerNorm = norm(order?.seller);
+    const branchNorm = norm(order?.branch);
+
+    let matchedEmp: any = null;
+    if (sellerNorm && sellerNorm !== 'sin asignar') {
+      matchedEmp = activeEmps.find(
+        (e) =>
+          norm(e.sellerName) === sellerNorm ||
+          norm(e.name) === sellerNorm ||
+          norm(e.email) === sellerNorm ||
+          (sellerNorm.length >= 3 && (norm(e.sellerName).includes(sellerNorm) || norm(e.name).includes(sellerNorm)))
+      );
+    }
+
+    if (!matchedEmp && branchNorm) {
+      matchedEmp =
+        activeEmps.find((e) => norm(e.branch) === branchNorm && e.sellerRole === 'encargado') ||
+        activeEmps.find((e) => norm(e.branch) === branchNorm);
+    }
+
+    if (!matchedEmp) {
+      matchedEmp = activeEmps.find((e) => e.sellerRole === 'encargado') || null;
+    }
+
+    if (matchedEmp?.email) {
+      const cleanEmail = String(matchedEmp.email).toLowerCase().trim();
+      return {
+        id: cleanEmail,
+        name: String(matchedEmp.sellerName || matchedEmp.name || cleanEmail.split('@')[0]),
+        email: cleanEmail,
+        role: matchedEmp.role === 'admin' ? 'admin' : 'employee',
+        subLabel: matchedEmp.branch ? `Asesor · ${matchedEmp.branch}` : 'Equipo Pampero',
+      };
+    }
+  } catch {}
+
+  return fallbackAdmin;
+}
+
+export async function sendClientOrderMessageToTeam(params: {
+  order: Partial<CRMOrder>;
+  userSession?: UserSession | null;
+  messageText: string;
+  actionType?: 'reject' | 'accept' | 'inquiry';
+}): Promise<{ success: boolean; threadId?: string; recipientName?: string; error?: string }> {
+  const cleanMsg = String(params.messageText || '').trim();
+  if (!cleanMsg) return { success: false, error: 'Mensaje vacío' };
+
+  const orderCode = params.order.trackingCode || params.order.orderNumber || params.order.id || 'Pedido';
+  const senderInfo: ChatParticipantInfo = params.userSession
+    ? getChatParticipantInfoFromSession(params.userSession)
+    : {
+        id: getChatParticipantKey({ email: params.order.clientEmail, id: params.order.userId || params.order.id }) || `cliente_${orderCode.toLowerCase()}`,
+        name: params.order.clientName || 'Cliente',
+        email: params.order.clientEmail || undefined,
+        role: 'client',
+        subLabel: 'Cliente Portal',
+      };
+
+  const target = await resolveStaffChatTargetForOrder(params.order);
+  const thread = await ensureDirectChatThread(senderInfo, target);
+
+  const prefix =
+    params.actionType === 'reject'
+      ? `❌ Cotización Rechazada (${orderCode} · ${params.order.clientName || senderInfo.name}):\n`
+      : params.actionType === 'accept'
+      ? `✅ Cotización Aprobada (${orderCode} · ${params.order.clientName || senderInfo.name}):\n`
+      : `💬 Consulta sobre Pedido (${orderCode} · ${params.order.clientName || senderInfo.name}):\n`;
+
+  const res = await sendInternalChatMessage(thread, senderInfo, `${prefix}${cleanMsg}`);
+  return {
+    success: res.success,
+    threadId: thread.id,
+    recipientName: target.name,
+    error: res.error,
+  };
+}
+
+// ==========================================
+// MÓDULO VENTA (Cierres Público, Empresas, No Venta, Cta Cte, Base Producto)
+// ==========================================
+const SALES_BATCHES_LS_KEY = 'pampero_sales_batches_v1';
+const SALES_NO_VENTAS_LS_KEY = 'pampero_sales_no_ventas_v1';
+const SALES_CC_LS_KEY = 'pampero_sales_cc_v1';
+const SALES_HISTORIAL_CC_LS_KEY = 'pampero_sales_historial_cc_v1';
+const SALES_PRODUCT_BASE_LS_KEY = 'pampero_sales_product_base_v1';
+
+export function subscribeToSalesBatches(
+  onUpdate: (batches: SalesBatchRecord[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_BATCHES_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'sales_batches'),
+      (snap) => {
+        const list: SalesBatchRecord[] = snap.docs
+          .map((d) => ({
+            ...(d.data() as SalesBatchRecord),
+            id: d.id,
+          }))
+          .sort((a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+        try {
+          localStorage.setItem(SALES_BATCHES_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Batches listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesBatch(batch: SalesBatchRecord): Promise<{ success: boolean; error?: string }> {
+  const docId = batch.id || `sb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const payload: SalesBatchRecord = sanitizeObjectEncoding({
+    ...batch,
+    id: docId,
+    createdAt: batch.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    const local: SalesBatchRecord[] = JSON.parse(localStorage.getItem(SALES_BATCHES_LS_KEY) || '[]');
+    const updated = [payload, ...local.filter((b) => b.id !== docId)].sort(
+      (a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+    localStorage.setItem(SALES_BATCHES_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'sales_batches', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE VENTA] Error guardando batch de venta:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function saveSalesBatchesBulk(batches: SalesBatchRecord[]): Promise<{ success: boolean; error?: string }> {
+  if (!batches.length) return { success: true };
+  const now = new Date().toISOString();
+  const normalized = batches.map((b, idx) =>
+    sanitizeObjectEncoding({
+      ...b,
+      id: b.id || `sb-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      createdAt: b.createdAt || now,
+      updatedAt: now,
+    })
+  );
+
+  try {
+    const local: SalesBatchRecord[] = JSON.parse(localStorage.getItem(SALES_BATCHES_LS_KEY) || '[]');
+    const byId = new Map<string, SalesBatchRecord>();
+    local.forEach((b) => byId.set(b.id, b));
+    normalized.forEach((b) => byId.set(b.id, b));
+    const updated = Array.from(byId.values()).sort(
+      (a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+    localStorage.setItem(SALES_BATCHES_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    for (let i = 0; i < normalized.length; i += 200) {
+      const slice = normalized.slice(i, i + 200);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((b) => {
+        const cleaned = JSON.parse(JSON.stringify(b, (_k, v) => (v === undefined ? null : v)));
+        wb.set(doc(firestoreDb, 'sales_batches', b.id), cleaned, { merge: true });
+      });
+      await wb.commit();
+    }
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE VENTA] Error guardando batches masivos:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteSalesBatch(batchId: string): Promise<void> {
+  try {
+    const local: SalesBatchRecord[] = JSON.parse(localStorage.getItem(SALES_BATCHES_LS_KEY) || '[]');
+    localStorage.setItem(SALES_BATCHES_LS_KEY, JSON.stringify(local.filter((b) => b.id !== batchId)));
+  } catch {}
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'sales_batches', batchId));
+  } catch {}
+}
+
+export function subscribeToSalesNoVentas(
+  onUpdate: (items: SalesNoVentaRecord[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_NO_VENTAS_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'sales_no_ventas'),
+      (snap) => {
+        const list: SalesNoVentaRecord[] = snap.docs
+          .map((d) => ({
+            ...(d.data() as SalesNoVentaRecord),
+            id: d.id,
+          }))
+          .sort((a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+        try {
+          localStorage.setItem(SALES_NO_VENTAS_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE VENTA] NoVentas listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesNoVenta(item: SalesNoVentaRecord): Promise<{ success: boolean; error?: string }> {
+  const docId = item.id || `nv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const payload: SalesNoVentaRecord = sanitizeObjectEncoding({
+    ...item,
+    id: docId,
+    createdAt: item.createdAt || new Date().toISOString(),
+  });
+
+  try {
+    const local: SalesNoVentaRecord[] = JSON.parse(localStorage.getItem(SALES_NO_VENTAS_LS_KEY) || '[]');
+    const updated = [payload, ...local.filter((x) => x.id !== docId)];
+    localStorage.setItem(SALES_NO_VENTAS_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'sales_no_ventas', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function saveSalesNoVentasBulk(items: SalesNoVentaRecord[]): Promise<{ success: boolean; error?: string }> {
+  if (!items.length) return { success: true };
+  const now = new Date().toISOString();
+  const normalized = items.map((x, idx) =>
+    sanitizeObjectEncoding({
+      ...x,
+      id: x.id || `nv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      createdAt: x.createdAt || now,
+    })
+  );
+
+  try {
+    const local: SalesNoVentaRecord[] = JSON.parse(localStorage.getItem(SALES_NO_VENTAS_LS_KEY) || '[]');
+    const byId = new Map<string, SalesNoVentaRecord>();
+    local.forEach((x) => byId.set(x.id, x));
+    normalized.forEach((x) => byId.set(x.id, x));
+    localStorage.setItem(SALES_NO_VENTAS_LS_KEY, JSON.stringify(Array.from(byId.values())));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    for (let i = 0; i < normalized.length; i += 250) {
+      const slice = normalized.slice(i, i + 250);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((x) => {
+        const cleaned = JSON.parse(JSON.stringify(x, (_k, v) => (v === undefined ? null : v)));
+        wb.set(doc(firestoreDb, 'sales_no_ventas', x.id), cleaned, { merge: true });
+      });
+      await wb.commit();
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteSalesNoVenta(id: string): Promise<void> {
+  try {
+    const local: SalesNoVentaRecord[] = JSON.parse(localStorage.getItem(SALES_NO_VENTAS_LS_KEY) || '[]');
+    localStorage.setItem(SALES_NO_VENTAS_LS_KEY, JSON.stringify(local.filter((x) => x.id !== id)));
+  } catch {}
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'sales_no_ventas', id));
+  } catch {}
+}
+
+export function subscribeToSalesCuentaCorriente(
+  onUpdate: (items: SalesCuentaCorrienteRecord[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_CC_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'sales_cuenta_corriente'),
+      (snap) => {
+        const list: SalesCuentaCorrienteRecord[] = snap.docs
+          .map((d) => ({
+            ...(d.data() as SalesCuentaCorrienteRecord),
+            id: d.id,
+          }))
+          .sort((a, b) => (a.fechaFacturaIso || '').localeCompare(b.fechaFacturaIso || ''));
+        try {
+          localStorage.setItem(SALES_CC_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE VENTA] CC listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesCuentaCorriente(
+  item: SalesCuentaCorrienteRecord
+): Promise<{ success: boolean; error?: string }> {
+  const docId = item.id || `cc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const payload: SalesCuentaCorrienteRecord = sanitizeObjectEncoding({
+    ...item,
+    id: docId,
+    createdAt: item.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    const local: SalesCuentaCorrienteRecord[] = JSON.parse(localStorage.getItem(SALES_CC_LS_KEY) || '[]');
+    const updated = [...local.filter((c) => c.id !== docId), payload];
+    localStorage.setItem(SALES_CC_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'sales_cuenta_corriente', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function saveSalesCuentaCorrienteBulk(
+  items: SalesCuentaCorrienteRecord[]
+): Promise<{ success: boolean; error?: string }> {
+  if (!items.length) return { success: true };
+  const now = new Date().toISOString();
+  const normalized = items.map((c, idx) =>
+    sanitizeObjectEncoding({
+      ...c,
+      id: c.id || `cc-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      createdAt: c.createdAt || now,
+      updatedAt: now,
+    })
+  );
+
+  try {
+    const local: SalesCuentaCorrienteRecord[] = JSON.parse(localStorage.getItem(SALES_CC_LS_KEY) || '[]');
+    const byId = new Map<string, SalesCuentaCorrienteRecord>();
+    local.forEach((c) => byId.set(c.id, c));
+    normalized.forEach((c) => byId.set(c.id, c));
+    localStorage.setItem(SALES_CC_LS_KEY, JSON.stringify(Array.from(byId.values())));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    for (let i = 0; i < normalized.length; i += 250) {
+      const slice = normalized.slice(i, i + 250);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((c) => {
+        const cleaned = JSON.parse(JSON.stringify(c, (_k, v) => (v === undefined ? null : v)));
+        wb.set(doc(firestoreDb, 'sales_cuenta_corriente', c.id), cleaned, { merge: true });
+      });
+      await wb.commit();
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteSalesCuentaCorriente(id: string): Promise<void> {
+  try {
+    const local: SalesCuentaCorrienteRecord[] = JSON.parse(localStorage.getItem(SALES_CC_LS_KEY) || '[]');
+    localStorage.setItem(SALES_CC_LS_KEY, JSON.stringify(local.filter((c) => c.id !== id)));
+  } catch {}
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'sales_cuenta_corriente', id));
+  } catch {}
+}
+
+export function subscribeToSalesHistorialCobros(
+  onUpdate: (items: SalesHistorialCobroRecord[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_HISTORIAL_CC_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'sales_historial_cobros'),
+      (snap) => {
+        const list: SalesHistorialCobroRecord[] = snap.docs
+          .map((d) => ({
+            ...(d.data() as SalesHistorialCobroRecord),
+            id: d.id,
+          }))
+          .sort((a, b) => (b.fechaPagoIso || '').localeCompare(a.fechaPagoIso || '') || (b.settledAt || '').localeCompare(a.settledAt || ''));
+        try {
+          localStorage.setItem(SALES_HISTORIAL_CC_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Historial CC listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesHistorialCobrosBulk(
+  items: SalesHistorialCobroRecord[]
+): Promise<{ success: boolean; error?: string }> {
+  if (!items.length) return { success: true };
+  const normalized = items.map((h, idx) =>
+    sanitizeObjectEncoding({
+      ...h,
+      id: h.id || `hcc-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+    })
+  );
+
+  try {
+    const local: SalesHistorialCobroRecord[] = JSON.parse(localStorage.getItem(SALES_HISTORIAL_CC_LS_KEY) || '[]');
+    const byId = new Map<string, SalesHistorialCobroRecord>();
+    local.forEach((h) => byId.set(h.id, h));
+    normalized.forEach((h) => byId.set(h.id, h));
+    localStorage.setItem(SALES_HISTORIAL_CC_LS_KEY, JSON.stringify(Array.from(byId.values())));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    for (let i = 0; i < normalized.length; i += 250) {
+      const slice = normalized.slice(i, i + 250);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((h) => {
+        const cleaned = JSON.parse(JSON.stringify(h, (_k, v) => (v === undefined ? null : v)));
+        wb.set(doc(firestoreDb, 'sales_historial_cobros', h.id), cleaned, { merge: true });
+      });
+      await wb.commit();
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export function subscribeToSalesBaseProducto(
+  onUpdate: (items: SalesBaseProductoItem[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_PRODUCT_BASE_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'sales_product_base'),
+      (snap) => {
+        const allItems: SalesBaseProductoItem[] = [];
+        snap.docs.forEach((d) => {
+          const data = d.data() as any;
+          if (Array.isArray(data?.items)) {
+            data.items.forEach((it: SalesBaseProductoItem) => {
+              if (it?.code) allItems.push(it);
+            });
+          }
+        });
+        if (allItems.length > 0) {
+          try {
+            localStorage.setItem(SALES_PRODUCT_BASE_LS_KEY, JSON.stringify(allItems));
+          } catch {}
+        }
+        onUpdate(allItems);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Base_Producto listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesBaseProducto(
+  items: SalesBaseProductoItem[]
+): Promise<{ success: boolean; error?: string }> {
+  const cleanMap = new Map<string, SalesBaseProductoItem>();
+  items.forEach((it) => {
+    const code = String(it.code || '').trim();
+    if (!code) return;
+    cleanMap.set(code.toUpperCase(), sanitizeObjectEncoding({
+      code,
+      name: String(it.name || '').trim(),
+      sector: String(it.sector || 'GENERAL').trim() || 'GENERAL',
+      price: typeof it.price === 'number' && !isNaN(it.price) ? it.price : undefined,
+      corpPrice: typeof it.corpPrice === 'number' && !isNaN(it.corpPrice) ? it.corpPrice : undefined,
+      updatedAt: it.updatedAt || new Date().toISOString(),
+    }));
+  });
+  const deduped = Array.from(cleanMap.values());
+
+  try {
+    localStorage.setItem(SALES_PRODUCT_BASE_LS_KEY, JSON.stringify(deduped));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const existingSnap = await getDocs(collection(firestoreDb, 'sales_product_base'));
+    const wb = writeBatch(firestoreDb);
+    existingSnap.docs.forEach((d) => wb.delete(d.ref));
+
+    const chunkSize = 1800;
+    for (let i = 0; i < deduped.length; i += chunkSize) {
+      const chunkId = `chunk_${Math.floor(i / chunkSize)}`;
+      const chunkItems = JSON.parse(JSON.stringify(deduped.slice(i, i + chunkSize), (_k, v) => (v === undefined ? null : v)));
+      wb.set(doc(firestoreDb, 'sales_product_base', chunkId), {
+        items: chunkItems,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    await wb.commit();
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+// ==========================================
+// TABLEROS PERSONALIZADOS DE VENTA (store_config/sales_custom_charts)
+// ==========================================
+const SALES_CUSTOM_CHARTS_LS_KEY = 'pampero_sales_custom_charts_v1';
+
+export function subscribeToCustomSalesCharts(
+  onUpdate: (charts: CustomSalesChartConfig[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_CUSTOM_CHARTS_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      doc(firestoreDb, 'store_config', 'sales_custom_charts'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { charts?: CustomSalesChartConfig[] } | undefined;
+        const list = Array.isArray(data?.charts) ? data.charts : [];
+        try {
+          localStorage.setItem(SALES_CUSTOM_CHARTS_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Custom charts listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveCustomSalesCharts(
+  charts: CustomSalesChartConfig[]
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    localStorage.setItem(SALES_CUSTOM_CHARTS_LS_KEY, JSON.stringify(charts));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(
+      JSON.stringify(charts, (_k, v) => (v === undefined ? null : v))
+    );
+    await setDoc(
+      doc(firestoreDb, 'store_config', 'sales_custom_charts'),
+      {
+        charts: cleaned,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+// ==========================================
+// COPIA DE SEGURIDAD COMPLETA & RESTAURACIÓN
+// ==========================================
+export const FULL_BACKUP_COLLECTIONS: Array<{
+  key: string;
+  group: string;
+  label: string;
+}> = [
+  { key: 'productos', group: 'Catálogo & Tienda', label: 'Productos (principal)' },
+  { key: 'products', group: 'Catálogo & Tienda', label: 'Productos (espejo)' },
+  { key: 'promotions', group: 'Catálogo & Tienda', label: 'Promociones' },
+  { key: 'branches', group: 'Catálogo & Tienda', label: 'Sucursales' },
+  { key: 'store_config', group: 'Catálogo & Tienda', label: 'Configuración, tema y textos' },
+  { key: 'lookbook', group: 'Catálogo & Tienda', label: 'Lookbook' },
+  { key: 'simulator_config', group: 'Catálogo & Tienda', label: 'Simulador uniformes' },
+  { key: 'crm_orders', group: 'CRM & Operaciones', label: 'Seguimiento pedidos' },
+  { key: 'crm_deleted_orders', group: 'CRM & Operaciones', label: 'Historial / cerrados pedidos' },
+  { key: 'crm_leads_visitas', group: 'CRM & Operaciones', label: 'Visitas comerciales' },
+  { key: 'crm_tareas', group: 'CRM & Operaciones', label: 'Tareas Kanban' },
+  { key: 'crm_calendar_events', group: 'CRM & Operaciones', label: 'Eventos calendario' },
+  { key: 'crm_pedidos_proveedor', group: 'CRM & Operaciones', label: 'Pedidos proveedor' },
+  { key: 'crm_order_shortages', group: 'CRM & Operaciones', label: 'Faltantes de stock' },
+  { key: 'crm_expenses', group: 'CRM & Operaciones', label: 'Gastos CRM' },
+  { key: 'crm_sales', group: 'CRM & Operaciones', label: 'Cierres CRM previos' },
+  { key: 'crm_contacts', group: 'CRM & Operaciones', label: 'Base contactos' },
+  { key: 'crm_sizing_campaigns', group: 'CRM & Operaciones', label: 'Campañas de talles' },
+  { key: 'crm_employee_sizes', group: 'CRM & Operaciones', label: 'Talles cargados' },
+  { key: 'sales_batches', group: 'Módulo Venta', label: 'Lotes Base_General' },
+  { key: 'sales_no_ventas', group: 'Módulo Venta', label: 'Base_No_Ventas' },
+  { key: 'sales_cuenta_corriente', group: 'Módulo Venta', label: 'Cuenta_Corriente activa' },
+  { key: 'sales_historial_cobros', group: 'Módulo Venta', label: 'Historial_Cobros' },
+  { key: 'sales_product_base', group: 'Módulo Venta', label: 'Base_Producto' },
+  { key: 'rrhh_legajos', group: 'RRHH & Costos', label: 'RRHH Legajos' },
+  { key: 'rrhh_fichajes', group: 'RRHH & Costos', label: 'RRHH Fichajes' },
+  { key: 'rrhh_settings', group: 'RRHH & Costos', label: 'RRHH Horarios y config' },
+  { key: 'finance_checks', group: 'RRHH & Costos', label: 'Cheques (Costos)' },
+  { key: 'finance_expense_invoices', group: 'RRHH & Costos', label: 'Facturas de gastos' },
+  { key: 'finance_petty_cash', group: 'RRHH & Costos', label: 'Caja chica' },
+  { key: 'employees', group: 'Equipo & Mensajes', label: 'Colaboradores (principal)' },
+  { key: 'empleados', group: 'Equipo & Mensajes', label: 'Colaboradores (espejo)' },
+  { key: 'users', group: 'Equipo & Mensajes', label: 'Usuarios registrados' },
+  { key: 'usuarios', group: 'Equipo & Mensajes', label: 'Usuarios (espejo)' },
+  { key: 'internal_chat_threads', group: 'Equipo & Mensajes', label: 'Hilos de chat' },
+  { key: 'internal_chat_messages', group: 'Equipo & Mensajes', label: 'Mensajes de chat' },
+];
+
+const ALLOWED_BACKUP_COLLECTION_KEYS = new Set(FULL_BACKUP_COLLECTIONS.map((c) => c.key));
+
+export interface FullSystemBackupFile {
+  app: 'pampero_gran_mendoza';
+  schemaVersion: number;
+  exportedAt: string;
+  exportedBy?: string;
+  totalDocuments: number;
+  counts: Record<string, number>;
+  collections: Record<string, Record<string, Record<string, unknown>>>;
+}
+
+export async function exportFullSystemBackup(
+  exportedBy?: string,
+  onProgress?: (label: string, index: number, total: number) => void
+): Promise<{ success: boolean; backup?: FullSystemBackupFile; error?: string }> {
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) {
+    return { success: false, error: 'No hay conexión activa con Cloud Firestore.' };
+  }
+
+  const collections: Record<string, Record<string, Record<string, unknown>>> = {};
+  const counts: Record<string, number> = {};
+  let totalDocuments = 0;
+
+  try {
+    for (let i = 0; i < FULL_BACKUP_COLLECTIONS.length; i++) {
+      const col = FULL_BACKUP_COLLECTIONS[i];
+      if (onProgress) onProgress(col.label, i + 1, FULL_BACKUP_COLLECTIONS.length);
+      try {
+        const snap = await getDocs(collection(firestoreDb, col.key));
+        const colDocs: Record<string, Record<string, unknown>> = {};
+        snap.docs.forEach((d) => {
+          colDocs[d.id] = d.data() as Record<string, unknown>;
+        });
+        collections[col.key] = colDocs;
+        counts[col.key] = snap.docs.length;
+        totalDocuments += snap.docs.length;
+      } catch (err) {
+        console.warn(`[BACKUP] No se pudo leer colección ${col.key}:`, err);
+        collections[col.key] = {};
+        counts[col.key] = 0;
+      }
+    }
+
+    return {
+      success: true,
+      backup: {
+        app: 'pampero_gran_mendoza',
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        exportedBy: exportedBy || 'admin',
+        totalDocuments,
+        counts,
+        collections,
+      },
+    };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export function validateSystemBackupPayload(raw: unknown): FullSystemBackupFile | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.app !== 'pampero_gran_mendoza') return null;
+  if (!obj.collections || typeof obj.collections !== 'object' || Array.isArray(obj.collections)) {
+    return null;
+  }
+
+  const cleanCollections: Record<string, Record<string, Record<string, unknown>>> = {};
+  const counts: Record<string, number> = {};
+  let totalDocuments = 0;
+
+  Object.entries(obj.collections as Record<string, unknown>).forEach(([colName, docsVal]) => {
+    if (!ALLOWED_BACKUP_COLLECTION_KEYS.has(colName)) return;
+    if (!docsVal || typeof docsVal !== 'object' || Array.isArray(docsVal)) return;
+
+    const cleanDocs: Record<string, Record<string, unknown>> = {};
+    Object.entries(docsVal as Record<string, unknown>).forEach(([docId, docData]) => {
+      if (!docId || docId.includes('/')) return;
+      if (!docData || typeof docData !== 'object' || Array.isArray(docData)) return;
+      cleanDocs[docId] = docData as Record<string, unknown>;
+    });
+    const len = Object.keys(cleanDocs).length;
+    cleanCollections[colName] = cleanDocs;
+    counts[colName] = len;
+    totalDocuments += len;
+  });
+
+  if (totalDocuments === 0) return null;
+
+  return {
+    app: 'pampero_gran_mendoza',
+    schemaVersion: Number(obj.schemaVersion) || 1,
+    exportedAt: String(obj.exportedAt || ''),
+    exportedBy: obj.exportedBy ? String(obj.exportedBy) : undefined,
+    totalDocuments,
+    counts,
+    collections: cleanCollections,
+  };
+}
+
+export async function restoreFullSystemBackup(
+  backup: FullSystemBackupFile,
+  onProgress?: (label: string, restoredSoFar: number, total: number) => void
+): Promise<{ success: boolean; restoredCount: number; error?: string }> {
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) {
+    return { success: false, restoredCount: 0, error: 'No hay conexión activa con Cloud Firestore.' };
+  }
+
+  const queue: Array<{ colName: string; docId: string; data: Record<string, unknown> }> = [];
+  Object.entries(backup.collections).forEach(([colName, docsObj]) => {
+    if (!ALLOWED_BACKUP_COLLECTION_KEYS.has(colName)) return;
+    Object.entries(docsObj || {}).forEach(([docId, data]) => {
+      if (!docId || docId.includes('/') || !data || typeof data !== 'object') return;
+      queue.push({ colName, docId, data });
+    });
+  });
+
+  if (queue.length === 0) {
+    return { success: false, restoredCount: 0, error: 'El respaldo no contiene documentos válidos.' };
+  }
+
+  let restoredCount = 0;
+  try {
+    for (let i = 0; i < queue.length; i += 200) {
+      const slice = queue.slice(i, i + 200);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((item) => {
+        const cleaned = JSON.parse(
+          JSON.stringify(item.data, (_k, v) => (v === undefined ? null : v))
+        );
+        wb.set(doc(firestoreDb, item.colName, item.docId), cleaned, { merge: true });
+      });
+      await wb.commit();
+      restoredCount += slice.length;
+      if (onProgress) {
+        onProgress(slice[slice.length - 1].colName, restoredCount, queue.length);
+      }
+    }
+    return { success: true, restoredCount };
+  } catch (err: any) {
+    return {
+      success: false,
+      restoredCount,
+      error: err?.message || String(err),
+    };
+  }
+}
+
+
 
 
 

@@ -52,6 +52,8 @@ export interface UserSession {
   canControlTasks?: boolean;
   allowedTabs?: string[];
   crmTabs?: CRMTabKey[];
+  salesTabs?: SalesTabPermissionKey[];
+  salesTabsConfigured?: boolean;
   panelTabsConfigured?: boolean;
   rrhhConfigured?: boolean;
   canManageRRHH?: boolean;
@@ -68,14 +70,25 @@ export interface Seller {
 
 export type CRMTabKey = 'visits' | 'board' | 'tasks' | 'calendar' | 'suppliers' | 'costs';
 
+export type SalesTabPermissionKey =
+  | 'tableros'
+  | 'carga_publico'
+  | 'carga_empresas'
+  | 'carga_no_venta'
+  | 'control_cierres'
+  | 'cuenta_corriente'
+  | 'bases';
+
 export interface EmployeeAccount {
   id: string;
   name: string;
   email: string;
   password?: string;
   role: 'employee';
-  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin']
+  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin', 'sales']
   crmTabs?: CRMTabKey[]; // CRM specific tab permissions
+  salesTabs?: SalesTabPermissionKey[]; // Venta module granular tab permissions
+  salesTabsConfigured?: boolean;
   crmTasksConfigured?: boolean;
   crmCalendarConfigured?: boolean;
   panelTabsConfigured?: boolean;
@@ -824,9 +837,32 @@ export interface CRMOrder {
   clientApprovalStatus?: 'pendiente' | 'aprobada' | 'rechazada' | 'approved' | 'rejected';
   clientApprovalDate?: string;
   clientRejectionReason?: string;
+  clientRejectionDate?: string;
+  deletedFromCRM?: boolean;
+  deletedAt?: string;
+  deletedReason?: string;
+  deletedBy?: string;
   archivedToHistory?: boolean;
   archivedAt?: string;
   retiredAt?: string;
+}
+
+export interface DeletedCRMOrderRecord {
+  id: string;
+  orderNumber?: string;
+  trackingCode?: string;
+  date?: string;
+  clientName: string;
+  clientEmail?: string;
+  userId?: string;
+  branch?: string;
+  seller?: string;
+  totalUnits?: number;
+  totalEstimated?: number;
+  items?: any[];
+  deletedAt: string;
+  deletedReason?: string;
+  deletedBy?: string;
 }
 
 export type LeadVisitStatus = 'programada' | 'realizada' | 'presupuesto_enviado' | 'cerrada' | 'cancelada';
@@ -1291,14 +1327,18 @@ export interface RRHHCheckInRecord {
   employeeId: string;
   employeeName: string;
   employeeEmail: string;
-  branch: string; // Local donde marcó llegada
+  type?: 'entry' | 'exit'; // 'entry' = Entrada (default para registros previos), 'exit' = Salida
+  branch: string; // Local donde marcó entrada o salida
   expectedBranch?: string;
   expectedStart?: string;
+  expectedEnd?: string;
   timestamp: string; // ISO datetime exacto
   dateStr: string; // YYYY-MM-DD
   timeStr: string; // HH:mm:ss exacto
-  status: 'on_time' | 'late' | 'wrong_branch';
+  status: 'on_time' | 'late' | 'early_exit' | 'wrong_branch';
   lateMinutes?: number;
+  earlyLeaveMinutes?: number;
+  pairedEntryId?: string;
   location?: RRHHCheckInLocation;
   locationError?: string;
   note?: string;
@@ -1360,5 +1400,148 @@ export interface CRMContactRecord {
   updatedAt: string;
 }
 
+// ==========================================
+// MÓDULO VENTA (Base_General, Empresas, No Venta, Cta Cte, Base Producto)
+// ==========================================
+export type SalesClientType = 'Salón' | 'Empresa';
+export type SalesCompanyType = 'EMPRESA NUEVA' | 'EMPRESA HISTÓRICA' | '';
 
+export interface SalesGeneralRow {
+  id: string;
+  batchId: string;
+  // 25 columnas exactas de Base_General
+  dateIso: string; // YYYY-MM-DD
+  fecha: string; // d/M/yyyy
+  local: string; // CIUDAD | LUJAN DE CUYO | MAIPU | ...
+  vendedor: string; // General | Nombre libre
+  factura: string;
+  tipoCliente: SalesClientType;
+  cliente: string;
+  codigo: string;
+  detalle: string;
+  cantidad: number;
+  precioUnitario: number;
+  efectivo: number;
+  debito: number;
+  credito: number;
+  mercadoPago: number;
+  modo: number;
+  cuentaCorriente: number;
+  cheque: number;
+  tipoEmpresa: SalesCompanyType;
+  paymentDateIso?: string;
+  fechaPago: string;
+  mesAnioPago: string; // YYYY-MM (ej: 2026-12)
+  mesAnio: string; // ej: diciembre 2026
+  dia: string; // ej: 2-Martes
+  total: number;
+  hora: string; // HH:mm:ss
+  horaGraf: string; // 2 dígitos '09'..'20'
+}
 
+export interface SalesBatchRecord {
+  id: string;
+  source: 'publico' | 'empresas' | 'historico';
+  branch: string;
+  dateIso: string;
+  comprobante?: string;
+  rows: SalesGeneralRow[];
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SalesNoVentaRecord {
+  id: string;
+  dateIso: string;
+  fecha: string;
+  hora: string;
+  horaGraf: number;
+  local: string;
+  vendedor: string;
+  codigo: string;
+  articulo: string;
+  sector: string;
+  razon: string;
+  createdBy?: string;
+  createdAt: string;
+}
+
+export interface SalesCuentaCorrienteRecord {
+  id: string;
+  cuit: string;
+  cliente: string;
+  fechaFactura: string;
+  fechaFacturaIso: string;
+  comprobante: string;
+  origen: SalesClientType;
+  montoDeuda: number;
+  fechaPagoIso?: string;
+  medioPago?: string;
+  observaciones?: string;
+  highlightColor?: 'none' | 'yellow' | 'orange' | 'red' | 'cyan' | 'green';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SalesHistorialCobroRecord {
+  id: string;
+  cuit: string;
+  cliente: string;
+  fechaFactura: string;
+  fechaFacturaIso?: string;
+  comprobante: string;
+  origen: SalesClientType;
+  monto: number;
+  fechaPago: string;
+  fechaPagoIso: string;
+  medioPago: string;
+  observaciones?: string;
+  settledBy?: string;
+  settledAt: string;
+}
+
+export interface SalesBaseProductoItem {
+  code: string;
+  name: string;
+  sector: string;
+  price?: number;
+  corpPrice?: number;
+  updatedAt?: string;
+}
+
+export type CustomSalesChartSource = 'ventas' | 'no_ventas';
+export type CustomSalesChartType = 'bars' | 'donut' | 'line' | 'table';
+export type CustomSalesChartGroupBy =
+  | 'local'
+  | 'vendedor'
+  | 'mesYm'
+  | 'anio'
+  | 'producto'
+  | 'tipoCliente'
+  | 'tipoEmpresa'
+  | 'dia'
+  | 'horaGraf'
+  | 'medioPago'
+  | 'cliente'
+  | 'razon'
+  | 'sector';
+export type CustomSalesChartMetric =
+  | 'total'
+  | 'cantidad'
+  | 'tickets'
+  | 'ticketPromedio'
+  | 'noVentasCount';
+
+export interface CustomSalesChartConfig {
+  id: string;
+  title: string;
+  source: CustomSalesChartSource;
+  chartType: CustomSalesChartType;
+  groupBy: CustomSalesChartGroupBy;
+  metric: CustomSalesChartMetric;
+  yearFilter?: string; // 'TODOS' | '2025' | '2026' ...
+  topLimit?: number; // 0 = todos, 10, 15, 25
+  width?: 'half' | 'full';
+  createdAt: string;
+}

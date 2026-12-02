@@ -322,70 +322,72 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
     | 'crm_card'
   >('navbar');
   const [currentTheme, setCurrentTheme] = useState<ThemeConfig>(theme);
+  const currentThemeRef = useRef<ThemeConfig>(theme);
+  currentThemeRef.current = currentTheme;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [highlightTarget, setHighlightTarget] = useState<string | null>(null);
   const liveSaveDebounceRef = useRef<any>(null);
 
   // Sync state if prop changes
   useEffect(() => {
+    currentThemeRef.current = theme;
     setCurrentTheme(theme);
   }, [theme]);
 
   // Real-time theme update helper: immediately saves to localStorage, updates parent app, and debounces Firestore
   const applyLiveChange = (field: keyof ThemeConfig, value: any) => {
-    setCurrentTheme((prev) => {
-      const updated: ThemeConfig = { ...prev, [field]: value };
-      if (field === 'customLogoUrl') {
-        updated.logoUrl = value;
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('pampero_custom_logo', value);
-        }
-      }
-      if (field === 'logoHeight') {
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('pampero_logo_height', value.toString());
-        }
-      }
-      onUpdateTheme(updated);
+    const updated: ThemeConfig = { ...currentThemeRef.current, [field]: value };
+    if (field === 'customLogoUrl') {
+      updated.logoUrl = value;
       if (typeof window !== 'undefined') {
-        localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
-        localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
+        localStorage.setItem('pampero_custom_logo', value);
       }
-      if (liveSaveDebounceRef.current) {
-        clearTimeout(liveSaveDebounceRef.current);
+    }
+    if (field === 'logoHeight') {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('pampero_logo_height', value.toString());
       }
-      liveSaveDebounceRef.current = setTimeout(() => {
-        saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
-      }, 400);
-      return updated;
-    });
+    }
+    currentThemeRef.current = updated;
+    setCurrentTheme(updated);
+    onUpdateTheme(updated);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
+      localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
+    }
+    if (liveSaveDebounceRef.current) {
+      clearTimeout(liveSaveDebounceRef.current);
+    }
+    liveSaveDebounceRef.current = setTimeout(() => {
+      saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
+    }, 400);
   };
 
   const applyLiveTextChange = (field: keyof SiteTextsConfig, value: string) => {
-    setCurrentTheme((prev) => {
-      const currentSiteTexts = prev.siteTexts || prev.screenTexts || {};
-      const updatedSiteTexts: SiteTextsConfig = {
-        ...currentSiteTexts,
-        [field]: value,
-      };
-      const updated: ThemeConfig = {
-        ...prev,
-        siteTexts: updatedSiteTexts,
-        screenTexts: updatedSiteTexts,
-      };
-      onUpdateTheme(updated);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
-        localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
-      }
-      if (liveSaveDebounceRef.current) {
-        clearTimeout(liveSaveDebounceRef.current);
-      }
-      liveSaveDebounceRef.current = setTimeout(() => {
-        saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
-      }, 400);
-      return updated;
-    });
+    const prev = currentThemeRef.current;
+    const currentSiteTexts = prev.siteTexts || prev.screenTexts || {};
+    const updatedSiteTexts: SiteTextsConfig = {
+      ...currentSiteTexts,
+      [field]: value,
+    };
+    const updated: ThemeConfig = {
+      ...prev,
+      siteTexts: updatedSiteTexts,
+      screenTexts: updatedSiteTexts,
+    };
+    currentThemeRef.current = updated;
+    setCurrentTheme(updated);
+    onUpdateTheme(updated);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
+      localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
+    }
+    if (liveSaveDebounceRef.current) {
+      clearTimeout(liveSaveDebounceRef.current);
+    }
+    liveSaveDebounceRef.current = setTimeout(() => {
+      saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
+    }, 400);
   };
 
   const handleSaveAllTheme = async () => {

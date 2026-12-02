@@ -2943,6 +2943,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {activeTab === 'security' && (
             <AdminSecurityTab
               triggerSaveNotice={triggerSaveNotice}
+              userSession={userSession}
             />
           )}
 

@@ -65,7 +65,7 @@ interface CRMCalendarTabProps {
   theme?: ThemeConfig;
 }
 
-type CalendarSourceKind = 'all' | 'task' | 'visit' | 'order' | 'custom' | 'holiday';
+type CalendarSourceKind = 'all' | 'due' | 'task' | 'visit' | 'order' | 'custom' | 'holiday';
 
 interface UnifiedCalendarEntry {
   uid: string;
@@ -75,6 +75,7 @@ interface UnifiedCalendarEntry {
   time?: string;
   title: string;
   subtitle?: string;
+  originReason: string;
   branch?: string;
   responsible?: string;
   badgeText: string;
@@ -82,6 +83,7 @@ interface UnifiedCalendarEntry {
   bgClass: string;
   textClass: string;
   borderClass: string;
+  isDueDate?: boolean;
   isCompleted?: boolean;
   isOverdue?: boolean;
   visibilityLabel?: string;
@@ -118,43 +120,43 @@ const CUSTOM_TYPE_META: Record<
     label: 'Vencimiento',
     colorHex: '#DC2626',
     bgClass: 'bg-red-50',
-    textClass: 'text-red-900',
-    borderClass: 'border-red-300',
+    textClass: 'text-red-950',
+    borderClass: 'border-red-400',
   },
   tarea: {
-    label: 'Tarea',
-    colorHex: '#D97706',
-    bgClass: 'bg-amber-50',
-    textClass: 'text-amber-900',
-    borderClass: 'border-amber-300',
+    label: 'Tarea Manual',
+    colorHex: '#EA580C',
+    bgClass: 'bg-orange-50',
+    textClass: 'text-orange-950',
+    borderClass: 'border-orange-300',
   },
   seguimiento: {
     label: 'Seguimiento',
     colorHex: '#2563EB',
     bgClass: 'bg-blue-50',
-    textClass: 'text-blue-900',
+    textClass: 'text-blue-950',
     borderClass: 'border-blue-300',
   },
   visita: {
     label: 'Visita',
     colorHex: '#7C3AED',
     bgClass: 'bg-purple-50',
-    textClass: 'text-purple-900',
+    textClass: 'text-purple-950',
     borderClass: 'border-purple-300',
   },
   reunion: {
     label: 'Reunión',
     colorHex: '#0D9488',
     bgClass: 'bg-teal-50',
-    textClass: 'text-teal-900',
+    textClass: 'text-teal-950',
     borderClass: 'border-teal-300',
   },
   otro: {
     label: 'Recordatorio',
-    colorHex: '#4B5563',
-    bgClass: 'bg-neutral-100',
-    textClass: 'text-neutral-900',
-    borderClass: 'border-neutral-300',
+    colorHex: '#475569',
+    bgClass: 'bg-slate-100',
+    textClass: 'text-slate-900',
+    borderClass: 'border-slate-300',
   },
 };
 
@@ -361,25 +363,36 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       const isDone = task.columnId === 'completado' || task.columnId === 'completada' || Number(task.progressPercent || 0) >= 100;
 
       if (due) {
+        const taskOverdue = !isDone && due < todayStr;
         list.push({
           uid: `task-due-${task.id}-${due}`,
           source: 'task',
-          eventType: 'tarea',
+          eventType: 'vencimiento',
           date: due,
           time: task.dueTime,
           title: fixUtf8Encoding(task.title),
           subtitle: task.description
             ? fixUtf8Encoding(task.description)
             : `Avance: ${task.progressPercent || 0}%${task.tags?.length ? ` · ${task.tags.join(', ')}` : ''}`,
+          originReason: isDone
+            ? 'Fecha de vencimiento de la tarea (ya completada)'
+            : taskOverdue
+            ? 'Fecha de vencimiento de tarea ya pasada (ATRASADA)'
+            : 'Fecha de vencimiento configurada en la tarea',
           branch: task.branch,
           responsible: fixUtf8Encoding(respDisplay),
-          badgeText: isDone ? 'Tarea Completada' : `Vence Tarea (${task.importance.toUpperCase()})`,
-          colorHex: '#DC2626',
-          bgClass: 'bg-red-50',
-          textClass: 'text-red-900',
-          borderClass: 'border-red-300',
+          badgeText: isDone
+            ? 'Tarea Completada'
+            : taskOverdue
+            ? `VENCIDA (${task.importance.toUpperCase()})`
+            : `Vence Tarea (${task.importance.toUpperCase()})`,
+          colorHex: isDone ? '#059669' : taskOverdue ? '#B91C1C' : '#DC2626',
+          bgClass: isDone ? 'bg-emerald-50' : taskOverdue ? 'bg-red-100' : 'bg-red-50',
+          textClass: isDone ? 'text-emerald-900' : 'text-red-950',
+          borderClass: isDone ? 'border-emerald-300' : taskOverdue ? 'border-red-500' : 'border-red-400',
+          isDueDate: true,
           isCompleted: isDone,
-          isOverdue: !isDone && due < todayStr,
+          isOverdue: taskOverdue,
         });
       }
 
@@ -391,14 +404,16 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           eventType: 'tarea',
           date: act,
           title: `[Programada] ${fixUtf8Encoding(task.title)}`,
-          subtitle: 'Activación programada de tarea',
+          subtitle: task.description ? fixUtf8Encoding(task.description) : 'Activación programada en tablero de tareas',
+          originReason: 'Fecha programada para activar/iniciar la tarea',
           branch: task.branch,
           responsible: fixUtf8Encoding(respDisplay),
-          badgeText: 'Activación Tarea',
-          colorHex: '#DC2626',
-          bgClass: 'bg-red-50',
-          textClass: 'text-red-900',
-          borderClass: 'border-red-300',
+          badgeText: 'Inicio Programado',
+          colorHex: '#EA580C',
+          bgClass: 'bg-orange-50',
+          textClass: 'text-orange-950',
+          borderClass: 'border-orange-300',
+          isCompleted: isDone,
         });
       }
 
@@ -421,13 +436,14 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
                 time: task.dueTime,
                 title: `[Semanal] ${fixUtf8Encoding(task.title)}`,
                 subtitle: task.description ? fixUtf8Encoding(task.description) : 'Tarea periódica semanal',
+                originReason: 'Repetición semanal configurada en Tareas (no es vencimiento)',
                 branch: task.branch,
                 responsible: fixUtf8Encoding(respDisplay),
                 badgeText: 'Tarea Semanal',
-                colorHex: '#DC2626',
-                bgClass: 'bg-red-50',
-                textClass: 'text-red-900',
-                borderClass: 'border-red-300',
+                colorHex: '#EA580C',
+                bgClass: 'bg-orange-50/80',
+                textClass: 'text-orange-900',
+                borderClass: 'border-orange-300',
               });
             }
           }
@@ -466,12 +482,13 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           date: visitDate,
           title: `${fixUtf8Encoding(visit.companyName)}${visit.trackingCode ? ` (${visit.trackingCode})` : ''}`,
           subtitle: fixUtf8Encoding(visit.objective || visit.nextStep || 'Visita / Contacto comercial'),
+          originReason: 'Fecha de visita / contacto comercial cargada en la ficha',
           branch: visit.branch,
           responsible: fixUtf8Encoding(visit.seller || 'Sin asignar'),
           badgeText: 'Visita Comercial',
           colorHex: '#7C3AED',
           bgClass: 'bg-purple-50',
-          textClass: 'text-purple-900',
+          textClass: 'text-purple-950',
           borderClass: 'border-purple-300',
           locationText: visit.companyLocation,
           locationUrl: visit.locationUrl,
@@ -479,6 +496,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       }
 
       if (nextDate && nextDate !== visitDate) {
+        const nextIsOverdue = nextDate < todayStr && visit.status !== 'cerrada' && !visit.archivedToHistory;
         list.push({
           uid: `visit-next-${visit.id}-${nextDate}`,
           source: 'visit',
@@ -486,13 +504,18 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           date: nextDate,
           title: `${fixUtf8Encoding(visit.companyName)}${visit.trackingCode ? ` (${visit.trackingCode})` : ''}`,
           subtitle: `Próximo paso: ${fixUtf8Encoding(visit.nextStep || visit.objective || 'Seguimiento comercial')}`,
+          originReason: nextIsOverdue
+            ? 'Fecha de próximo paso de visita ya vencida (pendiente de cierre)'
+            : 'Fecha de próximo paso agendada dentro de Visitas Comerciales',
           branch: visit.branch,
           responsible: fixUtf8Encoding(visit.seller || 'Sin asignar'),
-          badgeText: 'Próx. Paso Visita',
-          colorHex: '#7C3AED',
-          bgClass: 'bg-purple-50',
-          textClass: 'text-purple-900',
-          borderClass: 'border-purple-300',
+          badgeText: nextIsOverdue ? 'Próx. Paso Vencido' : 'Próx. Paso Visita',
+          colorHex: nextIsOverdue ? '#DC2626' : '#C026D3',
+          bgClass: nextIsOverdue ? 'bg-red-50' : 'bg-fuchsia-50',
+          textClass: nextIsOverdue ? 'text-red-950' : 'text-fuchsia-950',
+          borderClass: nextIsOverdue ? 'border-red-400' : 'border-fuchsia-300',
+          isDueDate: true,
+          isOverdue: nextIsOverdue,
           locationText: visit.companyLocation,
           locationUrl: visit.locationUrl,
         });
@@ -520,10 +543,13 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         return;
       }
 
-      const orderDate = toIsoDateOnly((order as any).estimatedDeliveryDate || order.date);
+      const estDeliveryIso = toIsoDateOnly((order as any).estimatedDeliveryDate);
+      const orderDate = estDeliveryIso || toIsoDateOnly(order.date);
       if (!orderDate) return;
       const daysOld = Math.floor((Date.now() - new Date(order.date).getTime()) / (1000 * 60 * 60 * 24));
-      const isDelayed = daysOld > 7 && (order.status === 'cotizacion' || order.status === 'sena_50');
+      const isDelayed =
+        (daysOld > 7 && (order.status === 'cotizacion' || order.status === 'sena_50')) ||
+        (Boolean(estDeliveryIso) && estDeliveryIso! < todayStr);
 
       list.push({
         uid: `order-${order.id}-${orderDate}`,
@@ -532,13 +558,25 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         date: orderDate,
         title: `${fixUtf8Encoding(order.clientName)} (${order.trackingCode || order.orderNumber || order.id.slice(-6)})`,
         subtitle: `${order.totalUnits || 0} prendas · Fase: ${fixUtf8Encoding(order.columnId || order.status)}`,
+        originReason: estDeliveryIso
+          ? estDeliveryIso < todayStr
+            ? 'Fecha estimada de entrega cargada en el pedido (VENCIDA / DEMORADA)'
+            : 'Fecha estimada de entrega cargada en la ficha del pedido'
+          : 'Fecha de alta del pedido en Seguimiento (sin entrega estimada cargada)',
         branch: order.branch,
         responsible: fixUtf8Encoding(order.seller || 'Sin asignar'),
-        badgeText: isDelayed ? 'Seguimiento Demorado' : 'Seguimiento Pedido',
-        colorHex: '#2563EB',
-        bgClass: 'bg-blue-50',
-        textClass: 'text-blue-900',
-        borderClass: isDelayed ? 'border-blue-500' : 'border-blue-300',
+        badgeText: estDeliveryIso
+          ? isDelayed
+            ? 'Entrega Demorada'
+            : 'Entrega Estimada'
+          : isDelayed
+          ? 'Seguimiento Demorado'
+          : 'Alta de Pedido',
+        colorHex: isDelayed ? '#E11D48' : '#2563EB',
+        bgClass: isDelayed ? 'bg-rose-50' : 'bg-blue-50',
+        textClass: isDelayed ? 'text-rose-950' : 'text-blue-950',
+        borderClass: isDelayed ? 'border-rose-400' : 'border-blue-300',
+        isDueDate: Boolean(estDeliveryIso),
         isOverdue: isDelayed,
         locationText: order.companyLocation,
         locationUrl: order.locationUrl,
@@ -551,12 +589,72 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       const dateIso = toIsoDateOnly(ev.date);
       if (!dateIso) return;
       const meta = CUSTOM_TYPE_META[ev.eventType] || CUSTOM_TYPE_META.otro;
+      const isInvoiceDue = ev.id.startsWith('REM-INV-');
+      const isVisitRem = ev.id.startsWith('REM-VIS-');
+      const isOrderRem = ev.id.startsWith('REM-ORD-');
+      const isObsRem = isVisitRem || isOrderRem;
+      const isDue = ev.eventType === 'vencimiento' || isInvoiceDue;
+      const isOverdueCustom = !ev.completed && dateIso < todayStr && isDue;
+
       const visibilityLabel =
         ev.visibilityType === 'all'
           ? 'Todos'
           : ev.visibilityType === 'branch'
           ? `Solo ${ev.branch || 'sucursal'}`
           : `Privado (${ev.visibleToUsers?.length || 0} usuarios)`;
+
+      const originReason = isInvoiceDue
+        ? 'Vencimiento de factura sincronizado desde Costos & Finanzas'
+        : isVisitRem
+        ? 'Recordatorio guardado desde observaciones de Visitas Comerciales'
+        : isOrderRem
+        ? 'Recordatorio guardado desde observaciones de Seguimiento Empresas'
+        : isDue
+        ? 'Fecha de vencimiento cargada manualmente en el Calendario'
+        : `Evento tipo "${meta.label}" creado manualmente en el Calendario`;
+
+      const badgeText = ev.completed
+        ? `${meta.label} · Hecho`
+        : isInvoiceDue
+        ? isOverdueCustom
+          ? 'Vto. Factura VENCIDA'
+          : 'Vto. Factura'
+        : isVisitRem
+        ? 'Recordatorio Visita'
+        : isOrderRem
+        ? 'Recordatorio Seguim.'
+        : isOverdueCustom
+        ? 'Vencimiento PASADO'
+        : meta.label;
+
+      const colorHex = ev.completed
+        ? '#059669'
+        : isObsRem
+        ? '#4F46E5'
+        : isOverdueCustom
+        ? '#B91C1C'
+        : meta.colorHex;
+      const bgClass = ev.completed
+        ? 'bg-emerald-50'
+        : isObsRem
+        ? 'bg-indigo-50'
+        : isOverdueCustom
+        ? 'bg-red-100'
+        : meta.bgClass;
+      const textClass = ev.completed
+        ? 'text-emerald-900'
+        : isObsRem
+        ? 'text-indigo-950'
+        : isOverdueCustom
+        ? 'text-red-950'
+        : meta.textClass;
+      const borderClass = ev.completed
+        ? 'border-emerald-300'
+        : isObsRem
+        ? 'border-indigo-300'
+        : isOverdueCustom
+        ? 'border-red-500'
+        : meta.borderClass;
 
       list.push({
         uid: `custom-${ev.id}`,
@@ -566,15 +664,17 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         time: ev.time,
         title: fixUtf8Encoding(ev.title),
         subtitle: ev.description ? fixUtf8Encoding(ev.description) : undefined,
+        originReason,
         branch: ev.branch,
         responsible: fixUtf8Encoding(ev.createdBy),
-        badgeText: ev.completed ? `${meta.label} · Hecho` : meta.label,
-        colorHex: '#0D9488',
-        bgClass: 'bg-teal-50',
-        textClass: 'text-teal-900',
-        borderClass: 'border-teal-300',
+        badgeText,
+        colorHex,
+        bgClass,
+        textClass,
+        borderClass,
+        isDueDate: isDue,
         isCompleted: Boolean(ev.completed),
-        isOverdue: !ev.completed && dateIso < todayStr && ev.eventType === 'vencimiento',
+        isOverdue: isOverdueCustom,
         visibilityLabel,
         rawCustomEvent: ev,
       });
@@ -613,6 +713,10 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           date: resolvedDate,
           title: fixUtf8Encoding(h.title),
           subtitle: h.description ? fixUtf8Encoding(h.description) : undefined,
+          originReason:
+            h.scope === 'comercial'
+              ? 'Fecha comercial clave cargada en configuración del calendario'
+              : `Feriado o fecha oficial (${meta.shortLabel})`,
           branch:
             h.scope === 'ciudad'
               ? 'Ciudad'
@@ -626,7 +730,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           badgeText: meta.shortLabel,
           colorHex: '#D97706',
           bgClass: 'bg-amber-50',
-          textClass: 'text-amber-900',
+          textClass: 'text-amber-950',
           borderClass: 'border-amber-300',
           rawHoliday: h,
           linkedPromoTitle: linkedPromo ? fixUtf8Encoding(linkedPromo.title) : undefined,
@@ -655,7 +759,11 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
   const filteredEntries = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return allEntries.filter((item) => {
-      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
+      if (sourceFilter === 'due') {
+        if (!item.isDueDate && !item.isOverdue) return false;
+      } else if (sourceFilter !== 'all' && item.source !== sourceFilter) {
+        return false;
+      }
       if (branchFilter !== 'todos') {
         const b = String(item.branch || '').trim();
         const bLow = b.toLowerCase();
@@ -674,6 +782,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         q &&
         !item.title.toLowerCase().includes(q) &&
         !(item.subtitle || '').toLowerCase().includes(q) &&
+        !(item.originReason || '').toLowerCase().includes(q) &&
         !(item.responsible || '').toLowerCase().includes(q) &&
         !(item.branch || '').toLowerCase().includes(q)
       ) {
@@ -857,126 +966,170 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       </div>
 
       {/* Filters & Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <Filter className="w-4 h-4 text-[#8C827A] mr-1" />
-          {[
-            {
-              key: 'all' as const,
-              label: 'Todos',
-              count: allEntries.length,
-              hex: '#18231C',
-              activeClass: 'bg-[#18231C] text-white border-[#18231C]',
-              idleClass: 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100',
-              badgeActive: 'bg-white/20 text-white',
-              badgeIdle: 'bg-black/10 text-[#18231C]',
-            },
-            {
-              key: 'holiday' as const,
-              label: 'Feriados & Comerciales',
-              count: allEntries.filter((e) => e.source === 'holiday').length,
-              hex: '#D97706',
-              activeClass: 'bg-amber-600 text-white border-amber-700',
-              idleClass: 'bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100',
-              badgeActive: 'bg-white/20 text-white',
-              badgeIdle: 'bg-amber-200/80 text-amber-950',
-            },
-            {
-              key: 'task' as const,
-              label: 'Tareas / Vencimientos',
-              count: allEntries.filter((e) => e.source === 'task').length,
-              hex: '#DC2626',
-              activeClass: 'bg-red-600 text-white border-red-700',
-              idleClass: 'bg-red-50 text-red-950 border-red-300 hover:bg-red-100',
-              badgeActive: 'bg-white/20 text-white',
-              badgeIdle: 'bg-red-200/80 text-red-950',
-            },
-            {
-              key: 'visit' as const,
-              label: 'Visitas Comerciales',
-              count: allEntries.filter((e) => e.source === 'visit').length,
-              hex: '#7C3AED',
-              activeClass: 'bg-purple-600 text-white border-purple-700',
-              idleClass: 'bg-purple-50 text-purple-950 border-purple-300 hover:bg-purple-100',
-              badgeActive: 'bg-white/20 text-white',
-              badgeIdle: 'bg-purple-200/80 text-purple-950',
-            },
-            {
-              key: 'order' as const,
-              label: 'Seguimiento Empresas',
-              count: allEntries.filter((e) => e.source === 'order').length,
-              hex: '#2563EB',
-              activeClass: 'bg-blue-600 text-white border-blue-700',
-              idleClass: 'bg-blue-50 text-blue-950 border-blue-300 hover:bg-blue-100',
-              badgeActive: 'bg-white/20 text-white',
-              badgeIdle: 'bg-blue-200/80 text-blue-950',
-            },
-            {
-              key: 'custom' as const,
-              label: 'Mis Eventos / Privados',
-              count: allEntries.filter((e) => e.source === 'custom').length,
-              hex: '#0D9488',
-              activeClass: 'bg-teal-600 text-white border-teal-700',
-              idleClass: 'bg-teal-50 text-teal-950 border-teal-300 hover:bg-teal-100',
-              badgeActive: 'bg-white/20 text-white',
-              badgeIdle: 'bg-teal-200/80 text-teal-950',
-            },
-          ]
-            .filter((pill) => pill.key === 'all' || pill.count > 0)
-            .map((pill) => {
-              const isSelected = sourceFilter === pill.key;
-              return (
-                <button
-                  key={pill.key}
-                  type="button"
-                  onClick={() => setSourceFilter(pill.key)}
-                  className={`px-2.5 py-1 text-[11px] font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1.5 ${
-                    isSelected ? pill.activeClass : pill.idleClass
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: isSelected ? '#FFFFFF' : pill.hex }}
-                  />
-                  <span>{pill.label}</span>
-                  <span
-                    className={`px-1.5 py-0.2 rounded-xs text-[10px] font-mono tabular-nums ${
-                      isSelected ? pill.badgeActive : pill.badgeIdle
+      <div className="bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <Filter className="w-4 h-4 text-[#8C827A] mr-1" />
+            {[
+              {
+                key: 'all' as const,
+                label: 'Todos',
+                count: allEntries.length,
+                hex: '#18231C',
+                activeClass: 'bg-[#18231C] text-white border-[#18231C]',
+                idleClass: 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100',
+                badgeActive: 'bg-white/20 text-white',
+                badgeIdle: 'bg-black/10 text-[#18231C]',
+              },
+              {
+                key: 'due' as const,
+                label: 'Solo Vencimientos',
+                count: allEntries.filter((e) => e.isDueDate || e.isOverdue).length,
+                hex: '#DC2626',
+                activeClass: 'bg-red-600 text-white border-red-700',
+                idleClass: 'bg-red-50 text-red-950 border-red-300 hover:bg-red-100',
+                badgeActive: 'bg-white/20 text-white',
+                badgeIdle: 'bg-red-200/80 text-red-950',
+              },
+              {
+                key: 'holiday' as const,
+                label: 'Feriados & Comerciales',
+                count: allEntries.filter((e) => e.source === 'holiday').length,
+                hex: '#D97706',
+                activeClass: 'bg-amber-600 text-white border-amber-700',
+                idleClass: 'bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100',
+                badgeActive: 'bg-white/20 text-white',
+                badgeIdle: 'bg-amber-200/80 text-amber-950',
+              },
+              {
+                key: 'task' as const,
+                label: 'Tareas',
+                count: allEntries.filter((e) => e.source === 'task').length,
+                hex: '#EA580C',
+                activeClass: 'bg-orange-600 text-white border-orange-700',
+                idleClass: 'bg-orange-50 text-orange-950 border-orange-300 hover:bg-orange-100',
+                badgeActive: 'bg-white/20 text-white',
+                badgeIdle: 'bg-orange-200/80 text-orange-950',
+              },
+              {
+                key: 'visit' as const,
+                label: 'Visitas Comerciales',
+                count: allEntries.filter((e) => e.source === 'visit').length,
+                hex: '#7C3AED',
+                activeClass: 'bg-purple-600 text-white border-purple-700',
+                idleClass: 'bg-purple-50 text-purple-950 border-purple-300 hover:bg-purple-100',
+                badgeActive: 'bg-white/20 text-white',
+                badgeIdle: 'bg-purple-200/80 text-purple-950',
+              },
+              {
+                key: 'order' as const,
+                label: 'Seguimiento Empresas',
+                count: allEntries.filter((e) => e.source === 'order').length,
+                hex: '#2563EB',
+                activeClass: 'bg-blue-600 text-white border-blue-700',
+                idleClass: 'bg-blue-50 text-blue-950 border-blue-300 hover:bg-blue-100',
+                badgeActive: 'bg-white/20 text-white',
+                badgeIdle: 'bg-blue-200/80 text-blue-950',
+              },
+              {
+                key: 'custom' as const,
+                label: 'Eventos y Recordatorios',
+                count: allEntries.filter((e) => e.source === 'custom').length,
+                hex: '#4F46E5',
+                activeClass: 'bg-indigo-600 text-white border-indigo-700',
+                idleClass: 'bg-indigo-50 text-indigo-950 border-indigo-300 hover:bg-indigo-100',
+                badgeActive: 'bg-white/20 text-white',
+                badgeIdle: 'bg-indigo-200/80 text-indigo-950',
+              },
+            ]
+              .filter((pill) => pill.key === 'all' || pill.count > 0)
+              .map((pill) => {
+                const isSelected = sourceFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setSourceFilter(pill.key)}
+                    className={`px-2.5 py-1 text-[11px] font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                      isSelected ? pill.activeClass : pill.idleClass
                     }`}
                   >
-                    {pill.count}
-                  </span>
-                </button>
-              );
-            })}
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: isSelected ? '#FFFFFF' : pill.hex }}
+                    />
+                    <span>{pill.label}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-xs text-[10px] font-mono tabular-nums ${
+                        isSelected ? pill.badgeActive : pill.badgeIdle
+                      }`}
+                    >
+                      {pill.count}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={branchFilter}
+              disabled={userSession?.role !== 'admin' && !isManager && crmScope === 'branch_only' && Boolean(assignedBranch) && assignedBranch.toLowerCase() !== 'todas'}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer disabled:bg-neutral-100"
+              title="Filtrar eventos del calendario por local"
+            >
+              <option value="todos">Todos los locales</option>
+              {configuredBranchNames.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative min-w-[200px] flex-1 max-w-xs">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar evento, motivo, empresa..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+              />
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <select
-            value={branchFilter}
-            disabled={userSession?.role !== 'admin' && !isManager && crmScope === 'branch_only' && Boolean(assignedBranch) && assignedBranch.toLowerCase() !== 'todas'}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer disabled:bg-neutral-100"
-            title="Filtrar eventos del calendario por local"
-          >
-            <option value="todos">Todos los locales</option>
-            {configuredBranchNames.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
-
-          <div className="relative min-w-[200px] flex-1 max-w-xs">
-            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar evento, empresa, tarea..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
-            />
-          </div>
+        {/* Leyenda de colores */}
+        <div className="pt-2 border-t border-[#ECE5DC] flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-[#5C534A]">
+          <span className="font-black uppercase tracking-wider text-[#18231C]">Referencias de color:</span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-red-600 inline-block" /> Vencimientos (Tareas / Facturas / Manuales)
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-orange-600 inline-block" /> Tareas Programadas / Semanales
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-purple-600 inline-block" /> Visitas
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-fuchsia-600 inline-block" /> Próx. Paso Visita
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-blue-600 inline-block" /> Pedidos / Entregas
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" /> Recordatorios de Observaciones
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-teal-600 inline-block" /> Reuniones
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-amber-600 inline-block" /> Feriados / Comerciales
+          </span>
+          <span className="flex items-center gap-1 font-semibold">
+            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" /> Completados
+          </span>
         </div>
       </div>
 
@@ -1075,13 +1228,20 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
                     {dayItems.slice(0, 3).map((ev) => (
                       <div
                         key={ev.uid}
-                        className={`text-[9px] font-bold px-1 py-0.5 rounded-xs border truncate ${ev.bgClass} ${ev.textClass} ${ev.borderClass} ${
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-xs border border-l-[3px] truncate flex items-center gap-1 ${ev.bgClass} ${ev.textClass} ${ev.borderClass} ${
                           ev.isCompleted ? 'line-through opacity-65' : ''
                         }`}
-                        title={`${ev.badgeText}: ${ev.title}`}
+                        style={{ borderLeftColor: ev.colorHex }}
+                        title={`${ev.badgeText} · ${ev.originReason}\n${ev.title}`}
                       >
-                        {ev.time ? `${ev.time} ` : ''}
-                        {ev.title}
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: ev.colorHex }}
+                        />
+                        <span className="truncate">
+                          {ev.time ? `${ev.time} ` : ''}
+                          {ev.title}
+                        </span>
                       </div>
                     ))}
                     {dayItems.length > 3 && (
@@ -1144,16 +1304,24 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
                 return (
                   <div
                     key={item.uid}
+                    style={{ borderLeftColor: item.colorHex, borderLeftWidth: '4px' }}
                     className={`bg-white p-3 rounded-sm border shadow-2xs space-y-1.5 ${
                       item.isOverdue ? 'border-rose-300 bg-rose-50/20' : 'border-[#DCD4C9]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <span
-                        className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs border ${item.bgClass} ${item.textClass} ${item.borderClass}`}
-                      >
-                        {item.badgeText}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs border ${item.bgClass} ${item.textClass} ${item.borderClass}`}
+                        >
+                          {item.badgeText}
+                        </span>
+                        {item.isDueDate && !item.isCompleted && (
+                          <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-red-600 text-white">
+                            Vencimiento
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-1.5">
                         {item.time && (
                           <span className="text-[10px] font-bold text-[#18231C] flex items-center gap-0.5">
@@ -1186,6 +1354,16 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
                     >
                       {item.title}
                     </h5>
+
+                    <div className="text-[10px] font-medium text-[#5C534A] bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-2 py-1 flex items-start gap-1.5">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0 mt-1"
+                        style={{ backgroundColor: item.colorHex }}
+                      />
+                      <span>
+                        <strong className="text-[#18231C]">Por qué aparece:</strong> {item.originReason}
+                      </span>
+                    </div>
 
                     {item.subtitle && (
                       <p className="text-[11px] text-[#6F6860] leading-snug">{item.subtitle}</p>

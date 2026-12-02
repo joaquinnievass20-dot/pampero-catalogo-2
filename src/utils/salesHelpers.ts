@@ -1,0 +1,747 @@
+import {
+  Product,
+  SalesBaseProductoItem,
+  SalesBatchRecord,
+  SalesCuentaCorrienteRecord,
+  SalesGeneralRow,
+} from '../types';
+
+// Listas exactas según capturas de Google Sheets
+export const SALES_SECTORS = [
+  'INDUSTRIA',
+  'RURAL',
+  'VTV',
+  'INFANTIL',
+  'CALZADOS',
+  'EPP',
+  'ACCESORIOS',
+  'GENERAL',
+  'AVENTURA',
+] as const;
+
+export const SALES_NO_VENTA_REASONS = [
+  'SOLO MIRABA',
+  'MUY CARO',
+  'NO LE GUSTÓ',
+  'FALTA DE STOCK',
+  'NO HAY COLOR',
+  'NO HAY TALLE',
+  'PRENDA SIN PRECIO',
+  'NO LE DIO LA TARJETA',
+  'NO TRABAJAMOS EL MODELO',
+  'SOLO CONSULTABA',
+  'NO ES MUY FEMENINO',
+] as const;
+
+export const SALES_COMPANY_TYPES = [
+  'EMPRESA NUEVA',
+  'EMPRESA HISTÓRICA',
+] as const;
+
+export const SALES_CC_PAYMENT_METHODS = [
+  'EFECTIVO',
+  'DEBITO',
+  'CREDITO',
+  'MP',
+  'MODO',
+  'CHEQUE',
+] as const;
+
+export const SALES_IVA_CONDITIONS = [
+  { value: '21%', label: '21%', multiplier: 1.21 },
+  { value: '10,5%', label: '10,5%', multiplier: 1.105 },
+  { value: 'IVA Exento', label: 'IVA Exento', multiplier: 1.0 },
+] as const;
+
+const MONTHS_ES_LOWER = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+
+const WEEKDAYS_ORDERED = [
+  '7-Domingo',
+  '1-Lunes',
+  '2-Martes',
+  '3-Miércoles',
+  '4-Jueves',
+  '5-Viernes',
+  '6-Sábado',
+];
+
+export const formatARS = (val: number): string => {
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(val) || 0);
+};
+
+export const formatARSCompact = (val: number): string => {
+  const num = Number(val) || 0;
+  const abs = Math.abs(num);
+  const sign = num < 0 ? '-' : '';
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)} M`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(0)} mil`;
+  return `${sign}${Math.round(abs)}`;
+};
+
+export const normalizeSalesLocal = (raw?: string): string => {
+  const clean = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!clean) return 'GENERAL';
+  if (clean.includes('CIUDAD')) return 'CIUDAD';
+  if (clean.includes('LUJAN')) return 'LUJAN DE CUYO';
+  if (clean.includes('MAIPU')) return 'MAIPU';
+  return clean.replace(/^PAMPERO\s+/, '').trim() || clean;
+};
+
+export const parseArgentineNumber = (val: unknown): number => {
+  if (val === '' || val === null || val === undefined) return 0;
+  if (typeof val === 'number') return isNaN(val) ? 0 : val;
+  let txt = String(val)
+    .trim()
+    .toUpperCase()
+    .replace(/[^0-9,.-]/g, '');
+  if (!txt || txt === '-') return 0;
+
+  if (txt.includes('.') && txt.includes(',')) {
+    const lastDot = txt.lastIndexOf('.');
+    const lastComma = txt.lastIndexOf(',');
+    if (lastDot > lastComma) {
+      txt = txt.replace(/,/g, '');
+    } else {
+      txt = txt.replace(/\./g, '').replace(',', '.');
+    }
+  } else if (txt.includes('.')) {
+    const parts = txt.split('.');
+    if (parts.length > 1 && parts[parts.length - 1].length === 3) {
+      txt = txt.replace(/\./g, '');
+    }
+  } else if (txt.includes(',')) {
+    const parts = txt.split(',');
+    if (parts.length > 1 && parts[parts.length - 1].length === 3) {
+      txt = txt.replace(/,/g, '');
+    } else {
+      txt = txt.replace(',', '.');
+    }
+  }
+  const n = parseFloat(txt);
+  return isNaN(n) ? 0 : n;
+};
+
+export const excelSerialToDate = (serial: number): Date | null => {
+  if (typeof serial !== 'number' || isNaN(serial) || serial < 20000 || serial > 90000) return null;
+  const utcDays = Math.floor(serial - 25569);
+  const utcValue = utcDays * 86400 * 1000;
+  const d = new Date(utcValue);
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+};
+
+export const excelTimeFractionToStr = (val: unknown): string => {
+  if (val instanceof Date) {
+    const hh = String(val.getHours()).padStart(2, '0');
+    const mm = String(val.getMinutes()).padStart(2, '0');
+    const ss = String(val.getSeconds()).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+  if (typeof val === 'number' && val > 0 && val < 1) {
+    const totalSecs = Math.round(val * 86400);
+    const hh = Math.floor(totalSecs / 3600) % 24;
+    const mm = Math.floor((totalSecs % 3600) / 60);
+    const ss = totalSecs % 60;
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  }
+  const txt = String(val || '').trim();
+  const m = txt.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (m) {
+    return `${m[1].padStart(2, '0')}:${m[2]}:${m[3] || '00'}`;
+  }
+  return '';
+};
+
+export const parseFlexDateToIso = (val: unknown, fallbackIso?: string): string => {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
+  }
+  if (typeof val === 'number') {
+    const d = excelSerialToDate(val);
+    if (d) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+  }
+  const txt = String(val || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(txt)) return txt.slice(0, 10);
+
+  const slash = txt.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (slash) {
+    const day = Number(slash[1]);
+    const month = Number(slash[2]);
+    let year = Number(slash[3]);
+    if (year < 100) year += 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  const inline = txt.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (inline) {
+    const day = Number(inline[1]);
+    const month = Number(inline[2]);
+    let year = Number(inline[3]);
+    if (year < 100) year += 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  return fallbackIso || getTodayIsoLocal();
+};
+
+export const getTodayIsoLocal = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
+export const toSalesDisplayDate = (iso?: string): string => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d}/${m}/${y}`;
+};
+
+export const formatSalesMesAnio = (iso?: string): string => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m] = iso.split('-').map(Number);
+  return `${MONTHS_ES_LOWER[(m - 1) % 12] || ''} ${y}`;
+};
+
+export const formatSalesMesAnioPago = (iso?: string): string => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  return iso.slice(0, 7); // '2026-12'
+};
+
+export const formatSalesDia = (iso?: string): string => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return WEEKDAYS_ORDERED[dt.getDay()] || '';
+};
+
+export const extractHoraGraf = (hora?: string): string => {
+  if (!hora) return '';
+  const match = String(hora).trim().match(/^(\d{1,2})/);
+  if (!match) return '';
+  return match[1].padStart(2, '0');
+};
+
+export const mapCategoryToSector = (category?: string): string => {
+  const raw = String(category || '').toUpperCase();
+  if (raw.includes('CALZADO') || raw.includes('BOTA') || raw.includes('ZAPAT')) return 'CALZADOS';
+  if (raw.includes('INFANTIL') || raw.includes('NINO') || raw.includes('NIÑO')) return 'INFANTIL';
+  if (raw.includes('EPP') || raw.includes('SEGURIDAD') || raw.includes('CASCO') || raw.includes('GUANTE')) return 'EPP';
+  if (raw.includes('RURAL') || raw.includes('CAMPO') || raw.includes('BOMBACH')) return 'RURAL';
+  if (raw.includes('INDUSTRIA') || raw.includes('TRABAJO') || raw.includes('CARGO')) return 'INDUSTRIA';
+  if (raw.includes('AVENTURA') || raw.includes('URBANO') || raw.includes('OUTDOOR')) return 'AVENTURA';
+  if (raw.includes('ACCESORIO') || raw.includes('CINTO') || raw.includes('BOINA') || raw.includes('GORR')) return 'ACCESORIOS';
+  return 'GENERAL';
+};
+
+export interface UnifiedProductDictionary {
+  byCode: Map<string, SalesBaseProductoItem>;
+  list: SalesBaseProductoItem[];
+}
+
+export const buildProductDictionary = (
+  baseProducto: SalesBaseProductoItem[],
+  catalogProducts: Product[]
+): UnifiedProductDictionary => {
+  const byCode = new Map<string, SalesBaseProductoItem>();
+
+  // 1. Catálogo / Carga de precios primero
+  (catalogProducts || []).forEach((p) => {
+    const code = String(p.code || p.id || '').trim();
+    if (!code) return;
+    byCode.set(code.toUpperCase(), {
+      code,
+      name: String(p.name || '').trim(),
+      sector: mapCategoryToSector(p.category || p.section),
+      price: Number(p.price) || undefined,
+      corpPrice: Number(p.corporatePrice || p.price) || undefined,
+    });
+  });
+
+  // 2. Base_Producto (planilla subida) toma prioridad en Nombre Oficial y Sector, preservando precio de catálogo si existe
+  (baseProducto || []).forEach((bp) => {
+    const code = String(bp.code || '').trim();
+    if (!code) return;
+    const key = code.toUpperCase();
+    const existing = byCode.get(key);
+    byCode.set(key, {
+      code,
+      name: bp.name || existing?.name || '',
+      sector: bp.sector || existing?.sector || 'GENERAL',
+      price: bp.price ?? existing?.price,
+      corpPrice: bp.corpPrice ?? existing?.corpPrice,
+      updatedAt: bp.updatedAt,
+    });
+  });
+
+  return {
+    byCode,
+    list: Array.from(byCode.values()).sort((a, b) => a.code.localeCompare(b.code)),
+  };
+};
+
+export interface ParsedDragonfishInvoiceItem {
+  cod: string;
+  desc: string;
+  cant: number;
+  precio: number;
+}
+
+export interface ParsedDragonfishInvoice {
+  dateIso: string;
+  hora: string;
+  comprobante: string;
+  cliente: string;
+  cuit: string;
+  items: ParsedDragonfishInvoiceItem[];
+  pagos: {
+    ef: number;
+    db: number;
+    cr: number;
+    mp: number;
+    md: number;
+    cc: number;
+    ch: number;
+  };
+}
+
+export interface DragonfishParseResult {
+  invoices: ParsedDragonfishInvoice[];
+  rows: SalesGeneralRow[];
+  newReceivables: SalesCuentaCorrienteRecord[];
+  hoursMap: Record<string, string>;
+  totals: {
+    ef: number;
+    db: number;
+    cr: number;
+    mp: number;
+    md: number;
+    cc: number;
+    ch: number;
+    total: number;
+    units: number;
+  };
+  detectedBranches: string[];
+}
+
+export const rawInputToMatrix = (text: string): string[][] => {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((line) => {
+      if (line.includes('\t')) return line.split('\t');
+      if (line.includes(';')) return line.split(';');
+      return [line];
+    });
+};
+
+export const parseDragonfishReport = (
+  matrix: unknown[][],
+  options: {
+    batchId: string;
+    local: string;
+    vendedor: string;
+    fallbackDateIso: string;
+    productDict?: Map<string, SalesBaseProductoItem>;
+  }
+): DragonfishParseResult => {
+  const localNorm = normalizeSalesLocal(options.local || 'Público');
+  const vendedorFinal = String(options.vendedor || 'General').trim() || 'General';
+
+  let colCod = 0;
+  let colDesc = 1;
+  let colCant = 2;
+  let colPrecio = 3;
+  let colCliDesc = -1;
+  let colCliCuit = -1;
+
+  const facturas: ParsedDragonfishInvoice[] = [];
+  let facActual: (ParsedDragonfishInvoice & { enPagos: boolean }) | null = null;
+  const detectedBranchesSet = new Set<string>();
+
+  for (let i = 0; i < matrix.length; i++) {
+    const fila = matrix[i] || [];
+    const joinedClean = fila.map((c) => String(c ?? '').trim()).join('').trim();
+    if (!joinedClean) continue;
+
+    const txt = fila.map((c) => String(c ?? '')).join(' ').toUpperCase();
+    if (txt.includes('BASE DE DATOS')) {
+      const idx = fila.findIndex((c) => String(c ?? '').toUpperCase().includes('BASE DE DATOS'));
+      if (idx >= 0) {
+        const nextVal = fila.slice(idx + 1).find((c) => String(c ?? '').trim() !== '');
+        if (nextVal) detectedBranchesSet.add(normalizeSalesLocal(String(nextVal)));
+      }
+    }
+    if (txt.includes('CONTROL STOCK') || txt.includes('ZOO LOGIC')) continue;
+
+    // Detectar cabecera de columnas de artículos
+    if (txt.includes('ART') && (txt.includes('CANT') || txt.includes('DESC'))) {
+      for (let c = 0; c < fila.length; c++) {
+        const cell = String(fila[c] ?? '').trim().toUpperCase();
+        if (!cell) continue;
+        if (cell.includes('DESC') && !cell.includes('CLIENTE')) colDesc = c;
+        else if (
+          cell === 'ARTICULO' ||
+          cell === 'ARTÍCULO' ||
+          cell === 'CÓDIGO' ||
+          cell === 'CODIGO' ||
+          cell === 'ART.'
+        ) {
+          colCod = c;
+        } else if (cell.includes('CANT')) colCant = c;
+        else if (cell.includes('PRECIO') || cell.includes('IMPORTE') || cell.includes('UNITARIO')) colPrecio = c;
+      }
+    }
+
+    // Detectar cabecera de cliente
+    if (txt.includes('CLIENTE DESC')) {
+      for (let c = 0; c < fila.length; c++) {
+        const cellCli = String(fila[c] ?? '').trim().toUpperCase();
+        if (cellCli === 'CLIENTE DESC.' || cellCli === 'CLIENTE DESC' || cellCli === 'NOMBRE') colCliDesc = c;
+        if (cellCli === 'CLIENTE' || cellCli === 'CUIT' || cellCli === 'DOC.') colCliCuit = c;
+      }
+    }
+
+    // Buscar número de comprobante (ej: FCV B 0001-00003163, FEN B 0009-00004170)
+    let compFound = '';
+    for (let c = 0; c < Math.min(22, fila.length); c++) {
+      if (fila[c] instanceof Date) continue;
+      const cellTxt = String(fila[c] ?? '').trim().toUpperCase();
+      if (
+        cellTxt.includes('-') &&
+        !cellTxt.includes('GMT') &&
+        !cellTxt.includes('2024-') &&
+        !cellTxt.includes('2025-') &&
+        !cellTxt.includes('2026-') &&
+        !cellTxt.includes('2027-')
+      ) {
+        if (
+          cellTxt.includes('FC') ||
+          cellTxt.includes('TK') ||
+          cellTxt.includes('FE') ||
+          cellTxt.includes('NC') ||
+          cellTxt.includes('FAC') ||
+          cellTxt.includes('CEN')
+        ) {
+          compFound = cellTxt;
+          break;
+        }
+      }
+    }
+
+    if (compFound) {
+      if (facActual && facActual.comprobante === compFound) continue;
+      if (facActual) {
+        const { enPagos: _ep, ...cleanFac } = facActual;
+        facturas.push(cleanFac);
+      }
+
+      // Fecha real de la fila
+      let dateIso = options.fallbackDateIso;
+      if (fila[0] instanceof Date) {
+        dateIso = parseFlexDateToIso(fila[0], options.fallbackDateIso);
+      } else if (fila[1] instanceof Date) {
+        dateIso = parseFlexDateToIso(fila[1], options.fallbackDateIso);
+      } else {
+        for (let fCol = 0; fCol < Math.min(4, fila.length); fCol++) {
+          const val = fila[fCol];
+          if (typeof val === 'number' && val > 35000 && val < 90000) {
+            dateIso = parseFlexDateToIso(val, options.fallbackDateIso);
+            break;
+          }
+          const m = String(val ?? '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+          if (m) {
+            dateIso = parseFlexDateToIso(m[0], options.fallbackDateIso);
+            break;
+          }
+        }
+      }
+
+      // Hora exacta (HH:mm:ss)
+      let horaEncontrada = '';
+      for (let h = 0; h < fila.length; h++) {
+        const hStr = excelTimeFractionToStr(fila[h]);
+        if (hStr) {
+          horaEncontrada = hStr;
+          break;
+        }
+      }
+
+      let nombreCli = 'Consumidor Final';
+      let cuitCli = '-';
+      if (colCliDesc !== -1 && fila[colCliDesc]) {
+        nombreCli = String(fila[colCliDesc]).trim() || 'Consumidor Final';
+      } else if (fila[11] && isNaN(Number(fila[11]))) {
+        nombreCli = String(fila[11]).trim() || 'Consumidor Final';
+      }
+      if (colCliCuit !== -1 && fila[colCliCuit] !== undefined && fila[colCliCuit] !== '') {
+        cuitCli = String(fila[colCliCuit]).trim() || '-';
+      }
+
+      facActual = {
+        dateIso,
+        hora: horaEncontrada,
+        comprobante: compFound,
+        cliente: nombreCli,
+        cuit: cuitCli,
+        items: [],
+        pagos: { ef: 0, db: 0, cr: 0, mp: 0, md: 0, cc: 0, ch: 0 },
+        enPagos: false,
+      };
+      continue;
+    }
+
+    if (!facActual) continue;
+
+    if (txt.includes('VALOR') && txt.includes('RECIBIDO')) {
+      facActual.enPagos = true;
+      continue;
+    }
+
+    if (facActual.enPagos) {
+      const esFilaPago =
+        txt.includes('EFECTIVO') ||
+        txt.includes('PESOS') ||
+        txt.includes('DEBITO') ||
+        txt.includes('DÉBITO') ||
+        txt.includes('CREDITO') ||
+        txt.includes('CRÉDITO') ||
+        txt.includes('MERCADO') ||
+        txt.includes('MP') ||
+        txt.includes('MODO') ||
+        txt.includes('MD') ||
+        txt.includes('CUENTA') ||
+        txt.includes('CC') ||
+        txt.includes('CTA') ||
+        txt.includes('CTE') ||
+        txt.includes('CORRIENTE') ||
+        txt.includes('TARJETA') ||
+        txt.includes('VISA') ||
+        txt.includes('NARANJA') ||
+        txt.includes('MASTERCARD') ||
+        txt.includes('AMEX') ||
+        txt.includes('AMERICAN') ||
+        txt.includes('CABAL') ||
+        /\bCA\b/.test(txt) ||
+        txt.includes('CHEQUE') ||
+        txt.includes('CHQ') ||
+        txt.includes('VALOR');
+
+      if (esFilaPago && !txt.includes('TOTALES') && !txt.startsWith('TOTALE')) {
+        let monto = 0;
+        for (let c = fila.length - 1; c >= 0; c--) {
+          const n = parseArgentineNumber(fila[c]);
+          if (n !== 0 && Math.abs(n) < 99000000) {
+            monto = n;
+            break;
+          }
+        }
+        if (monto !== 0) {
+          if (
+            txt.includes('CUENTA') ||
+            txt.includes('CC') ||
+            txt.includes('CTA') ||
+            txt.includes('CTE') ||
+            txt.includes('CORRIENTE')
+          ) {
+            facActual.pagos.cc += monto;
+          } else if (txt.includes('CHEQUE') || txt.includes('CHQ') || txt.includes('VALOR')) {
+            facActual.pagos.ch += monto;
+          } else if (txt.includes('MERCADO') || /\bMP\b/.test(txt)) {
+            facActual.pagos.mp += monto;
+          } else if (txt.includes('MODO') || /\bMD\b/.test(txt)) {
+            facActual.pagos.md += monto;
+          } else if (txt.includes('EFECTIVO') || txt.includes('PESOS')) {
+            facActual.pagos.ef += monto;
+          } else if (txt.includes('DEBITO') || txt.includes('DÉBITO') || txt.includes('MAESTRO')) {
+            facActual.pagos.db += monto;
+          } else {
+            facActual.pagos.cr += monto;
+          }
+        }
+      }
+    } else {
+      const codStr = fila[colCod] !== undefined && fila[colCod] !== null ? String(fila[colCod]).trim() : '';
+      const esBasura =
+        txt.includes('TOTALES') ||
+        txt.trim().startsWith('TOTALE') ||
+        txt.includes('REGISTROS') ||
+        txt.includes('FECHA') ||
+        txt.includes('COMPROBANTE') ||
+        txt.includes('ARTICULO') ||
+        txt.includes('ARTÍCULO') ||
+        txt.includes('DESCRIPCION');
+
+      if (codStr !== '' && !esBasura) {
+        const descOriginal =
+          fila[colDesc] !== undefined && fila[colDesc] !== null ? String(fila[colDesc]).trim() : 'Prenda';
+        const dictHit = options.productDict?.get(codStr.toUpperCase());
+        const desc = dictHit?.name ? dictHit.name : descOriginal;
+
+        let cant = parseArgentineNumber(fila[colCant]);
+        let precio = parseArgentineNumber(fila[colPrecio]);
+        if (precio > 9900000) precio = 0;
+        if (Math.abs(cant) > 1000) cant = 1;
+
+        if (cant > 0 || (cant < 0 && precio !== 0)) {
+          facActual.items.push({ cod: codStr, desc, cant, precio });
+        }
+      }
+    }
+  }
+
+  if (facActual) {
+    const { enPagos: _ep, ...cleanFac } = facActual;
+    facturas.push(cleanFac);
+  }
+
+  const rows: SalesGeneralRow[] = [];
+  const newReceivables: SalesCuentaCorrienteRecord[] = [];
+  const hoursMap: Record<string, string> = {};
+  const totals = { ef: 0, db: 0, cr: 0, mp: 0, md: 0, cc: 0, ch: 0, total: 0, units: 0 };
+
+  facturas.forEach((f, fIdx) => {
+    if (f.hora) {
+      hoursMap[f.comprobante] = f.hora;
+    }
+
+    const totPagosFac = f.pagos.ef + f.pagos.db + f.pagos.cr + f.pagos.mp + f.pagos.md + f.pagos.cc + f.pagos.ch;
+    if (f.items.length === 0 && totPagosFac !== 0) {
+      f.items.push({ cod: 'DEV', desc: 'DEVOLUCIÓN / SALDO A FAVOR', cant: 1, precio: 0 });
+    }
+    if (f.items.length === 0) return;
+
+    if (f.pagos.cc > 0) {
+      newReceivables.push({
+        id: `cc-${options.batchId}-${fIdx}`,
+        cuit: f.cuit || '-',
+        cliente: f.cliente || 'Consumidor Final',
+        fechaFactura: toSalesDisplayDate(f.dateIso),
+        fechaFacturaIso: f.dateIso,
+        comprobante: f.comprobante,
+        origen: 'Salón',
+        montoDeuda: Math.round(f.pagos.cc * 100) / 100,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const subtotal = f.items.reduce((a, b) => a + b.cant * b.precio, 0);
+    totals.ef += f.pagos.ef;
+    totals.db += f.pagos.db;
+    totals.cr += f.pagos.cr;
+    totals.mp += f.pagos.mp;
+    totals.md += f.pagos.md;
+    totals.cc += f.pagos.cc;
+    totals.ch += f.pagos.ch;
+    totals.total += totPagosFac;
+
+    f.items.forEach((item, iIdx) => {
+      const prop = subtotal !== 0 ? (item.cant * item.precio) / subtotal : 1 / f.items.length;
+      const paymentDateIso = f.pagos.cc > 0 ? '' : f.dateIso;
+
+      const ef = Math.round(f.pagos.ef * prop * 100) / 100;
+      const db = Math.round(f.pagos.db * prop * 100) / 100;
+      const cr = Math.round(f.pagos.cr * prop * 100) / 100;
+      const mp = Math.round(f.pagos.mp * prop * 100) / 100;
+      const md = Math.round(f.pagos.md * prop * 100) / 100;
+      const cc = Math.round(f.pagos.cc * prop * 100) / 100;
+      const ch = Math.round(f.pagos.ch * prop * 100) / 100;
+      const rowTotal = Math.round((ef + db + cr + mp + md + cc + ch) * 100) / 100;
+
+      totals.units += item.cant;
+
+      rows.push({
+        id: `${options.batchId}-r-${fIdx}-${iIdx}`,
+        batchId: options.batchId,
+        dateIso: f.dateIso,
+        fecha: toSalesDisplayDate(f.dateIso),
+        local: localNorm,
+        vendedor: vendedorFinal,
+        factura: f.comprobante,
+        tipoCliente: 'Salón',
+        cliente: f.cliente,
+        codigo: item.cod,
+        detalle: item.desc,
+        cantidad: item.cant,
+        precioUnitario: item.precio,
+        efectivo: ef,
+        debito: db,
+        credito: cr,
+        mercadoPago: mp,
+        modo: md,
+        cuentaCorriente: cc,
+        cheque: ch,
+        tipoEmpresa: '',
+        paymentDateIso,
+        fechaPago: paymentDateIso ? toSalesDisplayDate(paymentDateIso) : '',
+        mesAnioPago: paymentDateIso ? formatSalesMesAnioPago(paymentDateIso) : '',
+        mesAnio: formatSalesMesAnio(f.dateIso),
+        dia: formatSalesDia(f.dateIso),
+        total: rowTotal,
+        hora: f.hora,
+        horaGraf: extractHoraGraf(f.hora),
+      });
+    });
+  });
+
+  return {
+    invoices: facturas,
+    rows,
+    newReceivables,
+    hoursMap,
+    totals,
+    detectedBranches: Array.from(detectedBranchesSet),
+  };
+};
+
+// Detector de comprobantes duplicados en lotes distintos (equivalente a pintarCierresDuplicados)
+export const findDuplicateInvoiceBatchIds = (batches: SalesBatchRecord[]): {
+  duplicateComprobantes: Set<string>;
+  duplicateBatchIds: Set<string>;
+} => {
+  const compToBatchIds = new Map<string, Set<string>>();
+  batches.forEach((b) => {
+    (b.rows || []).forEach((r) => {
+      const comp = String(r.factura || '').trim().toUpperCase();
+      if (!comp || !comp.includes('-')) return;
+      const set = compToBatchIds.get(comp) || new Set<string>();
+      set.add(b.id);
+      compToBatchIds.set(comp, set);
+    });
+  });
+
+  const duplicateComprobantes = new Set<string>();
+  const duplicateBatchIds = new Set<string>();
+  compToBatchIds.forEach((batchSet, comp) => {
+    if (batchSet.size > 1) {
+      duplicateComprobantes.add(comp);
+      batchSet.forEach((bid) => duplicateBatchIds.add(bid));
+    }
+  });
+
+  return { duplicateComprobantes, duplicateBatchIds };
+};

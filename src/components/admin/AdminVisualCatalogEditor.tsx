@@ -162,6 +162,8 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
   triggerSaveNotice,
 }) => {
   const [localTheme, setLocalTheme] = useState<ThemeConfig>(theme);
+  const localThemeRef = useRef<ThemeConfig>(theme);
+  localThemeRef.current = localTheme;
   const [activeSection, setActiveSection] = useState<VisualSectionKey>('navbar');
   const [deviceView, setDeviceView] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [canvasView, setCanvasView] = useState<CanvasViewMode>('catalog');
@@ -170,60 +172,58 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
   const saveTimeoutRef = useRef<any>(null);
 
   useEffect(() => {
+    localThemeRef.current = theme;
     setLocalTheme(theme);
   }, [theme]);
 
   const updateField = (field: keyof ThemeConfig, val: any) => {
-    setLocalTheme((prev) => {
-      const updated = { ...prev, [field]: val };
-      if (field === 'customLogoUrl') {
-        updated.logoUrl = val;
-        try { localStorage.setItem('pampero_custom_logo', val); } catch {}
-      }
-      if (field === 'logoHeight') {
-        try { localStorage.setItem('pampero_logo_height', val.toString()); } catch {}
-      }
-      onUpdateTheme(updated);
-      try {
-        localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
-        localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
-      } catch {}
+    const updated = { ...localThemeRef.current, [field]: val };
+    if (field === 'customLogoUrl') {
+      updated.logoUrl = val;
+      try { localStorage.setItem('pampero_custom_logo', val); } catch {}
+    }
+    if (field === 'logoHeight') {
+      try { localStorage.setItem('pampero_logo_height', val.toString()); } catch {}
+    }
+    localThemeRef.current = updated;
+    setLocalTheme(updated);
+    onUpdateTheme(updated);
+    try {
+      localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
+      localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
+    } catch {}
 
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = setTimeout(() => {
-        saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
-      }, 500);
-
-      return updated;
-    });
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => {
+      saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
+    }, 500);
   };
 
   const updateSiteText = (textField: keyof SiteTextsConfig, textVal: string) => {
-    setLocalTheme((prev) => {
-      const currentTexts = prev.siteTexts || prev.screenTexts || {};
-      const updatedTexts: SiteTextsConfig = {
-        ...currentTexts,
-        [textField]: textVal,
-      };
-      const updated: ThemeConfig = {
-        ...prev,
-        siteTexts: updatedTexts,
-        screenTexts: updatedTexts,
-      };
-      onUpdateTheme(updated);
-      try {
-        localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
-        localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
-        localStorage.setItem('pampero_site_texts', JSON.stringify(updatedTexts));
-      } catch {}
+    const prev = localThemeRef.current;
+    const currentTexts = prev.siteTexts || prev.screenTexts || {};
+    const updatedTexts: SiteTextsConfig = {
+      ...currentTexts,
+      [textField]: textVal,
+    };
+    const updated: ThemeConfig = {
+      ...prev,
+      siteTexts: updatedTexts,
+      screenTexts: updatedTexts,
+    };
+    localThemeRef.current = updated;
+    setLocalTheme(updated);
+    onUpdateTheme(updated);
+    try {
+      localStorage.setItem('pampero_catalog_theme', JSON.stringify(updated));
+      localStorage.setItem('pampero_theme_config', JSON.stringify(updated));
+      localStorage.setItem('pampero_site_texts', JSON.stringify(updatedTexts));
+    } catch {}
 
-      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-      saveTimeoutRef.current = setTimeout(() => {
-        saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
-      }, 500);
-
-      return updated;
-    });
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => {
+      saveFirestoreStoreConfig({ theme: updated }).catch(() => {});
+    }, 500);
   };
 
   const handleManualSave = async () => {

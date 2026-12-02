@@ -1,0 +1,642 @@
+import React, { useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
+import { SalesBatchRecord, SalesCuentaCorrienteRecord, UserSession } from '../../types';
+import {
+  saveSalesBatch,
+  saveSalesBatchesBulk,
+  saveSalesCuentaCorrienteBulk,
+} from '../../services/firebase';
+import {
+  extractHoraGraf,
+  formatARS,
+  getTodayIsoLocal,
+  normalizeSalesLocal,
+  parseDragonfishReport,
+  rawInputToMatrix,
+  toSalesDisplayDate,
+  UnifiedProductDictionary,
+} from '../../utils/salesHelpers';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCopy,
+  Clock,
+  FileSpreadsheet,
+  History,
+  Send,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+
+interface SalesCargaPublicoTabProps {
+  branchNames: string[];
+  batches: SalesBatchRecord[];
+  productDict: UnifiedProductDictionary;
+  userSession: UserSession;
+}
+
+export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
+  branchNames,
+  batches,
+  productDict,
+  userSession,
+}) => {
+  const defaultLocal = useMemo(() => {
+    if (branchNames.length > 0) return normalizeSalesLocal(branchNames[0]);
+    return 'CIUDAD';
+  }, [branchNames]);
+
+  const localOptions = useMemo(() => {
+    const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
+    branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
+    return Array.from(set);
+  }, [branchNames]);
+
+  const [selectedLocal, setSelectedLocal] = useState<string>('');
+  const [vendedor, setVendedor] = useState<string>('General');
+  const [fallbackDate, setFallbackDate] = useState<string>(getTodayIsoLocal());
+  const [rawPaste, setRawPaste] = useState<string>('');
+  const [uploadedMatrix, setUploadedMatrix] = useState<unknown[][] | null>(null);
+  const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [summaryModal, setSummaryModal] = useState<string | null>(null);
+  const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState<boolean>(false);
+  const [duplicateDateLabel, setDuplicateDateLabel] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeMatrix = useMemo(() => {
+    if (uploadedMatrix && uploadedMatrix.length > 0) return uploadedMatrix;
+    if (rawPaste.trim()) return rawInputToMatrix(rawPaste);
+    return [];
+  }, [uploadedMatrix, rawPaste]);
+
+  const previewResult = useMemo(() => {
+    if (activeMatrix.length === 0) return null;
+    return parseDragonfishReport(activeMatrix, {
+      batchId: 'preview',
+      local: selectedLocal || defaultLocal,
+      vendedor: vendedor || 'General',
+      fallbackDateIso: fallbackDate || getTodayIsoLocal(),
+      productDict: productDict.byCode,
+    });
+  }, [activeMatrix, selectedLocal, defaultLocal, vendedor, fallbackDate, productDict]);
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      const firstSheet = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(firstSheet, {
+        header: 1,
+        defval: '',
+        raw: true,
+      });
+      setUploadedMatrix(rows);
+      setUploadedFileName(file.name);
+      setRawPaste('');
+
+      // Auto-detectar sucursal si viene en "Base de Datos CIUDA / MAIPU / LUJAN"
+      const parsedDetect = parseDragonfishReport(rows, {
+        batchId: 'detect',
+        local: selectedLocal || defaultLocal,
+        vendedor: vendedor || 'General',
+        fallbackDateIso: fallbackDate,
+        productDict: productDict.byCode,
+      });
+      if (!selectedLocal && parsedDetect.detectedBranches.length > 0) {
+        const hit = parsedDetect.detectedBranches[0];
+        if (hit.includes('CIUDA')) setSelectedLocal('CIUDAD');
+        else if (hit.includes('LUJAN')) setSelectedLocal('LUJAN DE CUYO');
+        else if (hit.includes('MAIPU')) setSelectedLocal('MAIPU');
+      }
+    } catch (err: any) {
+      setErrorMsg(`No se pudo leer el archivo: ${err?.message || String(err)}`);
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleClearInput = () => {
+    setRawPaste('');
+    setUploadedMatrix(null);
+    setUploadedFileName('');
+    setErrorMsg(null);
+  };
+
+  const executeConsolidation = async (skipDuplicateCheck = false) => {
+    setErrorMsg(null);
+    if (!selectedLocal) {
+      setErrorMsg('Elegí el NOMBRE DEL LOCAL antes de presionar ENVIAR.');
+      return;
+    }
+    if (activeMatrix.length === 0) {
+      setErrorMsg('Pegá el reporte de Dragonfish o subí el archivo Excel antes de enviar.');
+      return;
+    }
+
+    const batchId = `pub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const parsed = parseDragonfishReport(activeMatrix, {
+      batchId,
+      local: selectedLocal,
+      vendedor: vendedor || 'General',
+      fallbackDateIso: fallbackDate || getTodayIsoLocal(),
+      productDict: productDict.byCode,
+    });
+
+    if (parsed.rows.length === 0) {
+      setErrorMsg('No se encontraron ventas válidas en el reporte pegado.');
+      return;
+    }
+
+    const mainDateIso = parsed.rows[0].dateIso;
+    const localNorm = normalizeSalesLocal(selectedLocal);
+
+    if (!skipDuplicateCheck) {
+      const existsSameDay = batches.some(
+        (b) =>
+          b.source === 'publico' &&
+          normalizeSalesLocal(b.branch) === localNorm &&
+          (b.dateIso === mainDateIso || b.rows.some((r) => r.dateIso === mainDateIso))
+      );
+      if (existsSameDay) {
+        setDuplicateDateLabel(toSalesDisplayDate(mainDateIso));
+        setDuplicateConfirmOpen(true);
+        return;
+      }
+    }
+
+    setIsProcessing(true);
+    try {
+      const batch: SalesBatchRecord = {
+        id: batchId,
+        source: 'publico',
+        branch: localNorm,
+        dateIso: mainDateIso,
+        rows: parsed.rows,
+        createdBy: userSession.clientData?.fullName || userSession.email || 'Operador',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const res = await saveSalesBatch(batch);
+      if (!res.success) {
+        setErrorMsg(`Error guardando el cierre: ${res.error || 'Error desconocido'}`);
+        return;
+      }
+
+      if (parsed.newReceivables.length > 0) {
+        await saveSalesCuentaCorrienteBulk(parsed.newReceivables as SalesCuentaCorrienteRecord[]);
+      }
+
+      let msg =
+        `¡Cierre de ${localNorm} procesado con éxito!\n\n` +
+        `📅 Fecha principal: ${toSalesDisplayDate(mainDateIso)} · ${parsed.invoices.length} comprobantes (${parsed.rows.length} ítems)\n\n` +
+        `💰 RESUMEN:\n` +
+        `💵 Efectivo: ${formatARS(parsed.totals.ef)}\n` +
+        `💳 Débito: ${formatARS(parsed.totals.db)}\n` +
+        `💳 Crédito: ${formatARS(parsed.totals.cr)}\n` +
+        `📱 MP: ${formatARS(parsed.totals.mp)}\n` +
+        `📱 MODO: ${formatARS(parsed.totals.md)}\n` +
+        `📒 Cta. Cte: ${formatARS(parsed.totals.cc)}\n` +
+        `🏦 Cheques: ${formatARS(parsed.totals.ch)}\n` +
+        `--------------------------------\n` +
+        `📈 TOTAL: ${formatARS(parsed.totals.total)}`;
+
+      if (parsed.newReceivables.length > 0) {
+        msg += `\n\n⚠️ Se enviaron ${parsed.newReceivables.length} facturas a la Cuenta Corriente.`;
+      }
+
+      setSummaryModal(msg);
+      setRawPaste('');
+      setUploadedMatrix(null);
+      setUploadedFileName('');
+      setSelectedLocal('');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Lógica exacta de actualizarHorasHistoricas ("NO USAR")
+  const handleActualizarHorasHistoricas = async () => {
+    setErrorMsg(null);
+    if (!selectedLocal) {
+      setErrorMsg('Te olvidaste de elegir el NOMBRE DEL LOCAL antes de actualizar las horas.');
+      return;
+    }
+    if (activeMatrix.length === 0) {
+      setErrorMsg('No hay reporte pegado o subido para extraer las horas.');
+      return;
+    }
+
+    const parsed = parseDragonfishReport(activeMatrix, {
+      batchId: 'hours-lookup',
+      local: selectedLocal,
+      vendedor: 'General',
+      fallbackDateIso: fallbackDate,
+    });
+
+    const detectedCount = Object.keys(parsed.hoursMap).length;
+    if (detectedCount === 0) {
+      setErrorMsg('No se detectaron comprobantes con formato de hora (HH:mm:ss) en este reporte.');
+      return;
+    }
+
+    const localNorm = normalizeSalesLocal(selectedLocal);
+    const modifiedBatches: SalesBatchRecord[] = [];
+    let updatedRowsCount = 0;
+
+    batches.forEach((b) => {
+      let batchChanged = false;
+      const nextRows = (b.rows || []).map((r) => {
+        const rowLocal = normalizeSalesLocal(r.local);
+        const comp = String(r.factura || '').trim().toUpperCase();
+        const foundHour = parsed.hoursMap[comp];
+        if (comp && foundHour && rowLocal === localNorm && (!r.hora || r.hora.trim() === '')) {
+          batchChanged = true;
+          updatedRowsCount++;
+          return {
+            ...r,
+            hora: foundHour,
+            horaGraf: extractHoraGraf(foundHour),
+          };
+        }
+        return r;
+      });
+      if (batchChanged) {
+        modifiedBatches.push({
+          ...b,
+          rows: nextRows,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    });
+
+    if (modifiedBatches.length > 0) {
+      setIsProcessing(true);
+      try {
+        await saveSalesBatchesBulk(modifiedBatches);
+        setSummaryModal(
+          `✅ ¡ÉXITO (NO USAR · Horas Históricas)!\n\n` +
+            `Se cruzaron los datos validando el local '${localNorm}' y se inyectaron las horas exactas a ${updatedRowsCount} filas en Base_General.\n\n` +
+            `Ya podés limpiar la carga y continuar.`
+        );
+        handleClearInput();
+      } finally {
+        setIsProcessing(false);
+      }
+    } else {
+      setSummaryModal(
+        `🔍 Búsqueda finalizada.\n\nNo se encontraron ventas sin hora para actualizar del local '${localNorm}'.`
+      );
+    }
+  };
+
+  const recentPublicBatches = useMemo(
+    () => batches.filter((b) => b.source === 'publico').slice(0, 8),
+    [batches]
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Cabecera estilo Carga_Público */}
+      <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4 sm:p-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#ECE5DC]">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
+            <div>
+              <label className="block text-[10px] font-black uppercase tracking-wider text-[#18231C] mb-1 bg-[#FDB813]/35 px-2 py-0.5 border border-[#18231C]/30 rounded-xs">
+                NOMBRE DEL LOCAL *
+              </label>
+              <select
+                value={selectedLocal}
+                onChange={(e) => setSelectedLocal(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-bold border-2 border-[#18231C] rounded-xs bg-amber-50 text-[#18231C] outline-none cursor-pointer"
+              >
+                <option value="">Seleccionar sucursal...</option>
+                {localOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black uppercase tracking-wider text-[#6F6860] mb-1">
+                Vendedor (opcional · por defecto General)
+              </label>
+              <input
+                type="text"
+                value={vendedor}
+                onChange={(e) => setVendedor(e.target.value)}
+                placeholder="General"
+                className="w-full px-3 py-2 text-xs font-semibold border border-[#DCD4C9] rounded-xs bg-white text-[#18231C] outline-none focus:border-[#B9522F]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black uppercase tracking-wider text-[#6F6860] mb-1">
+                Fecha Respaldo (si falta en el reporte)
+              </label>
+              <input
+                type="date"
+                value={fallbackDate}
+                onChange={(e) => setFallbackDate(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-semibold border border-[#DCD4C9] rounded-xs bg-white text-[#18231C] outline-none focus:border-[#B9522F]"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={() => executeConsolidation(false)}
+              className="px-6 py-3 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border-2 border-[#18231C] font-black text-xs uppercase tracking-widest rounded-xs shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-4 h-4" />
+              <span>{isProcessing ? 'PROCESANDO...' : 'ENVIAR'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={handleActualizarHorasHistoricas}
+              title="Solo para completar la hora exacta en reportes históricos que ya estaban cargados previamente sin hora (cruza Local + Comprobante)"
+              className="px-4 py-3 bg-[#FDB813]/40 hover:bg-[#FDB813]/70 text-[#18231C] border border-amber-700 font-black text-[11px] uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>NO USAR (Horas Históricas)</span>
+            </button>
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div className="mt-3 p-3 bg-red-50 border border-red-300 text-red-900 rounded-xs text-xs font-bold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* Zona de pegado o subida Excel Dragonfish */}
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 px-3 py-1 bg-[#FDB813]/50 border border-[#18231C] rounded-xs text-[11px] font-black uppercase text-[#18231C]">
+              Pegar reporte Dragonfish aquí abajo (o subir Excel .xlsx / .xls)
+            </span>
+
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Subir Excel Dragonfish</span>
+              </button>
+              {(rawPaste || uploadedMatrix) && (
+                <button
+                  type="button"
+                  onClick={handleClearInput}
+                  className="px-3 py-1.5 bg-white hover:bg-red-50 border border-[#DCD4C9] text-red-700 text-[11px] font-bold uppercase rounded-xs flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Limpiar</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {uploadedFileName ? (
+            <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xs flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
+                <div>
+                  <p className="text-xs font-bold text-[#18231C]">
+                    Archivo cargado: {uploadedFileName}
+                  </p>
+                  <p className="text-[11px] text-emerald-800">
+                    {activeMatrix.length} filas leídas · Listo para consolidar con ENVIAR
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleClearInput}
+                className="text-xs font-bold text-red-700 hover:underline cursor-pointer"
+              >
+                Cambiar archivo
+              </button>
+            </div>
+          ) : (
+            <textarea
+              value={rawPaste}
+              onChange={(e) => setRawPaste(e.target.value)}
+              rows={8}
+              placeholder={
+                'Copiá las celdas del reporte "Comprobantes de ventas con detalle" de Dragonfish y pegalas acá con Ctrl+V...\nTambién podés subir directamente el archivo .xlsx/.xls usando el botón "Subir Excel Dragonfish".'
+              }
+              className="w-full p-3 font-mono text-[11px] border border-[#DCD4C9] rounded-xs bg-[#FAF8F5] focus:bg-white outline-none focus:border-[#18231C]"
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Vista previa automática antes de enviar */}
+      {previewResult && (
+        <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span>
+                Vista Previa Detectada: {previewResult.invoices.length} comprobantes · {previewResult.rows.length} ítems ·{' '}
+                {previewResult.totals.units} prendas
+              </span>
+            </h4>
+            <span className="text-sm font-black text-[#18231C] bg-amber-100 px-3 py-1 rounded-xs border border-amber-300">
+              TOTAL: {formatARS(previewResult.totals.total)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-[11px]">
+            {[
+              { label: 'Efectivo', val: previewResult.totals.ef },
+              { label: 'Débito', val: previewResult.totals.db },
+              { label: 'Crédito', val: previewResult.totals.cr },
+              { label: 'Mercado Pago', val: previewResult.totals.mp },
+              { label: 'MODO', val: previewResult.totals.md },
+              { label: 'Cta. Cte.', val: previewResult.totals.cc },
+              { label: 'Cheques', val: previewResult.totals.ch },
+            ].map((m) => (
+              <div key={m.label} className="p-2 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs">
+                <span className="text-[10px] font-bold text-[#6F6860] block">{m.label}</span>
+                <span className="font-black text-[#18231C] tabular-nums">{formatARS(m.val)}</span>
+              </div>
+            ))}
+          </div>
+
+          {previewResult.rows.length > 0 && (
+            <div className="overflow-x-auto max-h-56 border border-[#DCD4C9] rounded-xs">
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0">
+                  <tr>
+                    <th className="py-1.5 px-2">Fecha</th>
+                    <th className="py-1.5 px-2">Hora</th>
+                    <th className="py-1.5 px-2">Comprobante</th>
+                    <th className="py-1.5 px-2">Cliente</th>
+                    <th className="py-1.5 px-2">Código</th>
+                    <th className="py-1.5 px-2">Detalle</th>
+                    <th className="py-1.5 px-2 text-right">Cant</th>
+                    <th className="py-1.5 px-2 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECE5DC]">
+                  {previewResult.rows.slice(0, 40).map((r) => (
+                    <tr key={r.id} className="hover:bg-amber-50/40">
+                      <td className="py-1 px-2 whitespace-nowrap">{r.fecha}</td>
+                      <td className="py-1 px-2 font-mono">{r.hora || '-'}</td>
+                      <td className="py-1 px-2 font-mono font-semibold">{r.factura}</td>
+                      <td className="py-1 px-2 truncate max-w-[140px]">{r.cliente}</td>
+                      <td className="py-1 px-2 font-mono">{r.codigo}</td>
+                      <td className="py-1 px-2 truncate max-w-[200px]">{r.detalle}</td>
+                      <td className="py-1 px-2 text-right tabular-nums">{r.cantidad}</td>
+                      <td className="py-1 px-2 text-right font-bold tabular-nums">{formatARS(r.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Últimos cierres de salón cargados */}
+      {recentPublicBatches.length > 0 && (
+        <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4">
+          <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2 mb-3">
+            <History className="w-4 h-4 text-[#B9522F]" />
+            <span>Últimos Cierres de Salón Cargados</span>
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {recentPublicBatches.map((b) => {
+              const total = (b.rows || []).reduce((s, r) => s + (Number(r.total) || 0), 0);
+              return (
+                <div key={b.id} className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-[#18231C]">{b.branch}</span>
+                    <span className="text-[10px] font-mono text-[#6F6860]">{toSalesDisplayDate(b.dateIso)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-[#6F6860]">{b.rows.length} ítems</span>
+                    <span className="font-black text-emerald-800 tabular-nums">{formatARS(total)}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Alerta Cierre Duplicado */}
+      {duplicateConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xs border-2 border-amber-500 shadow-2xl max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center gap-2.5 text-amber-800">
+              <AlertTriangle className="w-6 h-6 text-amber-600 shrink-0" />
+              <h4 className="font-black text-sm uppercase">⚠️ CIERRE YA CARGADO</h4>
+            </div>
+            <p className="text-xs text-[#18231C] leading-relaxed">
+              El local <strong>{normalizeSalesLocal(selectedLocal)}</strong> ya tiene un cierre cargado con fecha{' '}
+              <strong>{duplicateDateLabel}</strong>.
+              <br />
+              ¿Deseás cargarlo de todas formas?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ECE5DC]">
+              <button
+                type="button"
+                onClick={() => setDuplicateConfirmOpen(false)}
+                className="px-4 py-2 text-xs font-bold text-[#6F6860] border border-[#DCD4C9] rounded-xs cursor-pointer"
+              >
+                No, cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDuplicateConfirmOpen(false);
+                  executeConsolidation(true);
+                }}
+                className="px-4 py-2 text-xs font-black bg-amber-600 hover:bg-amber-700 text-white rounded-xs uppercase cursor-pointer"
+              >
+                Sí, cargar igual
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Resumen de Cierre (exacto al cartel de Apps Script) */}
+      {summaryModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="bg-[#18231C] px-4 py-3 flex items-center justify-between text-white">
+              <span className="font-bold text-xs uppercase tracking-wider text-[#FDB813]">
+                Resumen del Cierre
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSummaryModal(null);
+                  setCopiedSummary(false);
+                }}
+                className="text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4">
+              <pre className="whitespace-pre-wrap font-sans text-xs text-[#18231C] bg-[#FAF8F5] p-3.5 rounded-xs border border-[#DCD4C9] leading-relaxed">
+                {summaryModal}
+              </pre>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(summaryModal).catch(() => {});
+                    setCopiedSummary(true);
+                  }}
+                  className="px-3 py-2 text-xs font-bold bg-[#FAF8F5] hover:bg-neutral-100 border border-[#DCD4C9] text-[#18231C] rounded-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ClipboardCopy className="w-3.5 h-3.5" />
+                  <span>{copiedSummary ? 'Copiado' : 'Copiar resumen'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSummaryModal(null);
+                    setCopiedSummary(false);
+                  }}
+                  className="px-5 py-2 text-xs font-black bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs uppercase cursor-pointer"
+                >
+                  Aceptar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

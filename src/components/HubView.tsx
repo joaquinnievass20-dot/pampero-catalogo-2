@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { UserSession, ThemeConfig, InternalChatThread } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp } from 'lucide-react';
 import { subscribeToFirestoreEmployees } from '../services/firebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess } from '../utils/permissions';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
 import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock } from '../utils/staffHelpers';
@@ -13,6 +13,7 @@ interface HubViewProps {
   onOpenCRM: () => void;
   onOpenRRHH?: () => void;
   onOpenCosts?: () => void;
+  onOpenSales?: () => void;
   onOpenContacts?: () => void;
   onOpenAdmin: () => void;
   onOpenCatalog: () => void;
@@ -45,6 +46,7 @@ export const HubView: React.FC<HubViewProps> = ({
   onOpenCRM,
   onOpenRRHH,
   onOpenCosts,
+  onOpenSales,
   onOpenContacts,
   onOpenAdmin,
   onOpenCatalog,
@@ -76,6 +78,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const canSeeCRM = hasCRMAccess(userSession);
   const canSeeRRHH = hasRRHHAccess(userSession) && Boolean(onOpenRRHH);
   const canSeeCosts = hasCostsAccess(userSession) && Boolean(onOpenCosts);
+  const canSeeSales = hasSalesAccess(userSession) && Boolean(onOpenSales);
   const canSeeAdminPanel = hasAdminPanelAccess(userSession);
   const canSeeContacts = Boolean(onOpenContacts);
 
@@ -137,6 +140,23 @@ export const HubView: React.FC<HubViewProps> = ({
         iconEl: <Wallet className="w-8 h-8" />,
         defaultBtnBg: '#18231C',
         defaultBtnText: '#F5F2EC',
+        defaultArrowColor: '#FDB813',
+      });
+    }
+
+    if (canSeeSales && onOpenSales) {
+      cards.push({
+        id: 'sales',
+        title: 'Venta',
+        description: 'Carga diaria Dragonfish, facturación de empresas, registro de no venta, control de cierres, cuenta corriente y tableros.',
+        btnText: 'Ir a Venta',
+        btnId: 'btn-hub-sales',
+        onClick: onOpenSales,
+        hoverBorderClass: 'hover:border-[#FDB813]',
+        iconBoxClass: 'bg-amber-50 text-[#18231C] border-amber-300',
+        iconEl: <TrendingUp className="w-8 h-8 text-[#B9522F]" />,
+        defaultBtnBg: '#18231C',
+        defaultBtnText: '#FDB813',
         defaultArrowColor: '#FDB813',
       });
     }
@@ -229,11 +249,13 @@ export const HubView: React.FC<HubViewProps> = ({
     canSeeCRM,
     canSeeRRHH,
     canSeeCosts,
+    canSeeSales,
     canSeeContacts,
     canSeeAdminPanel,
     onOpenCRM,
     onOpenRRHH,
     onOpenCosts,
+    onOpenSales,
     onOpenContacts,
     onOpenChat,
     onOpenAdmin,

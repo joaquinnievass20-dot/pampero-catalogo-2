@@ -1,4 +1,4 @@
-import { EmployeeAccount, UserSession } from '../types';
+import { EmployeeAccount, SalesTabPermissionKey, UserSession } from '../types';
 
 export interface AdminPanelTabDefinition {
   key: string;
@@ -150,4 +150,101 @@ export function hasCostsAccess(userSession: UserSession | null | undefined): boo
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
   return Array.isArray(rawTabs) && rawTabs.includes('costs');
+}
+
+export interface SalesModuleTabDefinition {
+  key: SalesTabPermissionKey;
+  label: string;
+  badge: string;
+  description: string;
+}
+
+export const SALES_TAB_DEFINITIONS: SalesModuleTabDefinition[] = [
+  {
+    key: 'carga_publico',
+    label: 'Carga_Público',
+    badge: 'Operador',
+    description: 'Pegar/subir reporte diario Dragonfish (ENVIAR / NO USAR)',
+  },
+  {
+    key: 'carga_empresas',
+    label: 'Carga_Empresas',
+    badge: 'Operador',
+    description: 'Facturas corporativas, IVA, adelanto 50% y remitos',
+  },
+  {
+    key: 'carga_no_venta',
+    label: 'Carga_No_Venta',
+    badge: 'Operador',
+    description: 'Registro rápido de oportunidades perdidas y motivos',
+  },
+  {
+    key: 'control_cierres',
+    label: 'Control_Cierres',
+    badge: 'Encargado',
+    description: 'Auditoría diaria de cierres cargados y faltantes por sucursal',
+  },
+  {
+    key: 'cuenta_corriente',
+    label: 'Cuenta_Corriente',
+    badge: 'Admin / Fin.',
+    description: 'Deudas de clientes, liquidación de cobros e historial',
+  },
+  {
+    key: 'bases',
+    label: 'Bases (General / No Venta / Prod.)',
+    badge: 'Admin',
+    description: 'Ver, importar, exportar y eliminar lotes en Base_General, No_Ventas y Base_Producto',
+  },
+  {
+    key: 'tableros',
+    label: 'Tableros Data Studio',
+    badge: 'Admin / Dir.',
+    description: 'Gráficos gerenciales de facturación, rankings y ventas por hora',
+  },
+];
+
+export const ALL_SALES_TAB_KEYS: SalesTabPermissionKey[] = SALES_TAB_DEFINITIONS.map((t) => t.key);
+export const SALES_OPERATOR_DEFAULT_TABS: SalesTabPermissionKey[] = [
+  'carga_publico',
+  'carga_empresas',
+  'carga_no_venta',
+];
+export const SALES_TAB_KEY_SET = new Set<string>(ALL_SALES_TAB_KEYS);
+
+/**
+ * Devuelve las pestañas habilitadas del Módulo Venta para la sesión actual.
+ */
+export function getSalesAllowedTabs(userSession: UserSession | null | undefined): SalesTabPermissionKey[] {
+  if (!userSession) return [];
+  if (userSession.role === 'admin') return [...ALL_SALES_TAB_KEYS];
+  if (userSession.role !== 'employee') return [];
+
+  const emp = resolveEmployeeRecord(userSession);
+  const rawAllowed = emp?.allowedTabs || userSession.allowedTabs || [];
+  const hasModuleFlag = Array.isArray(rawAllowed) && rawAllowed.includes('sales');
+  const isConfigured = Boolean(emp?.salesTabsConfigured || userSession.salesTabsConfigured);
+  const explicitTabs = emp?.salesTabs || userSession.salesTabs;
+
+  if (isConfigured) {
+    if (!Array.isArray(explicitTabs) || explicitTabs.length === 0) return [];
+    return explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
+  }
+
+  if (!hasModuleFlag) return [];
+  if (Array.isArray(explicitTabs) && explicitTabs.length > 0) {
+    return explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
+  }
+  return [...ALL_SALES_TAB_KEYS];
+}
+
+/**
+ * Acceso al Módulo independiente de Venta (Carga Público Dragonfish, Empresas, No Venta, Cierres, Cta Cte y Tableros).
+ * Habilitado inicialmente solo para Administrador Maestro o colaboradores autorizados.
+ */
+export function hasSalesAccess(userSession: UserSession | null | undefined): boolean {
+  if (!userSession) return false;
+  if (userSession.role === 'admin') return true;
+  if (userSession.role !== 'employee') return false;
+  return getSalesAllowedTabs(userSession).length > 0;
 }

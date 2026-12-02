@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { UserSession, ThemeConfig } from '../types';
 import { subscribeToCRMOrders } from '../services/firebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess } from '../utils/permissions';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess } from '../utils/permissions';
 import { 
   ShoppingBag, 
   User as UserIcon, 
@@ -17,7 +17,8 @@ import {
   Package,
   Clock,
   Wallet,
-  MessageSquare
+  MessageSquare,
+  TrendingUp,
 } from 'lucide-react';
 
 interface UserNavMenuProps {
@@ -30,6 +31,7 @@ interface UserNavMenuProps {
   onOpenCRM?: () => void;
   onOpenRRHH?: () => void;
   onOpenCosts?: () => void;
+  onOpenSales?: () => void;
   onOpenHub?: () => void;
   onOpenUniformSimulator?: () => void;
   onOpenSizingPortal?: () => void;
@@ -53,6 +55,7 @@ export const UserNavMenu: React.FC<UserNavMenuProps> = ({
   onOpenCRM,
   onOpenRRHH,
   onOpenCosts,
+  onOpenSales,
   onOpenHub,
   onOpenUniformSimulator,
   onOpenSizingPortal,
@@ -442,6 +445,26 @@ export const UserNavMenu: React.FC<UserNavMenuProps> = ({
                     </div>
                     <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9]">
                       Liquidez
+                    </span>
+                  </button>
+                )}
+
+                {/* 3D. STAFF AUTORIZADO: Acceso Directo a Módulo Venta */}
+                {(userSession.role === 'admin' || userSession.role === 'employee') && hasSalesAccess(userSession) && onOpenSales && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      onOpenSales();
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 text-left text-xs font-bold text-[#18231C] hover:bg-[#FAF8F5] rounded-xs transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <TrendingUp className="w-4 h-4 text-[#B9522F]" />
+                      <span>Venta · Cierres y Tableros</span>
+                    </div>
+                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-amber-50 text-amber-900 border border-amber-200">
+                      Ventas
                     </span>
                   </button>
                 )}
