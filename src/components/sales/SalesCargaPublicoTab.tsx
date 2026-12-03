@@ -1,12 +1,20 @@
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { SalesBatchRecord, SalesCuentaCorrienteRecord, UserSession } from '../../types';
+import {
+  DragonfishParserConfig,
+  SalesBatchRecord,
+  SalesCuentaCorrienteRecord,
+  SalesModuleAppearanceConfig,
+  UserSession,
+} from '../../types';
 import {
   saveSalesBatch,
   saveSalesBatchesBulk,
   saveSalesCuentaCorrienteBulk,
 } from '../../services/firebase';
 import {
+  DEFAULT_DRAGONFISH_PARSER_CONFIG,
+  DEFAULT_SALES_APPEARANCE_CONFIG,
   extractHoraGraf,
   formatARS,
   getTodayIsoLocal,
@@ -34,6 +42,8 @@ interface SalesCargaPublicoTabProps {
   batches: SalesBatchRecord[];
   productDict: UnifiedProductDictionary;
   userSession: UserSession;
+  parserConfig?: DragonfishParserConfig;
+  appearanceConfig?: SalesModuleAppearanceConfig;
 }
 
 export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
@@ -41,6 +51,8 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   batches,
   productDict,
   userSession,
+  parserConfig = DEFAULT_DRAGONFISH_PARSER_CONFIG,
+  appearanceConfig = DEFAULT_SALES_APPEARANCE_CONFIG,
 }) => {
   const defaultLocal = useMemo(() => {
     if (branchNames.length > 0) return normalizeSalesLocal(branchNames[0]);
@@ -82,8 +94,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       vendedor: vendedor || 'General',
       fallbackDateIso: fallbackDate || getTodayIsoLocal(),
       productDict: productDict.byCode,
+      parserConfig,
     });
-  }, [activeMatrix, selectedLocal, defaultLocal, vendedor, fallbackDate, productDict]);
+  }, [activeMatrix, selectedLocal, defaultLocal, vendedor, fallbackDate, productDict, parserConfig]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -109,6 +122,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         vendedor: vendedor || 'General',
         fallbackDateIso: fallbackDate,
         productDict: productDict.byCode,
+        parserConfig,
       });
       if (!selectedLocal && parsedDetect.detectedBranches.length > 0) {
         const hit = parsedDetect.detectedBranches[0];
@@ -148,6 +162,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       vendedor: vendedor || 'General',
       fallbackDateIso: fallbackDate || getTodayIsoLocal(),
       productDict: productDict.byCode,
+      parserConfig,
     });
 
     if (parsed.rows.length === 0) {
@@ -158,7 +173,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     const mainDateIso = parsed.rows[0].dateIso;
     const localNorm = normalizeSalesLocal(selectedLocal);
 
-    if (!skipDuplicateCheck) {
+    if (!skipDuplicateCheck && parserConfig.confirmOnSameDayBranchDuplicate) {
       const existsSameDay = batches.some(
         (b) =>
           b.source === 'publico' &&
@@ -240,6 +255,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       local: selectedLocal,
       vendedor: 'General',
       fallbackDateIso: fallbackDate,
+      parserConfig,
     });
 
     const detectedCount = Object.keys(parsed.hoursMap).length;
@@ -358,10 +374,14 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               type="button"
               disabled={isProcessing}
               onClick={() => executeConsolidation(false)}
-              className="px-6 py-3 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border-2 border-[#18231C] font-black text-xs uppercase tracking-widest rounded-xs shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              style={{
+                backgroundColor: appearanceConfig.sendButtonBg || '#FDB813',
+                color: appearanceConfig.sendButtonText || '#18231C',
+              }}
+              className="px-6 py-3 hover:brightness-105 border-2 border-[#18231C] font-black text-xs uppercase tracking-widest rounded-xs shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
-              <span>{isProcessing ? 'PROCESANDO...' : 'ENVIAR'}</span>
+              <span>{isProcessing ? 'PROCESANDO...' : appearanceConfig.sendButtonLabel || 'ENVIAR'}</span>
             </button>
 
             <button
@@ -372,7 +392,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               className="px-4 py-3 bg-[#FDB813]/40 hover:bg-[#FDB813]/70 text-[#18231C] border border-amber-700 font-black text-[11px] uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Clock className="w-3.5 h-3.5" />
-              <span>NO USAR (Horas Históricas)</span>
+              <span>{appearanceConfig.noUsarButtonLabel || 'NO USAR (Horas Históricas)'}</span>
             </button>
           </div>
         </div>
@@ -470,6 +490,24 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               TOTAL: {formatARS(previewResult.totals.total)}
             </span>
           </div>
+
+          {(previewResult.diagnostics.detectedBrutoColumn ||
+            previewResult.diagnostics.skippedVueltoLines > 0 ||
+            previewResult.diagnostics.unrecognizedPaymentLines.length > 0) && (
+            <div className="text-[11px] text-[#4A453F] bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center gap-3">
+              {previewResult.diagnostics.detectedBrutoColumn && (
+                <span>Columna <strong>BRUTO</strong> detectada (descuentos aplicados)</span>
+              )}
+              {previewResult.diagnostics.skippedVueltoLines > 0 && (
+                <span>· {previewResult.diagnostics.skippedVueltoLines} líneas de <strong>VUELTO</strong> ignoradas</span>
+              )}
+              {previewResult.diagnostics.unrecognizedPaymentLines.length > 0 && (
+                <span className="text-red-700 font-bold">
+                  · ⚠️ {previewResult.diagnostics.unrecognizedPaymentLines.length} líneas de pago sin regla conocida (revisar en Panel de Control &gt; Módulo Venta)
+                </span>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-[11px]">
             {[

@@ -542,8 +542,21 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   const sidebarMutedText = isSidebarDark ? '#A69E94' : '#6F6860';
   const sidebarBorderClass = isSidebarDark ? 'border-white/10' : 'border-black/10';
 
+  const rrhhPageBg = theme?.rrhhPageBgColor || '#FAF8F5';
+  const rrhhHeaderBg = theme?.rrhhHeaderBgColor || '#FFFFFF';
+  const rrhhHeaderText = theme?.rrhhHeaderTextColor || '#18231C';
+  const rrhhCardBg = theme?.rrhhCardBgColor || '#FFFFFF';
+  const rrhhCardBorder = theme?.rrhhCardBorderColor || '#DCD4C9';
+  const rrhhAccent = theme?.rrhhAccentColor || theme?.accentColor || '#FDB813';
+  const rrhhBtnBg = theme?.rrhhButtonBg || '#18231C';
+  const rrhhBtnText = theme?.rrhhButtonTextColor || '#FDB813';
+  const rrhhExitBg = theme?.rrhhExitButtonBg || '#B9522F';
+
   return (
-    <div className="fixed inset-0 z-50 flex flex-col md:flex-row bg-[#FAF8F5] text-[#18231C] w-screen h-screen overflow-hidden animate-fadeIn font-sans">
+    <div
+      style={{ backgroundColor: rrhhPageBg }}
+      className="fixed inset-0 z-50 flex flex-col md:flex-row text-[#18231C] w-screen h-screen overflow-hidden animate-fadeIn font-sans"
+    >
       {/* Mobile Sidebar Overlay */}
       {isMobileSidebarOpen && (
         <div
@@ -698,13 +711,20 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
       </aside>
 
       {/* MAIN WORKSPACE CONTENT AREA */}
-      <div className="flex-1 flex flex-col h-full min-w-0 bg-[#FAF8F5]">
-        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+      <div
+        style={{ backgroundColor: rrhhPageBg }}
+        className="flex-1 flex flex-col h-full min-w-0"
+      >
+        <header
+          style={{ backgroundColor: rrhhHeaderBg, borderColor: rrhhCardBorder, color: rrhhHeaderText }}
+          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 text-[#18231C] hover:bg-[#FAF8F5] rounded-xs cursor-pointer"
+              style={{ color: rrhhHeaderText }}
+              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
@@ -723,13 +743,16 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
             )}
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
+              <div className="flex items-center gap-1.5 text-[11px] opacity-75 uppercase font-bold tracking-wider">
                 <span>{st?.rrhhTitle || 'RRHH'}</span>
-                <ChevronRight className="w-3 h-3 text-[#A69E94]" />
-                <span className="text-[#18231C]">{activeSectionMeta.category}</span>
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{activeSectionMeta.category}</span>
               </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
-                <ActiveSectionIcon className="w-5 h-5 text-[#18231C] shrink-0" />
+              <h1
+                style={{ color: rrhhHeaderText }}
+                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
+              >
+                <ActiveSectionIcon className="w-5 h-5 shrink-0" />
                 <span className="truncate">{activeSectionMeta.label}</span>
               </h1>
             </div>
@@ -740,7 +763,8 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenAdminPanel}
-                className="px-3 py-1.5 rounded-xs bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                style={{ backgroundColor: rrhhBtnBg, color: rrhhBtnText }}
+                className="px-3 py-1.5 rounded-xs hover:brightness-110 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shrink-0 transition-all"
                 title="Administrar legajos, turnos, colores y fichajes desde el Panel de Control"
               >
                 <Settings className="w-3.5 h-3.5" />
@@ -764,7 +788,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
         {activeSection === 'checkin' && canUsePersonalRRHH && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Check-in Action Card */}
-            <div className="lg:col-span-5 bg-white border border-[#DCD4C9] rounded-sm shadow-2xs p-5 sm:p-6 space-y-5">
+            <div
+              style={{ backgroundColor: rrhhCardBg, borderColor: rrhhCardBorder }}
+              className="lg:col-span-5 border rounded-sm shadow-2xs p-5 sm:p-6 space-y-5"
+            >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#6F6860] block">
@@ -776,7 +803,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                       : (st?.rrhhFichajeCardTitle || 'Registrar Entrada')}
                   </h2>
                 </div>
-                <div className="text-right bg-[#18231C] text-[#FDB813] px-3 py-1.5 rounded-xs">
+                <div
+                  style={{ backgroundColor: rrhhBtnBg, color: rrhhAccent }}
+                  className="text-right px-3 py-1.5 rounded-xs"
+                >
                   <div className="font-mono font-black text-base tabular-nums leading-none">
                     {liveTimeStr}
                   </div>
@@ -792,9 +822,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                     setFichajeMode('entry');
                     setHasChosenFichajeMode(true);
                   }}
+                  style={fichajeMode === 'entry' ? { backgroundColor: rrhhBtnBg, color: rrhhBtnText } : undefined}
                   className={`py-2 px-3 rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                     fichajeMode === 'entry'
-                      ? 'bg-[#18231C] text-[#FDB813] shadow-2xs'
+                      ? 'shadow-2xs'
                       : 'text-[#6F6860] hover:text-[#18231C] hover:bg-white'
                   }`}
                 >
@@ -810,9 +841,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                     setFichajeMode('exit');
                     setHasChosenFichajeMode(true);
                   }}
+                  style={fichajeMode === 'exit' ? { backgroundColor: rrhhExitBg, color: '#FFFFFF' } : undefined}
                   className={`py-2 px-3 rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                     fichajeMode === 'exit'
-                      ? 'bg-[#B9522F] text-white shadow-2xs'
+                      ? 'shadow-2xs'
                       : 'text-[#6F6860] hover:text-[#18231C] hover:bg-white'
                   }`}
                 >
@@ -1007,11 +1039,12 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                 type="button"
                 disabled={isRecording}
                 onClick={() => handleRegisterFichaje(fichajeMode)}
-                className={`w-full py-3.5 px-4 text-xs font-black uppercase tracking-widest rounded-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors ${
+                style={
                   fichajeMode === 'exit'
-                    ? 'bg-[#B9522F] hover:bg-[#9E3E1E] text-white'
-                    : 'bg-[#18231C] hover:bg-black text-[#FDB813]'
-                }`}
+                    ? { backgroundColor: rrhhExitBg, color: '#FFFFFF' }
+                    : { backgroundColor: rrhhBtnBg, color: rrhhBtnText }
+                }
+                className="w-full py-3.5 px-4 text-xs font-black uppercase tracking-widest rounded-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 hover:brightness-110 transition-all"
               >
                 {isRecording ? (
                   <>
@@ -1095,7 +1128,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
             </div>
 
             {/* Personal Check-in History */}
-            <div className="lg:col-span-7 bg-white border border-[#DCD4C9] rounded-xs overflow-hidden flex flex-col">
+            <div
+              style={{ backgroundColor: rrhhCardBg, borderColor: rrhhCardBorder }}
+              className="lg:col-span-7 border rounded-xs overflow-hidden flex flex-col"
+            >
               <div className="px-5 py-4 border-b border-[#DCD4C9] bg-[#FAF8F5] flex items-center justify-between">
                 <div>
                   <h3 className="font-bold text-sm text-[#18231C] uppercase tracking-wider">

@@ -4,6 +4,7 @@ import { INITIAL_PRODUCTS } from '../../data/initialData';
 import { PamperoLogo } from '../PamperoLogo';
 import { isColorDark } from '../../context/ThemeContext';
 import { saveFirestoreStoreConfig, recordAuditLog } from '../../services/firebase';
+import { HUB_CARD_DEFINITIONS } from '../../utils/hubDefaults';
 import { 
   Layout, 
   Palette, 
@@ -1934,24 +1935,51 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
 
             {/* VISTA 7: HUB DE COLABORADORES / ADMIN */}
             {canvasView === 'hub' && (
-              <div 
+              <div
                 onClick={() => { if (isInspectorActive) setActiveSection('hub_admin'); }}
-                className="p-6 space-y-4"
-                style={{ backgroundColor: localTheme.hubBgColor || '#18231C', color: localTheme.hubTextColor || '#F5F2EC' }}
+                className="rounded-xs overflow-hidden border border-[#DCD4C9]"
+                style={{ backgroundColor: localTheme.hubPageBgColor || '#F5F2EC' }}
               >
-                <div className="flex items-center justify-between border-b pb-3 border-white/20">
-                  <h3 className="font-black text-sm uppercase">Menú Principal de Trabajo</h3>
-                  <span className="text-xs font-bold text-[#FDB813]">Acceso Staff</span>
+                <div
+                  className="px-5 py-3 flex items-center justify-between border-b border-black/20"
+                  style={{ backgroundColor: localTheme.hubBgColor || '#18231C', color: localTheme.hubTextColor || '#F5F2EC' }}
+                >
+                  <h3 className="font-black text-xs uppercase tracking-wider">Hub de Trabajo Interno</h3>
+                  <span className="text-[10px] font-bold" style={{ color: localTheme.hubAccentColor || '#FDB813' }}>
+                    Acceso Staff
+                  </span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="p-4 bg-white/10 rounded-xs border border-white/20">
-                    <Kanban className="w-6 h-6 text-[#FDB813] mb-2" />
-                    <h4 className="font-bold text-xs uppercase">CRM Pedidos</h4>
-                  </div>
-                  <div className="p-4 bg-white/10 rounded-xs border border-white/20">
-                    <Tag className="w-6 h-6 text-[#FDB813] mb-2" />
-                    <h4 className="font-bold text-xs uppercase">Gestión Catálogo</h4>
-                  </div>
+                <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {HUB_CARD_DEFINITIONS.map((def) => {
+                    const custom = localTheme.hubCardBtnColors?.[def.id];
+                    const cBg = custom?.cardBg || localTheme.hubCardBgColor || '#FFFFFF';
+                    const cBorder = custom?.border || localTheme.hubBorderColor || '#DCD4C9';
+                    const bBg = custom?.bg || def.defaultBtnBg;
+                    const bText = custom?.text || def.defaultBtnTextColor;
+                    const iBg = custom?.iconBg || def.defaultIconBg;
+                    const iColor = custom?.iconColor || def.defaultIconColor;
+                    return (
+                      <div
+                        key={def.id}
+                        style={{ backgroundColor: cBg, borderColor: cBorder }}
+                        className="p-2.5 rounded-xs border flex flex-col justify-between gap-2 text-center"
+                      >
+                        <div
+                          style={{ backgroundColor: iBg, color: iColor, borderColor: def.defaultIconBorder }}
+                          className="w-7 h-7 rounded-xs border mx-auto flex items-center justify-center text-[10px] font-black"
+                        >
+                          {def.defaultTitle.slice(0, 2).toUpperCase()}
+                        </div>
+                        <h4 className="font-bold text-[10px] uppercase text-[#18231C] truncate">{def.defaultTitle}</h4>
+                        <span
+                          style={{ backgroundColor: bBg, color: bText }}
+                          className="block py-1 px-2 rounded-xs text-[9px] font-black uppercase truncate"
+                        >
+                          {def.defaultBtnText}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

@@ -36,6 +36,7 @@ import { AdminCostCategoriesTab } from './admin/AdminCostCategoriesTab';
 import { AdminAuditLogsTab } from './admin/AdminAuditLogsTab';
 import { AdminCalendarTab } from './admin/AdminCalendarTab';
 import { AdminRRHHTab } from './admin/AdminRRHHTab';
+import { AdminSalesStudioTab } from './admin/AdminSalesStudioTab';
 import { ProductImageBgModal } from './admin/ProductImageBgModal';
 import { getEmployeePanelTabs } from '../utils/permissions';
 import { compressImage } from '../utils/imageCompressor';
@@ -136,6 +137,7 @@ export type AdminTabKey =
   | 'users' 
   | 'permissions'
   | 'kanban_config'
+  | 'sales_studio'
   | 'cost_categories'
   | 'sizing_portal'
   | 'uniform_simulator'
@@ -894,6 +896,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         { key: 'coupons', label: 'Cupones de Descuento', icon: Ticket },
         { key: 'quotes', label: 'Solicitudes y Cotizaciones', icon: Receipt },
         { key: 'kanban_config', label: 'CRM & Etapas Kanban', icon: Sliders },
+        { key: 'sales_studio', label: 'Venta, Tableros & Códigos', icon: BarChart3 },
         { key: 'branches', label: 'Sucursales Mendoza', icon: Building2 },
       ],
     },
@@ -2888,6 +2891,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {/* TAB: EDITAR GESTIÓN (COLUMNAS KANBAN) */}
           {activeTab === 'kanban_config' && (
             <AdminKanbanConfigTab
+              triggerSaveNotice={triggerSaveNotice}
+            />
+          )}
+
+          {/* TAB: VENTA, TABLEROS, BOTONES & CÓDIGOS DRAGONFISH */}
+          {activeTab === 'sales_studio' && (
+            <AdminSalesStudioTab
+              branches={branches}
               triggerSaveNotice={triggerSaveNotice}
             />
           )}

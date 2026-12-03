@@ -22,6 +22,7 @@ export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
   { key: 'coupons', label: 'Cupones de Descuento', category: 'Ventas & Operaciones', description: 'Códigos promocionales y reglas de uso' },
   { key: 'quotes', label: 'Solicitudes y Cotizaciones', category: 'Ventas & Operaciones', description: 'Bandeja de cotizaciones web recibidas' },
   { key: 'kanban_config', label: 'CRM & Etapas Kanban', category: 'Ventas & Operaciones', description: 'Columnas, plantillas de tareas y etiquetas' },
+  { key: 'sales_studio', label: 'Venta, Tableros & Códigos', category: 'Ventas & Operaciones', description: 'Constructor de gráficos, botones, colores y reglas Dragonfish' },
   { key: 'branches', label: 'Sucursales Mendoza', category: 'Ventas & Operaciones', description: 'Locales, direcciones y horarios de atención' },
 
   // RRHH & Personal

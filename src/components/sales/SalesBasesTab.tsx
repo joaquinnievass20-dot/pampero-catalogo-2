@@ -45,6 +45,7 @@ interface SalesBasesTabProps {
   baseProducto: SalesBaseProductoItem[];
   productDict: UnifiedProductDictionary;
   userSession: UserSession;
+  ignoreCreditNotesInDuplicateCheck?: boolean;
 }
 
 export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
@@ -55,6 +56,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   baseProducto,
   productDict,
   userSession,
+  ignoreCreditNotesInDuplicateCheck = true,
 }) => {
   const [subTab, setSubTab] = useState<'base_general' | 'base_no_ventas' | 'base_producto'>(initialSubTab);
   const [search, setSearch] = useState('');
@@ -69,9 +71,9 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const baseGenFileRef = useRef<HTMLInputElement | null>(null);
   const baseProdFileRef = useRef<HTMLInputElement | null>(null);
 
-  const { duplicateComprobantes, duplicateBatchIds } = useMemo(
-    () => findDuplicateInvoiceBatchIds(batches),
-    [batches]
+  const { duplicateCompositeKeys, duplicateBatchIds, duplicateRowCount } = useMemo(
+    () => findDuplicateInvoiceBatchIds(batches, ignoreCreditNotesInDuplicateCheck),
+    [batches, ignoreCreditNotesInDuplicateCheck]
   );
 
   const localOptions = useMemo(() => {
@@ -85,7 +87,9 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const filteredBaseGeneral = useMemo(() => {
     const q = search.toLowerCase().trim();
     return allRows.filter((r) => {
-      if (showDuplicatesOnly && !duplicateComprobantes.has(String(r.factura || '').trim().toUpperCase())) {
+      const comp = String(r.factura || '').trim().toUpperCase();
+      const rowKey = `${normalizeSalesLocal(r.local)}|${String(r.dateIso || r.fecha || '').trim()}|${comp}`;
+      if (showDuplicatesOnly && !duplicateCompositeKeys.has(rowKey)) {
         return false;
       }
       if (branchFilter !== 'TODOS' && normalizeSalesLocal(r.local) !== branchFilter) return false;
@@ -102,7 +106,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       }
       return true;
     });
-  }, [allRows, search, branchFilter, typeFilter, showDuplicatesOnly, duplicateComprobantes]);
+  }, [allRows, search, branchFilter, typeFilter, showDuplicatesOnly, duplicateCompositeKeys]);
 
   const filteredNoVentas = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -134,14 +138,14 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   }, [productDict.list, search]);
 
   const handleCheckDuplicates = () => {
-    if (duplicateComprobantes.size > 0) {
+    if (duplicateCompositeKeys.size > 0) {
       setShowDuplicatesOnly(true);
       setDuplicateAlert(
-        `⚠️ ATENCIÓN: Se detectaron ${duplicateComprobantes.size} comprobantes duplicados entre cargas distintas (resaltados en ROJO). Podés revisar y eliminar el lote repetido.`
+        `⚠️ ATENCIÓN: Se detectaron ${duplicateRowCount} renglones en ${duplicateCompositeKeys.size} comprobantes duplicados en el mismo local y fecha (resaltados en ROJO${ignoreCreditNotesInDuplicateCheck ? ', ignorando Notas de Crédito NC' : ''}). Podés revisar y eliminar el lote repetido.`
       );
     } else {
       setShowDuplicatesOnly(false);
-      setDuplicateAlert('✅ TODO LIMPIO. No hay comprobantes duplicados en la Base General.');
+      setDuplicateAlert('✅ TODO LIMPIO. No hay cierres duplicados en la base.');
     }
   };
 
@@ -578,7 +582,9 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
               </thead>
               <tbody className="divide-y divide-[#ECE5DC] whitespace-nowrap">
                 {filteredBaseGeneral.slice(0, pageLimit).map((r) => {
-                  const isDup = duplicateComprobantes.has(String(r.factura || '').trim().toUpperCase());
+                  const comp = String(r.factura || '').trim().toUpperCase();
+                  const rowKey = `${normalizeSalesLocal(r.local)}|${String(r.dateIso || r.fecha || '').trim()}|${comp}`;
+                  const isDup = duplicateCompositeKeys.has(rowKey);
                   return (
                     <tr
                       key={r.id}

@@ -1,26 +1,35 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BranchLocation,
+  DragonfishParserConfig,
   Product,
   SalesBaseProductoItem,
   SalesBatchRecord,
   SalesCuentaCorrienteRecord,
   SalesHistorialCobroRecord,
+  SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
+  SalesTabPermissionKey,
   ThemeConfig,
   UserSession,
 } from '../../types';
 import {
   subscribeToFirestoreBranches,
+  subscribeToSalesAppearanceConfig,
   subscribeToSalesBaseProducto,
   subscribeToSalesBatches,
   subscribeToSalesCuentaCorriente,
   subscribeToSalesHistorialCobros,
   subscribeToSalesNoVentas,
+  subscribeToSalesParserConfig,
 } from '../../services/firebase';
-import { buildProductDictionary, normalizeSalesLocal } from '../../utils/salesHelpers';
+import {
+  buildProductDictionary,
+  DEFAULT_DRAGONFISH_PARSER_CONFIG,
+  DEFAULT_SALES_APPEARANCE_CONFIG,
+  normalizeSalesLocal,
+} from '../../utils/salesHelpers';
 import { getSalesAllowedTabs } from '../../utils/permissions';
-import { SalesTabPermissionKey } from '../../types';
 import { PamperoLogo } from '../PamperoLogo';
 import { SalesDashboardsTab } from './SalesDashboardsTab';
 import { SalesCargaPublicoTab } from './SalesCargaPublicoTab';
@@ -88,6 +97,12 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   const [historialCobros, setHistorialCobros] = useState<SalesHistorialCobroRecord[]>([]);
   const [baseProducto, setBaseProducto] = useState<SalesBaseProductoItem[]>([]);
   const [liveBranches, setLiveBranches] = useState<BranchLocation[]>(branches);
+  const [parserConfig, setParserConfig] = useState<DragonfishParserConfig>(
+    DEFAULT_DRAGONFISH_PARSER_CONFIG
+  );
+  const [appearanceConfig, setAppearanceConfig] = useState<SalesModuleAppearanceConfig>(
+    DEFAULT_SALES_APPEARANCE_CONFIG
+  );
 
   useEffect(() => {
     const unsubBatches = subscribeToSalesBatches(setBatches);
@@ -95,6 +110,34 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     const unsubCC = subscribeToSalesCuentaCorriente(setCuentaCorriente);
     const unsubHist = subscribeToSalesHistorialCobros(setHistorialCobros);
     const unsubProd = subscribeToSalesBaseProducto(setBaseProducto);
+    const unsubParser = subscribeToSalesParserConfig((cfg) => {
+      if (cfg) {
+        setParserConfig({
+          ...DEFAULT_DRAGONFISH_PARSER_CONFIG,
+          ...cfg,
+          paymentRules: {
+            ...DEFAULT_DRAGONFISH_PARSER_CONFIG.paymentRules,
+            ...(cfg.paymentRules || {}),
+          },
+        });
+      }
+    });
+    const unsubAppearance = subscribeToSalesAppearanceConfig((cfg) => {
+      if (cfg) {
+        setAppearanceConfig({
+          ...DEFAULT_SALES_APPEARANCE_CONFIG,
+          ...cfg,
+          branchColors: {
+            ...DEFAULT_SALES_APPEARANCE_CONFIG.branchColors,
+            ...(cfg.branchColors || {}),
+          },
+          tabLabels: {
+            ...DEFAULT_SALES_APPEARANCE_CONFIG.tabLabels,
+            ...(cfg.tabLabels || {}),
+          },
+        });
+      }
+    });
     const unsubBranches = subscribeToFirestoreBranches((list) => {
       if (Array.isArray(list) && list.length > 0) setLiveBranches(list);
     });
@@ -105,6 +148,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       unsubCC();
       unsubHist();
       unsubProd();
+      unsubParser();
+      unsubAppearance();
       unsubBranches();
     };
   }, []);
@@ -133,29 +178,30 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   );
 
   const tabs = useMemo(() => {
+    const lbls = appearanceConfig.tabLabels || {};
     const allTabs: Array<{
       key: SalesTabKey;
       perm: SalesTabPermissionKey;
       label: string;
       icon: React.ReactNode;
     }> = [
-      { key: 'tableros', perm: 'tableros', label: 'Tableros', icon: <BarChart3 className="w-3.5 h-3.5" /> },
-      { key: 'carga_publico', perm: 'carga_publico', label: 'Carga_Público', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
-      { key: 'carga_empresas', perm: 'carga_empresas', label: 'Carga_Empresas', icon: <Building2 className="w-3.5 h-3.5" /> },
-      { key: 'carga_no_venta', perm: 'carga_no_venta', label: 'Carga_No_Venta', icon: <ClipboardList className="w-3.5 h-3.5" /> },
-      { key: 'control_cierres', perm: 'control_cierres', label: 'Control_Cierres', icon: <CalendarCheck2 className="w-3.5 h-3.5" /> },
+      { key: 'tableros', perm: 'tableros', label: lbls.tableros || 'Tableros', icon: <BarChart3 className="w-3.5 h-3.5" /> },
+      { key: 'carga_publico', perm: 'carga_publico', label: lbls.carga_publico || 'Carga_Público', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
+      { key: 'carga_empresas', perm: 'carga_empresas', label: lbls.carga_empresas || 'Carga_Empresas', icon: <Building2 className="w-3.5 h-3.5" /> },
+      { key: 'carga_no_venta', perm: 'carga_no_venta', label: lbls.carga_no_venta || 'Carga_No_Venta', icon: <ClipboardList className="w-3.5 h-3.5" /> },
+      { key: 'control_cierres', perm: 'control_cierres', label: lbls.control_cierres || 'Control_Cierres', icon: <CalendarCheck2 className="w-3.5 h-3.5" /> },
       {
         key: 'cuenta_corriente',
         perm: 'cuenta_corriente',
-        label: `Cuenta_Corriente (${cuentaCorriente.length})`,
+        label: `${lbls.cuenta_corriente || 'Cuenta_Corriente'} (${cuentaCorriente.length})`,
         icon: <Landmark className="w-3.5 h-3.5" />,
       },
-      { key: 'base_general', perm: 'bases', label: 'Base_General', icon: <Database className="w-3.5 h-3.5" /> },
-      { key: 'base_no_ventas', perm: 'bases', label: 'Base_No_Ventas', icon: <TrendingUp className="w-3.5 h-3.5" /> },
-      { key: 'base_producto', perm: 'bases', label: 'Base_Producto', icon: <Package className="w-3.5 h-3.5" /> },
+      { key: 'base_general', perm: 'bases', label: lbls.base_general || 'Base_General', icon: <Database className="w-3.5 h-3.5" /> },
+      { key: 'base_no_ventas', perm: 'bases', label: lbls.base_no_ventas || 'Base_No_Ventas', icon: <TrendingUp className="w-3.5 h-3.5" /> },
+      { key: 'base_producto', perm: 'bases', label: lbls.base_producto || 'Base_Producto', icon: <Package className="w-3.5 h-3.5" /> },
     ];
     return allTabs.filter((t) => allowedSet.has(t.perm));
-  }, [allowedSet, cuentaCorriente.length]);
+  }, [allowedSet, cuentaCorriente.length, appearanceConfig.tabLabels]);
 
   useEffect(() => {
     if (tabs.length > 0 && !tabs.some((t) => t.key === activeTab)) {
@@ -170,21 +216,27 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   return (
     <div className="min-h-screen w-full bg-[#F5F2EC] flex flex-col font-sans">
       {/* Top Bar Pampero */}
-      <header className="bg-[#18231C] text-[#F5F2EC] border-b border-black/30 sticky top-0 z-40 shadow-md">
+      <header
+        style={{ backgroundColor: appearanceConfig.headerBgColor || '#18231C' }}
+        className="text-[#F5F2EC] border-b border-black/30 sticky top-0 z-40 shadow-md"
+      >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3.5">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
               height={32}
-              navBgColor="#18231C"
+              navBgColor={appearanceConfig.headerBgColor || '#18231C'}
               onDarkBackground={true}
             />
             <div className="border-l border-white/20 pl-3.5">
-              <span className="text-[10px] font-black uppercase tracking-[0.22em] text-[#FDB813] block leading-tight">
-                MÓDULO VENTA
+              <span
+                style={{ color: appearanceConfig.accentColor || '#FDB813' }}
+                className="text-[10px] font-black uppercase tracking-[0.22em] block leading-tight"
+              >
+                {appearanceConfig.moduleTitle || 'MÓDULO VENTA'}
               </span>
               <span className="text-xs font-semibold text-[#DCD4C9]">
-                Cierres Dragonfish, Empresas, No Venta, Cta. Cte. & Tableros
+                {appearanceConfig.moduleSubtitle || 'Cierres Dragonfish, Empresas, No Venta, Cta. Cte. & Tableros'}
               </span>
             </div>
           </div>
@@ -196,7 +248,11 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 rounded-xs bg-[#FDB813] hover:brightness-105 text-[#18231C] text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
+              style={{
+                backgroundColor: appearanceConfig.accentColor || '#FDB813',
+                color: appearanceConfig.headerBgColor || '#18231C',
+              }}
+              className="px-3 py-1.5 rounded-xs hover:brightness-105 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Volver al Hub
@@ -205,7 +261,10 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
         </div>
 
         {/* Navigation Tabs Bar */}
-        <div className="bg-[#111914] border-t border-white/10">
+        <div
+          style={{ backgroundColor: appearanceConfig.navBarBgColor || '#111914' }}
+          className="border-t border-white/10"
+        >
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto py-1.5">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.key;
@@ -214,9 +273,17 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                   key={tab.key}
                   type="button"
                   onClick={() => setActiveTab(tab.key)}
+                  style={
+                    isActive
+                      ? {
+                          backgroundColor: appearanceConfig.accentColor || '#FDB813',
+                          color: appearanceConfig.headerBgColor || '#18231C',
+                        }
+                      : undefined
+                  }
                   className={`px-3 py-2 rounded-xs text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                     isActive
-                      ? 'bg-[#FDB813] text-[#18231C]'
+                      ? ''
                       : 'text-[#DCD4C9] hover:bg-white/10 hover:text-white'
                   }`}
                 >
@@ -236,6 +303,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             allRows={allRows}
             noVentas={noVentas}
             branchNames={configuredBranchNames}
+            appearanceConfig={appearanceConfig}
           />
         )}
 
@@ -245,6 +313,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             batches={batches}
             productDict={productDict}
             userSession={userSession}
+            parserConfig={parserConfig}
+            appearanceConfig={appearanceConfig}
           />
         )}
 
@@ -253,6 +323,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             branchNames={configuredBranchNames}
             productDict={productDict}
             userSession={userSession}
+            appearanceConfig={appearanceConfig}
           />
         )}
 
@@ -262,6 +333,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             noVentas={noVentas}
             productDict={productDict}
             userSession={userSession}
+            appearanceConfig={appearanceConfig}
           />
         )}
 
@@ -295,6 +367,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             baseProducto={baseProducto}
             productDict={productDict}
             userSession={userSession}
+            ignoreCreditNotesInDuplicateCheck={parserConfig.ignoreCreditNotesInDuplicateCheck}
           />
         )}
 

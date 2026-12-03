@@ -431,6 +431,9 @@ export interface SiteTextsConfig {
   hubCatalogCardText?: string;
   hubCatalogCardDesc?: string;
   hubCatalogBtnText?: string;
+  hubSalesCardText?: string;
+  hubSalesCardDesc?: string;
+  hubSalesBtnText?: string;
   hubLogoutBtnText?: string;
 
   // 8. Módulo CRM y Tableros Kanban
@@ -515,6 +518,13 @@ export interface SiteTextsConfig {
   chatInputPlaceholder?: string;
   chatSendBtnText?: string;
   chatNavBtnText?: string;
+
+  // 14. Módulo Contactos & Directorio
+  contactsTitle?: string;
+  contactsSubtitle?: string;
+  contactsNewBtnText?: string;
+  contactsBackBtnText?: string;
+  contactsSearchPlaceholder?: string;
 
   // Compatibilidad con campos previos de screenTexts
   landingTitle1?: string;
@@ -623,8 +633,11 @@ export interface ThemeConfig {
   loginModalButtonText?: string;
 
   // 6. Hub de Trabajo / Menú Principal Interno
+  hubPageBgColor?: string;
   hubSecondaryTextColor?: string;
   hubCardBgColor?: string;
+  hubCardTextColor?: string;
+  hubCardDescColor?: string;
   hubBorderColor?: string;
   hubAccentColor?: string;
   hubButtonBg?: string;
@@ -695,7 +708,51 @@ export interface ThemeConfig {
   hubUseAlphabeticalOrder?: boolean;
   hubCardsOrder?: string[];
   hubHiddenCards?: string[];
-  hubCardBtnColors?: Record<string, { bg?: string; text?: string }>;
+  hubCardBtnColors?: Record<string, { bg?: string; text?: string; cardBg?: string; border?: string; iconBg?: string; iconColor?: string }>;
+
+  // 11. Módulo RRHH (aislado)
+  rrhhPageBgColor?: string;
+  rrhhHeaderBgColor?: string;
+  rrhhHeaderTextColor?: string;
+  rrhhCardBgColor?: string;
+  rrhhCardBorderColor?: string;
+  rrhhAccentColor?: string;
+  rrhhButtonBg?: string;
+  rrhhButtonTextColor?: string;
+  rrhhExitButtonBg?: string;
+
+  // 12. Módulo Costos & Finanzas (aislado)
+  costsPageBgColor?: string;
+  costsHeaderBgColor?: string;
+  costsHeaderTextColor?: string;
+  costsCardBgColor?: string;
+  costsCardBorderColor?: string;
+  costsAccentColor?: string;
+  costsButtonBg?: string;
+  costsButtonTextColor?: string;
+
+  // 13. Chat Interno & Mensajería (aislado)
+  chatBgColor?: string;
+  chatHeaderBgColor?: string;
+  chatHeaderTextColor?: string;
+  chatAccentColor?: string;
+  chatMyBubbleBg?: string;
+  chatMyBubbleText?: string;
+  chatOtherBubbleBg?: string;
+  chatSendButtonBg?: string;
+  chatSendButtonText?: string;
+
+  // 14. Módulo Contactos & Directorio (aislado)
+  contactsPageBgColor?: string;
+  contactsHeaderBgColor?: string;
+  contactsHeaderTextColor?: string;
+  contactsHeaderSubColor?: string;
+  contactsCardBgColor?: string;
+  contactsCardBorderColor?: string;
+  contactsButtonBg?: string;
+  contactsButtonTextColor?: string;
+  contactsActiveTabBg?: string;
+  contactsActiveTabText?: string;
   landingSectionOrder?: Array<'hero' | 'lookbook' | 'tools' | 'categories'>;
   showLookbookBanner?: boolean;
   showToolsSpotlight?: boolean;
@@ -1511,7 +1568,13 @@ export interface SalesBaseProductoItem {
 }
 
 export type CustomSalesChartSource = 'ventas' | 'no_ventas';
-export type CustomSalesChartType = 'bars' | 'donut' | 'line' | 'table';
+export type CustomSalesChartType =
+  | 'bars'
+  | 'vertical_bars'
+  | 'donut'
+  | 'line'
+  | 'table'
+  | 'kpi_variation';
 export type CustomSalesChartGroupBy =
   | 'local'
   | 'vendedor'
@@ -1532,16 +1595,80 @@ export type CustomSalesChartMetric =
   | 'tickets'
   | 'ticketPromedio'
   | 'noVentasCount';
+export type CustomSalesChartComparisonMode =
+  | 'none'
+  | 'mom_pct'
+  | 'yoy_pct'
+  | 'two_periods';
 
 export interface CustomSalesChartConfig {
   id: string;
   title: string;
+  subtitle?: string;
+  targetTemplate?: 'plantilla1' | 'plantilla2' | 'plantilla3';
   source: CustomSalesChartSource;
   chartType: CustomSalesChartType;
   groupBy: CustomSalesChartGroupBy;
   metric: CustomSalesChartMetric;
+  comparisonMode?: CustomSalesChartComparisonMode;
+  periodAFrom?: string;
+  periodATo?: string;
+  periodALabel?: string;
+  periodBFrom?: string;
+  periodBTo?: string;
+  periodBLabel?: string;
+  branchFilter?: string; // 'TODOS' | local específico
+  clientTypeFilter?: 'TODOS' | 'Salón' | 'Empresa';
   yearFilter?: string; // 'TODOS' | '2025' | '2026' ...
+  sortOrder?: 'desc' | 'asc' | 'chrono';
   topLimit?: number; // 0 = todos, 10, 15, 25
   width?: 'half' | 'full';
+  accentColor?: string;
   createdAt: string;
 }
+
+export interface DragonfishPaymentRules {
+  cuentaCorrienteTokens: string[];
+  chequeTokens: string[];
+  mercadoPagoTokens: string[];
+  modoTokens: string[];
+  efectivoTokens: string[];
+  debitoTokens: string[];
+  creditoTokens: string[];
+}
+
+export interface DragonfishParserConfig {
+  useBrutoColumnForDiscount: boolean;
+  acceptPercentRecHeader: boolean;
+  ignoreVueltoLines: boolean;
+  ignoreCreditNotesInDuplicateCheck: boolean;
+  confirmOnSameDayBranchDuplicate: boolean;
+  comprobantePrefixes: string[];
+  ignoreLineTokens: string[];
+  paymentRules: DragonfishPaymentRules;
+  updatedAt?: string;
+}
+
+export interface SalesModuleAppearanceConfig {
+  moduleTitle: string;
+  moduleSubtitle: string;
+  headerBgColor: string;
+  navBarBgColor: string;
+  accentColor: string;
+  dashboardBgColor: string;
+  dashboardCardBgColor: string;
+  chartPrimaryColor: string;
+  chartSecondaryColor: string;
+  positiveColor: string;
+  negativeColor: string;
+  branchColors: Record<string, string>;
+  tabLabels: Record<string, string>;
+  sendButtonLabel: string;
+  sendButtonBg: string;
+  sendButtonText: string;
+  noUsarButtonLabel: string;
+  registerInvoiceLabel: string;
+  registerNoVentaLabel: string;
+  updatedAt?: string;
+}
+

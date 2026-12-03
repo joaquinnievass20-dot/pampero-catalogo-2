@@ -1,10 +1,78 @@
 import {
+  DragonfishParserConfig,
   Product,
   SalesBaseProductoItem,
   SalesBatchRecord,
   SalesCuentaCorrienteRecord,
   SalesGeneralRow,
+  SalesModuleAppearanceConfig,
 } from '../types';
+
+export const DEFAULT_DRAGONFISH_PARSER_CONFIG: DragonfishParserConfig = {
+  useBrutoColumnForDiscount: true,
+  acceptPercentRecHeader: true,
+  ignoreVueltoLines: true,
+  ignoreCreditNotesInDuplicateCheck: true,
+  confirmOnSameDayBranchDuplicate: true,
+  comprobantePrefixes: ['FC', 'TK', 'FE', 'NC', 'FAC', 'CEN'],
+  ignoreLineTokens: ['CONTROL STOCK', 'ZOO LOGIC'],
+  paymentRules: {
+    cuentaCorrienteTokens: ['CUENTA', 'CC', 'CTA', 'CTE', 'CORRIENTE'],
+    chequeTokens: ['CHEQUE', 'CHQ', 'VALOR'],
+    mercadoPagoTokens: ['MERCADO', 'MP', 'PAGO'],
+    modoTokens: ['MODO', 'MD'],
+    efectivoTokens: ['EFECTIVO', 'PESOS'],
+    debitoTokens: ['DEBITO', 'DÉBITO', 'MAESTRO'],
+    creditoTokens: [
+      'CREDITO',
+      'CRÉDITO',
+      'TARJETA',
+      'VISA',
+      'NARANJA',
+      'MASTERCARD',
+      'AMEX',
+      'AMERICAN',
+      'CABAL',
+      'CA',
+    ],
+  },
+};
+
+export const DEFAULT_SALES_APPEARANCE_CONFIG: SalesModuleAppearanceConfig = {
+  moduleTitle: 'MÓDULO VENTA',
+  moduleSubtitle: 'Cierres Dragonfish, Empresas, No Venta, Cta. Cte. & Tableros',
+  headerBgColor: '#18231C',
+  navBarBgColor: '#111914',
+  accentColor: '#FDB813',
+  dashboardBgColor: '#1B1B1B',
+  dashboardCardBgColor: '#252525',
+  chartPrimaryColor: '#FDB813',
+  chartSecondaryColor: '#FFE066',
+  positiveColor: '#34D399',
+  negativeColor: '#F87171',
+  branchColors: {
+    CIUDAD: '#FDB813',
+    'LUJAN DE CUYO': '#FFE066',
+    MAIPU: '#FFF3B0',
+  },
+  tabLabels: {
+    tableros: 'Tableros',
+    carga_publico: 'Carga_Público',
+    carga_empresas: 'Carga_Empresas',
+    carga_no_venta: 'Carga_No_Venta',
+    control_cierres: 'Control_Cierres',
+    cuenta_corriente: 'Cuenta_Corriente',
+    base_general: 'Base_General',
+    base_no_ventas: 'Base_No_Ventas',
+    base_producto: 'Base_Producto',
+  },
+  sendButtonLabel: 'ENVIAR',
+  sendButtonBg: '#FDB813',
+  sendButtonText: '#18231C',
+  noUsarButtonLabel: 'NO USAR (Horas Históricas)',
+  registerInvoiceLabel: 'REGISTRAR FACTURA',
+  registerNoVentaLabel: 'REGISTRAR NO VENTA',
+};
 
 // Listas exactas según capturas de Google Sheets
 export const SALES_SECTORS = [
@@ -346,6 +414,12 @@ export interface DragonfishParseResult {
     units: number;
   };
   detectedBranches: string[];
+  diagnostics: {
+    detectedBrutoColumn: boolean;
+    skippedVueltoLines: number;
+    unrecognizedPaymentLines: Array<{ lineNumber: number; text: string; amount: number }>;
+    unmappedProductCodes: Array<{ code: string; originalDesc: string }>;
+  };
 }
 
 export const rawInputToMatrix = (text: string): string[][] => {
@@ -358,6 +432,18 @@ export const rawInputToMatrix = (text: string): string[][] => {
     });
 };
 
+const matchesAnyToken = (upperText: string, tokens: string[]): boolean => {
+  return tokens.some((rawTok) => {
+    const tok = String(rawTok || '').trim().toUpperCase();
+    if (!tok) return false;
+    if (tok.length <= 2) {
+      const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b${escaped}\\b`).test(upperText);
+    }
+    return upperText.includes(tok);
+  });
+};
+
 export const parseDragonfishReport = (
   matrix: unknown[][],
   options: {
@@ -366,8 +452,18 @@ export const parseDragonfishReport = (
     vendedor: string;
     fallbackDateIso: string;
     productDict?: Map<string, SalesBaseProductoItem>;
+    parserConfig?: DragonfishParserConfig;
   }
 ): DragonfishParseResult => {
+  const cfg: DragonfishParserConfig = {
+    ...DEFAULT_DRAGONFISH_PARSER_CONFIG,
+    ...(options.parserConfig || {}),
+    paymentRules: {
+      ...DEFAULT_DRAGONFISH_PARSER_CONFIG.paymentRules,
+      ...(options.parserConfig?.paymentRules || {}),
+    },
+  };
+
   const localNorm = normalizeSalesLocal(options.local || 'Público');
   const vendedorFinal = String(options.vendedor || 'General').trim() || 'General';
 
@@ -375,12 +471,28 @@ export const parseDragonfishReport = (
   let colDesc = 1;
   let colCant = 2;
   let colPrecio = 3;
+  let colBruto = -1;
   let colCliDesc = -1;
   let colCliCuit = -1;
+
+  let detectedBrutoColumn = false;
+  let skippedVueltoLines = 0;
+  const unrecognizedPaymentLines: Array<{ lineNumber: number; text: string; amount: number }> = [];
+  const unmappedMap = new Map<string, string>();
 
   const facturas: ParsedDragonfishInvoice[] = [];
   let facActual: (ParsedDragonfishInvoice & { enPagos: boolean }) | null = null;
   const detectedBranchesSet = new Set<string>();
+
+  const allPaymentTokens = [
+    ...cfg.paymentRules.cuentaCorrienteTokens,
+    ...cfg.paymentRules.chequeTokens,
+    ...cfg.paymentRules.mercadoPagoTokens,
+    ...cfg.paymentRules.modoTokens,
+    ...cfg.paymentRules.efectivoTokens,
+    ...cfg.paymentRules.debitoTokens,
+    ...cfg.paymentRules.creditoTokens,
+  ];
 
   for (let i = 0; i < matrix.length; i++) {
     const fila = matrix[i] || [];
@@ -395,10 +507,11 @@ export const parseDragonfishReport = (
         if (nextVal) detectedBranchesSet.add(normalizeSalesLocal(String(nextVal)));
       }
     }
-    if (txt.includes('CONTROL STOCK') || txt.includes('ZOO LOGIC')) continue;
+    if (cfg.ignoreLineTokens.some((tok) => tok && txt.includes(tok.toUpperCase()))) continue;
 
-    // Detectar cabecera de columnas de artículos
+    // Detectar cabecera de columnas de artículos (incluye columna BRUTO con descuentos)
     if (txt.includes('ART') && (txt.includes('CANT') || txt.includes('DESC'))) {
+      colBruto = -1;
       for (let c = 0; c < fila.length; c++) {
         const cell = String(fila[c] ?? '').trim().toUpperCase();
         if (!cell) continue;
@@ -412,7 +525,15 @@ export const parseDragonfishReport = (
         ) {
           colCod = c;
         } else if (cell.includes('CANT')) colCant = c;
-        else if (cell.includes('PRECIO') || cell.includes('IMPORTE') || cell.includes('UNITARIO')) colPrecio = c;
+        else if (cfg.useBrutoColumnForDiscount && cell === 'BRUTO') {
+          colBruto = c;
+          detectedBrutoColumn = true;
+        } else if (cell.includes('PRECIO') || cell.includes('IMPORTE') || cell.includes('UNITARIO')) {
+          colPrecio = c;
+        }
+      }
+      if (colBruto !== -1) {
+        colPrecio = colBruto;
       }
     }
 
@@ -425,7 +546,7 @@ export const parseDragonfishReport = (
       }
     }
 
-    // Buscar número de comprobante (ej: FCV B 0001-00003163, FEN B 0009-00004170)
+    // Buscar número de comprobante
     let compFound = '';
     for (let c = 0; c < Math.min(22, fila.length); c++) {
       if (fila[c] instanceof Date) continue;
@@ -438,14 +559,7 @@ export const parseDragonfishReport = (
         !cellTxt.includes('2026-') &&
         !cellTxt.includes('2027-')
       ) {
-        if (
-          cellTxt.includes('FC') ||
-          cellTxt.includes('TK') ||
-          cellTxt.includes('FE') ||
-          cellTxt.includes('NC') ||
-          cellTxt.includes('FAC') ||
-          cellTxt.includes('CEN')
-        ) {
+        if (cfg.comprobantePrefixes.some((p) => p && cellTxt.includes(p.toUpperCase()))) {
           compFound = cellTxt;
           break;
         }
@@ -516,78 +630,62 @@ export const parseDragonfishReport = (
 
     if (!facActual) continue;
 
-    if (txt.includes('VALOR') && txt.includes('RECIBIDO')) {
+    if (
+      (txt.includes('VALOR') && txt.includes('RECIBIDO')) ||
+      (cfg.acceptPercentRecHeader && txt.includes('% REC') && txt.includes('RECIBIDO'))
+    ) {
       facActual.enPagos = true;
       continue;
     }
 
     if (facActual.enPagos) {
-      const esFilaPago =
-        txt.includes('EFECTIVO') ||
-        txt.includes('PESOS') ||
-        txt.includes('DEBITO') ||
-        txt.includes('DÉBITO') ||
-        txt.includes('CREDITO') ||
-        txt.includes('CRÉDITO') ||
-        txt.includes('MERCADO') ||
-        txt.includes('MP') ||
-        txt.includes('MODO') ||
-        txt.includes('MD') ||
-        txt.includes('CUENTA') ||
-        txt.includes('CC') ||
-        txt.includes('CTA') ||
-        txt.includes('CTE') ||
-        txt.includes('CORRIENTE') ||
-        txt.includes('TARJETA') ||
-        txt.includes('VISA') ||
-        txt.includes('NARANJA') ||
-        txt.includes('MASTERCARD') ||
-        txt.includes('AMEX') ||
-        txt.includes('AMERICAN') ||
-        txt.includes('CABAL') ||
-        /\bCA\b/.test(txt) ||
-        txt.includes('CHEQUE') ||
-        txt.includes('CHQ') ||
-        txt.includes('VALOR');
+      // Ignoramos VUELTO porque el monto RECIBIDO en PESOS ya viene neto
+      if (cfg.ignoreVueltoLines && txt.includes('VUELTO')) {
+        skippedVueltoLines++;
+        continue;
+      }
 
-      if (esFilaPago && !txt.includes('TOTALES') && !txt.startsWith('TOTALE')) {
-        let monto = 0;
-        for (let c = fila.length - 1; c >= 0; c--) {
-          const n = parseArgentineNumber(fila[c]);
-          if (n !== 0 && Math.abs(n) < 99000000) {
-            monto = n;
-            break;
-          }
+      const esTotal = txt.includes('TOTALE');
+      if (esTotal) continue;
+
+      let monto = 0;
+      for (let c = fila.length - 1; c >= 0; c--) {
+        const n = parseArgentineNumber(fila[c]);
+        if (n !== 0 && Math.abs(n) < 99000000) {
+          monto = n;
+          break;
         }
-        if (monto !== 0) {
-          if (
-            txt.includes('CUENTA') ||
-            txt.includes('CC') ||
-            txt.includes('CTA') ||
-            txt.includes('CTE') ||
-            txt.includes('CORRIENTE')
-          ) {
-            facActual.pagos.cc += monto;
-          } else if (txt.includes('CHEQUE') || txt.includes('CHQ') || txt.includes('VALOR')) {
-            facActual.pagos.ch += monto;
-          } else if (txt.includes('MERCADO') || /\bMP\b/.test(txt)) {
-            facActual.pagos.mp += monto;
-          } else if (txt.includes('MODO') || /\bMD\b/.test(txt)) {
-            facActual.pagos.md += monto;
-          } else if (txt.includes('EFECTIVO') || txt.includes('PESOS')) {
-            facActual.pagos.ef += monto;
-          } else if (txt.includes('DEBITO') || txt.includes('DÉBITO') || txt.includes('MAESTRO')) {
-            facActual.pagos.db += monto;
-          } else {
-            facActual.pagos.cr += monto;
-          }
+      }
+
+      const esFilaPago = matchesAnyToken(txt, allPaymentTokens);
+
+      if (esFilaPago && monto !== 0) {
+        if (matchesAnyToken(txt, cfg.paymentRules.cuentaCorrienteTokens)) {
+          facActual.pagos.cc += monto;
+        } else if (matchesAnyToken(txt, cfg.paymentRules.chequeTokens)) {
+          facActual.pagos.ch += monto;
+        } else if (matchesAnyToken(txt, cfg.paymentRules.mercadoPagoTokens)) {
+          facActual.pagos.mp += monto;
+        } else if (matchesAnyToken(txt, cfg.paymentRules.modoTokens)) {
+          facActual.pagos.md += monto;
+        } else if (matchesAnyToken(txt, cfg.paymentRules.efectivoTokens)) {
+          facActual.pagos.ef += monto;
+        } else if (matchesAnyToken(txt, cfg.paymentRules.debitoTokens)) {
+          facActual.pagos.db += monto;
+        } else {
+          facActual.pagos.cr += monto;
         }
+      } else if (!esFilaPago && monto !== 0 && !txt.includes('OBSERV') && !txt.includes('REGISTRO')) {
+        unrecognizedPaymentLines.push({
+          lineNumber: i + 1,
+          text: joinedClean.slice(0, 120),
+          amount: monto,
+        });
       }
     } else {
       const codStr = fila[colCod] !== undefined && fila[colCod] !== null ? String(fila[colCod]).trim() : '';
       const esBasura =
-        txt.includes('TOTALES') ||
-        txt.trim().startsWith('TOTALE') ||
+        txt.includes('TOTALE') ||
         txt.includes('REGISTROS') ||
         txt.includes('FECHA') ||
         txt.includes('COMPROBANTE') ||
@@ -600,9 +698,17 @@ export const parseDragonfishReport = (
           fila[colDesc] !== undefined && fila[colDesc] !== null ? String(fila[colDesc]).trim() : 'Prenda';
         const dictHit = options.productDict?.get(codStr.toUpperCase());
         const desc = dictHit?.name ? dictHit.name : descOriginal;
+        if (options.productDict && !dictHit && !unmappedMap.has(codStr.toUpperCase())) {
+          unmappedMap.set(codStr.toUpperCase(), descOriginal);
+        }
 
         let cant = parseArgentineNumber(fila[colCant]);
-        let precio = parseArgentineNumber(fila[colPrecio]);
+        const precioBruto = parseArgentineNumber(fila[colPrecio]);
+        let precio =
+          colBruto !== -1 && cfg.useBrutoColumnForDiscount && cant !== 0
+            ? Math.abs(precioBruto / cant)
+            : precioBruto;
+
         if (precio > 9900000) precio = 0;
         if (Math.abs(cant) > 1000) cant = 1;
 
@@ -660,7 +766,7 @@ export const parseDragonfishReport = (
     totals.total += totPagosFac;
 
     f.items.forEach((item, iIdx) => {
-      const prop = subtotal !== 0 ? (item.cant * item.precio) / subtotal : 1 / f.items.length;
+      const prop = subtotal > 0 ? (item.cant * item.precio) / subtotal : subtotal === 0 ? 1 / f.items.length : 0;
       const paymentDateIso = f.pagos.cc > 0 ? '' : f.dateIso;
 
       const ef = Math.round(f.pagos.ef * prop * 100) / 100;
@@ -715,33 +821,75 @@ export const parseDragonfishReport = (
     hoursMap,
     totals,
     detectedBranches: Array.from(detectedBranchesSet),
+    diagnostics: {
+      detectedBrutoColumn,
+      skippedVueltoLines,
+      unrecognizedPaymentLines,
+      unmappedProductCodes: Array.from(unmappedMap.entries()).map(([code, originalDesc]) => ({
+        code,
+        originalDesc,
+      })),
+    },
   };
 };
 
-// Detector de comprobantes duplicados en lotes distintos (equivalente a pintarCierresDuplicados)
-export const findDuplicateInvoiceBatchIds = (batches: SalesBatchRecord[]): {
+// Detector de cierres duplicados (LOCAL + FECHA + COMPROBANTE, ignorando Notas de Crédito NC / N/C)
+export const findDuplicateInvoiceBatchIds = (
+  batches: SalesBatchRecord[],
+  ignoreCreditNotes = true
+): {
   duplicateComprobantes: Set<string>;
+  duplicateCompositeKeys: Set<string>;
   duplicateBatchIds: Set<string>;
+  duplicateRowCount: number;
 } => {
-  const compToBatchIds = new Map<string, Set<string>>();
+  const keyMap = new Map<
+    string,
+    { comp: string; entries: Array<{ batchId: string; invoiceGroupIdx: number }> }
+  >();
+
+  let globalSeq = 0;
   batches.forEach((b) => {
     (b.rows || []).forEach((r) => {
+      globalSeq++;
       const comp = String(r.factura || '').trim().toUpperCase();
       if (!comp || !comp.includes('-')) return;
-      const set = compToBatchIds.get(comp) || new Set<string>();
-      set.add(b.id);
-      compToBatchIds.set(comp, set);
+      if (ignoreCreditNotes && (comp.startsWith('NC') || comp.startsWith('N/C'))) return;
+
+      const loc = normalizeSalesLocal(r.local);
+      const fechaStr = String(r.dateIso || r.fecha || '').trim();
+      const clave = `${loc}|${fechaStr}|${comp}`;
+
+      if (!keyMap.has(clave)) {
+        keyMap.set(clave, { comp, entries: [] });
+      }
+      keyMap.get(clave)!.entries.push({ batchId: b.id, invoiceGroupIdx: globalSeq });
     });
   });
 
   const duplicateComprobantes = new Set<string>();
+  const duplicateCompositeKeys = new Set<string>();
   const duplicateBatchIds = new Set<string>();
-  compToBatchIds.forEach((batchSet, comp) => {
-    if (batchSet.size > 1) {
-      duplicateComprobantes.add(comp);
-      batchSet.forEach((bid) => duplicateBatchIds.add(bid));
+  let duplicateRowCount = 0;
+
+  keyMap.forEach((info, clave) => {
+    if (info.entries.length <= 1) return;
+    const distinctBatches = new Set(info.entries.map((e) => e.batchId));
+    let hasNonContiguousBlock = false;
+    for (let j = 1; j < info.entries.length; j++) {
+      if (info.entries[j].invoiceGroupIdx - info.entries[j - 1].invoiceGroupIdx > 1) {
+        hasNonContiguousBlock = true;
+        break;
+      }
+    }
+    if (distinctBatches.size > 1 || hasNonContiguousBlock) {
+      duplicateCompositeKeys.add(clave);
+      duplicateComprobantes.add(info.comp);
+      distinctBatches.forEach((bid) => duplicateBatchIds.add(bid));
+      duplicateRowCount += info.entries.length;
     }
   });
 
-  return { duplicateComprobantes, duplicateBatchIds };
+  return { duplicateComprobantes, duplicateCompositeKeys, duplicateBatchIds, duplicateRowCount };
 };
+

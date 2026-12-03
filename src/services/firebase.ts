@@ -78,6 +78,8 @@ import {
   SalesHistorialCobroRecord,
   SalesBaseProductoItem,
   CustomSalesChartConfig,
+  DragonfishParserConfig,
+  SalesModuleAppearanceConfig,
 } from '../types';
 import {
   DEFAULT_ARGENTINA_MENDOZA_DATES,
@@ -7940,6 +7942,122 @@ export async function saveCustomSalesCharts(
       },
       { merge: true }
     );
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+// ==========================================
+// CONFIGURACIÓN PARSER DRAGONFISH Y APARIENCIA MÓDULO VENTA
+// ==========================================
+const SALES_PARSER_CONFIG_LS_KEY = 'pampero_sales_parser_config_v1';
+const SALES_APPEARANCE_CONFIG_LS_KEY = 'pampero_sales_appearance_config_v1';
+
+export function subscribeToSalesParserConfig(
+  onUpdate: (cfg: DragonfishParserConfig | null) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_PARSER_CONFIG_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      doc(firestoreDb, 'store_config', 'sales_parser_config'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as DragonfishParserConfig;
+        try {
+          localStorage.setItem(SALES_PARSER_CONFIG_LS_KEY, JSON.stringify(data));
+        } catch {}
+        onUpdate(data);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Parser config listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesParserConfig(
+  cfg: DragonfishParserConfig
+): Promise<{ success: boolean; error?: string }> {
+  const payload = {
+    ...cfg,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    localStorage.setItem(SALES_PARSER_CONFIG_LS_KEY, JSON.stringify(payload));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'store_config', 'sales_parser_config'), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export function subscribeToSalesAppearanceConfig(
+  onUpdate: (cfg: SalesModuleAppearanceConfig | null) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_APPEARANCE_CONFIG_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      doc(firestoreDb, 'store_config', 'sales_appearance_config'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as SalesModuleAppearanceConfig;
+        try {
+          localStorage.setItem(SALES_APPEARANCE_CONFIG_LS_KEY, JSON.stringify(data));
+        } catch {}
+        onUpdate(data);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Appearance config listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesAppearanceConfig(
+  cfg: SalesModuleAppearanceConfig
+): Promise<{ success: boolean; error?: string }> {
+  const payload = {
+    ...cfg,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    localStorage.setItem(SALES_APPEARANCE_CONFIG_LS_KEY, JSON.stringify(payload));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'store_config', 'sales_appearance_config'), cleaned, { merge: true });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };

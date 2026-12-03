@@ -1,41 +1,27 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CustomSalesChartConfig,
   CustomSalesChartGroupBy,
-  CustomSalesChartMetric,
-  CustomSalesChartSource,
-  CustomSalesChartType,
   SalesGeneralRow,
+  SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
 } from '../../types';
 import {
-  saveCustomSalesCharts,
-  subscribeToCustomSalesCharts,
-} from '../../services/firebase';
-import {
+  DEFAULT_SALES_APPEARANCE_CONFIG,
   formatARS,
   formatARSCompact,
   getTodayIsoLocal,
   normalizeSalesLocal,
 } from '../../utils/salesHelpers';
 import {
+  ArrowLeftRight,
   BarChart3,
   CalendarRange,
-  Check,
-  Copy,
-  Edit3,
-  Layers,
-  Maximize2,
-  Minimize2,
-  PieChart,
-  Plus,
-  SlidersHorizontal,
-  Table2,
-  Trash2,
+  Percent,
   TrendingDown,
   TrendingUp,
-  X,
 } from 'lucide-react';
+import { CustomSalesChartBody, formatChartNumber } from './CustomSalesChartRenderer';
 
 export interface Plantilla3SubFiltersBridge {
   local?: string;
@@ -62,6 +48,8 @@ interface SalesPlantilla3TabProps {
     key: K,
     value: Plantilla3SubFiltersBridge[K]
   ) => void;
+  appearanceConfig?: SalesModuleAppearanceConfig;
+  customCharts?: CustomSalesChartConfig[];
 }
 
 const MONTHS_LABELS_ES = [
@@ -79,283 +67,68 @@ const MONTHS_LABELS_ES = [
   'Dic',
 ];
 
-const CHART_PALETTE = [
-  '#FDB813',
-  '#FFE066',
-  '#38BDF8',
-  '#34D399',
-  '#F472B6',
-  '#FB923C',
-  '#A78BFA',
-  '#EAB308',
-  '#94A3B8',
-  '#F87171',
-];
+const toIso = (dt: Date): string =>
+  `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 
-const PAYMENT_LABELS: Array<{ key: keyof SalesGeneralRow; label: string }> = [
-  { key: 'efectivo', label: 'EFECTIVO' },
-  { key: 'debito', label: 'DÉBITO' },
-  { key: 'credito', label: 'CRÉDITO' },
-  { key: 'mercadoPago', label: 'MERCADO PAGO' },
-  { key: 'modo', label: 'MODO' },
-  { key: 'cuentaCorriente', label: 'CUENTA CORRIENTE' },
-  { key: 'cheque', label: 'CHEQUE' },
-];
+const getInitialPeriodDefaults = () => {
+  const today = getTodayIsoLocal();
+  const [y, m, d] = today.split('-').map(Number);
+  const thisMonthStart = `${today.slice(0, 7)}-01`;
+  const prevMonthFirst = new Date(y, m - 2, 1);
+  const prevMonthLast = new Date(y, m - 1, 0);
+  return {
+    aFrom: toIso(prevMonthFirst),
+    aTo: toIso(prevMonthLast),
+    bFrom: thisMonthStart,
+    bTo: today,
+    todayDay: d,
+  };
+};
 
-const GROUP_OPTIONS_VENTAS: Array<{ value: CustomSalesChartGroupBy; label: string }> = [
-  { value: 'local', label: 'Local / Sucursal' },
-  { value: 'vendedor', label: 'Vendedor' },
-  { value: 'anio', label: 'Año' },
-  { value: 'mesYm', label: 'Mes / Año' },
-  { value: 'producto', label: 'Artículo / Producto' },
-  { value: 'cliente', label: 'Cliente' },
-  { value: 'tipoCliente', label: 'Tipo Cliente (Salón vs Empresa)' },
-  { value: 'tipoEmpresa', label: 'Tipo de Empresa (Nueva vs Histórica)' },
-  { value: 'medioPago', label: 'Medio de Pago' },
-  { value: 'dia', label: 'Día de la Semana' },
-  { value: 'horaGraf', label: 'Hora del Día' },
-];
+interface PeriodSummaryMetrics {
+  total: number;
+  units: number;
+  tickets: number;
+  avgTicket: number;
+  byBranch: Map<string, number>;
+  byClientType: { salon: number; empresa: number };
+  bySeller: Map<string, number>;
+}
 
-const GROUP_OPTIONS_NO_VENTAS: Array<{ value: CustomSalesChartGroupBy; label: string }> = [
-  { value: 'razon', label: 'Razón de No Compra' },
-  { value: 'sector', label: 'Sector de Producto' },
-  { value: 'local', label: 'Local / Sucursal' },
-  { value: 'vendedor', label: 'Vendedor' },
-  { value: 'producto', label: 'Artículo Consultado' },
-  { value: 'anio', label: 'Año' },
-  { value: 'mesYm', label: 'Mes / Año' },
-  { value: 'horaGraf', label: 'Hora del Día' },
-];
+const computePeriodMetrics = (rows: SalesGeneralRow[]): PeriodSummaryMetrics => {
+  let total = 0;
+  let units = 0;
+  const tickets = new Set<string>();
+  const byBranch = new Map<string, number>();
+  const byClientType = { salon: 0, empresa: 0 };
+  const bySeller = new Map<string, number>();
 
-const METRIC_OPTIONS_VENTAS: Array<{ value: CustomSalesChartMetric; label: string }> = [
-  { value: 'total', label: 'Total Facturado ($)' },
-  { value: 'cantidad', label: 'Unidades / Prendas Vendidas' },
-  { value: 'tickets', label: 'Cantidad de Tickets / Facturas' },
-  { value: 'ticketPromedio', label: 'Ticket Promedio ($)' },
-];
-
-const QUICK_PRESETS: Array<Omit<CustomSalesChartConfig, 'id' | 'createdAt'>> = [
-  {
-    title: 'Comparativa Facturación por Año',
-    source: 'ventas',
-    chartType: 'bars',
-    groupBy: 'anio',
-    metric: 'total',
-    yearFilter: 'TODOS',
-    topLimit: 0,
-    width: 'half',
-  },
-  {
-    title: 'Empresas Nuevas vs Históricas',
-    source: 'ventas',
-    chartType: 'donut',
-    groupBy: 'tipoEmpresa',
-    metric: 'total',
-    yearFilter: 'TODOS',
-    topLimit: 10,
-    width: 'half',
-  },
-  {
-    title: 'Top 15 Clientes por Facturación',
-    source: 'ventas',
-    chartType: 'bars',
-    groupBy: 'cliente',
-    metric: 'total',
-    yearFilter: 'TODOS',
-    topLimit: 15,
-    width: 'half',
-  },
-  {
-    title: 'No Ventas por Sector y Vendedor',
-    source: 'no_ventas',
-    chartType: 'bars',
-    groupBy: 'vendedor',
-    metric: 'noVentasCount',
-    yearFilter: 'TODOS',
-    topLimit: 10,
-    width: 'half',
-  },
-];
-
-const formatNumber = (val: number, decimals = 0): string =>
-  new Intl.NumberFormat('es-AR', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(val);
-
-const computeCustomChartData = (
-  cfg: CustomSalesChartConfig,
-  salesRows: SalesGeneralRow[],
-  noVentaRows: SalesNoVentaRecord[]
-): Array<{ key: string; label: string; value: number; tickets?: number; units?: number }> => {
-  const yearFilter = cfg.yearFilter && cfg.yearFilter !== 'TODOS' ? cfg.yearFilter : '';
-
-  if (cfg.source === 'no_ventas') {
-    const map = new Map<string, { key: string; label: string; value: number }>();
-    noVentaRows.forEach((nv) => {
-      if (yearFilter && !String(nv.dateIso || '').startsWith(yearFilter)) return;
-      let key = '';
-      let label = '';
-      switch (cfg.groupBy) {
-        case 'local':
-          key = normalizeSalesLocal(nv.local);
-          label = key;
-          break;
-        case 'vendedor':
-          key = (nv.vendedor || 'Sin vendedor').trim() || 'Sin vendedor';
-          label = key;
-          break;
-        case 'anio':
-          key = (nv.dateIso || '').slice(0, 4) || 'S/D';
-          label = key;
-          break;
-        case 'mesYm':
-          key = (nv.dateIso || '').slice(0, 7) || 'S/D';
-          label = key;
-          break;
-        case 'horaGraf':
-          key = String(nv.horaGraf || '').trim().padStart(2, '0');
-          label = key ? `${key}hs` : 'S/D';
-          break;
-        case 'producto':
-          key = (nv.articulo || nv.codigo || 'Sin detalle').trim().toUpperCase();
-          label = key;
-          break;
-        case 'sector':
-          key = (nv.sector || 'GENERAL').trim().toUpperCase();
-          label = key;
-          break;
-        case 'razon':
-        default:
-          key = (nv.razon || 'SIN MOTIVO').trim().toUpperCase();
-          label = key;
-          break;
-      }
-      if (!key) return;
-      const prev = map.get(key) || { key, label, value: 0 };
-      prev.value += 1;
-      map.set(key, prev);
-    });
-
-    const list = Array.from(map.values());
-    if (cfg.groupBy === 'mesYm' || cfg.groupBy === 'anio' || cfg.groupBy === 'horaGraf') {
-      list.sort((a, b) => a.key.localeCompare(b.key));
-    } else {
-      list.sort((a, b) => b.value - a.value);
-    }
-    return cfg.topLimit && cfg.topLimit > 0 ? list.slice(0, cfg.topLimit) : list;
-  }
-
-  // Fuente: ventas
-  if (cfg.groupBy === 'medioPago') {
-    const totals = new Map<string, number>();
-    PAYMENT_LABELS.forEach((p) => totals.set(p.label, 0));
-    salesRows.forEach((r) => {
-      if (yearFilter && !String(r.dateIso || '').startsWith(yearFilter)) return;
-      PAYMENT_LABELS.forEach((p) => {
-        totals.set(p.label, (totals.get(p.label) || 0) + (Number(r[p.key]) || 0));
-      });
-    });
-    const list = Array.from(totals.entries())
-      .map(([label, value]) => ({ key: label, label, value }))
-      .filter((x) => Math.abs(x.value) > 0.01)
-      .sort((a, b) => b.value - a.value);
-    return cfg.topLimit && cfg.topLimit > 0 ? list.slice(0, cfg.topLimit) : list;
-  }
-
-  const buckets = new Map<
-    string,
-    { key: string; label: string; total: number; units: number; tickets: Set<string> }
-  >();
-
-  salesRows.forEach((r) => {
-    if (yearFilter && !String(r.dateIso || '').startsWith(yearFilter)) return;
-    let key = '';
-    let label = '';
-    switch (cfg.groupBy) {
-      case 'local':
-        key = normalizeSalesLocal(r.local);
-        label = key;
-        break;
-      case 'vendedor':
-        key = (r.vendedor || 'General').trim() || 'General';
-        label = key;
-        break;
-      case 'anio':
-        key = (r.dateIso || '').slice(0, 4) || 'S/D';
-        label = key;
-        break;
-      case 'mesYm':
-        key = (r.dateIso || '').slice(0, 7) || 'S/D';
-        label = r.mesAnio || key;
-        break;
-      case 'producto':
-        key = (r.detalle || r.codigo || 'Sin detalle').trim().toUpperCase();
-        label = key;
-        break;
-      case 'cliente':
-        key = (r.cliente || 'Consumidor Final').trim().toUpperCase();
-        label = key;
-        break;
-      case 'tipoCliente':
-        key = r.tipoCliente === 'Empresa' ? 'Empresa' : 'Salón';
-        label = key;
-        break;
-      case 'tipoEmpresa':
-        key = r.tipoEmpresa ? r.tipoEmpresa : r.tipoCliente === 'Empresa' ? 'EMPRESA SIN CLASIFICAR' : 'SALÓN';
-        label = key;
-        break;
-      case 'dia':
-        key = r.dia || 'Sin día';
-        label = key.replace(/^\d-/, '');
-        break;
-      case 'horaGraf':
-        key = String(r.horaGraf || '').trim().padStart(2, '0');
-        label = key ? `${key}hs` : 'S/D';
-        break;
-      default:
-        key = normalizeSalesLocal(r.local);
-        label = key;
-        break;
-    }
-    if (!key) return;
-    if (!buckets.has(key)) {
-      buckets.set(key, { key, label, total: 0, units: 0, tickets: new Set<string>() });
-    }
-    const b = buckets.get(key)!;
-    b.total += Number(r.total) || 0;
-    b.units += Number(r.cantidad) || 0;
+  rows.forEach((r) => {
+    const amt = Number(r.total) || 0;
+    const qty = Number(r.cantidad) || 0;
+    const loc = normalizeSalesLocal(r.local);
+    const seller = (r.vendedor || 'General').trim() || 'General';
     const fac = (r.factura || r.id || '').trim();
-    if (fac) b.tickets.add(`${normalizeSalesLocal(r.local)}|${r.dateIso}|${fac}`);
+
+    total += amt;
+    units += qty;
+    if (fac) tickets.add(`${loc}|${r.dateIso}|${fac}`);
+    byBranch.set(loc, (byBranch.get(loc) || 0) + amt);
+    if (r.tipoCliente === 'Empresa') byClientType.empresa += amt;
+    else byClientType.salon += amt;
+    bySeller.set(seller, (bySeller.get(seller) || 0) + amt);
   });
 
-  const list = Array.from(buckets.values()).map((b) => {
-    const tCount = b.tickets.size;
-    let value = b.total;
-    if (cfg.metric === 'cantidad') value = b.units;
-    else if (cfg.metric === 'tickets') value = tCount;
-    else if (cfg.metric === 'ticketPromedio') value = tCount > 0 ? b.total / tCount : 0;
-    return {
-      key: b.key,
-      label: b.label,
-      value,
-      tickets: tCount,
-      units: b.units,
-    };
-  });
-
-  if (
-    cfg.groupBy === 'mesYm' ||
-    cfg.groupBy === 'anio' ||
-    cfg.groupBy === 'dia' ||
-    cfg.groupBy === 'horaGraf'
-  ) {
-    list.sort((a, b) => a.key.localeCompare(b.key));
-  } else {
-    list.sort((a, b) => b.value - a.value);
-  }
-
-  return cfg.topLimit && cfg.topLimit > 0 ? list.slice(0, cfg.topLimit) : list;
+  const ticketCount = tickets.size;
+  return {
+    total,
+    units,
+    tickets: ticketCount,
+    avgTicket: ticketCount > 0 ? total / ticketCount : 0,
+    byBranch,
+    byClientType,
+    bySeller,
+  };
 };
 
 export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
@@ -367,9 +140,25 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
   branchFilter,
   subFilters,
   onToggleSubFilter,
+  appearanceConfig,
+  customCharts = [],
 }) => {
+  const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
+  const cardBg = app.dashboardCardBgColor || '#252525';
+  const primaryColor = app.chartPrimaryColor || '#FDB813';
+  const posColor = app.positiveColor || '#34D399';
+  const negColor = app.negativeColor || '#F87171';
+
   const currentYear = getTodayIsoLocal().slice(0, 4);
   const prevYearDefault = String(Number(currentYear) - 1);
+
+  const defaults = useMemo(() => getInitialPeriodDefaults(), []);
+  const [periodAFrom, setPeriodAFrom] = useState<string>(defaults.aFrom);
+  const [periodATo, setPeriodATo] = useState<string>(defaults.aTo);
+  const [periodBFrom, setPeriodBFrom] = useState<string>(defaults.bFrom);
+  const [periodBTo, setPeriodBTo] = useState<string>(defaults.bTo);
+  const [activePresetId, setActivePresetId] = useState<string>('this_vs_prev_month');
+  const [momMetric, setMomMetric] = useState<'total' | 'units' | 'tickets'>('total');
 
   const availableYears = useMemo(() => {
     const set = new Set<string>([prevYearDefault, currentYear]);
@@ -388,29 +177,7 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
   const [targetYear, setTargetYear] = useState<string>(currentYear);
   const [growthAdjPct, setGrowthAdjPct] = useState<number>(15);
 
-  // Gráficos personalizados guardados en Firestore + localStorage
-  const [customCharts, setCustomCharts] = useState<CustomSalesChartConfig[]>([]);
-  const [isBuilderOpen, setIsBuilderOpen] = useState(false);
-  const [editingChartId, setEditingChartId] = useState<string | null>(null);
-  const [savingMsg, setSavingMsg] = useState<string | null>(null);
-
-  const [draftChart, setDraftChart] = useState<Omit<CustomSalesChartConfig, 'id' | 'createdAt'>>({
-    title: '',
-    source: 'ventas',
-    chartType: 'bars',
-    groupBy: 'vendedor',
-    metric: 'total',
-    yearFilter: 'TODOS',
-    topLimit: 10,
-    width: 'half',
-  });
-
-  useEffect(() => {
-    const unsub = subscribeToCustomSalesCharts(setCustomCharts);
-    return () => unsub();
-  }, []);
-
-  // Filtrado respetando Local y subfiltros de sucursal/vendedor/tipo para la comparativa interanual
+  // Filtrado respetando Local y subfiltros de sucursal/vendedor/tipo para comparativas temporales
   const comparisonRows = useMemo(() => {
     return allRows.filter((r) => {
       const loc = normalizeSalesLocal(r.local);
@@ -424,6 +191,194 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
     });
   }, [allRows, branchFilter, subFilters.local, subFilters.tipoCliente, subFilters.vendedor]);
 
+  // Presets rápidos de comparación de 2 períodos
+  const applyTwoPeriodPreset = (
+    preset: 'this_vs_prev_month' | 'this_vs_prev_month_same_day' | 'last7_vs_prev7' | 'month_yoy'
+  ) => {
+    const today = getTodayIsoLocal();
+    const [y, m, d] = today.split('-').map(Number);
+    setActivePresetId(preset);
+
+    if (preset === 'this_vs_prev_month') {
+      const prevStart = new Date(y, m - 2, 1);
+      const prevEnd = new Date(y, m - 1, 0);
+      setPeriodAFrom(toIso(prevStart));
+      setPeriodATo(toIso(prevEnd));
+      setPeriodBFrom(`${today.slice(0, 7)}-01`);
+      setPeriodBTo(today);
+      return;
+    }
+
+    if (preset === 'this_vs_prev_month_same_day') {
+      const prevStart = new Date(y, m - 2, 1);
+      const prevLastDay = new Date(y, m - 1, 0).getDate();
+      const clampedDay = Math.min(d, prevLastDay);
+      const prevEndSameDay = new Date(y, m - 2, clampedDay);
+      setPeriodAFrom(toIso(prevStart));
+      setPeriodATo(toIso(prevEndSameDay));
+      setPeriodBFrom(`${today.slice(0, 7)}-01`);
+      setPeriodBTo(today);
+      return;
+    }
+
+    if (preset === 'last7_vs_prev7') {
+      const bEnd = new Date(y, m - 1, d);
+      const bStart = new Date(y, m - 1, d - 6);
+      const aEnd = new Date(y, m - 1, d - 7);
+      const aStart = new Date(y, m - 1, d - 13);
+      setPeriodAFrom(toIso(aStart));
+      setPeriodATo(toIso(aEnd));
+      setPeriodBFrom(toIso(bStart));
+      setPeriodBTo(toIso(bEnd));
+      return;
+    }
+
+    // month_yoy: Este mes vs mismo mes año anterior
+    const lastYearMonthStart = new Date(y - 1, m - 1, 1);
+    const lastYearMonthEnd = new Date(y - 1, m, 0);
+    setPeriodAFrom(toIso(lastYearMonthStart));
+    setPeriodATo(toIso(lastYearMonthEnd));
+    setPeriodBFrom(`${today.slice(0, 7)}-01`);
+    setPeriodBTo(today);
+  };
+
+  // Cálculo Comparador de 2 Períodos
+  const twoPeriodData = useMemo(() => {
+    const rowsA = comparisonRows.filter(
+      (r) => (!periodAFrom || r.dateIso >= periodAFrom) && (!periodATo || r.dateIso <= periodATo)
+    );
+    const rowsB = comparisonRows.filter(
+      (r) => (!periodBFrom || r.dateIso >= periodBFrom) && (!periodBTo || r.dateIso <= periodBTo)
+    );
+    const mA = computePeriodMetrics(rowsA);
+    const mB = computePeriodMetrics(rowsB);
+
+    const calcPct = (base: number, curr: number): number | null =>
+      base > 0 ? ((curr - base) / base) * 100 : null;
+
+    const allBranchKeys = Array.from(
+      new Set([...localOptions, ...mA.byBranch.keys(), ...mB.byBranch.keys()])
+    );
+    const branchDeltas = allBranchKeys
+      .map((branch) => {
+        const valA = mA.byBranch.get(branch) || 0;
+        const valB = mB.byBranch.get(branch) || 0;
+        return {
+          branch,
+          valA,
+          valB,
+          diff: valB - valA,
+          pct: calcPct(valA, valB),
+        };
+      })
+      .filter((x) => x.valA > 0 || x.valB > 0)
+      .sort((a, b) => Math.max(b.valB, b.valA) - Math.max(a.valB, a.valA));
+
+    const clientTypeDeltas: Array<{
+      type: 'Salón' | 'Empresa';
+      valA: number;
+      valB: number;
+      diff: number;
+      pct: number | null;
+    }> = [
+      {
+        type: 'Salón',
+        valA: mA.byClientType.salon,
+        valB: mB.byClientType.salon,
+        diff: mB.byClientType.salon - mA.byClientType.salon,
+        pct: calcPct(mA.byClientType.salon, mB.byClientType.salon),
+      },
+      {
+        type: 'Empresa',
+        valA: mA.byClientType.empresa,
+        valB: mB.byClientType.empresa,
+        diff: mB.byClientType.empresa - mA.byClientType.empresa,
+        pct: calcPct(mA.byClientType.empresa, mB.byClientType.empresa),
+      },
+    ];
+
+    const allSellers = Array.from(new Set([...mA.bySeller.keys(), ...mB.bySeller.keys()]));
+    const sellerDeltas = allSellers
+      .map((seller) => {
+        const valA = mA.bySeller.get(seller) || 0;
+        const valB = mB.bySeller.get(seller) || 0;
+        return {
+          seller,
+          valA,
+          valB,
+          diff: valB - valA,
+          pct: calcPct(valA, valB),
+        };
+      })
+      .filter((x) => x.valA > 0 || x.valB > 0)
+      .sort((a, b) => Math.max(b.valB, b.valA) - Math.max(a.valB, a.valA))
+      .slice(0, 10);
+
+    return {
+      mA,
+      mB,
+      totalPct: calcPct(mA.total, mB.total),
+      unitsPct: calcPct(mA.units, mB.units),
+      ticketsPct: calcPct(mA.tickets, mB.tickets),
+      avgTicketPct: calcPct(mA.avgTicket, mB.avgTicket),
+      branchDeltas,
+      clientTypeDeltas,
+      sellerDeltas,
+    };
+  }, [comparisonRows, periodAFrom, periodATo, periodBFrom, periodBTo, localOptions]);
+
+  // Evolución de Variación % Mes a Mes (MoM)
+  const momTimeline = useMemo(() => {
+    const map = new Map<
+      string,
+      { ym: string; label: string; total: number; units: number; tickets: Set<string> }
+    >();
+    comparisonRows.forEach((r) => {
+      const ym = String(r.dateIso || '').slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+      if (!map.has(ym)) {
+        const [yr, mo] = ym.split('-').map(Number);
+        map.set(ym, {
+          ym,
+          label: `${MONTHS_LABELS_ES[(mo - 1) % 12] || mo} ${yr}`,
+          total: 0,
+          units: 0,
+          tickets: new Set<string>(),
+        });
+      }
+      const b = map.get(ym)!;
+      b.total += Number(r.total) || 0;
+      b.units += Number(r.cantidad) || 0;
+      const fac = (r.factura || r.id || '').trim();
+      if (fac) b.tickets.add(`${normalizeSalesLocal(r.local)}|${r.dateIso}|${fac}`);
+    });
+
+    const sorted = Array.from(map.values()).sort((a, b) => a.ym.localeCompare(b.ym));
+    return sorted.map((m, idx) => {
+      const prev = idx > 0 ? sorted[idx - 1] : null;
+      const valCurr = momMetric === 'total' ? m.total : momMetric === 'units' ? m.units : m.tickets.size;
+      const valPrev = prev
+        ? momMetric === 'total'
+          ? prev.total
+          : momMetric === 'units'
+            ? prev.units
+            : prev.tickets.size
+        : 0;
+      const diff = prev ? valCurr - valPrev : 0;
+      const pct = prev && valPrev > 0 ? (diff / valPrev) * 100 : null;
+      return {
+        ym: m.ym,
+        label: m.label,
+        prevLabel: prev?.label || '-',
+        valCurr,
+        valPrev,
+        diff,
+        pct,
+      };
+    });
+  }, [comparisonRows, momMetric]);
+
+  // Comparativa Interanual y Proyecciones
   const yearComparison = useMemo(() => {
     const initMonths = () =>
       Array.from({ length: 12 }, (_, idx) => ({
@@ -485,14 +440,12 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
       }
     });
 
-    // Ritmo promedio mensual de targetYear (con los meses que ya tienen datos)
     const activeTargetMonths = targetMonths.filter((m) => m.total > 0);
     const avgTargetMonthly =
       activeTargetMonths.length > 0
         ? activeTargetMonths.reduce((acc, m) => acc + m.total, 0) / activeTargetMonths.length
         : 0;
 
-    // Variación real observada en meses superpuestos
     let overlapBase = 0;
     let overlapTarget = 0;
     for (let i = 0; i < 12; i++) {
@@ -522,18 +475,14 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
         targetYear === todayYear && idx + 1 === todayMonthNum && todayDayNum > 0;
 
       if (mTarget > 0 && !isCurrentMonthOfTarget) {
-        // Mes ya cerrado en año objetivo
         projected = mTarget;
       } else if (isCurrentMonthOfTarget && mTarget > 0) {
-        // Mes en curso: run-rate lineal por días transcurridos
         const runRate = (mTarget / Math.max(1, todayDayNum)) * daysInCurrentMonth;
         const baseRef = mBase > 0 ? mBase * factor : 0;
         projected = baseRef > 0 ? (runRate + baseRef) / 2 : runRate;
       } else if (mBase > 0) {
-        // Mes aún sin cargar en año objetivo pero existe en año base (ej. 2025)
         projected = mBase * factor;
       } else if (avgTargetMonthly > 0) {
-        // Sin histórico previo del año base: proyecta según promedio mensual * factor
         projected = avgTargetMonthly * factor;
       }
 
@@ -598,101 +547,6 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
     };
   }, [comparisonRows, baseYear, targetYear, growthAdjPct, localOptions]);
 
-  const handlePersistCharts = async (nextCharts: CustomSalesChartConfig[], msg: string) => {
-    setCustomCharts(nextCharts);
-    await saveCustomSalesCharts(nextCharts);
-    setSavingMsg(msg);
-    setTimeout(() => setSavingMsg(null), 3000);
-  };
-
-  const handleSaveChartFromBuilder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTitle = draftChart.title.trim();
-    if (!cleanTitle) return;
-
-    if (editingChartId) {
-      const next = customCharts.map((c) =>
-        c.id === editingChartId
-          ? {
-              ...c,
-              ...draftChart,
-              title: cleanTitle,
-            }
-          : c
-      );
-      await handlePersistCharts(next, 'Gráfico actualizado en el tablero.');
-    } else {
-      const created: CustomSalesChartConfig = {
-        id: `chart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        ...draftChart,
-        title: cleanTitle,
-        createdAt: new Date().toISOString(),
-      };
-      await handlePersistCharts([created, ...customCharts], 'Nuevo gráfico guardado en Tableros.');
-    }
-
-    setIsBuilderOpen(false);
-    setEditingChartId(null);
-    setDraftChart({
-      title: '',
-      source: 'ventas',
-      chartType: 'bars',
-      groupBy: 'vendedor',
-      metric: 'total',
-      yearFilter: 'TODOS',
-      topLimit: 10,
-      width: 'half',
-    });
-  };
-
-  const handleAddQuickPreset = async (
-    preset: Omit<CustomSalesChartConfig, 'id' | 'createdAt'>
-  ) => {
-    const created: CustomSalesChartConfig = {
-      ...preset,
-      id: `chart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: new Date().toISOString(),
-    };
-    await handlePersistCharts([created, ...customCharts], `"${preset.title}" agregado al tablero.`);
-  };
-
-  const handleDeleteCustomChart = async (id: string) => {
-    const next = customCharts.filter((c) => c.id !== id);
-    await handlePersistCharts(next, 'Gráfico eliminado.');
-  };
-
-  const handleToggleWidth = async (id: string) => {
-    const next = customCharts.map((c) =>
-      c.id === id ? { ...c, width: c.width === 'full' ? ('half' as const) : ('full' as const) } : c
-    );
-    await handlePersistCharts(next, 'Diseño actualizado.');
-  };
-
-  const handleDuplicateChart = async (cfg: CustomSalesChartConfig) => {
-    const copy: CustomSalesChartConfig = {
-      ...cfg,
-      id: `chart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title: `${cfg.title} (Copia)`,
-      createdAt: new Date().toISOString(),
-    };
-    await handlePersistCharts([copy, ...customCharts], 'Gráfico duplicado.');
-  };
-
-  const handleStartEditChart = (cfg: CustomSalesChartConfig) => {
-    setEditingChartId(cfg.id);
-    setDraftChart({
-      title: cfg.title,
-      source: cfg.source,
-      chartType: cfg.chartType,
-      groupBy: cfg.groupBy,
-      metric: cfg.metric,
-      yearFilter: cfg.yearFilter || 'TODOS',
-      topLimit: cfg.topLimit ?? 10,
-      width: cfg.width || 'half',
-    });
-    setIsBuilderOpen(true);
-  };
-
   const triggerCustomCrossFilter = (groupBy: CustomSalesChartGroupBy, itemKey: string) => {
     if (groupBy === 'local') onToggleSubFilter('local', itemKey);
     else if (groupBy === 'vendedor') onToggleSubFilter('vendedor', itemKey);
@@ -706,280 +560,481 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
     else if (groupBy === 'sector') onToggleSubFilter('sectorNoVenta', itemKey);
   };
 
-  const formatMetricVal = (metric: CustomSalesChartMetric, val: number): string => {
-    if (metric === 'total' || metric === 'ticketPromedio') return formatARS(val);
-    return formatNumber(val, 0);
-  };
-
-  const renderCustomChartBody = (cfg: CustomSalesChartConfig) => {
-    const items = computeCustomChartData(cfg, filteredRows, filteredNoVentas);
-    if (items.length === 0) {
-      return (
-        <div className="py-10 text-center text-xs text-neutral-400">
-          Sin datos disponibles para esta combinación de filtros.
-        </div>
-      );
-    }
-
-    const isCurrency = cfg.metric === 'total' || cfg.metric === 'ticketPromedio';
-
-    if (cfg.chartType === 'donut') {
-      const total = items.reduce((acc, it) => acc + Math.max(0, it.value), 0);
-      let cumulative = 0;
-      const radius = 58;
-      const cx = 74;
-      const cy = 74;
-      const describeArc = (startFraction: number, endFraction: number) => {
-        const startAngle = startFraction * 2 * Math.PI - Math.PI / 2;
-        const endAngle = endFraction * 2 * Math.PI - Math.PI / 2;
-        const x1 = cx + radius * Math.cos(startAngle);
-        const y1 = cy + radius * Math.sin(startAngle);
-        const x2 = cx + radius * Math.cos(endAngle);
-        const y2 = cy + radius * Math.sin(endAngle);
-        const largeArc = endFraction - startFraction > 0.5 ? 1 : 0;
-        return `M ${cx} ${cy} L ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2} Z`;
-      };
-
-      const positive = items.filter((i) => i.value > 0);
-      return (
-        <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
-          <svg viewBox="0 0 148 148" className="w-36 h-36 shrink-0">
-            {positive.length === 1 ? (
-              <circle
-                cx={cx}
-                cy={cy}
-                r={radius}
-                fill={CHART_PALETTE[0]}
-                className="cursor-pointer"
-                onClick={() => triggerCustomCrossFilter(cfg.groupBy, positive[0].key)}
-              />
-            ) : (
-              positive.map((s, idx) => {
-                const frac = total > 0 ? s.value / total : 0;
-                const start = cumulative;
-                const end = cumulative + frac;
-                cumulative = end;
-                const color = CHART_PALETTE[idx % CHART_PALETTE.length];
-                return (
-                  <path
-                    key={s.key}
-                    d={describeArc(start, end)}
-                    fill={color}
-                    stroke="#252525"
-                    strokeWidth="1.5"
-                    className="cursor-pointer hover:brightness-110"
-                    onClick={() => triggerCustomCrossFilter(cfg.groupBy, s.key)}
-                  >
-                    <title>
-                      {s.label}: {formatMetricVal(cfg.metric, s.value)} ({(frac * 100).toFixed(1)}%)
-                    </title>
-                  </path>
-                );
-              })
-            )}
-          </svg>
-          <div className="flex-1 min-w-0 w-full space-y-1 max-h-52 overflow-y-auto pr-1">
-            {positive.map((s, idx) => {
-              const pct = total > 0 ? (s.value / total) * 100 : 0;
-              return (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => triggerCustomCrossFilter(cfg.groupBy, s.key)}
-                  className="w-full flex items-center justify-between gap-2 text-[11px] px-1.5 py-1 rounded-xs hover:bg-white/10 cursor-pointer text-left"
-                >
-                  <span className="flex items-center gap-1.5 text-neutral-200 truncate">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: CHART_PALETTE[idx % CHART_PALETTE.length] }}
-                    />
-                    <span className="truncate font-semibold">{s.label}</span>
-                  </span>
-                  <span className="text-[#FDB813] font-black tabular-nums shrink-0">
-                    {pct.toFixed(1)}% · {isCurrency ? formatARSCompact(s.value) : formatNumber(s.value, 0)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      );
-    }
-
-    if (cfg.chartType === 'line') {
-      const maxVal = Math.max(1, ...items.map((i) => Math.max(0, i.value)));
-      const width = 560;
-      const height = 210;
-      const padL = 52;
-      const padR = 18;
-      const padT = 18;
-      const padB = 34;
-      const innerW = width - padL - padR;
-      const innerH = height - padT - padB;
-
-      const pts = items.map((m, idx) => {
-        const x =
-          items.length > 1 ? padL + (idx / (items.length - 1)) * innerW : padL + innerW / 2;
-        const y = padT + innerH - (Math.max(0, m.value) / maxVal) * innerH;
-        return { ...m, x, y };
-      });
-      const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-
-      return (
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
-          {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
-            const y = padT + innerH - frac * innerH;
-            return (
-              <g key={idx}>
-                <line
-                  x1={padL}
-                  y1={y}
-                  x2={width - padR}
-                  y2={y}
-                  stroke="rgba(255,255,255,0.1)"
-                  strokeWidth="1"
-                />
-                <text x={padL - 6} y={y + 3} textAnchor="end" fill="#9CA3AF" fontSize="9" fontWeight="700">
-                  {isCurrency ? formatARSCompact(maxVal * frac) : Math.round(maxVal * frac)}
-                </text>
-              </g>
-            );
-          })}
-          <path d={linePath} fill="none" stroke="#FDB813" strokeWidth="2.5" strokeLinecap="round" />
-          {pts.map((p, idx) => (
-            <g
-              key={p.key}
-              className="cursor-pointer"
-              onClick={() => triggerCustomCrossFilter(cfg.groupBy, p.key)}
-            >
-              <circle cx={p.x} cy={p.y} r="4" fill="#FDB813" stroke="#1B1B1B" strokeWidth="1.5" />
-              {(pts.length <= 12 || idx % Math.ceil(pts.length / 8) === 0) && (
-                <text
-                  x={p.x}
-                  y={height - 10}
-                  textAnchor="middle"
-                  fill="#D1D5DB"
-                  fontSize="8.5"
-                  fontWeight="700"
-                >
-                  {p.label.slice(0, 10)}
-                </text>
-              )}
-              <title>
-                {p.label}: {formatMetricVal(cfg.metric, p.value)}
-              </title>
-            </g>
-          ))}
-        </svg>
-      );
-    }
-
-    if (cfg.chartType === 'table') {
-      const totalAll = items.reduce((acc, i) => acc + i.value, 0);
-      return (
-        <div className="overflow-x-auto max-h-64">
-          <table className="w-full text-xs">
-            <thead className="bg-[#1B1B1B] text-[10px] font-black uppercase text-neutral-300 sticky top-0">
-              <tr>
-                <th className="py-2 px-3 text-left">#</th>
-                <th className="py-2 px-3 text-left">Concepto</th>
-                <th className="py-2 px-3 text-right">Valor</th>
-                <th className="py-2 px-3 text-right">% Part.</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/10">
-              {items.map((it, idx) => {
-                const share = totalAll > 0 ? (it.value / totalAll) * 100 : 0;
-                return (
-                  <tr
-                    key={it.key}
-                    onClick={() => triggerCustomCrossFilter(cfg.groupBy, it.key)}
-                    className="hover:bg-white/5 cursor-pointer"
-                  >
-                    <td className="py-1.5 px-3 text-neutral-400 font-mono">{idx + 1}</td>
-                    <td className="py-1.5 px-3 font-bold text-white">{it.label}</td>
-                    <td className="py-1.5 px-3 text-right font-mono font-bold text-[#FDB813]">
-                      {formatMetricVal(cfg.metric, it.value)}
-                    </td>
-                    <td className="py-1.5 px-3 text-right font-mono text-neutral-300">
-                      {share.toFixed(1)}%
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      );
-    }
-
-    // Default: Barras Horizontales
-    const maxVal = Math.max(1, ...items.map((i) => Math.max(0, i.value)));
-    return (
-      <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
-        {items.map((it, idx) => {
-          const pct = Math.max(3, (Math.max(0, it.value) / maxVal) * 100);
-          return (
-            <button
-              key={it.key}
-              type="button"
-              onClick={() => triggerCustomCrossFilter(cfg.groupBy, it.key)}
-              className="w-full text-left space-y-0.5 p-1 rounded-xs hover:bg-white/5 cursor-pointer"
-              title={`Clic para filtrar por ${it.label}`}
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-bold text-neutral-200 truncate">{it.label}</span>
-                <span className="font-mono font-black text-[#FDB813] shrink-0">
-                  {formatMetricVal(cfg.metric, it.value)}
-                </span>
-              </div>
-              <div className="w-full h-3 bg-[#1B1B1B] rounded-xs overflow-hidden">
-                <div
-                  className="h-full rounded-xs transition-all"
-                  style={{
-                    width: `${pct}%`,
-                    backgroundColor: idx === 0 ? '#FDB813' : '#FFE066',
-                  }}
-                />
-              </div>
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
-
-  const renderDeltaBadge = (pct: number | null) => {
+  const renderPctChip = (pct: number | null, suffix = '') => {
     if (pct === null) {
-      return (
-        <span className="text-[10px] font-bold text-neutral-400">
-          Sin datos en {baseYear} para comparar
-        </span>
-      );
+      return <span className="text-[10px] font-bold text-neutral-500">Sin base</span>;
     }
     const positive = pct >= 0;
     return (
       <span
-        className={`inline-flex items-center gap-1 text-[11px] font-black ${
-          positive ? 'text-emerald-400' : 'text-red-400'
-        }`}
+        className="inline-flex items-center gap-1 text-[11px] font-black tabular-nums"
+        style={{ color: positive ? posColor : negColor }}
       >
         {positive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
         {positive ? '+' : ''}
-        {pct.toFixed(1)}% vs {baseYear}
+        {pct.toFixed(1)}% {suffix}
       </span>
     );
   };
 
   return (
     <div className="space-y-6">
-      {/* ======================================================== */}
-      {/* BLOQUE 1: COMPARATIVA INTERANUAL (2025 vs 2026) Y PROYECCIONES */}
-      {/* ======================================================== */}
-      <div className="bg-[#252525] border border-white/10 rounded-xs p-4 sm:p-5 space-y-5">
+      {/* ======================================================================== */}
+      {/* BLOQUE 1: COMPARADOR LIBRE DE 2 PERÍODOS (AUMENTOS Y DISMINUCIONES %)    */}
+      {/* ======================================================================== */}
+      <div
+        style={{ backgroundColor: cardBg }}
+        className="border border-white/10 rounded-xs p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+          <div>
+            <span
+              style={{ color: primaryColor }}
+              className="text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-1.5"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              COMPARADOR DE 2 PERÍODOS · VARIACIÓN %
+            </span>
+            <h4 className="text-base font-display font-bold uppercase tracking-wider text-white mt-0.5">
+              Medí aumentos y disminuciones porcentuales entre dos fechas
+            </h4>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'this_vs_prev_month', label: 'Este mes vs Mes pasado' },
+                { id: 'this_vs_prev_month_same_day', label: 'A igual día mes ant.' },
+                { id: 'last7_vs_prev7', label: 'Últ. 7d vs 7d ant.' },
+                { id: 'month_yoy', label: 'Mes vs Año anterior' },
+              ] as const
+            ).map((btn) => (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => applyTwoPeriodPreset(btn.id)}
+                style={
+                  activePresetId === btn.id
+                    ? { backgroundColor: primaryColor, color: '#18231C', borderColor: primaryColor }
+                    : undefined
+                }
+                className={`px-2.5 py-1.5 rounded-xs text-[10px] font-black uppercase tracking-wider border cursor-pointer transition-colors ${
+                  activePresetId === btn.id
+                    ? ''
+                    : 'bg-[#1B1B1B] text-neutral-300 border-white/15 hover:bg-white/10'
+                }`}
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Selectores de Fechas Período A y Período B */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
+              Período A (Base)
+            </span>
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={periodAFrom}
+                onChange={(e) => {
+                  setActivePresetId('custom');
+                  setPeriodAFrom(e.target.value);
+                }}
+                className="px-2 py-1 bg-[#252525] border border-white/15 rounded-xs text-xs text-white"
+              />
+              <span className="text-xs text-neutral-400">a</span>
+              <input
+                type="date"
+                value={periodATo}
+                onChange={(e) => {
+                  setActivePresetId('custom');
+                  setPeriodATo(e.target.value);
+                }}
+                className="px-2 py-1 bg-[#252525] border border-white/15 rounded-xs text-xs text-white"
+              />
+            </div>
+          </div>
+
+          <div
+            style={{ borderColor: `${primaryColor}55` }}
+            className="bg-[#1B1B1B] border rounded-xs p-3 flex flex-wrap items-center justify-between gap-2"
+          >
+            <span
+              style={{ color: primaryColor }}
+              className="text-[10px] font-black uppercase tracking-wider"
+            >
+              Período B (Actual / Comparado)
+            </span>
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                value={periodBFrom}
+                onChange={(e) => {
+                  setActivePresetId('custom');
+                  setPeriodBFrom(e.target.value);
+                }}
+                className="px-2 py-1 bg-[#252525] border border-white/15 rounded-xs text-xs text-white"
+              />
+              <span className="text-xs text-neutral-400">a</span>
+              <input
+                type="date"
+                value={periodBTo}
+                onChange={(e) => {
+                  setActivePresetId('custom');
+                  setPeriodBTo(e.target.value);
+                }}
+                className="px-2 py-1 bg-[#252525] border border-white/15 rounded-xs text-xs text-white"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 4 Scorecards de Variación % */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            {
+              title: 'Facturación Total',
+              curr: formatARS(twoPeriodData.mB.total),
+              base: formatARS(twoPeriodData.mA.total),
+              diff: twoPeriodData.mB.total - twoPeriodData.mA.total,
+              pct: twoPeriodData.totalPct,
+              isCurrency: true,
+            },
+            {
+              title: 'Prendas / Unidades',
+              curr: `${formatChartNumber(twoPeriodData.mB.units, 0)} u.`,
+              base: `${formatChartNumber(twoPeriodData.mA.units, 0)} u.`,
+              diff: twoPeriodData.mB.units - twoPeriodData.mA.units,
+              pct: twoPeriodData.unitsPct,
+              isCurrency: false,
+            },
+            {
+              title: 'Tickets Cerrados',
+              curr: formatChartNumber(twoPeriodData.mB.tickets, 0),
+              base: formatChartNumber(twoPeriodData.mA.tickets, 0),
+              diff: twoPeriodData.mB.tickets - twoPeriodData.mA.tickets,
+              pct: twoPeriodData.ticketsPct,
+              isCurrency: false,
+            },
+            {
+              title: 'Ticket Promedio',
+              curr: formatARS(twoPeriodData.mB.avgTicket),
+              base: formatARS(twoPeriodData.mA.avgTicket),
+              diff: twoPeriodData.mB.avgTicket - twoPeriodData.mA.avgTicket,
+              pct: twoPeriodData.avgTicketPct,
+              isCurrency: true,
+            },
+          ].map((kpi) => (
+            <div
+              key={kpi.title}
+              className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">
+                  {kpi.title}
+                </span>
+                {renderPctChip(kpi.pct)}
+              </div>
+              <div className="text-lg font-black text-white tabular-nums">{kpi.curr}</div>
+              <div className="text-[11px] text-neutral-400 font-mono">
+                Base: {kpi.base} · Dif.: {kpi.diff >= 0 ? '+' : ''}
+                {kpi.isCurrency ? formatARSCompact(kpi.diff) : formatChartNumber(kpi.diff, 0)}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Desglose de Variación % por Local, Canal y Vendedor */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Por Sucursal */}
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-2.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-neutral-300 border-b border-white/10 pb-1.5">
+              Variación % por Sucursal
+            </div>
+            {twoPeriodData.branchDeltas.length === 0 ? (
+              <div className="py-6 text-center text-xs text-neutral-500">Sin movimientos</div>
+            ) : (
+              <div className="space-y-2">
+                {twoPeriodData.branchDeltas.map((b) => {
+                  const isSel = subFilters.local === b.branch;
+                  return (
+                    <button
+                      key={b.branch}
+                      type="button"
+                      onClick={() => onToggleSubFilter('local', b.branch)}
+                      className={`w-full text-left p-2 rounded-xs border transition-colors cursor-pointer ${
+                        isSel
+                          ? 'border-[#FDB813] bg-[#FDB813]/10'
+                          : 'border-white/5 bg-white/[0.02] hover:bg-white/5'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-white">{b.branch}</span>
+                        {renderPctChip(b.pct)}
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400 mt-1">
+                        <span>Base: {formatARSCompact(b.valA)}</span>
+                        <span style={{ color: primaryColor }}>Actual: {formatARSCompact(b.valB)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Por Canal Salón vs Empresa */}
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-2.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-neutral-300 border-b border-white/10 pb-1.5">
+              Variación % Salón vs Empresas
+            </div>
+            <div className="space-y-2">
+              {twoPeriodData.clientTypeDeltas.map((c) => {
+                const isSel = subFilters.tipoCliente === c.type;
+                return (
+                  <button
+                    key={c.type}
+                    type="button"
+                    onClick={() => onToggleSubFilter('tipoCliente', c.type)}
+                    className={`w-full text-left p-2.5 rounded-xs border transition-colors cursor-pointer ${
+                      isSel
+                        ? 'border-[#FDB813] bg-[#FDB813]/10'
+                        : 'border-white/5 bg-white/[0.02] hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-white">{c.type}</span>
+                      {renderPctChip(c.pct)}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400 mt-1">
+                      <span>Base: {formatARS(c.valA)}</span>
+                      <span style={{ color: primaryColor }}>Actual: {formatARS(c.valB)}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Por Vendedor */}
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-2.5">
+            <div className="text-[10px] font-black uppercase tracking-wider text-neutral-300 border-b border-white/10 pb-1.5">
+              Variación % por Vendedor (Top 10)
+            </div>
+            {twoPeriodData.sellerDeltas.length === 0 ? (
+              <div className="py-6 text-center text-xs text-neutral-500">Sin vendedores en el rango</div>
+            ) : (
+              <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                {twoPeriodData.sellerDeltas.map((s) => {
+                  const isSel = subFilters.vendedor === s.seller;
+                  return (
+                    <button
+                      key={s.seller}
+                      type="button"
+                      onClick={() => onToggleSubFilter('vendedor', s.seller)}
+                      className={`w-full text-left px-2 py-1.5 rounded-xs border transition-colors cursor-pointer ${
+                        isSel
+                          ? 'border-[#FDB813] bg-[#FDB813]/10'
+                          : 'border-white/5 hover:bg-white/5'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-bold text-white truncate">{s.seller}</span>
+                        {renderPctChip(s.pct)}
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-neutral-400">
+                        <span>{formatARSCompact(s.valA)} → {formatARSCompact(s.valB)}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ======================================================================== */}
+      {/* BLOQUE 2: EVOLUCIÓN DE VARIACIÓN % MES A MES (MoM)                       */}
+      {/* ======================================================================== */}
+      <div
+        style={{ backgroundColor: cardBg }}
+        className="border border-white/10 rounded-xs p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
+          <div>
+            <span
+              style={{ color: primaryColor }}
+              className="text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-1.5"
+            >
+              <Percent className="w-3.5 h-3.5" />
+              VARIACIÓN PORCENTUAL MES CONTRA MES ANTERIOR (MoM)
+            </span>
+            <h4 className="text-base font-display font-bold uppercase tracking-wider text-white mt-0.5">
+              Cuánto aumentó o bajó cada mes respecto al anterior
+            </h4>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                { id: 'total', label: 'Facturación ($)' },
+                { id: 'units', label: 'Prendas (u.)' },
+                { id: 'tickets', label: 'Tickets' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setMomMetric(opt.id)}
+                style={
+                  momMetric === opt.id
+                    ? { backgroundColor: primaryColor, color: '#18231C' }
+                    : undefined
+                }
+                className={`px-2.5 py-1.5 rounded-xs text-[10px] font-black uppercase cursor-pointer ${
+                  momMetric === opt.id
+                    ? ''
+                    : 'bg-[#1B1B1B] text-neutral-300 border border-white/10 hover:bg-white/10'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {momTimeline.length < 2 ? (
+          <div className="py-8 text-center text-xs text-neutral-400">
+            Se necesitan al menos 2 meses cargados para calcular variación porcentual mensual.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Barras de % variación */}
+            <div className="lg:col-span-7 bg-[#1B1B1B] border border-white/10 rounded-xs p-4">
+              {(() => {
+                const maxAbsPct = Math.max(15, ...momTimeline.map((m) => Math.abs(m.pct || 0)));
+                return (
+                  <div className="h-52 flex items-end gap-2 overflow-x-auto pt-4 pb-1">
+                    {momTimeline.slice(-14).map((m) => {
+                      const pct = m.pct;
+                      const isPos = (pct ?? 0) >= 0;
+                      const hPct =
+                        pct === null ? 8 : Math.max(10, (Math.abs(pct) / maxAbsPct) * 100);
+                      const isSel = subFilters.mesYm === m.ym;
+                      return (
+                        <button
+                          key={m.ym}
+                          type="button"
+                          onClick={() => onToggleSubFilter('mesYm', m.ym)}
+                          className={`flex-1 min-w-[44px] flex flex-col items-center gap-1 h-full justify-end p-1 rounded-xs cursor-pointer ${
+                            isSel ? 'bg-white/10 ring-1 ring-[#FDB813]' : 'hover:bg-white/5'
+                          }`}
+                          title={`${m.label}: ${
+                            momMetric === 'total'
+                              ? formatARS(m.valCurr)
+                              : formatChartNumber(m.valCurr, 0)
+                          }${pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs ${m.prevLabel})` : ''}`}
+                        >
+                          <span
+                            className="text-[9.5px] font-black tabular-nums"
+                            style={{ color: pct === null ? '#9CA3AF' : isPos ? posColor : negColor }}
+                          >
+                            {pct === null ? 'Base' : `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`}
+                          </span>
+                          <div className="w-full max-w-[30px] h-32 bg-[#252525] rounded-t-xs flex items-end overflow-hidden">
+                            <div
+                              className="w-full rounded-t-xs transition-all"
+                              style={{
+                                height: `${hPct}%`,
+                                backgroundColor:
+                                  pct === null ? '#64748B' : isPos ? posColor : negColor,
+                              }}
+                            />
+                          </div>
+                          <span className="text-[9px] font-bold text-neutral-300 truncate max-w-full">
+                            {m.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Tabla detallada MoM */}
+            <div className="lg:col-span-5 bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden max-h-60 overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-black/40 text-[10px] font-black uppercase text-neutral-400 sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3 text-left">Mes</th>
+                    <th className="py-2 px-3 text-right">Actual</th>
+                    <th className="py-2 px-3 text-right">Mes Ant.</th>
+                    <th className="py-2 px-3 text-right">Var. %</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {[...momTimeline].reverse().map((m) => {
+                    const isSel = subFilters.mesYm === m.ym;
+                    return (
+                      <tr
+                        key={m.ym}
+                        onClick={() => onToggleSubFilter('mesYm', m.ym)}
+                        className={`cursor-pointer ${
+                          isSel ? 'bg-[#FDB813]/15' : 'hover:bg-white/5'
+                        }`}
+                      >
+                        <td className="py-1.5 px-3 font-bold text-white">{m.label}</td>
+                        <td className="py-1.5 px-3 text-right font-mono text-neutral-200">
+                          {momMetric === 'total'
+                            ? formatARSCompact(m.valCurr)
+                            : formatChartNumber(m.valCurr, 0)}
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono text-neutral-400">
+                          {m.valPrev > 0
+                            ? momMetric === 'total'
+                              ? formatARSCompact(m.valPrev)
+                              : formatChartNumber(m.valPrev, 0)
+                            : '-'}
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono font-black">
+                          {m.pct === null ? (
+                            <span className="text-neutral-500">Base</span>
+                          ) : (
+                            <span style={{ color: m.pct >= 0 ? posColor : negColor }}>
+                              {m.pct >= 0 ? '+' : ''}
+                              {m.pct.toFixed(1)}%
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ======================================================================== */}
+      {/* BLOQUE 3: COMPARATIVA INTERANUAL (2025 vs 2026) Y PROYECCIONES           */}
+      {/* ======================================================================== */}
+      <div
+        style={{ backgroundColor: cardBg }}
+        className="border border-white/10 rounded-xs p-4 sm:p-5 space-y-5"
+      >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div>
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#FDB813] flex items-center gap-1.5">
+            <span
+              style={{ color: primaryColor }}
+              className="text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-1.5"
+            >
               <CalendarRange className="w-3.5 h-3.5" />
               COMPARATIVA INTERANUAL Y PROYECCIONES
             </span>
@@ -1035,7 +1090,8 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                   step={1}
                   value={growthAdjPct}
                   onChange={(e) => setGrowthAdjPct(Number(e.target.value) || 0)}
-                  className="w-20 px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-black text-[#FDB813] text-center outline-none"
+                  style={{ color: primaryColor }}
+                  className="w-20 px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-black text-center outline-none"
                 />
                 <span className="text-xs font-bold text-neutral-400">%</span>
                 {yearComparison.observedYoYPct !== null && (
@@ -1057,7 +1113,7 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
         {yearComparison.baseTotal === 0 && (
           <div className="p-3 bg-[#1B1B1B] border border-[#FDB813]/40 rounded-xs text-xs text-neutral-200 flex flex-wrap items-center justify-between gap-2">
             <span>
-              Todavía no hay ventas cargadas para el año <strong className="text-[#FDB813]">{baseYear}</strong>. Cuando subas tu planilla histórica desde <strong className="text-white">Base_General &gt; Importar Excel</strong>, todas las columnas comparativas y variaciones interanuales de {baseYear} vs {targetYear} se completarán automáticamente.
+              Todavía no hay ventas cargadas para el año <strong style={{ color: primaryColor }}>{baseYear}</strong>. Cuando subas tu planilla histórica desde <strong className="text-white">Base_General &gt; Importar Excel</strong>, todas las columnas comparativas y variaciones interanuales de {baseYear} vs {targetYear} se completarán automáticamente.
             </span>
           </div>
         )}
@@ -1074,7 +1130,7 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
             <div className="text-[11px] text-neutral-400 font-mono">
               {baseYear}: {formatARS(yearComparison.baseTotal)}
             </div>
-            <div>{renderDeltaBadge(yearComparison.totalDeltaPct)}</div>
+            <div>{renderPctChip(yearComparison.totalDeltaPct, `vs ${baseYear}`)}</div>
           </div>
 
           <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1">
@@ -1082,36 +1138,36 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
               Prendas {targetYear} vs {baseYear}
             </span>
             <div className="text-lg font-black text-white tabular-nums">
-              {formatNumber(yearComparison.targetUnits, 0)} u.
+              {formatChartNumber(yearComparison.targetUnits, 0)} u.
             </div>
             <div className="text-[11px] text-neutral-400 font-mono">
-              {baseYear}: {formatNumber(yearComparison.baseUnits, 0)} u. · {yearComparison.targetTicketsCount} tickets
+              {baseYear}: {formatChartNumber(yearComparison.baseUnits, 0)} u. · {yearComparison.targetTicketsCount} tickets
             </div>
-            <div>{renderDeltaBadge(yearComparison.unitsDeltaPct)}</div>
+            <div>{renderPctChip(yearComparison.unitsDeltaPct, `vs ${baseYear}`)}</div>
           </div>
 
           <div className="bg-[#1B1B1B] border border-amber-400/30 rounded-xs p-3.5 space-y-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-[#FDB813]">
+            <span style={{ color: primaryColor }} className="text-[10px] font-black uppercase tracking-wider">
               Proyección Cierre Mes Actual
             </span>
-            <div className="text-lg font-black text-[#FDB813] tabular-nums">
+            <div style={{ color: primaryColor }} className="text-lg font-black tabular-nums">
               {formatARS(yearComparison.currentMonthProjected)}
             </div>
             <div className="text-[11px] text-neutral-400">
-              Calculado según ritmo diario del mes y escenario ({growthAdjPct >= 0 ? '+' : ''}
+              Ritmo diario + escenario ({growthAdjPct >= 0 ? '+' : ''}
               {growthAdjPct}%)
             </div>
           </div>
 
           <div className="bg-[#1B1B1B] border border-emerald-400/30 rounded-xs p-3.5 space-y-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
+            <span style={{ color: posColor }} className="text-[10px] font-black uppercase tracking-wider">
               Proyección Anual {targetYear}
             </span>
-            <div className="text-lg font-black text-emerald-300 tabular-nums">
+            <div style={{ color: posColor }} className="text-lg font-black tabular-nums">
               {formatARS(yearComparison.annualProjected)}
             </div>
             <div className="text-[11px] text-neutral-400">
-              Suma real acumulado + meses restantes proyectados ({growthAdjPct >= 0 ? '+' : ''}
+              Real acumulado + meses restantes ({growthAdjPct >= 0 ? '+' : ''}
               {growthAdjPct}%)
             </div>
           </div>
@@ -1133,11 +1189,11 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                 <span className="w-2.5 h-2.5 bg-slate-400 inline-block rounded-xs" />
                 Año {baseYear}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-[#FDB813]">
-                <span className="w-2.5 h-2.5 bg-[#FDB813] inline-block rounded-xs" />
+              <span className="inline-flex items-center gap-1.5" style={{ color: primaryColor }}>
+                <span className="w-2.5 h-2.5 inline-block rounded-xs" style={{ backgroundColor: primaryColor }} />
                 Real {targetYear}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-emerald-300">
+              <span className="inline-flex items-center gap-1.5" style={{ color: posColor }}>
                 <span className="w-2.5 h-2.5 border border-dashed border-emerald-400 bg-emerald-500/30 inline-block rounded-xs" />
                 Proyectado ({growthAdjPct >= 0 ? '+' : ''}
                 {growthAdjPct}%)
@@ -1174,8 +1230,8 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                         />
                         {m.target > 0 ? (
                           <div
-                            className="w-2.5 bg-[#FDB813] rounded-t-xs transition-all"
-                            style={{ height: `${hTarget}%` }}
+                            className="w-2.5 rounded-t-xs transition-all"
+                            style={{ height: `${hTarget}%`, backgroundColor: primaryColor }}
                           />
                         ) : (
                           <div
@@ -1185,9 +1241,8 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                         )}
                       </div>
                       <span
-                        className={`text-[10px] font-bold ${
-                          isSel ? 'text-[#FDB813] font-black' : 'text-neutral-300'
-                        }`}
+                        className="text-[10px] font-bold"
+                        style={isSel ? { color: primaryColor, fontWeight: 900 } : undefined}
                       >
                         {m.label}
                       </span>
@@ -1202,7 +1257,10 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
         {/* Tablas Comparativas por Local y Vendedor */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden">
-            <div className="px-3.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-black uppercase tracking-wider text-[#FDB813]">
+            <div
+              style={{ color: primaryColor }}
+              className="px-3.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-black uppercase tracking-wider"
+            >
               Comparativa por Sucursal ({baseYear} vs {targetYear})
             </div>
             <table className="w-full text-xs">
@@ -1225,14 +1283,14 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                     <td className="py-2 px-3 text-right font-mono text-neutral-300">
                       {row.base > 0 ? formatARSCompact(row.base) : '-'}
                     </td>
-                    <td className="py-2 px-3 text-right font-mono font-bold text-[#FDB813]">
+                    <td style={{ color: primaryColor }} className="py-2 px-3 text-right font-mono font-bold">
                       {row.target > 0 ? formatARSCompact(row.target) : '-'}
                     </td>
                     <td className="py-2 px-3 text-right font-mono font-bold">
                       {row.pct === null ? (
                         <span className="text-neutral-500">-</span>
                       ) : (
-                        <span className={row.pct >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+                        <span style={{ color: row.pct >= 0 ? posColor : negColor }}>
                           {row.pct >= 0 ? '+' : ''}
                           {row.pct.toFixed(1)}%
                         </span>
@@ -1245,7 +1303,10 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
           </div>
 
           <div className="bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden">
-            <div className="px-3.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-black uppercase tracking-wider text-[#FDB813]">
+            <div
+              style={{ color: primaryColor }}
+              className="px-3.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-black uppercase tracking-wider"
+            >
               Comparativa por Vendedor ({baseYear} vs {targetYear})
             </div>
             <table className="w-full text-xs">
@@ -1277,14 +1338,14 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                       <td className="py-2 px-3 text-right font-mono text-neutral-300">
                         {row.base > 0 ? formatARSCompact(row.base) : '-'}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono font-bold text-[#FDB813]">
+                      <td style={{ color: primaryColor }} className="py-2 px-3 text-right font-mono font-bold">
                         {row.target > 0 ? formatARSCompact(row.target) : '-'}
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-bold">
                         {row.pct === null ? (
                           <span className="text-neutral-500">-</span>
                         ) : (
-                          <span className={row.pct >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+                          <span style={{ color: row.pct >= 0 ? posColor : negColor }}>
                             {row.pct >= 0 ? '+' : ''}
                             {row.pct.toFixed(1)}%
                           </span>
@@ -1299,386 +1360,64 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
         </div>
       </div>
 
-      {/* ======================================================== */}
-      {/* BLOQUE 2: CREADOR DE GRÁFICOS PROPIOS EN LA APP */}
-      {/* ======================================================== */}
-      <div className="bg-[#252525] border border-white/10 rounded-xs p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
-          <div>
-            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#FDB813] flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5" />
-              MIS GRÁFICOS PERSONALIZADOS ({customCharts.length})
-            </span>
-            <h4 className="text-base font-display font-bold uppercase tracking-wider text-white mt-0.5">
-              Creá tus propios gráficos directo desde acá
-            </h4>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {savingMsg && (
-              <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-1">
-                <Check className="w-3.5 h-3.5" /> {savingMsg}
+      {/* ======================================================================== */}
+      {/* BLOQUE 4: GRÁFICOS PERSONALIZADOS CONFIGURADOS DESDE PANEL DE CONTROL    */}
+      {/* ======================================================================== */}
+      {customCharts.length > 0 ? (
+        <div
+          style={{ backgroundColor: cardBg }}
+          className="border border-white/10 rounded-xs p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+            <div>
+              <span
+                style={{ color: primaryColor }}
+                className="text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-1.5"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                GRÁFICOS CONFIGURADOS ({customCharts.length})
               </span>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (isBuilderOpen && !editingChartId) {
-                  setIsBuilderOpen(false);
-                } else {
-                  setEditingChartId(null);
-                  setDraftChart({
-                    title: '',
-                    source: 'ventas',
-                    chartType: 'bars',
-                    groupBy: 'vendedor',
-                    metric: 'total',
-                    yearFilter: 'TODOS',
-                    topLimit: 10,
-                    width: 'half',
-                  });
-                  setIsBuilderOpen(true);
-                }
-              }}
-              className="px-4 py-2 bg-[#FDB813] hover:brightness-105 text-[#18231C] rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4 stroke-[3]" />
-              {isBuilderOpen && !editingChartId ? 'Cerrar Creador' : 'Crear Nuevo Gráfico'}
-            </button>
+              <p className="text-[11px] text-neutral-400 mt-0.5">
+                Creá o editá estos gráficos desde <strong>Panel de Control &gt; Venta, Tableros &amp; Códigos</strong>.
+              </p>
+            </div>
           </div>
-        </div>
 
-        {/* Botones rápidos de 1 clic */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="text-neutral-400 font-bold uppercase text-[10px] mr-1">
-            Agregar rápido:
-          </span>
-          {QUICK_PRESETS.map((p) => (
-            <button
-              key={p.title}
-              type="button"
-              onClick={() => handleAddQuickPreset(p)}
-              className="px-2.5 py-1 bg-[#1B1B1B] hover:bg-white/10 border border-white/15 rounded-xs text-neutral-200 font-bold flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <Plus className="w-3 h-3 text-[#FDB813]" />
-              {p.title}
-            </button>
-          ))}
-        </div>
-
-        {/* Formulario Constructor de Gráficos */}
-        {isBuilderOpen && (
-          <form
-            onSubmit={handleSaveChartFromBuilder}
-            className="bg-[#1B1B1B] border border-[#FDB813]/50 rounded-xs p-4 space-y-4 animate-fadeIn"
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-              <h5 className="text-xs font-black uppercase tracking-wider text-[#FDB813] flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                {editingChartId ? 'Editar Gráfico Personalizado' : 'Diseñador de Nuevo Gráfico'}
-              </h5>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBuilderOpen(false);
-                  setEditingChartId(null);
-                }}
-                className="text-neutral-400 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              <div className="sm:col-span-2 lg:col-span-1">
-                <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                  Título del Gráfico *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={draftChart.title}
-                  onChange={(e) => setDraftChart({ ...draftChart, title: e.target.value })}
-                  placeholder="Ej: Ventas 2025 por Vendedor"
-                  className="w-full px-3 py-2 bg-[#252525] border border-white/15 rounded-xs text-xs text-white font-semibold outline-none focus:border-[#FDB813]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                  Base de Datos
-                </label>
-                <select
-                  value={draftChart.source}
-                  onChange={(e) => {
-                    const nextSource = e.target.value as CustomSalesChartSource;
-                    setDraftChart({
-                      ...draftChart,
-                      source: nextSource,
-                      groupBy: nextSource === 'no_ventas' ? 'razon' : 'vendedor',
-                      metric: nextSource === 'no_ventas' ? 'noVentasCount' : 'total',
-                    });
-                  }}
-                  className="w-full px-3 py-2 bg-[#252525] border border-white/15 rounded-xs text-xs text-white font-bold outline-none"
-                >
-                  <option value="ventas">Base General (Ventas)</option>
-                  <option value="no_ventas">Base No Ventas</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                  Tipo de Gráfico
-                </label>
-                <div className="grid grid-cols-4 gap-1">
-                  {(
-                    [
-                      { id: 'bars', label: 'Barras', Icon: BarChart3 },
-                      { id: 'donut', label: 'Torta', Icon: PieChart },
-                      { id: 'line', label: 'Línea', Icon: TrendingUp },
-                      { id: 'table', label: 'Tabla', Icon: Table2 },
-                    ] as Array<{ id: CustomSalesChartType; label: string; Icon: React.ElementType }>
-                  ).map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setDraftChart({ ...draftChart, chartType: id })}
-                      className={`py-1.5 px-1 rounded-xs border text-[10px] font-bold flex flex-col items-center gap-0.5 cursor-pointer ${
-                        draftChart.chartType === id
-                          ? 'bg-[#FDB813] text-[#18231C] border-[#FDB813]'
-                          : 'bg-[#252525] text-neutral-300 border-white/15 hover:bg-white/10'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                  Agrupar Por (Eje / Concepto)
-                </label>
-                <select
-                  value={draftChart.groupBy}
-                  onChange={(e) =>
-                    setDraftChart({
-                      ...draftChart,
-                      groupBy: e.target.value as CustomSalesChartGroupBy,
-                    })
-                  }
-                  className="w-full px-3 py-2 bg-[#252525] border border-white/15 rounded-xs text-xs text-white font-bold outline-none"
-                >
-                  {(draftChart.source === 'no_ventas'
-                    ? GROUP_OPTIONS_NO_VENTAS
-                    : GROUP_OPTIONS_VENTAS
-                  ).map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                  Métrica a Medir
-                </label>
-                <select
-                  value={draftChart.metric}
-                  onChange={(e) =>
-                    setDraftChart({
-                      ...draftChart,
-                      metric: e.target.value as CustomSalesChartMetric,
-                    })
-                  }
-                  disabled={draftChart.source === 'no_ventas'}
-                  className="w-full px-3 py-2 bg-[#252525] border border-white/15 rounded-xs text-xs text-white font-bold outline-none disabled:opacity-60"
-                >
-                  {draftChart.source === 'no_ventas' ? (
-                    <option value="noVentasCount">Cantidad de No Ventas</option>
-                  ) : (
-                    METRIC_OPTIONS_VENTAS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                    Año Fijo
-                  </label>
-                  <select
-                    value={draftChart.yearFilter || 'TODOS'}
-                    onChange={(e) => setDraftChart({ ...draftChart, yearFilter: e.target.value })}
-                    className="w-full px-2 py-2 bg-[#252525] border border-white/15 rounded-xs text-xs text-white font-bold outline-none"
-                  >
-                    <option value="TODOS">Todos</option>
-                    {availableYears.map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                    Límite
-                  </label>
-                  <select
-                    value={draftChart.topLimit ?? 10}
-                    onChange={(e) =>
-                      setDraftChart({ ...draftChart, topLimit: Number(e.target.value) })
-                    }
-                    className="w-full px-2 py-2 bg-[#252525] border border-white/15 rounded-xs text-xs text-white font-bold outline-none"
-                  >
-                    <option value={10}>Top 10</option>
-                    <option value={15}>Top 15</option>
-                    <option value={25}>Top 25</option>
-                    <option value={0}>Todos</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-neutral-400 mb-1">
-                    Ancho
-                  </label>
-                  <select
-                    value={draftChart.width || 'half'}
-                    onChange={(e) =>
-                      setDraftChart({
-                        ...draftChart,
-                        width: e.target.value as 'half' | 'full',
-                      })
-                    }
-                    className="w-full px-2 py-2 bg-[#252525] border border-white/15 rounded-xs text-xs text-white font-bold outline-none"
-                  >
-                    <option value="half">1/2 fila</option>
-                    <option value="full">Completo</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Vista previa en tiempo real */}
-            <div className="bg-[#252525] border border-white/10 rounded-xs p-3.5 space-y-2">
-              <div className="text-[10px] font-black uppercase tracking-wider text-neutral-400">
-                Vista previa en vivo: {draftChart.title || 'Mi nuevo gráfico'}
-              </div>
-              {renderCustomChartBody({
-                id: 'preview',
-                createdAt: '',
-                ...draftChart,
-                title: draftChart.title || 'Vista previa',
-              })}
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsBuilderOpen(false);
-                  setEditingChartId(null);
-                }}
-                className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xs text-xs font-bold uppercase cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 bg-[#FDB813] hover:brightness-105 text-[#18231C] rounded-xs text-xs font-black uppercase tracking-wider cursor-pointer flex items-center gap-1.5"
-              >
-                <Check className="w-4 h-4 stroke-[3]" />
-                {editingChartId ? 'Guardar Cambios' : 'Agregar Gráfico al Tablero'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Grilla de gráficos personalizados guardados */}
-        {customCharts.length === 0 ? (
-          <div className="bg-[#1B1B1B] border border-dashed border-white/15 rounded-xs p-8 text-center space-y-2">
-            <BarChart3 className="w-8 h-8 text-[#FDB813]/70 mx-auto" />
-            <p className="text-xs font-bold text-neutral-200">
-              Todavía no agregaste gráficos propios en este tablero.
-            </p>
-            <p className="text-[11px] text-neutral-400 max-w-lg mx-auto">
-              Usá <strong>Crear Nuevo Gráfico</strong> o cualquiera de los botones de <strong>Agregar rápido</strong> de arriba para armar comparativas por año, por cliente, por vendedor o por tipo de empresa cuando se te ocurra una idea.
-            </p>
-          </div>
-        ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {customCharts.map((cfg) => (
               <div
                 key={cfg.id}
-                className={`bg-[#1B1B1B] border border-white/10 rounded-xs p-4 space-y-3 ${
+                className={`bg-[#1B1B1B] border border-white/10 rounded-xs p-4 space-y-2.5 ${
                   cfg.width === 'full' ? 'lg:col-span-2' : ''
                 }`}
               >
-                <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2">
-                  <div className="min-w-0">
-                    <h5 className="text-xs font-black uppercase tracking-wider text-white truncate">
-                      {cfg.title}
-                    </h5>
-                    <p className="text-[10px] text-neutral-400">
-                      {cfg.source === 'ventas' ? 'Ventas' : 'No Ventas'} ·{' '}
-                      {cfg.yearFilter && cfg.yearFilter !== 'TODOS'
-                        ? `Año ${cfg.yearFilter}`
-                        : 'Según filtro global'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleWidth(cfg.id)}
-                      className="p-1.5 text-neutral-400 hover:text-white hover:bg-white/10 rounded-xs cursor-pointer"
-                      title={cfg.width === 'full' ? 'Reducir a media fila' : 'Expandir a ancho completo'}
-                    >
-                      {cfg.width === 'full' ? (
-                        <Minimize2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDuplicateChart(cfg)}
-                      className="p-1.5 text-neutral-400 hover:text-white hover:bg-white/10 rounded-xs cursor-pointer"
-                      title="Duplicar gráfico"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStartEditChart(cfg)}
-                      className="p-1.5 text-neutral-400 hover:text-[#FDB813] hover:bg-white/10 rounded-xs cursor-pointer"
-                      title="Editar configuración"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCustomChart(cfg.id)}
-                      className="p-1.5 text-neutral-400 hover:text-red-400 hover:bg-red-500/10 rounded-xs cursor-pointer"
-                      title="Eliminar gráfico"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                <div className="border-b border-white/10 pb-2">
+                  <h5 className="text-xs font-black uppercase tracking-wider text-white">
+                    {cfg.title}
+                  </h5>
+                  {cfg.subtitle && <p className="text-[11px] text-neutral-400">{cfg.subtitle}</p>}
                 </div>
 
-                {renderCustomChartBody(cfg)}
+                <CustomSalesChartBody
+                  cfg={cfg}
+                  salesRows={filteredRows}
+                  noVentaRows={filteredNoVentas}
+                  appearanceConfig={appearanceConfig}
+                  onCrossFilter={triggerCustomCrossFilter}
+                />
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div
+          style={{ backgroundColor: cardBg }}
+          className="border border-dashed border-white/15 rounded-xs p-5 text-center text-xs text-neutral-400"
+        >
+          Podés sumar más gráficos personalizados y comparativos desde{' '}
+          <strong className="text-white">Panel de Control &gt; Venta, Tableros &amp; Códigos</strong>.
+        </div>
+      )}
     </div>
   );
 };

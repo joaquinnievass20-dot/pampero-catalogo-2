@@ -18,6 +18,7 @@ import {
   Users,
   Wallet,
   MessageSquare,
+  Phone,
 } from 'lucide-react';
 import { saveFirestoreStoreConfig, recordAuditLog, syncCompanyColumnLabelFromText } from '../../services/firebase';
 
@@ -40,7 +41,8 @@ type SiteTextSectionId =
   | 'footer'
   | 'rrhh'
   | 'costs'
-  | 'chat';
+  | 'chat'
+  | 'contacts';
 
 const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   // 1. Header & Navbar
@@ -127,6 +129,9 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   hubCostsCardText: 'Costos & Finanzas',
   hubCostsCardDesc: 'Dashboard de situación y liquidez, cheques emitidos y recibidos, caja chica por local y control de costos.',
   hubCostsBtnText: 'Ir a Costos',
+  hubSalesCardText: 'Venta',
+  hubSalesCardDesc: 'Carga diaria Dragonfish, facturación de empresas, registro de no venta, control de cierres, cuenta corriente y tableros.',
+  hubSalesBtnText: 'Ir a Venta',
   hubContactsCardText: 'Contactos & Directorio',
   hubContactsCardDesc: 'Listado unificado con filtros de colaboradores, clientes, proveedores y cuentas importantes.',
   hubContactsBtnText: 'Abrir Contactos',
@@ -223,6 +228,13 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   chatInputPlaceholder: 'Escribí un mensaje directo...',
   chatSendBtnText: 'Enviar',
   chatNavBtnText: 'Chat / Mensajes',
+
+  // 14. Contactos & Directorio
+  contactsTitle: 'Contactos & Directorio',
+  contactsSubtitle: 'Base unificada de colaboradores, clientes, proveedores y cuentas importantes.',
+  contactsNewBtnText: 'Nuevo Contacto',
+  contactsBackBtnText: 'Volver al Hub',
+  contactsSearchPlaceholder: 'Buscar por nombre, empresa, CUIT, teléfono, rubro...',
 };
 
 export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
@@ -365,6 +377,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
     { id: 'rrhh', label: '11. RRHH', icon: Users },
     { id: 'costs', label: '12. Costos & Finanzas', icon: Wallet },
     { id: 'chat', label: '13. Chat Interno', icon: MessageSquare },
+    { id: 'contacts', label: '14. Contactos', icon: Phone },
   ];
 
   return (
@@ -378,7 +391,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider">
-                Textos de la Interfaz & Mensajes (13 Secciones)
+                Textos de la Interfaz & Mensajes (14 Secciones)
               </h3>
               <p className="text-xs text-[#6F6860] mt-0.5">
                 Personalizá títulos, pestañas, botones, tarjetas del Hub, enlaces de acceso, placeholders y pie de página sin modificar código.
@@ -601,6 +614,10 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Tarjeta Costos — Botón', 'hubCostsBtnText', 'Ir a Costos')}
             {renderInput('Tarjeta Costos — Descripción', 'hubCostsCardDesc', DEFAULT_SITE_TEXTS.hubCostsCardDesc || '', undefined, true, true)}
 
+            {renderInput('Tarjeta Venta — Título', 'hubSalesCardText', 'Venta')}
+            {renderInput('Tarjeta Venta — Botón', 'hubSalesBtnText', 'Ir a Venta')}
+            {renderInput('Tarjeta Venta — Descripción', 'hubSalesCardDesc', DEFAULT_SITE_TEXTS.hubSalesCardDesc || '', undefined, true, true)}
+
             {renderInput('Tarjeta Contactos — Título', 'hubContactsCardText', 'Contactos & Directorio')}
             {renderInput('Tarjeta Contactos — Botón', 'hubContactsBtnText', 'Abrir Contactos')}
             {renderInput('Tarjeta Contactos — Descripción', 'hubContactsCardDesc', DEFAULT_SITE_TEXTS.hubContactsCardDesc || '', undefined, true, true)}
@@ -771,6 +788,25 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Subtítulo ventana de Chat', 'chatSubtitle', DEFAULT_SITE_TEXTS.chatSubtitle || '', undefined, true, true)}
             {renderInput('Placeholder cuadro de mensaje', 'chatInputPlaceholder', 'Escribí un mensaje directo...')}
             {renderInput('Botón Enviar mensaje', 'chatSendBtnText', 'Enviar')}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 14: CONTACTOS & DIRECTORIO */}
+      {activeSection === 'contacts' && (
+        <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] space-y-5 animate-fadeIn">
+          <div className="border-b border-[#DCD4C9] pb-3">
+            <h4 className="font-bold text-xs uppercase tracking-widest text-[#18231C] flex items-center gap-2">
+              <Phone className="w-4 h-4 text-[#0F766E]" />
+              Módulo Contactos & Directorio Integral
+            </h4>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {renderInput('Título cabecera Contactos', 'contactsTitle', 'Contactos & Directorio')}
+            {renderInput('Botón Nuevo Contacto', 'contactsNewBtnText', 'Nuevo Contacto')}
+            {renderInput('Botón Volver al Hub', 'contactsBackBtnText', 'Volver al Hub')}
+            {renderInput('Placeholder del buscador', 'contactsSearchPlaceholder', 'Buscar por nombre, empresa, CUIT, teléfono, rubro...')}
+            {renderInput('Subtítulo cabecera Contactos', 'contactsSubtitle', DEFAULT_SITE_TEXTS.contactsSubtitle || '', undefined, true, true)}
           </div>
         </div>
       )}

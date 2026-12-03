@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { SalesNoVentaRecord, UserSession } from '../../types';
+import { SalesModuleAppearanceConfig, SalesNoVentaRecord, UserSession } from '../../types';
 import { saveSalesNoVenta, deleteSalesNoVenta } from '../../services/firebase';
 import {
   getTodayIsoLocal,
@@ -16,6 +16,7 @@ interface SalesCargaNoVentaTabProps {
   noVentas: SalesNoVentaRecord[];
   productDict: UnifiedProductDictionary;
   userSession: UserSession;
+  appearanceConfig?: SalesModuleAppearanceConfig;
 }
 
 export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
@@ -23,6 +24,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
   noVentas,
   productDict,
   userSession,
+  appearanceConfig,
 }) => {
   const localOptions = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
@@ -243,9 +245,13 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
             <button
               type="submit"
               disabled={isSaving}
-              className="w-full py-3.5 px-5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border-2 border-[#18231C] font-black text-xs uppercase tracking-widest rounded-xs shadow-sm cursor-pointer disabled:opacity-50"
+              style={{
+                backgroundColor: appearanceConfig?.sendButtonBg || '#FDB813',
+                color: appearanceConfig?.sendButtonText || '#18231C',
+              }}
+              className="w-full py-3.5 px-5 hover:brightness-105 border-2 border-[#18231C] font-black text-xs uppercase tracking-widest rounded-xs shadow-sm cursor-pointer disabled:opacity-50"
             >
-              {isSaving ? 'GUARDANDO...' : 'REGISTRAR NO VENTA'}
+              {isSaving ? 'GUARDANDO...' : appearanceConfig?.registerNoVentaLabel || 'REGISTRAR NO VENTA'}
             </button>
           </div>
         </form>

@@ -1355,8 +1355,22 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const sidebarMutedText = isSidebarDark ? '#A69E94' : '#6F6860';
   const sidebarBorderClass = isSidebarDark ? 'border-white/10' : 'border-black/10';
 
+  const costsPageBg = theme?.costsPageBgColor || '#FAF8F5';
+  const costsHeaderBg = theme?.costsHeaderBgColor || '#FFFFFF';
+  const costsHeaderText = theme?.costsHeaderTextColor || '#18231C';
+  const costsCardBg = theme?.costsCardBgColor || '#FFFFFF';
+  const costsCardBorder = theme?.costsCardBorderColor || '#DCD4C9';
+  const costsAccent = theme?.costsAccentColor || accent;
+  const costsBtnBg = theme?.costsButtonBg || '#18231C';
+  const costsBtnText = theme?.costsButtonTextColor || '#FDB813';
+  void costsBtnBg;
+  void costsBtnText;
+
   return (
-    <div className="fixed inset-0 z-50 flex flex-col md:flex-row bg-[#FAF8F5] text-[#18231C] w-screen h-screen overflow-hidden animate-fadeIn font-sans">
+    <div
+      style={{ backgroundColor: costsPageBg }}
+      className="fixed inset-0 z-50 flex flex-col md:flex-row text-[#18231C] w-screen h-screen overflow-hidden animate-fadeIn font-sans"
+    >
       {/* Mobile Sidebar Overlay */}
       {isMobileSidebarOpen && (
         <div
@@ -1510,14 +1524,21 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       </aside>
 
       {/* MAIN WORKSPACE CONTENT AREA (Locked 100% Width Across All 5 Tabs) */}
-      <div className="flex-1 flex flex-col h-full min-w-0 bg-[#FAF8F5]">
+      <div
+        style={{ backgroundColor: costsPageBg }}
+        className="flex-1 flex flex-col h-full min-w-0"
+      >
         {/* Top White Workspace Bar */}
-        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+        <header
+          style={{ backgroundColor: costsHeaderBg, borderColor: costsCardBorder, color: costsHeaderText }}
+          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 text-[#18231C] hover:bg-[#FAF8F5] rounded-xs cursor-pointer"
+              style={{ color: costsHeaderText }}
+              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
@@ -1536,13 +1557,16 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             )}
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
+              <div className="flex items-center gap-1.5 text-[11px] opacity-75 uppercase font-bold tracking-wider">
                 <span>{st?.costsTitle || 'Costos & Finanzas'}</span>
-                <ChevronRight className="w-3 h-3 text-[#A69E94]" />
-                <span className="text-[#18231C]">{activeTabMeta.category}</span>
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{activeTabMeta.category}</span>
               </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
-                <ActiveTabIcon className="w-5 h-5 text-[#18231C] shrink-0" />
+              <h1
+                style={{ color: costsHeaderText }}
+                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
+              >
+                <ActiveTabIcon className="w-5 h-5 shrink-0" />
                 <span className="truncate">{activeTabMeta.label}</span>
               </h1>
             </div>
@@ -1589,7 +1613,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         {activeTab === 'dashboard' && (
           <div className="space-y-4 animate-fadeIn">
             {/* Filters */}
-            <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 flex flex-wrap items-center justify-between gap-3">
+            <div
+              style={{ backgroundColor: costsCardBg, borderColor: costsCardBorder }}
+              className="border rounded-xs p-4 flex flex-wrap items-center justify-between gap-3"
+            >
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
                   {st?.costsDashTitle || 'Tablero Ejecutivo de Situación y Liquidez'}
@@ -1637,11 +1664,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
             {/* Primary Liquidity KPI Strip (uniform 4-col grid matching all other tabs) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-[#18231C] text-white border border-[#18231C] rounded-xs p-4 space-y-1">
+              <div
+                style={{ backgroundColor: costsBtnBg, borderColor: costsBtnBg }}
+                className="text-white border rounded-xs p-4 space-y-1"
+              >
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#DCD4C9] block">
                   Liquidez Neta Proyectada
                 </span>
-                <div className="text-xl font-bold font-mono tabular-nums" style={{ color: accent }}>
+                <div className="text-xl font-bold font-mono tabular-nums" style={{ color: costsAccent }}>
                   {formatARS(dashboardStats.netLiquidity)}
                 </div>
                 <p className="text-[11px] text-[#DCD4C9]/85 leading-snug">
@@ -1649,7 +1679,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </p>
               </div>
 
-              <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-1">
+              <div
+                style={{ backgroundColor: costsCardBg, borderColor: costsCardBorder }}
+                className="border rounded-xs p-4 space-y-1"
+              >
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
                   Saldo Cajas Chicas (Locales)
                 </span>
@@ -1661,7 +1694,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </p>
               </div>
 
-              <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-1">
+              <div
+                style={{ backgroundColor: costsCardBg, borderColor: costsCardBorder }}
+                className="border rounded-xs p-4 space-y-1"
+              >
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
                   Cartera de Cheques (Neto)
                 </span>
@@ -1673,7 +1709,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </p>
               </div>
 
-              <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-1">
+              <div
+                style={{ backgroundColor: costsCardBg, borderColor: costsCardBorder }}
+                className="border rounded-xs p-4 space-y-1"
+              >
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
                   Facturas Pendientes de Pago
                 </span>

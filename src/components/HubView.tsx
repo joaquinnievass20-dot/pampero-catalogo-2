@@ -6,6 +6,7 @@ import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSa
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
 import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock } from '../utils/staffHelpers';
+import { HUB_CARD_DEFAULTS_MAP } from '../utils/hubDefaults';
 
 interface HubViewProps {
   userSession: UserSession;
@@ -147,17 +148,17 @@ export const HubView: React.FC<HubViewProps> = ({
     if (canSeeSales && onOpenSales) {
       cards.push({
         id: 'sales',
-        title: 'Venta',
-        description: 'Carga diaria Dragonfish, facturación de empresas, registro de no venta, control de cierres, cuenta corriente y tableros.',
-        btnText: 'Ir a Venta',
+        title: st?.hubSalesCardText || HUB_CARD_DEFAULTS_MAP.sales.defaultTitle,
+        description: st?.hubSalesCardDesc || HUB_CARD_DEFAULTS_MAP.sales.defaultDescription,
+        btnText: st?.hubSalesBtnText || HUB_CARD_DEFAULTS_MAP.sales.defaultBtnText,
         btnId: 'btn-hub-sales',
         onClick: onOpenSales,
         hoverBorderClass: 'hover:border-[#FDB813]',
-        iconBoxClass: 'bg-amber-50 text-[#18231C] border-amber-300',
-        iconEl: <TrendingUp className="w-8 h-8 text-[#B9522F]" />,
-        defaultBtnBg: '#18231C',
-        defaultBtnText: '#FDB813',
-        defaultArrowColor: '#FDB813',
+        iconBoxClass: 'bg-amber-50 text-[#B9522F] border-amber-300',
+        iconEl: <TrendingUp className="w-8 h-8" />,
+        defaultBtnBg: HUB_CARD_DEFAULTS_MAP.sales.defaultBtnBg,
+        defaultBtnText: HUB_CARD_DEFAULTS_MAP.sales.defaultBtnTextColor,
+        defaultArrowColor: HUB_CARD_DEFAULTS_MAP.sales.defaultArrowColor,
       });
     }
 
@@ -279,8 +280,14 @@ export const HubView: React.FC<HubViewProps> = ({
           ? 'grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8'
           : 'grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8 max-w-3xl mx-auto w-full';
 
+  const hubPageBg = theme?.hubPageBgColor || '#F5F2EC';
+  const isHubPageDark = isColorDark(hubPageBg);
+
   return (
-    <div className="min-h-screen bg-[#F5F2EC] flex flex-col font-sans selection:bg-[#FDB813] selection:text-black">
+    <div
+      style={{ backgroundColor: hubPageBg }}
+      className="min-h-screen flex flex-col font-sans selection:bg-[#FDB813] selection:text-black"
+    >
       {/* Top Header */}
       <header
         style={{ backgroundColor: hubBg, color: hubText }}
@@ -379,12 +386,24 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#18231C] text-amber-400 text-xs font-extrabold uppercase tracking-widest mb-4 shadow-xs">
             <span>Sesión Autorizada · {userSession.role === 'admin' ? 'Modo Administración' : 'Modo Operador'}</span>
           </div>
-          <h1 className="text-2xl sm:text-4xl font-extrabold text-[#18231C] uppercase tracking-wide">
+          <h1
+            style={{ color: isHubPageDark ? '#F5F2EC' : '#18231C' }}
+            className="text-2xl sm:text-4xl font-extrabold uppercase tracking-wide"
+          >
             {st?.hubTitle || 'Hub de Trabajo Interno'}
           </h1>
-          <p className="text-sm sm:text-base text-[#6F6860] max-w-xl mx-auto mt-2">
+          <p
+            style={{ color: isHubPageDark ? '#DCD4C9' : '#6F6860' }}
+            className="text-sm sm:text-base max-w-xl mx-auto mt-2"
+          >
             {st?.hubSubtitle || (
-              <>Bienvenido/a, <strong className="text-[#18231C]">{operatorName}</strong>. Seleccioná el área a la que deseás ingresar:</>
+              <>
+                Bienvenido/a,{' '}
+                <strong style={{ color: isHubPageDark ? '#FDB813' : '#18231C' }}>
+                  {operatorName}
+                </strong>
+                . Seleccioná el área a la que deseás ingresar:
+              </>
             )}
           </p>
 
@@ -514,20 +533,36 @@ export const HubView: React.FC<HubViewProps> = ({
         <div className={`grid ${gridColsClass}`}>
           {orderedCards.map((card) => {
             const customColors = theme?.hubCardBtnColors?.[card.id];
+            const cardDef = HUB_CARD_DEFAULTS_MAP[card.id];
             const btnBg = customColors?.bg || card.defaultBtnBg;
             const btnText = customColors?.text || card.defaultBtnText;
             const arrowColor = customColors?.text || card.defaultArrowColor;
+            const cardBg = customColors?.cardBg || theme?.hubCardBgColor || '#FFFFFF';
+            const cardBorder = customColors?.border || theme?.hubBorderColor || '#DCD4C9';
+            const isCardDark = isColorDark(cardBg);
+            const titleColor = theme?.hubCardTextColor || (isCardDark ? '#F5F2EC' : '#18231C');
+            const descColor = theme?.hubCardDescColor || (isCardDark ? '#DCD4C9' : '#6F6860');
+            const iconBg = customColors?.iconBg || cardDef?.defaultIconBg || '#FAF8F5';
+            const iconColor = customColors?.iconColor || cardDef?.defaultIconColor || (card.id === 'catalog' ? accent : '#18231C');
+            const iconBorder = cardDef?.defaultIconBorder || '#DCD4C9';
 
             return (
               <div
                 key={card.id}
                 style={{
-                  backgroundColor: theme?.hubCardBgColor || '#FFFFFF',
-                  borderColor: theme?.hubBorderColor || '#DCD4C9',
+                  backgroundColor: cardBg,
+                  borderColor: cardBorder,
                 }}
-                className={`bg-white rounded-xs border-2 ${card.hoverBorderClass} shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative`}
+                className={`rounded-xs border-2 ${card.hoverBorderClass} shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative`}
               >
-                <div className={`relative w-16 h-16 rounded-xs flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border ${card.iconBoxClass}`}>
+                <div
+                  style={{
+                    backgroundColor: iconBg,
+                    color: iconColor,
+                    borderColor: customColors?.iconColor ? `${iconColor}44` : iconBorder,
+                  }}
+                  className="relative w-16 h-16 rounded-xs flex items-center justify-center mx-auto mb-5 group-hover:scale-105 transition-transform border"
+                >
                   {card.iconEl}
                   {typeof card.badgeCount === 'number' && card.badgeCount > 0 && (
                     <span className="absolute -top-2 -right-2 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider shadow-md border-2 border-white tabular-nums">
@@ -535,10 +570,16 @@ export const HubView: React.FC<HubViewProps> = ({
                     </span>
                   )}
                 </div>
-                <h2 className="text-lg font-black text-[#18231C] uppercase tracking-wider mb-2">
+                <h2
+                  style={{ color: titleColor }}
+                  className="text-lg font-black uppercase tracking-wider mb-2"
+                >
                   {card.title}
                 </h2>
-                <p className="text-xs text-[#6F6860] leading-relaxed mb-6 flex-1">
+                <p
+                  style={{ color: descColor }}
+                  className="text-xs leading-relaxed mb-6 flex-1"
+                >
                   {card.description}
                 </p>
                 <button

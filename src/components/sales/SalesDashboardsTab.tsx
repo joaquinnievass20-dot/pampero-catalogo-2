@@ -1,9 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CustomSalesChartConfig,
+  CustomSalesChartGroupBy,
   SalesGeneralRow,
+  SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
 } from '../../types';
+import { subscribeToCustomSalesCharts } from '../../services/firebase';
 import {
+  DEFAULT_SALES_APPEARANCE_CONFIG,
   formatARS,
   formatARSCompact,
   getTodayIsoLocal,
@@ -23,11 +28,13 @@ import {
   X,
 } from 'lucide-react';
 import { SalesPlantilla3Tab } from './SalesPlantilla3Tab';
+import { CustomSalesChartBody } from './CustomSalesChartRenderer';
 
 interface SalesDashboardsTabProps {
   allRows: SalesGeneralRow[];
   noVentas: SalesNoVentaRecord[];
   branchNames: string[];
+  appearanceConfig?: SalesModuleAppearanceConfig;
 }
 
 type TemplateMode = 'plantilla1' | 'plantilla2' | 'plantilla3';
@@ -53,9 +60,17 @@ const BRANCH_COLORS: Record<string, string> = {
 };
 const FALLBACK_BRANCH_PALETTE = ['#FDB813', '#F59E0B', '#D97706', '#38BDF8', '#34D399', '#F472B6'];
 
-const getBranchColor = (branch: string, idx: number): string => {
+const getBranchColor = (
+  branch: string,
+  idx: number,
+  customMap?: Record<string, string>
+): string => {
   const norm = normalizeSalesLocal(branch);
-  return BRANCH_COLORS[norm] || FALLBACK_BRANCH_PALETTE[idx % FALLBACK_BRANCH_PALETTE.length];
+  return (
+    customMap?.[norm] ||
+    BRANCH_COLORS[norm] ||
+    FALLBACK_BRANCH_PALETTE[idx % FALLBACK_BRANCH_PALETTE.length]
+  );
 };
 
 const PAYMENT_KEYS: Array<{
@@ -281,7 +296,14 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   allRows,
   noVentas,
   branchNames,
+  appearanceConfig,
 }) => {
+  const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
+  const dashboardBg = app.dashboardBgColor || '#1B1B1B';
+  const cardBg = app.dashboardCardBgColor || '#252525';
+  const primaryColor = app.chartPrimaryColor || app.accentColor || '#FDB813';
+  const secondaryColor = app.chartSecondaryColor || '#FFE066';
+
   const [template, setTemplate] = useState<TemplateMode>('plantilla1');
   const [branchFilter, setBranchFilter] = useState<string>('TODOS');
   const [periodPreset, setPeriodPreset] = useState<PeriodPreset>('all');
@@ -292,9 +314,41 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   const [customTo, setCustomTo] = useState<string>(() => getTodayIsoLocal());
   const [mesAnioFilter, setMesAnioFilter] = useState<string>('TODOS');
   const [hourlySalesMetric, setHourlySalesMetric] = useState<'tickets' | 'amount'>('tickets');
+  const [customCharts, setCustomCharts] = useState<CustomSalesChartConfig[]>([]);
+
+  useEffect(() => {
+    const unsub = subscribeToCustomSalesCharts(setCustomCharts);
+    return () => unsub();
+  }, []);
+
+  const plantilla1Charts = useMemo(
+    () => customCharts.filter((c) => c.targetTemplate === 'plantilla1'),
+    [customCharts]
+  );
+  const plantilla2Charts = useMemo(
+    () => customCharts.filter((c) => c.targetTemplate === 'plantilla2'),
+    [customCharts]
+  );
+  const plantilla3Charts = useMemo(
+    () => customCharts.filter((c) => !c.targetTemplate || c.targetTemplate === 'plantilla3'),
+    [customCharts]
+  );
 
   // Subfiltros interactivos tipo Looker Data Studio (Cross-filtering)
   const [subFilters, setSubFilters] = useState<DashboardSubFilters>({});
+
+  const triggerCustomCrossFilter = (groupBy: CustomSalesChartGroupBy, itemKey: string) => {
+    if (groupBy === 'local') toggleSubFilter('local', itemKey);
+    else if (groupBy === 'vendedor') toggleSubFilter('vendedor', itemKey);
+    else if (groupBy === 'mesYm') toggleSubFilter('mesYm', itemKey);
+    else if (groupBy === 'producto') toggleSubFilter('producto', itemKey);
+    else if (groupBy === 'tipoCliente') {
+      toggleSubFilter('tipoCliente', itemKey === 'Empresa' ? 'Empresa' : 'Salón');
+    } else if (groupBy === 'dia') toggleSubFilter('dia', itemKey);
+    else if (groupBy === 'horaGraf') toggleSubFilter('horaGraf', itemKey);
+    else if (groupBy === 'razon') toggleSubFilter('razonNoVenta', itemKey);
+    else if (groupBy === 'sector') toggleSubFilter('sectorNoVenta', itemKey);
+  };
 
   const toggleSubFilter = <K extends keyof DashboardSubFilters>(
     key: K,
@@ -481,9 +535,9 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       .map(([label, value], i) => ({
         label,
         value,
-        color: getBranchColor(label, i),
+        color: getBranchColor(label, i, app.branchColors),
       }));
-  }, [filteredRows]);
+  }, [filteredRows, app.branchColors]);
 
   const clientTypePieSlices = useMemo(() => {
     let salon = 0;
@@ -493,10 +547,10 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       else salon += Number(r.total) || 0;
     });
     return [
-      { label: 'Salón', value: salon, color: '#FDB813' },
-      { label: 'Empresa', value: empresa, color: '#FFE066' },
+      { label: 'Salón', value: salon, color: primaryColor },
+      { label: 'Empresa', value: empresa, color: secondaryColor },
     ];
-  }, [filteredRows]);
+  }, [filteredRows, primaryColor, secondaryColor]);
 
   const sellerRanking = useMemo(() => {
     const map = new Map<string, number>();
@@ -672,7 +726,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       const hourMap = series.get(branch)!;
       return {
         branch,
-        color: getBranchColor(branch, idx),
+        color: getBranchColor(branch, idx, app.branchColors),
         points: hourlyHours.map((h) => ({
           hour: h,
           value:
@@ -682,7 +736,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
         })),
       };
     });
-  }, [filteredRows, branchFilter, subFilters.local, localOptions, hourlyHours, hourlySalesMetric]);
+  }, [filteredRows, branchFilter, subFilters.local, localOptions, hourlyHours, hourlySalesMetric, app.branchColors]);
 
   const hourlyNoVentasByBranch = useMemo(() => {
     const activeBranches =
@@ -713,14 +767,14 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       const hourMap = series.get(branch)!;
       return {
         branch,
-        color: getBranchColor(branch, idx),
+        color: getBranchColor(branch, idx, app.branchColors),
         points: hourlyHours.map((h) => ({
           hour: h,
           value: hourMap[h] || 0,
         })),
       };
     });
-  }, [filteredNoVentas, branchFilter, subFilters.local, localOptions, hourlyHours]);
+  }, [filteredNoVentas, branchFilter, subFilters.local, localOptions, hourlyHours, app.branchColors]);
 
   const noVentasByReason = useMemo(() => {
     const map = new Map<string, number>();
@@ -994,11 +1048,14 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   };
 
   return (
-    <div className="bg-[#1B1B1B] text-[#F5F2EC] rounded-xs border border-[#18231C] p-4 sm:p-6 space-y-5 shadow-md">
+    <div
+      style={{ backgroundColor: dashboardBg }}
+      className="text-[#F5F2EC] rounded-xs border border-[#18231C] p-4 sm:p-6 space-y-5 shadow-md"
+    >
       {/* Header + Selector de Plantilla 1 / Plantilla 2 */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-4">
         <div>
-          <span className="text-[10px] font-black uppercase tracking-[0.22em] text-[#FDB813] block">
+          <span style={{ color: primaryColor }} className="text-[10px] font-black uppercase tracking-[0.22em] block">
             TABLEROS COMERCIALES · FILTROS CRUZADOS INTERACTIVOS
           </span>
           <h3 className="text-lg font-display font-bold uppercase tracking-wider text-white">
@@ -1006,7 +1063,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
               ? 'Plantilla 1 · Análisis Comercial General'
               : template === 'plantilla2'
                 ? 'Plantilla 2 · Ventas vs No Ventas por Hora'
-                : 'Plantilla 3 · Comparativas Anuales, Proyecciones y Mis Gráficos'}
+                : 'Plantilla 3 · Variación %, Comparativas Anuales y Proyecciones'}
           </h3>
         </div>
 
@@ -1014,10 +1071,15 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           <button
             type="button"
             onClick={() => setTemplate('plantilla1')}
+            style={
+              template === 'plantilla1'
+                ? { backgroundColor: primaryColor, color: '#18231C', borderColor: primaryColor }
+                : { backgroundColor: cardBg }
+            }
             className={`px-3.5 py-2 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-2 border cursor-pointer transition-colors ${
               template === 'plantilla1'
-                ? 'bg-[#FDB813] text-[#18231C] border-[#FDB813]'
-                : 'bg-[#252525] text-neutral-300 border-white/15 hover:bg-white/10'
+                ? ''
+                : 'text-neutral-300 border-white/15 hover:bg-white/10'
             }`}
           >
             <BarChart3 className="w-4 h-4" />
@@ -1026,10 +1088,15 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           <button
             type="button"
             onClick={() => setTemplate('plantilla2')}
+            style={
+              template === 'plantilla2'
+                ? { backgroundColor: primaryColor, color: '#18231C', borderColor: primaryColor }
+                : { backgroundColor: cardBg }
+            }
             className={`px-3.5 py-2 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-2 border cursor-pointer transition-colors ${
               template === 'plantilla2'
-                ? 'bg-[#FDB813] text-[#18231C] border-[#FDB813]'
-                : 'bg-[#252525] text-neutral-300 border-white/15 hover:bg-white/10'
+                ? ''
+                : 'text-neutral-300 border-white/15 hover:bg-white/10'
             }`}
           >
             <Clock className="w-4 h-4" />
@@ -1038,14 +1105,19 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           <button
             type="button"
             onClick={() => setTemplate('plantilla3')}
+            style={
+              template === 'plantilla3'
+                ? { backgroundColor: primaryColor, color: '#18231C', borderColor: primaryColor }
+                : { backgroundColor: cardBg }
+            }
             className={`px-3.5 py-2 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-2 border cursor-pointer transition-colors ${
               template === 'plantilla3'
-                ? 'bg-[#FDB813] text-[#18231C] border-[#FDB813]'
-                : 'bg-[#252525] text-neutral-300 border-white/15 hover:bg-white/10'
+                ? ''
+                : 'text-neutral-300 border-white/15 hover:bg-white/10'
             }`}
           >
             <CalendarRange className="w-4 h-4" />
-            Comparativas & Crear Gráficos
+            Comparativas &amp; Variación %
           </button>
         </div>
       </div>
@@ -1499,7 +1571,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                     >
                       <span
                         className="w-2.5 h-2.5 rounded-xs inline-block"
-                        style={{ backgroundColor: getBranchColor(loc, idx) }}
+                        style={{ backgroundColor: getBranchColor(loc, idx, app.branchColors) }}
                       />
                       {loc}
                     </button>
@@ -1542,7 +1614,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                                     key={loc}
                                     style={{
                                       height: `${segPct}%`,
-                                      backgroundColor: getBranchColor(loc, idx),
+                                      backgroundColor: getBranchColor(loc, idx, app.branchColors),
                                     }}
                                     className="w-full border-t border-black/20"
                                   />
@@ -1650,6 +1722,32 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
               )}
             </div>
           </div>
+
+          {plantilla1Charts.length > 0 && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {plantilla1Charts.map((cfg) => (
+                <div
+                  key={cfg.id}
+                  style={{ backgroundColor: cardBg }}
+                  className={`border border-white/10 rounded-xs p-4 space-y-2.5 ${
+                    cfg.width === 'full' ? 'lg:col-span-2' : ''
+                  }`}
+                >
+                  <div className="border-b border-white/10 pb-2">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-white">{cfg.title}</h4>
+                    {cfg.subtitle && <p className="text-[11px] text-neutral-400">{cfg.subtitle}</p>}
+                  </div>
+                  <CustomSalesChartBody
+                    cfg={cfg}
+                    salesRows={filteredRows}
+                    noVentaRows={filteredNoVentas}
+                    appearanceConfig={app}
+                    onCrossFilter={triggerCustomCrossFilter}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1796,11 +1894,37 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
               )}
             </div>
           </div>
+
+          {plantilla2Charts.length > 0 && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {plantilla2Charts.map((cfg) => (
+                <div
+                  key={cfg.id}
+                  style={{ backgroundColor: cardBg }}
+                  className={`border border-white/10 rounded-xs p-4 space-y-2.5 ${
+                    cfg.width === 'full' ? 'lg:col-span-2' : ''
+                  }`}
+                >
+                  <div className="border-b border-white/10 pb-2">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-white">{cfg.title}</h4>
+                    {cfg.subtitle && <p className="text-[11px] text-neutral-400">{cfg.subtitle}</p>}
+                  </div>
+                  <CustomSalesChartBody
+                    cfg={cfg}
+                    salesRows={filteredRows}
+                    noVentaRows={filteredNoVentas}
+                    appearanceConfig={app}
+                    onCrossFilter={triggerCustomCrossFilter}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
       {/* ============================================ */}
-      {/* CONTENIDO PLANTILLA 3: COMPARATIVAS, PROYECCIONES & MIS GRÁFICOS */}
+      {/* CONTENIDO PLANTILLA 3: VARIACIÓN %, COMPARATIVAS & GRÁFICOS */}
       {/* ============================================ */}
       {template === 'plantilla3' && (
         <SalesPlantilla3Tab
@@ -1812,6 +1936,8 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           branchFilter={branchFilter}
           subFilters={subFilters}
           onToggleSubFilter={toggleSubFilter}
+          appearanceConfig={app}
+          customCharts={plantilla3Charts}
         />
       )}
     </div>

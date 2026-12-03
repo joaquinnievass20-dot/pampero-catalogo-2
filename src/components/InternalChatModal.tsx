@@ -300,6 +300,16 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
   const activeOther = activeThread ? getOtherParticipant(activeThread) : null;
   const activeOtherMeta = activeOther ? ROLE_META[activeOther.role] : null;
 
+  const chatHeaderBg = theme?.chatHeaderBgColor || theme?.primaryColor || '#18231C';
+  const chatHeaderText = theme?.chatHeaderTextColor || '#FFFFFF';
+  const chatAccent = theme?.chatAccentColor || theme?.accentColor || '#FDB813';
+  const chatBodyBg = theme?.chatBgColor || '#FAF8F5';
+  const chatMyBg = theme?.chatMyBubbleBg || '#18231C';
+  const chatMyText = theme?.chatMyBubbleText || '#FFFFFF';
+  const chatOtherBg = theme?.chatOtherBubbleBg || '#FFFFFF';
+  const chatSendBg = theme?.chatSendButtonBg || '#18231C';
+  const chatSendText = theme?.chatSendButtonText || '#FDB813';
+
   return (
     <div
       className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 animate-fadeIn"
@@ -311,11 +321,14 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
       >
         {/* Top Header */}
         <div
-          style={{ backgroundColor: theme?.primaryColor || '#18231C' }}
-          className="px-4 sm:px-5 py-3.5 flex items-center justify-between text-white shrink-0 border-b border-black/30"
+          style={{ backgroundColor: chatHeaderBg, color: chatHeaderText }}
+          className="px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0 border-b border-black/30"
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2 rounded-xs bg-white/10 text-[#FDB813] shrink-0">
+            <div
+              style={{ color: chatAccent }}
+              className="p-2 rounded-xs bg-white/10 shrink-0"
+            >
               <MessageSquare className="w-5 h-5" />
             </div>
             <div className="min-w-0">
@@ -329,7 +342,7 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-[#DCD4C9]/80 truncate">
+              <p className="text-[11px] opacity-80 truncate">
                 {(st?.chatSubtitle ||
                   'Mensajería en tiempo real entre Administradores, Colaboradores y Clientes registrados').replace(/\bempleados\b/gi, 'colaboradores')}
               </p>
@@ -339,7 +352,8 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="text-white/75 hover:text-white p-1.5 rounded-xs hover:bg-white/10 cursor-pointer transition-colors"
+            style={{ color: chatHeaderText }}
+            className="opacity-80 hover:opacity-100 p-1.5 rounded-xs hover:bg-white/10 cursor-pointer transition-colors"
             aria-label="Cerrar chat"
           >
             <X className="w-5 h-5" />
@@ -347,7 +361,10 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
         </div>
 
         {/* Main 2-Pane Chat Body */}
-        <div className="flex-1 flex min-h-0 bg-[#FAF8F5]">
+        <div
+          style={{ backgroundColor: chatBodyBg }}
+          className="flex-1 flex min-h-0"
+        >
           {/* LEFT PANE: Conversations & Recipient Directory */}
           <div
             className={`${
@@ -550,9 +567,10 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
 
           {/* RIGHT PANE: Active Conversation */}
           <div
+            style={{ backgroundColor: chatBodyBg }}
             className={`${
               activeThread ? 'flex' : 'hidden md:flex'
-            } flex-1 flex-col min-w-0 min-h-0 bg-[#FAF8F5]`}
+            } flex-1 flex-col min-w-0 min-h-0`}
           >
             {activeThread && activeOther ? (
               <>
@@ -567,7 +585,10 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <div className="w-9 h-9 rounded-full bg-[#18231C] text-[#FDB813] font-black text-xs flex items-center justify-center shrink-0">
+                    <div
+                      style={{ backgroundColor: chatHeaderBg, color: chatAccent }}
+                      className="w-9 h-9 rounded-full font-black text-xs flex items-center justify-center shrink-0"
+                    >
                       {activeOther.name.charAt(0).toUpperCase()}
                     </div>
                     <div className="min-w-0">
@@ -611,11 +632,12 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                           className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                         >
                           <div
-                            className={`max-w-[82%] sm:max-w-[70%] rounded-xs px-3.5 py-2.5 shadow-2xs text-xs space-y-1 ${
+                            style={
                               isMine
-                                ? 'bg-[#18231C] text-white border border-[#18231C]'
-                                : 'bg-white text-[#18231C] border border-[#DCD4C9]'
-                            }`}
+                                ? { backgroundColor: chatMyBg, color: chatMyText, borderColor: chatMyBg }
+                                : { backgroundColor: chatOtherBg, color: '#18231C', borderColor: '#DCD4C9' }
+                            }
+                            className="max-w-[82%] sm:max-w-[70%] rounded-xs px-3.5 py-2.5 shadow-2xs text-xs space-y-1 border"
                           >
                             {!isMine && (
                               <span className="text-[10px] font-bold text-[#B9522F] block">
@@ -627,11 +649,11 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                             </p>
                             <div
                               className={`flex items-center justify-end gap-1 text-[9px] font-mono ${
-                                isMine ? 'text-[#DCD4C9]/75' : 'text-[#8C827A]'
+                                isMine ? 'opacity-75' : 'text-[#8C827A]'
                               }`}
                             >
                               <span>{formatTimeShort(msg.createdAt)}</span>
-                              {isMine && <CheckCheck className="w-3 h-3 text-[#FDB813]" />}
+                              {isMine && <CheckCheck className="w-3 h-3" style={{ color: chatAccent }} />}
                             </div>
                           </div>
                         </div>
@@ -664,7 +686,8 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                   <button
                     type="submit"
                     disabled={!messageText.trim() || isSending}
-                    className="px-4 py-2 bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                    style={{ backgroundColor: chatSendBg, color: chatSendText }}
+                    className="px-4 py-2 hover:brightness-110 disabled:opacity-50 text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>{st?.chatSendBtnText || 'Enviar'}</span>

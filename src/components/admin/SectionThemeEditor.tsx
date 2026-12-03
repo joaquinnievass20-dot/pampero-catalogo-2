@@ -1,5 +1,11 @@
-import React, { useState } from 'react';
-import { ThemeConfig, SiteTextsConfig, NavCustomButton } from '../../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ThemeConfig,
+  SiteTextsConfig,
+  NavCustomButton,
+  SalesModuleAppearanceConfig,
+  BranchLocation,
+} from '../../types';
 import { 
   Palette, 
   Type, 
@@ -22,6 +28,8 @@ import {
   Users,
   Wallet,
   MessageSquare,
+  Phone,
+  TrendingUp,
   ArrowUp,
   ArrowDown,
   Plus,
@@ -29,7 +37,14 @@ import {
   MousePointer
 } from 'lucide-react';
 import { isColorDark } from '../../context/ThemeContext';
-import { syncCompanyColumnLabelFromText } from '../../services/firebase';
+import {
+  syncCompanyColumnLabelFromText,
+  subscribeToSalesAppearanceConfig,
+  saveSalesAppearanceConfig,
+  subscribeToFirestoreBranches,
+} from '../../services/firebase';
+import { DEFAULT_HUB_ORDER, HUB_CARD_DEFAULTS_MAP } from '../../utils/hubDefaults';
+import { DEFAULT_SALES_APPEARANCE_CONFIG, normalizeSalesLocal } from '../../utils/salesHelpers';
 
 export type SectionKey = 
   | 'navbar'
@@ -45,7 +60,9 @@ export type SectionKey =
   | 'sidebar'
   | 'rrhh'
   | 'costs'
-  | 'chat';
+  | 'chat'
+  | 'contacts'
+  | 'sales';
 
 interface SectionDefinition {
   id: SectionKey;
@@ -150,7 +167,7 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
     name: '11. Módulo RRHH (Fichaje GPS & Legajos)',
     shortLabel: 'RRHH',
     icon: Users,
-    description: 'Títulos, pestañas, textos de fichaje GPS y botones del módulo de Recursos Humanos.',
+    description: 'Colores propios (cabecera, tarjetas, botones y acento), textos de fichaje GPS y barra lateral.',
     badge: 'Personal'
   },
   {
@@ -158,7 +175,7 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
     name: '12. Módulo Costos & Finanzas',
     shortLabel: 'Costos',
     icon: Wallet,
-    description: 'Títulos, pestañas de Dashboard, Facturas, Cheques y Caja Chica por local.',
+    description: 'Colores propios de Dashboard, Facturas, Cheques y Caja Chica, más textos y pestañas.',
     badge: 'Finanzas'
   },
   {
@@ -166,9 +183,37 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
     name: '13. Chat Interno & Mensajería',
     shortLabel: 'Chat Interno',
     icon: MessageSquare,
-    description: 'Títulos, botones y placeholders del chat en tiempo real entre administradores, colaboradores y clientes.',
+    description: 'Colores propios de cabecera, burbujas de mensajes, botón enviar y textos del chat en tiempo real.',
     badge: 'Mensajería'
+  },
+  {
+    id: 'contacts',
+    name: '14. Módulo Contactos & Directorio',
+    shortLabel: 'Contactos',
+    icon: Phone,
+    description: 'Colores propios de cabecera, pestañas de filtro, tarjetas, botones y textos del directorio unificado.',
+    badge: 'Directorio'
+  },
+  {
+    id: 'sales',
+    name: '15. Módulo Venta, Tableros & Cierres',
+    shortLabel: 'Módulo Venta',
+    icon: TrendingUp,
+    description: 'Colores de tableros, gráficos, sucursales, botones ENVIAR/No Venta y nombres de pestañas (sincronizado con Estudio de Venta).',
+    badge: 'Ventas'
   }
+];
+
+const SALES_TAB_LABEL_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'tableros', label: 'Pestaña Tableros' },
+  { key: 'carga_publico', label: 'Pestaña Carga Público' },
+  { key: 'carga_empresas', label: 'Pestaña Carga Empresas' },
+  { key: 'carga_no_venta', label: 'Pestaña Carga No Venta' },
+  { key: 'control_cierres', label: 'Pestaña Control Cierres' },
+  { key: 'cuenta_corriente', label: 'Pestaña Cuenta Corriente' },
+  { key: 'base_general', label: 'Pestaña Base General' },
+  { key: 'base_no_ventas', label: 'Pestaña Base No Ventas' },
+  { key: 'base_producto', label: 'Pestaña Base Producto' },
 ];
 
 interface SectionThemeEditorProps {
@@ -191,12 +236,80 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
   const [selectedSection, setSelectedSection] = useState<SectionKey>('navbar');
   const [savingNotice, setSavingNotice] = useState(false);
 
+  const [salesAppearance, setSalesAppearance] = useState<SalesModuleAppearanceConfig>(
+    DEFAULT_SALES_APPEARANCE_CONFIG
+  );
+  const [branches, setBranches] = useState<BranchLocation[]>([]);
+  const salesSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const salesDirtyRef = useRef(false);
+  const latestSalesRef = useRef<SalesModuleAppearanceConfig>(DEFAULT_SALES_APPEARANCE_CONFIG);
+
+  useEffect(() => {
+    const unsubSales = subscribeToSalesAppearanceConfig((cfg) => {
+      const merged: SalesModuleAppearanceConfig = {
+        ...DEFAULT_SALES_APPEARANCE_CONFIG,
+        ...cfg,
+        branchColors: {
+          ...DEFAULT_SALES_APPEARANCE_CONFIG.branchColors,
+          ...(cfg?.branchColors || {}),
+        },
+        tabLabels: {
+          ...DEFAULT_SALES_APPEARANCE_CONFIG.tabLabels,
+          ...(cfg?.tabLabels || {}),
+        },
+      };
+      setSalesAppearance(merged);
+      latestSalesRef.current = merged;
+    });
+    const unsubBranches = subscribeToFirestoreBranches((list) => {
+      setBranches(list);
+    });
+    return () => {
+      unsubSales();
+      unsubBranches();
+      if (salesSaveTimerRef.current) {
+        clearTimeout(salesSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const salesBranchOptions = useMemo(() => {
+    const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
+    branches.forEach((b) => b?.name && set.add(normalizeSalesLocal(b.name)));
+    Object.keys(salesAppearance.branchColors || {}).forEach((k) => {
+      if (k) set.add(normalizeSalesLocal(k));
+    });
+    return Array.from(set);
+  }, [branches, salesAppearance.branchColors]);
+
+  const scheduleSalesSave = (next: SalesModuleAppearanceConfig) => {
+    setSalesAppearance(next);
+    latestSalesRef.current = next;
+    salesDirtyRef.current = true;
+    if (salesSaveTimerRef.current) {
+      clearTimeout(salesSaveTimerRef.current);
+    }
+    salesSaveTimerRef.current = setTimeout(async () => {
+      await saveSalesAppearanceConfig(next);
+      salesDirtyRef.current = false;
+      salesSaveTimerRef.current = null;
+    }, 450);
+  };
+
   const activeSectionDef = SYSTEM_SECTIONS.find((s) => s.id === selectedSection) || SYSTEM_SECTIONS[0];
   const siteTexts: SiteTextsConfig = theme.siteTexts || theme.screenTexts || {};
 
   const handleSave = async () => {
     setSavingNotice(true);
     await onSaveAll();
+    if (salesSaveTimerRef.current) {
+      clearTimeout(salesSaveTimerRef.current);
+      salesSaveTimerRef.current = null;
+    }
+    if (selectedSection === 'sales' || salesDirtyRef.current) {
+      await saveSalesAppearanceConfig(latestSalesRef.current);
+      salesDirtyRef.current = false;
+    }
     triggerSaveNotice();
     setTimeout(() => setSavingNotice(false), 2000);
   };
@@ -301,6 +414,100 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               else if (field === 'crmColProduccionText') syncCompanyColumnLabelFromText('produccion', nextVal);
               else if (field === 'crmColListoText') syncCompanyColumnLabelFromText('listo', nextVal);
             }}
+            className="w-full px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] focus:outline-none focus:border-[#FDB813] transition-colors"
+          />
+        )}
+      </div>
+    );
+  };
+
+  // Helpers para campos directos (usados en Módulo Venta sincronizado)
+  const renderCustomColorControl = (
+    label: string,
+    currentValue: string,
+    onChangeValue: (val: string) => void,
+    swatches: string[] = ['#18231C', '#FDB813', '#FFFFFF', '#1B1B1B', '#252525', '#34D399', '#F87171']
+  ) => {
+    const val = currentValue || '#18231C';
+    return (
+      <div className="p-3.5 bg-white border border-[#DCD4C9] rounded-xs space-y-2 shadow-2xs hover:border-[#18231C] transition-colors">
+        <div className="flex items-center justify-between">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-[#18231C]">
+            {label}
+          </label>
+          <span className="text-[10px] font-mono font-bold text-[#6F6860] uppercase bg-[#FAF8F5] px-1.5 py-0.5 rounded-xs border border-[#DCD4C9]">
+            {val}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="relative size-9 shrink-0 rounded-xs overflow-hidden border border-[#DCD4C9] shadow-xs">
+            <input
+              type="color"
+              value={val.startsWith('#') ? val : '#18231C'}
+              onChange={(e) => onChangeValue(e.target.value)}
+              className="absolute -top-2 -left-2 w-14 h-14 cursor-pointer"
+            />
+          </div>
+          <input
+            type="text"
+            value={val}
+            onChange={(e) => onChangeValue(e.target.value)}
+            className="flex-1 px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-mono font-bold uppercase text-[#18231C] focus:outline-none focus:border-[#FDB813]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-[9px] uppercase tracking-wider text-[#8C827A] font-medium mr-1">Rápidos:</span>
+          {swatches.map((swatch) => (
+            <button
+              key={swatch}
+              type="button"
+              onClick={() => onChangeValue(swatch)}
+              title={swatch}
+              className={`size-5 rounded-xs border border-black/20 hover:scale-110 transition-transform cursor-pointer ${
+                val.toLowerCase() === swatch.toLowerCase() ? 'ring-2 ring-[#FDB813] scale-105' : ''
+              }`}
+              style={{ backgroundColor: swatch }}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const renderCustomTextControl = (
+    label: string,
+    currentValue: string,
+    onChangeValue: (val: string) => void,
+    isTextarea = false,
+    placeholder = ''
+  ) => {
+    const val = currentValue || '';
+    return (
+      <div className="p-3.5 bg-white border border-[#DCD4C9] rounded-xs space-y-1.5 shadow-2xs hover:border-[#18231C] transition-colors">
+        <div className="flex items-center justify-between">
+          <label className="text-[11px] font-bold uppercase tracking-wider text-[#18231C]">
+            {label}
+          </label>
+          <span className="text-[10px] text-[#8C827A] font-mono">
+            {val.length} caracteres
+          </span>
+        </div>
+        {isTextarea ? (
+          <textarea
+            rows={2}
+            value={val}
+            placeholder={placeholder}
+            onChange={(e) => onChangeValue(e.target.value)}
+            className="w-full px-3 py-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] focus:outline-none focus:border-[#FDB813] transition-colors leading-relaxed"
+          />
+        ) : (
+          <input
+            type="text"
+            value={val}
+            placeholder={placeholder}
+            onChange={(e) => onChangeValue(e.target.value)}
             className="w-full px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] focus:outline-none focus:border-[#FDB813] transition-colors"
           />
         )}
@@ -640,10 +847,13 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         break;
       case 'hub':
         delete updated.hubBgColor;
+        delete updated.hubPageBgColor;
         delete updated.hubTextColor;
         delete updated.hubSecondaryTextColor;
         delete updated.hubCardBgColor;
         delete updated.hubBorderColor;
+        delete updated.hubCardTextColor;
+        delete updated.hubCardDescColor;
         delete updated.hubAccentColor;
         delete updated.hubButtonBg;
         delete updated.hubButtonTextColor;
@@ -662,9 +872,18 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updatedTexts.hubRrhhCardText;
         delete updatedTexts.hubRrhhCardDesc;
         delete updatedTexts.hubRrhhBtnText;
+        delete updatedTexts.hubCostsCardText;
+        delete updatedTexts.hubCostsCardDesc;
+        delete updatedTexts.hubCostsBtnText;
+        delete updatedTexts.hubSalesCardText;
+        delete updatedTexts.hubSalesCardDesc;
+        delete updatedTexts.hubSalesBtnText;
         delete updatedTexts.hubContactsCardText;
         delete updatedTexts.hubContactsCardDesc;
         delete updatedTexts.hubContactsBtnText;
+        delete updatedTexts.hubChatCardText;
+        delete updatedTexts.hubChatCardDesc;
+        delete updatedTexts.hubChatBtnText;
         delete updatedTexts.hubAdminCardText;
         delete updatedTexts.hubAdminCardDesc;
         delete updatedTexts.hubAdminBtnText;
@@ -751,6 +970,15 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.sidebarAccentColor;
         break;
       case 'rrhh':
+        delete updated.rrhhPageBgColor;
+        delete updated.rrhhHeaderBgColor;
+        delete updated.rrhhHeaderTextColor;
+        delete updated.rrhhCardBgColor;
+        delete updated.rrhhCardBorderColor;
+        delete updated.rrhhAccentColor;
+        delete updated.rrhhButtonBg;
+        delete updated.rrhhButtonTextColor;
+        delete updated.rrhhExitButtonBg;
         delete updatedTexts.rrhhTitle;
         delete updatedTexts.rrhhSubtitle;
         delete updatedTexts.rrhhFichajeTabText;
@@ -762,6 +990,14 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updatedTexts.rrhhBackBtnText;
         break;
       case 'costs':
+        delete updated.costsPageBgColor;
+        delete updated.costsHeaderBgColor;
+        delete updated.costsHeaderTextColor;
+        delete updated.costsCardBgColor;
+        delete updated.costsCardBorderColor;
+        delete updated.costsAccentColor;
+        delete updated.costsButtonBg;
+        delete updated.costsButtonTextColor;
         delete updatedTexts.costsTitle;
         delete updatedTexts.costsSubtitle;
         delete updatedTexts.costsTabDashboardText;
@@ -774,12 +1010,54 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updatedTexts.costsBackBtnText;
         break;
       case 'chat':
+        delete updated.chatBgColor;
+        delete updated.chatHeaderBgColor;
+        delete updated.chatHeaderTextColor;
+        delete updated.chatAccentColor;
+        delete updated.chatMyBubbleBg;
+        delete updated.chatMyBubbleText;
+        delete updated.chatOtherBubbleBg;
+        delete updated.chatSendButtonBg;
+        delete updated.chatSendButtonText;
         delete updatedTexts.chatTitle;
         delete updatedTexts.chatSubtitle;
         delete updatedTexts.chatInputPlaceholder;
         delete updatedTexts.chatSendBtnText;
         delete updatedTexts.chatNavBtnText;
         break;
+      case 'contacts':
+        delete updated.contactsPageBgColor;
+        delete updated.contactsHeaderBgColor;
+        delete updated.contactsHeaderTextColor;
+        delete updated.contactsHeaderSubColor;
+        delete updated.contactsCardBgColor;
+        delete updated.contactsCardBorderColor;
+        delete updated.contactsButtonBg;
+        delete updated.contactsButtonTextColor;
+        delete updated.contactsActiveTabBg;
+        delete updated.contactsActiveTabText;
+        delete updatedTexts.contactsTitle;
+        delete updatedTexts.contactsSubtitle;
+        delete updatedTexts.contactsNewBtnText;
+        delete updatedTexts.contactsBackBtnText;
+        delete updatedTexts.contactsSearchPlaceholder;
+        break;
+      case 'sales': {
+        if (salesSaveTimerRef.current) {
+          clearTimeout(salesSaveTimerRef.current);
+          salesSaveTimerRef.current = null;
+        }
+        const resetCfg: SalesModuleAppearanceConfig = {
+          ...DEFAULT_SALES_APPEARANCE_CONFIG,
+          branchColors: { ...DEFAULT_SALES_APPEARANCE_CONFIG.branchColors },
+          tabLabels: { ...DEFAULT_SALES_APPEARANCE_CONFIG.tabLabels },
+        };
+        setSalesAppearance(resetCfg);
+        latestSalesRef.current = resetCfg;
+        salesDirtyRef.current = false;
+        saveSalesAppearanceConfig(resetCfg).catch(() => {});
+        break;
+      }
     }
 
     updated.siteTexts = updatedTexts;
@@ -1173,27 +1451,21 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             {/* 6. HUB INTERNO */}
             {selectedSection === 'hub' && (
               <>
-                {renderColorField('Color de Fondo del Hub Interno', 'hubBgColor', theme.hubBgColor, '#18231C')}
+                {renderColorField('Color de Cabecera Superior del Hub', 'hubBgColor', theme.hubBgColor, '#18231C')}
+                {renderColorField('Color de Fondo General de Página (Hub)', 'hubPageBgColor', theme.hubPageBgColor, '#F5F2EC')}
                 {renderColorField('Color de Textos Principales / Saludo', 'hubTextColor', theme.hubTextColor, '#F5F2EC')}
                 {renderColorField('Color de Textos Secundarios / Bajadas', 'hubSecondaryTextColor', theme.hubSecondaryTextColor, '#DCD4C9')}
-                {renderColorField('Color de Fondo de Tarjetas de Módulos', 'hubCardBgColor', theme.hubCardBgColor, '#FFFFFF')}
-                {renderColorField('Color de Borde de Tarjetas', 'hubBorderColor', theme.hubBorderColor, 'rgba(255, 255, 255, 0.15)')}
-                {renderColorField('Color de Botón de Acción de Tarjeta', 'hubButtonBg', theme.hubButtonBg, theme.primaryColor || '#18231C')}
-                {renderColorField('Color de Texto en Botón de Tarjeta', 'hubButtonTextColor', theme.hubButtonTextColor, '#FFFFFF')}
+                {renderColorField('Color Base de Fondo de Tarjetas', 'hubCardBgColor', theme.hubCardBgColor, '#FFFFFF')}
+                {renderColorField('Color de Borde de Tarjetas', 'hubBorderColor', theme.hubBorderColor, '#DCD4C9')}
+                {renderColorField('Color Base de Títulos en Tarjetas', 'hubCardTextColor', theme.hubCardTextColor, '#18231C')}
+                {renderColorField('Color Base de Descripciones en Tarjetas', 'hubCardDescColor', theme.hubCardDescColor, '#4A453F')}
+                {renderColorField('Color de Botón por Defecto (si la ficha no define propio)', 'hubButtonBg', theme.hubButtonBg, theme.primaryColor || '#18231C')}
+                {renderColorField('Color de Texto en Botón por Defecto', 'hubButtonTextColor', theme.hubButtonTextColor, '#FFFFFF')}
                 {renderColorField('Color de Botón de Acción (Hover)', 'hubButtonHoverBg', theme.hubButtonHoverBg, theme.accentColor || '#FDB813')}
 
                 {/* Orden, Visibilidad y Color por Tarjeta del Hub */}
                 {(() => {
-                  const defaultHubOrder = ['admin', 'catalog', 'chat', 'contacts', 'costs', 'crm', 'rrhh'];
-                  const hubLabels: Record<string, string> = {
-                    admin: 'Panel de Control',
-                    catalog: 'Catálogo Público',
-                    chat: 'Chat Interno',
-                    contacts: 'Contactos & Directorio',
-                    costs: 'Costos & Finanzas',
-                    crm: 'Gestión / CRM',
-                    rrhh: 'RRHH',
-                  };
+                  const defaultHubOrder = DEFAULT_HUB_ORDER;
                   const currentOrder = (theme.hubCardsOrder && theme.hubCardsOrder.length > 0)
                     ? [
                         ...theme.hubCardsOrder.filter((id) => defaultHubOrder.includes(id)),
@@ -1219,7 +1491,11 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     onLiveChange('hubHiddenCards', Array.from(next));
                   };
 
-                  const patchCardColor = (id: string, key: 'bg' | 'text', value: string) => {
+                  const patchCardColor = (
+                    id: string,
+                    key: 'bg' | 'text' | 'cardBg' | 'border' | 'iconBg' | 'iconColor',
+                    value: string
+                  ) => {
                     const next = {
                       ...btnColors,
                       [id]: {
@@ -1230,12 +1506,23 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     onLiveChange('hubCardBtnColors', next);
                   };
 
+                  const resetSingleCardColors = (id: string) => {
+                    const next = { ...btnColors };
+                    delete next[id];
+                    onLiveChange('hubCardBtnColors', next);
+                  };
+
                   return (
                     <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C]">
-                          Orden, Visibilidad y Colores por Tarjeta del Hub
-                        </span>
+                        <div>
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
+                            Orden, Visibilidad y Colores Propios por Tarjeta del Hub (8 Módulos)
+                          </span>
+                          <span className="text-[10px] text-[#6F6860]">
+                            Cada ficha muestra su color oficial actual y podés personalizar botón, ícono y tarjeta por separado.
+                          </span>
+                        </div>
                         <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#18231C] cursor-pointer">
                           <input
                             type="checkbox"
@@ -1243,16 +1530,30 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                             onChange={(e) => onLiveChange('hubUseAlphabeticalOrder', e.target.checked)}
                             className="accent-[#18231C]"
                           />
-                          <span>Orden Alfabético Automático (A-Z)</span>
+                          <span>Orden Alfabético (A-Z)</span>
                         </label>
                       </div>
 
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         {currentOrder.map((cardId, idx) => {
+                          const def = HUB_CARD_DEFAULTS_MAP[cardId];
+                          if (!def) return null;
                           const cColors = btnColors[cardId] || {};
+                          const activeBtnBg = cColors.bg || def.defaultBtnBg;
+                          const activeBtnText = cColors.text || def.defaultBtnTextColor;
+                          const activeIconBg = cColors.iconBg || def.defaultIconBg;
+                          const activeIconColor = cColors.iconColor || def.defaultIconColor;
+                          const activeCardBg = cColors.cardBg || theme.hubCardBgColor || def.defaultCardBg;
+                          const hasCustom = Boolean(
+                            cColors.bg || cColors.text || cColors.iconBg || cColors.iconColor || cColors.cardBg || cColors.border
+                          );
+
                           return (
-                            <div key={cardId} className="p-2.5 bg-white border border-[#DCD4C9] rounded-xs space-y-2">
-                              <div className="flex items-center justify-between gap-2">
+                            <div
+                              key={cardId}
+                              className="p-3 bg-white border border-[#DCD4C9] rounded-xs space-y-2.5 shadow-2xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <label className="flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer">
                                   <input
                                     type="checkbox"
@@ -1260,9 +1561,29 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                                     onChange={() => toggleCard(cardId)}
                                     className="accent-[#18231C]"
                                   />
-                                  <span>{hubLabels[cardId] || cardId}</span>
+                                  <span
+                                    className="inline-block w-3.5 h-3.5 rounded-xs border border-black/20 shrink-0"
+                                    style={{ backgroundColor: activeBtnBg }}
+                                    title={`Color actual del botón: ${activeBtnBg}`}
+                                  />
+                                  <span
+                                    className="inline-block w-3.5 h-3.5 rounded-xs border border-black/15 shrink-0"
+                                    style={{ backgroundColor: activeIconBg }}
+                                    title={`Fondo de ícono: ${activeIconBg}`}
+                                  />
+                                  <span>{def.label}</span>
                                 </label>
                                 <div className="flex items-center gap-1">
+                                  {hasCustom && (
+                                    <button
+                                      type="button"
+                                      onClick={() => resetSingleCardColors(cardId)}
+                                      className="px-2 py-0.5 text-[10px] font-bold uppercase text-[#6F6860] hover:text-red-700 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs cursor-pointer mr-1"
+                                      title="Restaurar color original de esta ficha"
+                                    >
+                                      Restaurar
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => moveCard(idx, -1)}
@@ -1283,37 +1604,85 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                                   </button>
                                 </div>
                               </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[10px] text-[#6F6860] w-12 shrink-0">Fondo:</span>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Botón:</span>
                                   <input
                                     type="color"
-                                    value={cColors.bg || '#18231C'}
+                                    value={activeBtnBg.startsWith('#') ? activeBtnBg : def.defaultBtnBg}
                                     onChange={(e) => patchCardColor(cardId, 'bg', e.target.value)}
-                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer shrink-0"
                                   />
                                   <input
                                     type="text"
-                                    value={cColors.bg || ''}
+                                    value={activeBtnBg}
                                     onChange={(e) => patchCardColor(cardId, 'bg', e.target.value)}
-                                    placeholder="Auto"
-                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono"
+                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
                                   />
                                 </div>
-                                <div className="flex items-center gap-1">
-                                  <span className="text-[10px] text-[#6F6860] w-12 shrink-0">Texto:</span>
+
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Texto Btn:</span>
                                   <input
                                     type="color"
-                                    value={cColors.text || '#FFFFFF'}
+                                    value={activeBtnText.startsWith('#') ? activeBtnText : def.defaultBtnTextColor}
                                     onChange={(e) => patchCardColor(cardId, 'text', e.target.value)}
-                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer shrink-0"
                                   />
                                   <input
                                     type="text"
-                                    value={cColors.text || ''}
+                                    value={activeBtnText}
                                     onChange={(e) => patchCardColor(cardId, 'text', e.target.value)}
-                                    placeholder="Auto"
-                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono"
+                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
+                                  />
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Ícono Fondo:</span>
+                                  <input
+                                    type="color"
+                                    value={activeIconBg.startsWith('#') ? activeIconBg : def.defaultIconBg}
+                                    onChange={(e) => patchCardColor(cardId, 'iconBg', e.target.value)}
+                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer shrink-0"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={activeIconBg}
+                                    onChange={(e) => patchCardColor(cardId, 'iconBg', e.target.value)}
+                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
+                                  />
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Ícono Color:</span>
+                                  <input
+                                    type="color"
+                                    value={activeIconColor.startsWith('#') ? activeIconColor : def.defaultIconColor}
+                                    onChange={(e) => patchCardColor(cardId, 'iconColor', e.target.value)}
+                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer shrink-0"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={activeIconColor}
+                                    onChange={(e) => patchCardColor(cardId, 'iconColor', e.target.value)}
+                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
+                                  />
+                                </div>
+
+                                <div className="flex items-center gap-1.5 sm:col-span-2">
+                                  <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Fondo Card:</span>
+                                  <input
+                                    type="color"
+                                    value={activeCardBg.startsWith('#') ? activeCardBg : def.defaultCardBg}
+                                    onChange={(e) => patchCardColor(cardId, 'cardBg', e.target.value)}
+                                    className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer shrink-0"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={activeCardBg}
+                                    onChange={(e) => patchCardColor(cardId, 'cardBg', e.target.value)}
+                                    className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
                                   />
                                 </div>
                               </div>
@@ -1415,8 +1784,8 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               </>
             )}
 
-            {/* 10. BARRA LATERAL INTERNA (y compartida con RRHH / Costos) */}
-            {(selectedSection === 'sidebar' || selectedSection === 'rrhh' || selectedSection === 'costs') && (
+            {/* 10. BARRA LATERAL INTERNA */}
+            {selectedSection === 'sidebar' && (
               <>
                 {renderColorField('Color de Fondo de la Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
                 {renderColorField('Color de Textos en la Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
@@ -1425,11 +1794,171 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               </>
             )}
 
-            {/* 13. CHAT INTERNO */}
+            {/* 11. RRHH (AISLADO) */}
+            {selectedSection === 'rrhh' && (
+              <>
+                {renderColorField('Fondo General de Página RRHH', 'rrhhPageBgColor', theme.rrhhPageBgColor, '#F5F2EC')}
+                {renderColorField('Fondo Cabecera Móvil / Panel RRHH', 'rrhhHeaderBgColor', theme.rrhhHeaderBgColor, '#18231C')}
+                {renderColorField('Color Texto Cabecera RRHH', 'rrhhHeaderTextColor', theme.rrhhHeaderTextColor, '#F5F2EC')}
+                {renderColorField('Fondo de Tarjetas RRHH', 'rrhhCardBgColor', theme.rrhhCardBgColor, '#FFFFFF')}
+                {renderColorField('Color de Borde de Tarjetas RRHH', 'rrhhCardBorderColor', theme.rrhhCardBorderColor, '#DCD4C9')}
+                {renderColorField('Color de Acento / Ítems Activos RRHH', 'rrhhAccentColor', theme.rrhhAccentColor, '#FDB813')}
+                {renderColorField('Color Botón Principal RRHH (Fichar / Guardar)', 'rrhhButtonBg', theme.rrhhButtonBg, '#18231C')}
+                {renderColorField('Color Texto Botón Principal RRHH', 'rrhhButtonTextColor', theme.rrhhButtonTextColor, '#FFFFFF')}
+                {renderColorField('Color Botón Marcar Salida RRHH', 'rrhhExitButtonBg', theme.rrhhExitButtonBg, '#B9522F')}
+
+                <div className="pt-2 border-t border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Barra Lateral Compartida (Sidebar RRHH / CRM / Panel)
+                  </span>
+                  {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
+                  {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
+                  {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
+                  {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
+                </div>
+              </>
+            )}
+
+            {/* 12. COSTOS & FINANZAS (AISLADO) */}
+            {selectedSection === 'costs' && (
+              <>
+                {renderColorField('Fondo General de Página Costos', 'costsPageBgColor', theme.costsPageBgColor, '#F5F2EC')}
+                {renderColorField('Fondo Cabecera Móvil Costos', 'costsHeaderBgColor', theme.costsHeaderBgColor, '#18231C')}
+                {renderColorField('Color Texto Cabecera Costos', 'costsHeaderTextColor', theme.costsHeaderTextColor, '#F5F2EC')}
+                {renderColorField('Fondo de Tarjetas Costos', 'costsCardBgColor', theme.costsCardBgColor, '#FFFFFF')}
+                {renderColorField('Color de Borde de Tarjetas Costos', 'costsCardBorderColor', theme.costsCardBorderColor, '#DCD4C9')}
+                {renderColorField('Color de Acento / Badges Costos', 'costsAccentColor', theme.costsAccentColor, '#FDB813')}
+                {renderColorField('Color Botón Principal Costos', 'costsButtonBg', theme.costsButtonBg, '#18231C')}
+                {renderColorField('Color Texto Botón Principal Costos', 'costsButtonTextColor', theme.costsButtonTextColor, '#FFFFFF')}
+
+                <div className="pt-2 border-t border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Barra Lateral Compartida (Sidebar Costos / CRM / Panel)
+                  </span>
+                  {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
+                  {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
+                  {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
+                  {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
+                </div>
+              </>
+            )}
+
+            {/* 13. CHAT INTERNO (AISLADO) */}
             {selectedSection === 'chat' && (
               <>
-                {renderColorField('Color Principal Cabecera Chat', 'primaryColor', theme.primaryColor, '#18231C')}
-                {renderColorField('Color de Acento Mensajes / Badges', 'accentColor', theme.accentColor, '#FDB813')}
+                {renderColorField('Fondo Cabecera del Chat', 'chatHeaderBgColor', theme.chatHeaderBgColor, theme.primaryColor || '#18231C')}
+                {renderColorField('Color Texto Cabecera Chat', 'chatHeaderTextColor', theme.chatHeaderTextColor, '#FFFFFF')}
+                {renderColorField('Color de Acento / Badges Chat', 'chatAccentColor', theme.chatAccentColor, theme.accentColor || '#FDB813')}
+                {renderColorField('Fondo Área de Conversación', 'chatBgColor', theme.chatBgColor, '#FAF8F5')}
+                {renderColorField('Fondo Mis Mensajes (Burbujas Propias)', 'chatMyBubbleBg', theme.chatMyBubbleBg, '#18231C')}
+                {renderColorField('Color Texto Mis Mensajes', 'chatMyBubbleText', theme.chatMyBubbleText, '#FFFFFF')}
+                {renderColorField('Fondo Mensajes Recibidos', 'chatOtherBubbleBg', theme.chatOtherBubbleBg, '#FFFFFF')}
+                {renderColorField('Color Botón Enviar Mensaje', 'chatSendButtonBg', theme.chatSendButtonBg, theme.primaryColor || '#18231C')}
+                {renderColorField('Color Texto Botón Enviar', 'chatSendButtonText', theme.chatSendButtonText, '#FFFFFF')}
+              </>
+            )}
+
+            {/* 14. CONTACTOS & DIRECTORIO (AISLADO) */}
+            {selectedSection === 'contacts' && (
+              <>
+                {renderColorField('Fondo General Contactos', 'contactsPageBgColor', theme.contactsPageBgColor, '#F5F2EC')}
+                {renderColorField('Fondo Cabecera Superior Contactos', 'contactsHeaderBgColor', theme.contactsHeaderBgColor, '#18231C')}
+                {renderColorField('Color Título Cabecera Contactos', 'contactsHeaderTextColor', theme.contactsHeaderTextColor, '#F5F2EC')}
+                {renderColorField('Color Subtítulo Cabecera Contactos', 'contactsHeaderSubColor', theme.contactsHeaderSubColor, '#DCD4C9')}
+                {renderColorField('Fondo Tarjetas / Tabla Contactos', 'contactsCardBgColor', theme.contactsCardBgColor, '#FFFFFF')}
+                {renderColorField('Color Borde Tarjetas Contactos', 'contactsCardBorderColor', theme.contactsCardBorderColor, '#DCD4C9')}
+                {renderColorField('Fondo Pestaña de Filtro Activa', 'contactsActiveTabBg', theme.contactsActiveTabBg, '#18231C')}
+                {renderColorField('Texto Pestaña de Filtro Activa', 'contactsActiveTabText', theme.contactsActiveTabText, '#FDB813')}
+                {renderColorField('Color Botón Nuevo Contacto', 'contactsButtonBg', theme.contactsButtonBg, '#FDB813')}
+                {renderColorField('Color Texto Botón Nuevo Contacto', 'contactsButtonTextColor', theme.contactsButtonTextColor, '#18231C')}
+              </>
+            )}
+
+            {/* 15. MÓDULO VENTA, TABLEROS & CIERRES */}
+            {selectedSection === 'sales' && (
+              <>
+                {renderCustomColorControl('Fondo Cabecera Módulo Venta', salesAppearance.headerBgColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, headerBgColor: v })
+                )}
+                {renderCustomColorControl('Fondo Barra de Pestañas', salesAppearance.navBarBgColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, navBarBgColor: v })
+                )}
+                {renderCustomColorControl('Color de Acento / Pestaña Activa', salesAppearance.accentColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, accentColor: v })
+                )}
+                {renderCustomColorControl('Fondo Lienzo de Tableros', salesAppearance.dashboardBgColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, dashboardBgColor: v })
+                )}
+                {renderCustomColorControl('Fondo Tarjetas de Gráficos', salesAppearance.dashboardCardBgColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, dashboardCardBgColor: v })
+                )}
+                {renderCustomColorControl('Color Barras / Líneas Principal', salesAppearance.chartPrimaryColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, chartPrimaryColor: v })
+                )}
+                {renderCustomColorControl('Color Barras / Líneas Secundario', salesAppearance.chartSecondaryColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, chartSecondaryColor: v })
+                )}
+                {renderCustomColorControl('Indicador Aumento (+%)', salesAppearance.positiveColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, positiveColor: v })
+                )}
+                {renderCustomColorControl('Indicador Disminución (-%)', salesAppearance.negativeColor, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, negativeColor: v })
+                )}
+                {renderCustomColorControl('Fondo Botón Principal (ENVIAR)', salesAppearance.sendButtonBg, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, sendButtonBg: v })
+                )}
+                {renderCustomColorControl('Texto Botón Principal (ENVIAR)', salesAppearance.sendButtonText, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, sendButtonText: v })
+                )}
+
+                <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
+                    Colores de Sucursales en Gráficos de Venta
+                  </span>
+                  <div className="space-y-2">
+                    {salesBranchOptions.map((loc) => {
+                      const cVal = salesAppearance.branchColors?.[loc] || '#FDB813';
+                      return (
+                        <div
+                          key={loc}
+                          className="flex items-center justify-between gap-2 p-2.5 bg-white border border-[#DCD4C9] rounded-xs"
+                        >
+                          <span className="text-xs font-bold text-[#18231C]">{loc}</span>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="color"
+                              value={cVal.startsWith('#') ? cVal : '#FDB813'}
+                              onChange={(e) =>
+                                scheduleSalesSave({
+                                  ...salesAppearance,
+                                  branchColors: {
+                                    ...salesAppearance.branchColors,
+                                    [loc]: e.target.value,
+                                  },
+                                })
+                              }
+                              className="w-7 h-7 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                            />
+                            <input
+                              type="text"
+                              value={cVal}
+                              onChange={(e) =>
+                                scheduleSalesSave({
+                                  ...salesAppearance,
+                                  branchColors: {
+                                    ...salesAppearance.branchColors,
+                                    [loc]: e.target.value,
+                                  },
+                                })
+                              }
+                              className="w-24 px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] font-mono uppercase"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </>
             )}
           </div>
@@ -1559,6 +2088,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Título Tarjeta Costos & Finanzas', 'hubCostsCardText', siteTexts.hubCostsCardText, 'Costos & Finanzas')}
                 {renderTextField('Descripción Tarjeta Costos', 'hubCostsCardDesc', siteTexts.hubCostsCardDesc, 'Dashboard financiero y de liquidez, cheques, caja chica por local y costos.', true)}
                 {renderTextField('Botón Tarjeta Costos', 'hubCostsBtnText', siteTexts.hubCostsBtnText, 'Ir a Costos')}
+                {renderTextField('Título Tarjeta Venta', 'hubSalesCardText', siteTexts.hubSalesCardText, 'Venta')}
+                {renderTextField('Descripción Tarjeta Venta', 'hubSalesCardDesc', siteTexts.hubSalesCardDesc, 'Carga diaria Dragonfish, facturación de empresas, no venta, control de cierres y tableros.', true)}
+                {renderTextField('Botón Tarjeta Venta', 'hubSalesBtnText', siteTexts.hubSalesBtnText, 'Ir a Venta')}
                 {renderTextField('Título Tarjeta Contactos', 'hubContactsCardText', siteTexts.hubContactsCardText, 'Contactos & Directorio')}
                 {renderTextField('Descripción Tarjeta Contactos', 'hubContactsCardDesc', siteTexts.hubContactsCardDesc, 'Directorio unificado de clientes, proveedores, colaboradores y cuentas clave.', true)}
                 {renderTextField('Botón Tarjeta Contactos', 'hubContactsBtnText', siteTexts.hubContactsBtnText, 'Abrir Contactos')}
@@ -1691,6 +2223,70 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Botón Enviar', 'chatSendBtnText', siteTexts.chatSendBtnText, 'Enviar')}
               </>
             )}
+
+            {/* 14. CONTACTOS & DIRECTORIO TEXTS */}
+            {selectedSection === 'contacts' && (
+              <>
+                {renderTextField('Título Cabecera Contactos', 'contactsTitle', siteTexts.contactsTitle, 'Contactos & Directorio')}
+                {renderTextField('Subtítulo Cabecera Contactos', 'contactsSubtitle', siteTexts.contactsSubtitle, 'Base unificada de colaboradores, clientes, proveedores y cuentas importantes.', true)}
+                {renderTextField('Texto Botón Nuevo Contacto', 'contactsNewBtnText', siteTexts.contactsNewBtnText, 'Nuevo Contacto')}
+                {renderTextField('Texto Botón Volver al Hub', 'contactsBackBtnText', siteTexts.contactsBackBtnText, 'Volver al Hub')}
+                {renderTextField('Placeholder del Buscador', 'contactsSearchPlaceholder', siteTexts.contactsSearchPlaceholder, 'Buscar por nombre, empresa, CUIT, teléfono, rubro...')}
+              </>
+            )}
+
+            {/* 15. MÓDULO VENTA TEXTS & PESTAÑAS */}
+            {selectedSection === 'sales' && (
+              <>
+                {renderCustomTextControl('Título Superior Módulo Venta', salesAppearance.moduleTitle, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, moduleTitle: v })
+                )}
+                {renderCustomTextControl('Subtítulo Superior Módulo Venta', salesAppearance.moduleSubtitle, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, moduleSubtitle: v }), true
+                )}
+                {renderCustomTextControl('Texto Botón Carga Público', salesAppearance.sendButtonLabel, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, sendButtonLabel: v })
+                )}
+                {renderCustomTextControl('Texto Botón Secundario (No Usar)', salesAppearance.noUsarButtonLabel, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, noUsarButtonLabel: v })
+                )}
+                {renderCustomTextControl('Texto Botón Carga Empresas', salesAppearance.registerInvoiceLabel, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, registerInvoiceLabel: v })
+                )}
+                {renderCustomTextControl('Texto Botón Carga No Venta', salesAppearance.registerNoVentaLabel, (v) =>
+                  scheduleSalesSave({ ...salesAppearance, registerNoVentaLabel: v })
+                )}
+
+                <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
+                    Nombres de Pestañas del Módulo Venta
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {SALES_TAB_LABEL_FIELDS.map(({ key, label }) => (
+                      <div key={key} className="bg-white p-2.5 border border-[#DCD4C9] rounded-xs">
+                        <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                          {label}
+                        </label>
+                        <input
+                          type="text"
+                          value={salesAppearance.tabLabels?.[key] || ''}
+                          onChange={(e) =>
+                            scheduleSalesSave({
+                              ...salesAppearance,
+                              tabLabels: {
+                                ...salesAppearance.tabLabels,
+                                [key]: e.target.value,
+                              },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -1708,130 +2304,396 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         </div>
 
         {/* Live Preview Box */}
-        <div 
-          className="p-5 rounded-xs border transition-all"
-          style={{
-            backgroundColor: 
-              selectedSection === 'navbar' ? (theme.navbarBgColor || theme.headerBgColor || '#FFFFFF') :
-              selectedSection === 'landing' ? (theme.heroBgColor || '#18231C') :
-              selectedSection === 'catalog' ? (theme.catalogBgColor || theme.backgroundColor || '#F5F2EC') :
-              selectedSection === 'product_detail' ? (theme.productDetailBgColor || '#FFFFFF') :
-              selectedSection === 'quote_drawer' ? (theme.quoteDrawerBgColor || theme.primaryColor || '#18231C') :
-              selectedSection === 'auth' ? (theme.loginModalBgColor || theme.panelBgColor || '#FAF8F5') :
-              selectedSection === 'hub' ? (theme.hubBgColor || '#18231C') :
-              selectedSection === 'crm' ? (theme.crmHeaderBgColor || '#FFFFFF') :
-              selectedSection === 'corporate_services' ? (theme.corporateServicesBgColor || theme.backgroundColor || '#F5F2EC') :
-              (selectedSection === 'sidebar' || selectedSection === 'rrhh' || selectedSection === 'costs') ? (theme.sidebarBgColor || theme.primaryColor || '#18231C') :
-              selectedSection === 'chat' ? (theme.primaryColor || '#18231C') :
-              (theme.footerBgColor || theme.primaryColor || '#18231C'),
-            borderColor: '#DCD4C9'
-          }}
-        >
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <span 
-                className="text-sm font-extrabold uppercase tracking-wider block"
-                style={{
-                  color: 
-                    selectedSection === 'navbar' ? (theme.navbarTextColor || theme.headerTextColor || '#18231C') :
-                    selectedSection === 'landing' ? (theme.heroTextColor || '#FFFFFF') :
-                    selectedSection === 'catalog' ? (theme.catalogTitleColor || '#18231C') :
-                    selectedSection === 'product_detail' ? (theme.productDetailTextColor || '#18231C') :
-                    selectedSection === 'quote_drawer' ? (theme.quoteDrawerTextColor || '#FFFFFF') :
-                    selectedSection === 'auth' ? (theme.loginModalTextColor || theme.textColor || '#18231C') :
-                    selectedSection === 'hub' ? (theme.hubTextColor || '#F5F2EC') :
-                    selectedSection === 'crm' ? (theme.crmHeaderTextColor || '#18231C') :
-                    selectedSection === 'corporate_services' ? (theme.corporateServicesTextColor || '#18231C') :
-                    (selectedSection === 'sidebar' || selectedSection === 'rrhh' || selectedSection === 'costs') ? (theme.sidebarTextColor || '#F5F2EC') :
-                    selectedSection === 'chat' ? '#FFFFFF' :
-                    (theme.footerTextColor || '#F5F2EC')
-                }}
-              >
-                {selectedSection === 'navbar' && (siteTexts.announcementBarText || 'CATÁLOGO DIGITAL · EXHIBICIÓN DE PRODUCTO')}
-                {selectedSection === 'landing' && `${siteTexts.heroTitleLine1 || 'INDUMENTARIA QUE'} ${siteTexts.heroTitleLine2 || 'AGUANTA EL TRABAJO'}`}
-                {selectedSection === 'catalog' && (siteTexts.catalogTitle || 'CATÁLOGO OFICIAL')}
-                {selectedSection === 'product_detail' && 'Camisa Ombú Manga Larga (Ejemplo)'}
-                {selectedSection === 'quote_drawer' && (siteTexts.quoteDrawerTitle || 'Mi Pedido')}
-                {selectedSection === 'auth' && (siteTexts.authLoginTitle || 'ACCESO AL CATÁLOGO')}
-                {selectedSection === 'hub' && (siteTexts.hubTitle || 'HUB DE TRABAJO INTERNO')}
-                {selectedSection === 'crm' && (siteTexts.crmTitle || 'Gestión Pampero')}
-                {selectedSection === 'corporate_services' && (siteTexts.sizingPortalTitle || 'Portal de Curva de Talles')}
-                {selectedSection === 'sidebar' && 'Barra Lateral · Menú Activo'}
-                {selectedSection === 'rrhh' && (siteTexts.rrhhTitle || 'Recursos Humanos')}
-                {selectedSection === 'costs' && (siteTexts.costsTitle || 'Costos & Finanzas')}
-                {selectedSection === 'chat' && (siteTexts.chatTitle || 'Chat Interno Pampero')}
-                {selectedSection === 'footer' && (siteTexts.footerTagline || 'Catálogo digital de exhibición oficial')}
-              </span>
-              <p 
-                className="text-xs"
-                style={{
-                  color: 
-                    selectedSection === 'navbar' ? (theme.navbarSecondaryTextColor || theme.headerAccentColor || '#6F6860') :
-                    selectedSection === 'landing' ? '#DCD4C9' :
-                    selectedSection === 'catalog' ? (theme.catalogSecondaryTextColor || '#6F6860') :
-                    selectedSection === 'product_detail' ? (theme.productDetailSecondaryTextColor || '#6F6860') :
-                    selectedSection === 'quote_drawer' ? (theme.quoteDrawerSecondaryTextColor || '#DCD4C9') :
-                    selectedSection === 'auth' ? (theme.loginModalSecondaryTextColor || '#6F6860') :
-                    selectedSection === 'hub' ? (theme.hubSecondaryTextColor || '#DCD4C9') :
-                    selectedSection === 'crm' ? (theme.crmSecondaryTextColor || '#6F6860') :
-                    selectedSection === 'corporate_services' ? (theme.corporateServicesSecondaryTextColor || '#6F6860') :
-                    (selectedSection === 'sidebar' || selectedSection === 'rrhh' || selectedSection === 'costs') ? (theme.sidebarTextColor || '#DCD4C9') :
-                    selectedSection === 'chat' ? '#DCD4C9' :
-                    (theme.footerSecondaryTextColor || '#DCD4C9')
-                }}
-              >
-                Previsualización en tiempo real de tipografía, contraste y botones asignados.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              className="px-4 py-2 rounded-xs text-xs font-bold uppercase tracking-wider transition-all shadow-xs cursor-pointer"
+        {selectedSection === 'hub' ? (
+          <div
+            className="rounded-xs border overflow-hidden transition-all"
+            style={{
+              backgroundColor: theme.hubPageBgColor || '#F5F2EC',
+              borderColor: theme.hubBorderColor || '#DCD4C9',
+            }}
+          >
+            <div
+              className="px-4 py-3 flex items-center justify-between border-b"
               style={{
-                backgroundColor: 
-                  selectedSection === 'navbar' ? (theme.navbarButtonBg || theme.primaryColor || '#18231C') :
-                  selectedSection === 'landing' ? (theme.heroButtonBg || theme.accentColor || '#FDB813') :
-                  selectedSection === 'catalog' ? (theme.catalogButtonBg || theme.cardButtonBg || '#18231C') :
-                  selectedSection === 'product_detail' ? (theme.productDetailButtonBg || theme.primaryColor || '#18231C') :
-                  selectedSection === 'quote_drawer' ? (theme.quoteDrawerButtonBg || theme.accentColor || '#FDB813') :
-                  selectedSection === 'auth' ? (theme.loginModalButtonBg || theme.primaryColor || '#18231C') :
-                  selectedSection === 'hub' ? (theme.hubButtonBg || theme.primaryColor || '#18231C') :
-                  selectedSection === 'crm' ? (theme.crmButtonBg || theme.primaryColor || '#18231C') :
-                  selectedSection === 'corporate_services' ? (theme.corporateServicesButtonBg || theme.primaryColor || '#18231C') :
-                  (selectedSection === 'sidebar' || selectedSection === 'rrhh' || selectedSection === 'costs') ? (theme.sidebarAccentColor || theme.accentColor || '#FDB813') :
-                  selectedSection === 'chat' ? (theme.accentColor || '#FDB813') :
-                  (theme.footerButtonBg || theme.footerAccentColor || '#FDB813'),
-                color: 
-                  selectedSection === 'navbar' ? (theme.navbarButtonTextColor || '#FFFFFF') :
-                  selectedSection === 'landing' ? (theme.heroButtonText || '#FFFFFF') :
-                  selectedSection === 'catalog' ? (theme.catalogButtonTextColor || '#FFFFFF') :
-                  selectedSection === 'product_detail' ? (theme.productDetailButtonTextColor || '#FFFFFF') :
-                  selectedSection === 'quote_drawer' ? (theme.quoteDrawerButtonTextColor || '#18231C') :
-                  selectedSection === 'auth' ? (theme.loginModalButtonTextColor || '#FFFFFF') :
-                  selectedSection === 'hub' ? (theme.hubButtonTextColor || '#FFFFFF') :
-                  selectedSection === 'crm' ? (theme.crmButtonTextColor || '#FFFFFF') :
-                  selectedSection === 'corporate_services' ? (theme.corporateServicesButtonTextColor || '#FFFFFF') :
-                  (selectedSection === 'sidebar' || selectedSection === 'rrhh' || selectedSection === 'costs' || selectedSection === 'chat') ? '#18231C' :
-                  (theme.footerButtonTextColor || '#FFFFFF')
+                backgroundColor: theme.hubBgColor || '#18231C',
+                borderColor: theme.hubBorderColor || '#28331E',
               }}
             >
-              {selectedSection === 'navbar' && (siteTexts.quoteButtonText || 'MI PEDIDO')}
-              {selectedSection === 'landing' && (siteTexts.heroPrimaryBtnText || 'VER CATÁLOGO')}
-              {selectedSection === 'catalog' && (siteTexts.viewProductCardText || 'Ver ficha')}
-              {selectedSection === 'product_detail' && (siteTexts.productDetailAddBtnText || 'AGREGAR A MI PEDIDO')}
-              {selectedSection === 'quote_drawer' && (siteTexts.quoteDrawerSendBtnText || 'Pasar a WhatsApp')}
-              {selectedSection === 'auth' && (siteTexts.authLoginBtnText || 'INGRESAR')}
-              {selectedSection === 'hub' && (siteTexts.hubCrmCardText || 'IR A GESTIÓN / CRM')}
-              {selectedSection === 'crm' && (siteTexts.crmNewOrderBtnText || 'Nuevo Pedido')}
-              {selectedSection === 'corporate_services' && (siteTexts.corporateQuoteBtnText || 'SOLICITAR COTIZACIÓN')}
-              {selectedSection === 'sidebar' && 'Ítem Activo'}
-              {selectedSection === 'rrhh' && (siteTexts.rrhhFichajeBtnText || 'Registrar Llegada Ahora')}
-              {selectedSection === 'costs' && (siteTexts.costsTabDashboardText || 'Dashboard & Liquidez')}
-              {selectedSection === 'chat' && (siteTexts.chatSendBtnText || 'Enviar')}
-              {selectedSection === 'footer' && 'CONSULTAR POR WHATSAPP'}
-            </button>
+              <div>
+                <span
+                  className="text-xs font-extrabold uppercase tracking-wider block"
+                  style={{ color: theme.hubTextColor || '#F5F2EC' }}
+                >
+                  {siteTexts.hubTitle || 'Hub de Trabajo Interno'}
+                </span>
+                <span
+                  className="text-[10px]"
+                  style={{ color: theme.hubSecondaryTextColor || '#DCD4C9' }}
+                >
+                  {siteTexts.hubHeaderSub || 'Pampero Gran Mendoza · Sistema Operativo'}
+                </span>
+              </div>
+              <span
+                className="px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase border"
+                style={{
+                  color: theme.hubTextColor || '#F5F2EC',
+                  borderColor: 'rgba(255,255,255,0.25)',
+                }}
+              >
+                {siteTexts.hubLogoutBtnText || 'Salir'}
+              </span>
+            </div>
+            <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {(() => {
+                const hiddenSet = new Set(theme.hubHiddenCards || []);
+                const order = (theme.hubCardsOrder && theme.hubCardsOrder.length > 0)
+                  ? [
+                      ...theme.hubCardsOrder.filter((id) => DEFAULT_HUB_ORDER.includes(id)),
+                      ...DEFAULT_HUB_ORDER.filter((id) => !theme.hubCardsOrder!.includes(id)),
+                    ]
+                  : DEFAULT_HUB_ORDER;
+                return order
+                  .filter((id) => !hiddenSet.has(id) && HUB_CARD_DEFAULTS_MAP[id])
+                  .map((cardId) => {
+                    const def = HUB_CARD_DEFAULTS_MAP[cardId];
+                    const custom = theme.hubCardBtnColors?.[cardId] || {};
+                    const cardBg = custom.cardBg || theme.hubCardBgColor || def.defaultCardBg;
+                    const cardBorder = custom.border || theme.hubBorderColor || def.defaultCardBorder;
+                    const iconBg = custom.iconBg || def.defaultIconBg;
+                    const iconColor = custom.iconColor || def.defaultIconColor;
+                    const btnBg = custom.bg || def.defaultBtnBg;
+                    const btnText = custom.text || def.defaultBtnTextColor;
+                    const titleText =
+                      (cardId === 'crm' && siteTexts.hubCrmCardText) ||
+                      (cardId === 'rrhh' && siteTexts.hubRrhhCardText) ||
+                      (cardId === 'costs' && siteTexts.hubCostsCardText) ||
+                      (cardId === 'sales' && siteTexts.hubSalesCardText) ||
+                      (cardId === 'contacts' && siteTexts.hubContactsCardText) ||
+                      (cardId === 'chat' && siteTexts.hubChatCardText) ||
+                      (cardId === 'admin' && siteTexts.hubAdminCardText) ||
+                      (cardId === 'catalog' && siteTexts.hubCatalogCardText) ||
+                      def.defaultTitle;
+
+                    return (
+                      <div
+                        key={cardId}
+                        className="p-2.5 rounded-xs border flex flex-col justify-between gap-2 shadow-2xs"
+                        style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="size-6 rounded-xs border flex items-center justify-center text-[10px] font-black shrink-0"
+                            style={{
+                              backgroundColor: iconBg,
+                              color: iconColor,
+                              borderColor: def.defaultIconBorder,
+                            }}
+                          >
+                            {titleText.slice(0, 2).toUpperCase()}
+                          </span>
+                          <span
+                            className="text-[11px] font-extrabold uppercase truncate"
+                            style={{ color: theme.hubCardTextColor || '#18231C' }}
+                          >
+                            {titleText}
+                          </span>
+                        </div>
+                        <div
+                          className="px-2 py-1 rounded-xs text-[10px] font-bold uppercase text-center truncate"
+                          style={{ backgroundColor: btnBg, color: btnText }}
+                        >
+                          {def.defaultBtnText}
+                        </div>
+                      </div>
+                    );
+                  });
+              })()}
+            </div>
           </div>
-        </div>
+        ) : selectedSection === 'sales' ? (
+          <div
+            className="rounded-xs border overflow-hidden transition-all"
+            style={{
+              backgroundColor: salesAppearance.dashboardBgColor || '#1B1B1B',
+              borderColor: '#DCD4C9',
+            }}
+          >
+            <div
+              className="px-4 py-3 flex items-center justify-between border-b border-white/10"
+              style={{ backgroundColor: salesAppearance.headerBgColor || '#18231C' }}
+            >
+              <div>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-white block">
+                  {salesAppearance.moduleTitle || 'MÓDULO VENTA'}
+                </span>
+                <span className="text-[10px] text-white/70">
+                  {salesAppearance.moduleSubtitle || 'Cierres Dragonfish, Empresas, No Venta & Tableros'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="px-3 py-1 rounded-xs text-[10px] font-black uppercase"
+                style={{
+                  backgroundColor: salesAppearance.sendButtonBg || '#FDB813',
+                  color: salesAppearance.sendButtonText || '#18231C',
+                }}
+              >
+                {salesAppearance.sendButtonLabel || 'ENVIAR'}
+              </button>
+            </div>
+            <div
+              className="px-4 py-2 flex items-center gap-2 overflow-x-auto border-b border-white/10"
+              style={{ backgroundColor: salesAppearance.navBarBgColor || '#111914' }}
+            >
+              {SALES_TAB_LABEL_FIELDS.slice(0, 5).map(({ key }, i) => (
+                <span
+                  key={key}
+                  className="px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase shrink-0"
+                  style={{
+                    backgroundColor: i === 0 ? salesAppearance.accentColor || '#FDB813' : 'transparent',
+                    color: i === 0 ? '#18231C' : '#DCD4C9',
+                  }}
+                >
+                  {salesAppearance.tabLabels?.[key] || key}
+                </span>
+              ))}
+            </div>
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div
+                className="p-3 rounded-xs border border-white/10 sm:col-span-2 space-y-2"
+                style={{ backgroundColor: salesAppearance.dashboardCardBgColor || '#252525' }}
+              >
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase text-white/80">
+                  <span>Comparativa por Sucursal</span>
+                  <span style={{ color: salesAppearance.positiveColor || '#34D399' }}>+14,2% vs mes ant.</span>
+                </div>
+                <div className="space-y-1.5">
+                  {salesBranchOptions.slice(0, 3).map((loc, idx) => (
+                    <div key={loc} className="flex items-center gap-2 text-[10px] text-white/80">
+                      <span className="w-24 truncate font-semibold">{loc}</span>
+                      <div className="flex-1 h-2 bg-black/30 rounded-xs overflow-hidden">
+                        <div
+                          className="h-full"
+                          style={{
+                            width: `${82 - idx * 18}%`,
+                            backgroundColor:
+                              salesAppearance.branchColors?.[loc] ||
+                              (idx === 0
+                                ? salesAppearance.chartPrimaryColor
+                                : salesAppearance.chartSecondaryColor),
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div
+                className="p-3 rounded-xs border border-white/10 flex flex-col justify-between"
+                style={{ backgroundColor: salesAppearance.dashboardCardBgColor || '#252525' }}
+              >
+                <span className="text-[10px] uppercase font-bold text-white/70">Variación No Venta</span>
+                <span className="text-lg font-black" style={{ color: salesAppearance.negativeColor || '#F87171' }}>
+                  -3,5%
+                </span>
+                <span className="text-[10px] text-white/60">Colores de indicadores</span>
+              </div>
+            </div>
+          </div>
+        ) : selectedSection === 'chat' ? (
+          <div
+            className="rounded-xs border overflow-hidden transition-all"
+            style={{
+              backgroundColor: theme.chatBgColor || '#FAF8F5',
+              borderColor: '#DCD4C9',
+            }}
+          >
+            <div
+              className="px-4 py-3 flex items-center justify-between"
+              style={{ backgroundColor: theme.chatHeaderBgColor || '#18231C' }}
+            >
+              <div>
+                <span
+                  className="text-xs font-extrabold uppercase block"
+                  style={{ color: theme.chatHeaderTextColor || '#FFFFFF' }}
+                >
+                  {siteTexts.chatTitle || 'Chat Interno Pampero'}
+                </span>
+                <span className="text-[10px] opacity-80" style={{ color: theme.chatHeaderTextColor || '#FFFFFF' }}>
+                  {siteTexts.chatSubtitle || 'Mensajería directa en tiempo real'}
+                </span>
+              </div>
+              <span
+                className="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase text-[#18231C]"
+                style={{ backgroundColor: theme.chatAccentColor || '#FDB813' }}
+              >
+                En línea
+              </span>
+            </div>
+            <div className="p-4 space-y-2">
+              <div
+                className="max-w-xs px-3 py-2 rounded-xs border border-[#DCD4C9] text-xs text-[#18231C]"
+                style={{ backgroundColor: theme.chatOtherBubbleBg || '#FFFFFF' }}
+              >
+                Hola, ¿ya ingresó el pedido de Ciudad?
+              </div>
+              <div className="flex justify-end">
+                <div
+                  className="max-w-xs px-3 py-2 rounded-xs text-xs font-medium"
+                  style={{
+                    backgroundColor: theme.chatMyBubbleBg || '#18231C',
+                    color: theme.chatMyBubbleText || '#FFFFFF',
+                  }}
+                >
+                  ¡Sí! Ya lo cargamos en seguimiento.
+                </div>
+              </div>
+              <div className="flex items-center justify-end pt-1">
+                <button
+                  type="button"
+                  className="px-4 py-1.5 rounded-xs text-xs font-bold uppercase"
+                  style={{
+                    backgroundColor: theme.chatSendButtonBg || '#18231C',
+                    color: theme.chatSendButtonText || '#FFFFFF',
+                  }}
+                >
+                  {siteTexts.chatSendBtnText || 'Enviar'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div
+            className="p-5 rounded-xs border transition-all"
+            style={{
+              backgroundColor:
+                selectedSection === 'navbar' ? (theme.navbarBgColor || theme.headerBgColor || '#FFFFFF') :
+                selectedSection === 'landing' ? (theme.heroBgColor || '#18231C') :
+                selectedSection === 'catalog' ? (theme.catalogBgColor || theme.backgroundColor || '#F5F2EC') :
+                selectedSection === 'product_detail' ? (theme.productDetailBgColor || '#FFFFFF') :
+                selectedSection === 'quote_drawer' ? (theme.quoteDrawerBgColor || theme.primaryColor || '#18231C') :
+                selectedSection === 'auth' ? (theme.loginModalBgColor || theme.panelBgColor || '#FAF8F5') :
+                selectedSection === 'crm' ? (theme.crmHeaderBgColor || '#FFFFFF') :
+                selectedSection === 'corporate_services' ? (theme.corporateServicesBgColor || theme.backgroundColor || '#F5F2EC') :
+                selectedSection === 'sidebar' ? (theme.sidebarBgColor || theme.primaryColor || '#18231C') :
+                selectedSection === 'rrhh' ? (theme.rrhhPageBgColor || '#F5F2EC') :
+                selectedSection === 'costs' ? (theme.costsPageBgColor || '#F5F2EC') :
+                selectedSection === 'contacts' ? (theme.contactsPageBgColor || '#F5F2EC') :
+                (theme.footerBgColor || theme.primaryColor || '#18231C'),
+              borderColor:
+                selectedSection === 'rrhh' ? (theme.rrhhCardBorderColor || '#DCD4C9') :
+                selectedSection === 'costs' ? (theme.costsCardBorderColor || '#DCD4C9') :
+                selectedSection === 'contacts' ? (theme.contactsCardBorderColor || '#DCD4C9') :
+                '#DCD4C9'
+            }}
+          >
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <span
+                  className="text-sm font-extrabold uppercase tracking-wider block"
+                  style={{
+                    color:
+                      selectedSection === 'navbar' ? (theme.navbarTextColor || theme.headerTextColor || '#18231C') :
+                      selectedSection === 'landing' ? (theme.heroTextColor || '#FFFFFF') :
+                      selectedSection === 'catalog' ? (theme.catalogTitleColor || '#18231C') :
+                      selectedSection === 'product_detail' ? (theme.productDetailTextColor || '#18231C') :
+                      selectedSection === 'quote_drawer' ? (theme.quoteDrawerTextColor || '#FFFFFF') :
+                      selectedSection === 'auth' ? (theme.loginModalTextColor || theme.textColor || '#18231C') :
+                      selectedSection === 'crm' ? (theme.crmHeaderTextColor || '#18231C') :
+                      selectedSection === 'corporate_services' ? (theme.corporateServicesTextColor || '#18231C') :
+                      selectedSection === 'sidebar' ? (theme.sidebarTextColor || '#F5F2EC') :
+                      selectedSection === 'rrhh' ? '#18231C' :
+                      selectedSection === 'costs' ? '#18231C' :
+                      selectedSection === 'contacts' ? '#18231C' :
+                      (theme.footerTextColor || '#F5F2EC')
+                  }}
+                >
+                  {selectedSection === 'navbar' && (siteTexts.announcementBarText || 'CATÁLOGO DIGITAL · EXHIBICIÓN DE PRODUCTO')}
+                  {selectedSection === 'landing' && `${siteTexts.heroTitleLine1 || 'INDUMENTARIA QUE'} ${siteTexts.heroTitleLine2 || 'AGUANTA EL TRABAJO'}`}
+                  {selectedSection === 'catalog' && (siteTexts.catalogTitle || 'CATÁLOGO OFICIAL')}
+                  {selectedSection === 'product_detail' && 'Camisa Ombú Manga Larga (Ejemplo)'}
+                  {selectedSection === 'quote_drawer' && (siteTexts.quoteDrawerTitle || 'Mi Pedido')}
+                  {selectedSection === 'auth' && (siteTexts.authLoginTitle || 'ACCESO AL CATÁLOGO')}
+                  {selectedSection === 'crm' && (siteTexts.crmTitle || 'Gestión Pampero')}
+                  {selectedSection === 'corporate_services' && (siteTexts.sizingPortalTitle || 'Portal de Curva de Talles')}
+                  {selectedSection === 'sidebar' && 'Barra Lateral · Menú Activo'}
+                  {selectedSection === 'rrhh' && (siteTexts.rrhhTitle || 'Recursos Humanos')}
+                  {selectedSection === 'costs' && (siteTexts.costsTitle || 'Costos & Finanzas')}
+                  {selectedSection === 'contacts' && (siteTexts.contactsTitle || 'Contactos & Directorio')}
+                  {selectedSection === 'footer' && (siteTexts.footerTagline || 'Catálogo digital de exhibición oficial')}
+                </span>
+                <p
+                  className="text-xs"
+                  style={{
+                    color:
+                      selectedSection === 'navbar' ? (theme.navbarSecondaryTextColor || theme.headerAccentColor || '#6F6860') :
+                      selectedSection === 'landing' ? '#DCD4C9' :
+                      selectedSection === 'catalog' ? (theme.catalogSecondaryTextColor || '#6F6860') :
+                      selectedSection === 'product_detail' ? (theme.productDetailSecondaryTextColor || '#6F6860') :
+                      selectedSection === 'quote_drawer' ? (theme.quoteDrawerSecondaryTextColor || '#DCD4C9') :
+                      selectedSection === 'auth' ? (theme.loginModalSecondaryTextColor || '#6F6860') :
+                      selectedSection === 'crm' ? (theme.crmSecondaryTextColor || '#6F6860') :
+                      selectedSection === 'corporate_services' ? (theme.corporateServicesSecondaryTextColor || '#6F6860') :
+                      selectedSection === 'sidebar' ? (theme.sidebarTextColor || '#DCD4C9') :
+                      (selectedSection === 'rrhh' || selectedSection === 'costs' || selectedSection === 'contacts') ? '#6F6860' :
+                      (theme.footerSecondaryTextColor || '#DCD4C9')
+                  }}
+                >
+                  Previsualización en tiempo real de tipografía, contraste y botones asignados.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                className="px-4 py-2 rounded-xs text-xs font-bold uppercase tracking-wider transition-all shadow-xs cursor-pointer"
+                style={{
+                  backgroundColor:
+                    selectedSection === 'navbar' ? (theme.navbarButtonBg || theme.primaryColor || '#18231C') :
+                    selectedSection === 'landing' ? (theme.heroButtonBg || theme.accentColor || '#FDB813') :
+                    selectedSection === 'catalog' ? (theme.catalogButtonBg || theme.cardButtonBg || '#18231C') :
+                    selectedSection === 'product_detail' ? (theme.productDetailButtonBg || theme.primaryColor || '#18231C') :
+                    selectedSection === 'quote_drawer' ? (theme.quoteDrawerButtonBg || theme.accentColor || '#FDB813') :
+                    selectedSection === 'auth' ? (theme.loginModalButtonBg || theme.primaryColor || '#18231C') :
+                    selectedSection === 'crm' ? (theme.crmButtonBg || theme.primaryColor || '#18231C') :
+                    selectedSection === 'corporate_services' ? (theme.corporateServicesButtonBg || theme.primaryColor || '#18231C') :
+                    selectedSection === 'sidebar' ? (theme.sidebarAccentColor || theme.accentColor || '#FDB813') :
+                    selectedSection === 'rrhh' ? (theme.rrhhButtonBg || '#18231C') :
+                    selectedSection === 'costs' ? (theme.costsButtonBg || '#18231C') :
+                    selectedSection === 'contacts' ? (theme.contactsButtonBg || '#FDB813') :
+                    (theme.footerButtonBg || theme.footerAccentColor || '#FDB813'),
+                  color:
+                    selectedSection === 'navbar' ? (theme.navbarButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'landing' ? (theme.heroButtonText || '#FFFFFF') :
+                    selectedSection === 'catalog' ? (theme.catalogButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'product_detail' ? (theme.productDetailButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'quote_drawer' ? (theme.quoteDrawerButtonTextColor || '#18231C') :
+                    selectedSection === 'auth' ? (theme.loginModalButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'crm' ? (theme.crmButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'corporate_services' ? (theme.corporateServicesButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'sidebar' ? '#18231C' :
+                    selectedSection === 'rrhh' ? (theme.rrhhButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'costs' ? (theme.costsButtonTextColor || '#FFFFFF') :
+                    selectedSection === 'contacts' ? (theme.contactsButtonTextColor || '#18231C') :
+                    (theme.footerButtonTextColor || '#FFFFFF')
+                }}
+              >
+                {selectedSection === 'navbar' && (siteTexts.quoteButtonText || 'MI PEDIDO')}
+                {selectedSection === 'landing' && (siteTexts.heroPrimaryBtnText || 'VER CATÁLOGO')}
+                {selectedSection === 'catalog' && (siteTexts.viewProductCardText || 'Ver ficha')}
+                {selectedSection === 'product_detail' && (siteTexts.productDetailAddBtnText || 'AGREGAR A MI PEDIDO')}
+                {selectedSection === 'quote_drawer' && (siteTexts.quoteDrawerSendBtnText || 'Pasar a WhatsApp')}
+                {selectedSection === 'auth' && (siteTexts.authLoginBtnText || 'INGRESAR')}
+                {selectedSection === 'crm' && (siteTexts.crmNewOrderBtnText || 'Nuevo Pedido')}
+                {selectedSection === 'corporate_services' && (siteTexts.corporateQuoteBtnText || 'SOLICITAR COTIZACIÓN')}
+                {selectedSection === 'sidebar' && 'Ítem Activo'}
+                {selectedSection === 'rrhh' && (siteTexts.rrhhFichajeBtnText || 'Registrar Llegada Ahora')}
+                {selectedSection === 'costs' && (siteTexts.costsTabDashboardText || 'Dashboard & Liquidez')}
+                {selectedSection === 'contacts' && (siteTexts.contactsNewBtnText || 'Nuevo Contacto')}
+                {selectedSection === 'footer' && 'CONSULTAR POR WHATSAPP'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

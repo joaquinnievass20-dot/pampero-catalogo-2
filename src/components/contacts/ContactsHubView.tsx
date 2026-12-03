@@ -416,24 +416,50 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
     setTimeout(() => setCopiedId(null), 1500);
   };
 
+  const st = theme?.siteTexts;
+  const pageBg = theme?.contactsPageBgColor || '#FAF8F5';
+  const headerBg = theme?.contactsHeaderBgColor || '#18231C';
+  const headerTitleColor = theme?.contactsHeaderTextColor || '#FDB813';
+  const headerSubColor = theme?.contactsHeaderSubColor || '#DCD4C9';
+  const cardBg = theme?.contactsCardBgColor || '#FFFFFF';
+  const cardBorder = theme?.contactsCardBorderColor || '#DCD4C9';
+  const btnBg = theme?.contactsButtonBg || '#FDB813';
+  const btnText = theme?.contactsButtonTextColor || '#18231C';
+  const activeTabBg = theme?.contactsActiveTabBg || '#18231C';
+  const activeTabText = theme?.contactsActiveTabText || '#FDB813';
+
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#18231C] flex flex-col animate-fadeIn">
+    <div
+      style={{ backgroundColor: pageBg }}
+      className="min-h-screen text-[#18231C] flex flex-col animate-fadeIn"
+    >
       {/* Top Bar */}
-      <header className="bg-[#18231C] text-[#FAF8F5] px-4 sm:px-8 py-4 border-b border-black/20 flex items-center justify-between gap-4">
+      <header
+        style={{ backgroundColor: headerBg }}
+        className="text-[#FAF8F5] px-4 sm:px-8 py-4 border-b border-black/20 flex items-center justify-between gap-4"
+      >
         <div className="flex items-center gap-3 min-w-0">
           <PamperoLogo
             customUrl={theme?.customLogoUrl || theme?.logoUrl}
             height={28}
             size="sm"
+            navBgColor={headerBg}
             onDarkBackground
             variant="light"
           />
           <div className="min-w-0">
-            <h1 className="font-display font-bold text-base sm:text-lg uppercase tracking-wider text-[#FDB813] truncate">
-              Directorio de Contactos
+            <h1
+              style={{ color: headerTitleColor }}
+              className="font-display font-bold text-base sm:text-lg uppercase tracking-wider truncate"
+            >
+              {st?.contactsTitle || 'Directorio de Contactos'}
             </h1>
-            <p className="text-[11px] text-[#DCD4C9]/80 truncate">
-              Colaboradores, Clientes, Proveedores y Cuentas Importantes (ARCA, ATM, Proveedores del Estado, Bancos)
+            <p
+              style={{ color: headerSubColor }}
+              className="text-[11px] opacity-85 truncate"
+            >
+              {st?.contactsSubtitle ||
+                'Colaboradores, Clientes, Proveedores y Cuentas Importantes (ARCA, ATM, Proveedores del Estado, Bancos)'}
             </p>
           </div>
         </div>
@@ -442,10 +468,11 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
           <button
             type="button"
             onClick={() => openNewModal('cuenta_importante')}
-            className="px-3.5 py-2 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
+            style={{ backgroundColor: btnBg, color: btnText }}
+            className="px-3.5 py-2 hover:brightness-105 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
           >
             <Plus className="w-4 h-4" />
-            <span>Nuevo Contacto</span>
+            <span>{st?.contactsNewBtnText || 'Nuevo Contacto'}</span>
           </button>
           <button
             type="button"
@@ -453,7 +480,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
             className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Volver al Hub</span>
+            <span className="hidden sm:inline">{st?.contactsBackBtnText || 'Volver al Hub'}</span>
           </button>
         </div>
       </header>
@@ -464,10 +491,13 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
           <button
             type="button"
             onClick={() => setCategoryFilter('todos')}
-            className={`px-3.5 py-2 rounded-xs border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+            style={
               categoryFilter === 'todos'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-white text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                ? { backgroundColor: activeTabBg, color: activeTabText, borderColor: activeTabBg }
+                : { backgroundColor: cardBg, borderColor: cardBorder }
+            }
+            className={`px-3.5 py-2 rounded-xs border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+              categoryFilter === 'todos' ? '' : 'text-[#18231C] hover:bg-[#ECE5DC]'
             }`}
           >
             <span>Todos</span>
@@ -483,10 +513,13 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                 key={cat}
                 type="button"
                 onClick={() => setCategoryFilter(cat)}
-                className={`px-3.5 py-2 rounded-xs border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                style={
                   active
-                    ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                    : 'bg-white text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                    ? { backgroundColor: activeTabBg, color: activeTabText, borderColor: activeTabBg }
+                    : { backgroundColor: cardBg, borderColor: cardBorder }
+                }
+                className={`px-3.5 py-2 rounded-xs border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                  active ? '' : 'text-[#18231C] hover:bg-[#ECE5DC]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -498,14 +531,20 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
         </div>
 
         {/* Search & Branch Filter */}
-        <div className="bg-white border border-[#DCD4C9] rounded-xs p-3 flex flex-wrap items-center gap-3">
+        <div
+          style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+          className="border rounded-xs p-3 flex flex-wrap items-center gap-3"
+        >
           <div className="relative flex-1 min-w-[220px]">
             <Search className="w-4 h-4 text-[#8C827A] absolute left-3 top-2.5" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por nombre, organismo, ARCA, ATM, CUIT, mail o teléfono..."
+              placeholder={
+                st?.contactsSearchPlaceholder ||
+                'Buscar por nombre, organismo, ARCA, ATM, CUIT, mail o teléfono...'
+              }
               className="w-full pl-9 pr-3 py-2 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
             />
           </div>
@@ -529,7 +568,10 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
         </div>
 
         {/* Contacts Table */}
-        <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden shadow-2xs">
+        <div
+          style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+          className="border rounded-xs overflow-hidden shadow-2xs"
+        >
           {filteredList.length === 0 ? (
             <div className="p-10 text-center space-y-2 text-[#6F6860]">
               <p className="text-sm font-semibold text-[#18231C]">No se encontraron contactos con este filtro.</p>
