@@ -52,7 +52,15 @@ import {
 } from './services/firebase';
 import { doc, deleteDoc } from 'firebase/firestore';
 import { ensureMasterAdminInitialized } from './utils/authInit';
-import { hasAdminPanelAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess } from './utils/permissions';
+import {
+  hasAdminPanelAccess,
+  hasRRHHAccess,
+  hasCostsAccess,
+  hasSalesAccess,
+  hasPricingAccess,
+  hasDashboardsAccess,
+  DashboardHubSectionKey,
+} from './utils/permissions';
 import { trackAddToCart } from './utils/analytics';
 import { Navbar } from './components/Navbar';
 import { LandingHero } from './components/LandingHero';
@@ -60,12 +68,14 @@ import { CatalogView } from './components/CatalogView';
 import { ProductDetailView } from './components/ProductDetailView';
 import { LookbookView } from './components/LookbookView';
 import { AuthView } from './components/AuthView';
-import { AdminPanel } from './components/AdminPanel';
+import { AdminPanel, AdminTabKey } from './components/AdminPanel';
 import { CRMView, CRMTabKey } from './components/crm/CRMView';
 import { RRHHView } from './components/rrhh/RRHHView';
-import { CostsHubView } from './components/costs/CostsHubView';
+import { CostsHubView, CostsSubTab } from './components/costs/CostsHubView';
 import { SalesHubView } from './components/sales/SalesHubView';
+import { PricingHubView } from './components/pricing/PricingHubView';
 import { ContactsHubView } from './components/contacts/ContactsHubView';
+import { DashboardsHubView } from './components/dashboards/DashboardsHubView';
 import { ClientUniformSimulatorView } from './components/client/ClientUniformSimulatorView';
 import { ClientSizingPortalView } from './components/client/ClientSizingPortalView';
 import { ClientOrderStatusView } from './components/client/ClientOrderStatusView';
@@ -388,7 +398,20 @@ export default function App() {
           if (prev.length === remoteProducts.length) {
             const hasDifference = remoteProducts.some((rp, i) => {
               const p = prev[i];
-              return !p || p.id !== rp.id || p.price !== rp.price || p.corporatePrice !== rp.corporatePrice || p.image !== rp.image;
+              return (
+                !p ||
+                p.id !== rp.id ||
+                p.name !== rp.name ||
+                p.price !== rp.price ||
+                p.corporatePrice !== rp.corporatePrice ||
+                p.image !== rp.image ||
+                Boolean(p.inStock) !== Boolean(rp.inStock) ||
+                p.category !== rp.category ||
+                (p.section || '') !== (rp.section || '') ||
+                (p.subCategory || '') !== (rp.subCategory || '') ||
+                JSON.stringify(p.specialSizeRanges || []) !==
+                  JSON.stringify(rp.specialSizeRanges || [])
+              );
             });
             if (!hasDifference) return prev;
           }
@@ -656,15 +679,15 @@ export default function App() {
   // 'sizing_portal'     -> Client digital employee sizing portal
   // 'order_tracking'    -> Client live order status view (Kanban phase tracking)
   // 'hub'               -> Internal staff & admin hub with large action cards
-  const [viewMode, setViewMode] = useState<'landing' | 'auth' | 'catalog' | 'product_detail' | 'admin' | 'lookbook' | 'crm' | 'rrhh' | 'costs' | 'sales' | 'contacts' | 'uniform_simulator' | 'sizing_portal' | 'order_tracking' | 'hub'>(() => {
+  const [viewMode, setViewMode] = useState<'landing' | 'auth' | 'catalog' | 'product_detail' | 'admin' | 'lookbook' | 'crm' | 'rrhh' | 'costs' | 'sales' | 'pricing' | 'contacts' | 'dashboards' | 'uniform_simulator' | 'sizing_portal' | 'order_tracking' | 'hub'>(() => {
     if (launchedWithCleanLogin) return 'auth';
     try {
       const saved = sessionStorage.getItem('pampero_active_view');
-      const internalViews = ['admin', 'hub', 'crm', 'rrhh', 'costs', 'sales', 'contacts'];
+      const internalViews = ['admin', 'hub', 'crm', 'rrhh', 'costs', 'sales', 'pricing', 'contacts', 'dashboards'];
       if (saved && internalViews.includes(saved) && !userSession) {
         return 'landing';
       }
-      if (saved && ['landing', 'auth', 'catalog', 'product_detail', 'admin', 'lookbook', 'crm', 'rrhh', 'costs', 'sales', 'contacts', 'uniform_simulator', 'sizing_portal', 'order_tracking', 'hub'].includes(saved)) {
+      if (saved && ['landing', 'auth', 'catalog', 'product_detail', 'admin', 'lookbook', 'crm', 'rrhh', 'costs', 'sales', 'pricing', 'contacts', 'dashboards', 'uniform_simulator', 'sizing_portal', 'order_tracking', 'hub'].includes(saved)) {
         return saved as any;
       }
     } catch {}
@@ -672,11 +695,29 @@ export default function App() {
   });
   const [authInitialTab, setAuthInitialTab] = useState<'login' | 'register' | 'admin'>('login');
   const [authInitialType, setAuthInitialType] = useState<'consumidor' | 'empresa'>('consumidor');
-  const [adminInitialTab, setAdminInitialTab] = useState<
-    | 'promos'
-    | 'rrhh_admin'
-    | undefined
-  >(undefined);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTabKey | undefined>(undefined);
+  const [dashboardsInitialSection, setDashboardsInitialSection] = useState<DashboardHubSectionKey>('resumen');
+  const [costsInitialTab, setCostsInitialTab] = useState<CostsSubTab | undefined>(undefined);
+
+  const openDashboards = (section: DashboardHubSectionKey = 'resumen') => {
+    setDashboardsInitialSection(section);
+    setViewMode('dashboards');
+  };
+
+  const openCostsModule = (tab?: CostsSubTab) => {
+    setCostsInitialTab(tab);
+    setViewMode('costs');
+  };
+
+  const openCRMModule = (tab: CRMTabKey = 'overview') => {
+    setCrmActiveTab(tab);
+    setViewMode('crm');
+  };
+
+  const openAdminModule = (tab?: AdminTabKey) => {
+    setAdminInitialTab(tab);
+    setViewMode('admin');
+  };
 
   useEffect(() => {
     try {
@@ -729,6 +770,38 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // Global navigation bridge for custom extra buttons configured from Panel de Control
+  useEffect(() => {
+    const handleModuleNavigate = (ev: Event) => {
+      const target = (ev as CustomEvent<{ target?: string }>)?.detail?.target;
+      if (!target) return;
+      if (target === 'hub') {
+        setViewMode('hub');
+      } else if (target === 'dashboards' && hasDashboardsAccess(userSession)) {
+        openDashboards('resumen');
+      } else if (target === 'sales' && hasSalesAccess(userSession)) {
+        setViewMode('sales');
+      } else if (target === 'costs' && hasCostsAccess(userSession)) {
+        openCostsModule('costs');
+      } else if (target === 'crm') {
+        openCRMModule('overview');
+      } else if (target === 'pricing' && hasPricingAccess(userSession)) {
+        setViewMode('pricing');
+      } else if (target === 'contacts' && (userSession?.role === 'admin' || userSession?.role === 'employee')) {
+        setViewMode('contacts');
+      } else if (target === 'rrhh' && hasRRHHAccess(userSession)) {
+        setViewMode('rrhh');
+      } else if (target === 'admin' && hasAdminPanelAccess(userSession)) {
+        openAdminModule(undefined);
+      } else if (target === 'catalog') {
+        setViewMode('catalog');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('pampero:navigate', handleModuleNavigate as EventListener);
+    return () => window.removeEventListener('pampero:navigate', handleModuleNavigate as EventListener);
+  }, [userSession]);
 
   useEffect(() => {
     const navState = {
@@ -966,6 +1039,8 @@ export default function App() {
             JSON.stringify(prev.crmTabs || []) !== JSON.stringify(match.crmTabs || []) ||
             JSON.stringify(prev.salesTabs || []) !== JSON.stringify(match.salesTabs || []) ||
             Boolean(prev.salesTabsConfigured) !== Boolean(match.salesTabsConfigured) ||
+            JSON.stringify(prev.pricingTabs || []) !== JSON.stringify(match.pricingTabs || []) ||
+            Boolean(prev.pricingTabsConfigured) !== Boolean(match.pricingTabsConfigured) ||
             Boolean(prev.panelTabsConfigured) !== Boolean(match.panelTabsConfigured) ||
             Boolean(prev.rrhhConfigured) !== Boolean(match.rrhhConfigured) ||
             Boolean(prev.canManageRRHH) !== Boolean(match.canManageRRHH) ||
@@ -981,6 +1056,8 @@ export default function App() {
             crmTabs: match.crmTabs,
             salesTabs: match.salesTabs,
             salesTabsConfigured: match.salesTabsConfigured,
+            pricingTabs: match.pricingTabs,
+            pricingTabsConfigured: match.pricingTabsConfigured,
             panelTabsConfigured: match.panelTabsConfigured,
             rrhhConfigured: match.rrhhConfigured,
             canManageRRHH: match.canManageRRHH,
@@ -1023,7 +1100,9 @@ export default function App() {
         'rrhh',
         'costs',
         'sales',
+        'pricing',
         'contacts',
+        'dashboards',
         'catalog',
         'landing',
         'product_detail',
@@ -1044,12 +1123,18 @@ export default function App() {
       } else if (viewMode === 'sales' && !hasSalesAccess(userSession)) {
         replaceNextHistoryRef.current = true;
         setViewMode('hub');
+      } else if (viewMode === 'pricing' && !hasPricingAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
+        setViewMode('hub');
       } else if (viewMode === 'rrhh' && !hasRRHHAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
+        setViewMode('hub');
+      } else if (viewMode === 'dashboards' && !hasDashboardsAccess(userSession)) {
         replaceNextHistoryRef.current = true;
         setViewMode('hub');
       }
     } else {
-      const restrictedInternalViews: Array<typeof viewMode> = ['hub', 'admin', 'crm', 'rrhh', 'costs', 'sales', 'contacts'];
+      const restrictedInternalViews: Array<typeof viewMode> = ['hub', 'admin', 'crm', 'rrhh', 'costs', 'sales', 'pricing', 'contacts', 'dashboards'];
       if (restrictedInternalViews.includes(viewMode)) {
         replaceNextHistoryRef.current = true;
         setViewMode(userSession ? 'catalog' : 'landing');
@@ -1470,6 +1555,10 @@ export default function App() {
             onUpdateLookbook={handleUpdateLookbook}
             userSession={userSession}
             initialTab={adminInitialTab}
+            onOpenPricingModule={() => {
+              setAdminInitialTab(undefined);
+              setViewMode('pricing');
+            }}
             onClose={() => {
               setAdminInitialTab(undefined);
               setViewMode('hub');
@@ -1495,6 +1584,7 @@ export default function App() {
               onOpenChat={openChatModal}
               activeTab={crmActiveTab}
               onTabChange={setCrmActiveTab}
+              onOpenDashboards={openDashboards}
             />
           )}
 
@@ -1533,10 +1623,7 @@ export default function App() {
               theme={theme}
               branches={branches}
               onClose={() => setViewMode('hub')}
-              onOpenAdminPanel={() => {
-                setAdminInitialTab('rrhh_admin');
-                setViewMode('admin');
-              }}
+              onOpenAdminPanel={() => openAdminModule('rrhh_admin')}
             />
           )}
 
@@ -1546,17 +1633,38 @@ export default function App() {
               userSession={userSession}
               theme={theme}
               branches={branches}
-              onClose={() => setViewMode('hub')}
+              initialTab={costsInitialTab}
+              onOpenDashboards={openDashboards}
+              onOpenSales={() => setViewMode('sales')}
+              onClose={() => {
+                setCostsInitialTab(undefined);
+                setViewMode('hub');
+              }}
             />
           )}
 
-          {/* VIEW 10C2: MÓDULO VENTA (Cierres Dragonfish, Empresas, No Venta, Cta Cte y Tableros) */}
+          {/* VIEW 10C2: MÓDULO VENTA (Cierres Dragonfish, Empresas, No Venta, Cta Cte y Bases) */}
           {viewMode === 'sales' && userSession && hasSalesAccess(userSession) && (
             <SalesHubView
               userSession={userSession}
               theme={theme}
               branches={branches}
               products={products}
+              onOpenDashboards={openDashboards}
+              onOpenCosts={() => openCostsModule('costs')}
+              onOpenSalesAdmin={() => openAdminModule('sales_studio')}
+              onClose={() => setViewMode('hub')}
+            />
+          )}
+
+          {/* VIEW 10C3: MÓDULO PRECIOS, PROVEEDORES & COTIZADOR */}
+          {viewMode === 'pricing' && userSession && hasPricingAccess(userSession) && (
+            <PricingHubView
+              userSession={userSession}
+              theme={theme}
+              products={products}
+              onUpdateProducts={handleUpdateProducts}
+              onOpenAdminPricing={() => openAdminModule('prices')}
               onClose={() => setViewMode('hub')}
             />
           )}
@@ -1566,6 +1674,24 @@ export default function App() {
             <ContactsHubView
               userSession={userSession}
               theme={theme}
+              onOpenDashboards={openDashboards}
+              onOpenCosts={() => openCostsModule('invoices')}
+              onClose={() => setViewMode('hub')}
+            />
+          )}
+
+          {/* VIEW 10E: CENTRO DE TABLEROS UNIFICADO */}
+          {viewMode === 'dashboards' && userSession && hasDashboardsAccess(userSession) && (
+            <DashboardsHubView
+              userSession={userSession}
+              theme={theme}
+              branches={branches}
+              initialSection={dashboardsInitialSection}
+              onOpenSales={() => setViewMode('sales')}
+              onOpenCosts={openCostsModule}
+              onOpenCRM={openCRMModule}
+              onOpenPricing={() => setViewMode('pricing')}
+              onOpenAdminTab={openAdminModule}
               onClose={() => setViewMode('hub')}
             />
           )}
@@ -1575,18 +1701,14 @@ export default function App() {
             <HubView
               userSession={userSession}
               theme={theme}
-              onOpenCRM={() => {
-                setCrmActiveTab('overview');
-                setViewMode('crm');
-              }}
+              onOpenCRM={() => openCRMModule('overview')}
               onOpenRRHH={() => setViewMode('rrhh')}
-              onOpenCosts={() => setViewMode('costs')}
+              onOpenCosts={() => openCostsModule('costs')}
               onOpenSales={() => setViewMode('sales')}
+              onOpenPricing={() => setViewMode('pricing')}
               onOpenContacts={() => setViewMode('contacts')}
-              onOpenAdmin={() => {
-                setAdminInitialTab(undefined);
-                setViewMode('admin');
-              }}
+              onOpenDashboards={() => openDashboards('resumen')}
+              onOpenAdmin={() => openAdminModule(undefined)}
               onOpenCatalog={() => setViewMode('catalog')}
               onLogout={handleLogout}
               onOpenProfile={() => setIsProfileOpen(true)}
@@ -1597,8 +1719,8 @@ export default function App() {
           )}
         </main>
 
-      {/* Footer (only shown on public storefront / client views, hidden on internal Hub/CRM/RRHH/Costs/Sales/Contacts/Admin workspaces) */}
-      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'contacts' || viewMode === 'admin') && (
+      {/* Footer (only shown on public storefront / client views, hidden on internal workspaces) */}
+      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards' || viewMode === 'admin') && (
         <Footer
           theme={theme}
           branches={branches}
@@ -1623,7 +1745,7 @@ export default function App() {
       )}
 
       {/* Admin Floating Quick Access Button (only outside internal workspaces) */}
-      {userSession?.role === 'admin' && !(viewMode === 'admin' || viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'contacts') && (
+      {userSession?.role === 'admin' && !(viewMode === 'admin' || viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards') && (
         <button
           id="btn-admin-floating-quick"
           type="button"
@@ -1659,7 +1781,7 @@ export default function App() {
       )}
 
       {/* Floating WhatsApp Contact Button (public storefront / client views only) */}
-      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'contacts' || viewMode === 'admin') && (
+      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards' || viewMode === 'admin') && (
         <a
           href={`https://wa.me/5492615276713?text=Hola%20Pampero%20Gran%20Mendoza,%20quisiera%20hacer%20una%20consulta%20directa%20sobre%20su%20cat%C3%A1logo.`}
           target="_blank"

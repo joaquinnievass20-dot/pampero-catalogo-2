@@ -1,5 +1,6 @@
 import {
   DragonfishParserConfig,
+  PriceListItem,
   Product,
   SalesBaseProductoItem,
   SalesBatchRecord,
@@ -333,11 +334,12 @@ export interface UnifiedProductDictionary {
 
 export const buildProductDictionary = (
   baseProducto: SalesBaseProductoItem[],
-  catalogProducts: Product[]
+  catalogProducts: Product[],
+  priceListItems: PriceListItem[] = []
 ): UnifiedProductDictionary => {
   const byCode = new Map<string, SalesBaseProductoItem>();
 
-  // 1. Catálogo / Carga de precios primero
+  // 1. Catálogo Público primero
   (catalogProducts || []).forEach((p) => {
     const code = String(p.code || p.id || '').trim();
     if (!code) return;
@@ -350,7 +352,23 @@ export const buildProductDictionary = (
     });
   });
 
-  // 2. Base_Producto (planilla subida) toma prioridad en Nombre Oficial y Sector, preservando precio de catálogo si existe
+  // 2. Lista de Precios Maestra (price_list_items) — sincroniza artículos y precios oficiales
+  (priceListItems || []).forEach((item) => {
+    const code = String(item.code || '').trim();
+    if (!code) return;
+    const key = code.toUpperCase();
+    const existing = byCode.get(key);
+    byCode.set(key, {
+      code,
+      name: String(item.name || '').trim() || existing?.name || '',
+      sector: mapCategoryToSector(item.sector) || existing?.sector || 'GENERAL',
+      price: Number(item.lista) || existing?.price,
+      corpPrice: Number(item.empSinIva) || existing?.corpPrice,
+      updatedAt: item.updatedAt || existing?.updatedAt,
+    });
+  });
+
+  // 3. Base_Producto (planilla subida) mantiene prioridad en Nombre Oficial si existe
   (baseProducto || []).forEach((bp) => {
     const code = String(bp.code || '').trim();
     if (!code) return;

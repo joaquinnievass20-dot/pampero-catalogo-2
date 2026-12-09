@@ -1,51 +1,63 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  CompanyLogoSpec,
   ContactCategory,
   CRMContactRecord,
-  CRMOrder,
-  EmployeeAccount,
-  LeadVisit,
-  RegisteredUser,
-  SupplierOrder,
   ThemeConfig,
   UserSession,
 } from '../../types';
 import {
   deleteCRMContact,
   saveCRMContact,
-  subscribeToCRMContacts,
-  subscribeToCRMOrders,
-  subscribeToFirestoreEmployees,
-  subscribeToFirestoreUsers,
-  subscribeToLeadVisits,
-  subscribeToSupplierOrders,
 } from '../../services/firebase';
-import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
-import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import {
   ensureBranchOperatorSession,
   isBranchAccountSession,
+  resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
+import {
+  UnifiedDirectoryEntry,
+  useUnifiedDirectory,
+} from '../../utils/useUnifiedDirectory';
+import {
+  DashboardHubSectionKey,
+  hasCostsAccess,
+  hasDashboardsAccess,
+} from '../../utils/permissions';
+import { isColorDark } from '../../context/ThemeContext';
 import { PamperoLogo } from '../PamperoLogo';
+import { applyOrderedFilter } from '../../utils/customOrderHelpers';
+import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import {
   ArrowLeft,
+  BarChart3,
   Building2,
   Check,
+  ChevronRight,
   Copy,
+  Download,
   Edit3,
+  FileText,
   Landmark,
+  Layers,
   Mail,
   MapPin,
+  Menu,
   MessageCircle,
+  Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Phone,
   Plus,
   Search,
   Trash2,
   Truck,
+  Upload,
   User,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 
@@ -53,30 +65,34 @@ interface ContactsHubViewProps {
   userSession: UserSession | null;
   theme?: ThemeConfig;
   onClose: () => void;
+  onOpenDashboards?: (section?: DashboardHubSectionKey) => void;
+  onOpenCosts?: () => void;
 }
 
-interface UnifiedContactRow {
-  uid: string;
-  source: 'custom' | 'colaborador' | 'cliente' | 'proveedor';
-  editableRecord?: CRMContactRecord;
-  category: ContactCategory;
-  subCategory?: string;
-  name: string;
-  companyOrOrg?: string;
-  phone?: string;
-  whatsapp?: string;
-  email?: string;
-  cuitOrDni?: string;
-  branch?: string;
-  address?: string;
-  notes?: string;
-}
-
-const CATEGORY_META: Record<ContactCategory, { label: string; badgeClass: string; icon: any }> = {
-  colaborador: { label: 'Colaboradores', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200', icon: Users },
-  cliente: { label: 'Clientes / Empresas', badgeClass: 'bg-blue-50 text-blue-800 border-blue-200', icon: Building2 },
-  proveedor: { label: 'Proveedores', badgeClass: 'bg-amber-50 text-amber-900 border-amber-200', icon: Truck },
-  cuenta_importante: { label: 'Cuentas Importantes', badgeClass: 'bg-purple-50 text-purple-900 border-purple-200', icon: Landmark },
+const CATEGORY_META: Record<
+  ContactCategory,
+  { label: string; badgeClass: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  colaborador: {
+    label: 'Colaboradores',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    icon: Users,
+  },
+  cliente: {
+    label: 'Clientes / Empresas',
+    badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+    icon: Building2,
+  },
+  proveedor: {
+    label: 'Proveedores',
+    badgeClass: 'bg-amber-50 text-amber-900 border-amber-200',
+    icon: Truck,
+  },
+  cuenta_importante: {
+    label: 'Cuentas Importantes',
+    badgeClass: 'bg-purple-50 text-purple-900 border-purple-200',
+    icon: Landmark,
+  },
 };
 
 const IMPORTANT_SUBCATEGORIES = [
@@ -90,20 +106,28 @@ const IMPORTANT_SUBCATEGORIES = [
   'Otro Organismo / Cuenta Clave',
 ];
 
-export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, theme, onClose }) => {
-  const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
-
-  const [customContacts, setCustomContacts] = useState<CRMContactRecord[]>([]);
-  const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
-  const [users, setUsers] = useState<RegisteredUser[]>([]);
-  const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
-  const [leadVisits, setLeadVisits] = useState<LeadVisit[]>([]);
-  const [supplierOrders, setSupplierOrders] = useState<SupplierOrder[]>([]);
+export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
+  userSession,
+  theme,
+  onClose,
+  onOpenDashboards,
+  onOpenCosts,
+}) => {
+  const {
+    entries: unifiedList,
+    configuredBranchNames,
+  } = useUnifiedDirectory();
+  const { employees: staffEmployees, activeOperator } = useIndividualCollaborators();
+  const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
+  const operatorName = resolveActorDisplayName(userSession, activeOperator, staffEmployees);
 
   const [categoryFilter, setCategoryFilter] = useState<'todos' | ContactCategory>('todos');
   const [branchFilter, setBranchFilter] = useState<string>('todos');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
 
   const [showModal, setShowModal] = useState(false);
   const [editingRecord, setEditingRecord] = useState<CRMContactRecord | null>(null);
@@ -122,158 +146,142 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
   const [formNotes, setFormNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  useEffect(() => {
-    const u1 = subscribeToCRMContacts(setCustomContacts);
-    const u2 = subscribeToFirestoreEmployees(setEmployees);
-    const u3 = subscribeToFirestoreUsers(setUsers);
-    const u4 = subscribeToCRMOrders(setCrmOrders);
-    const u5 = subscribeToLeadVisits(setLeadVisits);
-    const u6 = subscribeToSupplierOrders(setSupplierOrders);
-    return () => {
-      u1();
-      u2();
-      u3();
-      u4();
-      u5();
-      u6();
+  // Ficha Técnica de Logo (solo para contactos de Empresa)
+  const [logoModalEntry, setLogoModalEntry] = useState<UnifiedDirectoryEntry | null>(null);
+  const [logoTechnique, setLogoTechnique] = useState('Bordado');
+  const [logoMaterial, setLogoMaterial] = useState('');
+  const [logoDimensions, setLogoDimensions] = useState('');
+  const [logoPlacement, setLogoPlacement] = useState('');
+  const [logoColors, setLogoColors] = useState('');
+  const [logoMatrixCode, setLogoMatrixCode] = useState('');
+  const [logoEstimatedCost, setLogoEstimatedCost] = useState('');
+  const [logoNotes, setLogoNotes] = useState('');
+  const [logoPdfUrl, setLogoPdfUrl] = useState<string | undefined>(undefined);
+  const [logoPdfName, setLogoPdfName] = useState<string | undefined>(undefined);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [isSavingLogo, setIsSavingLogo] = useState(false);
+
+  const isCompanyContact = (row: UnifiedDirectoryEntry): boolean => {
+    if (row.category !== 'cliente') return false;
+    const sub = (row.subCategory || '').trim().toLowerCase();
+    if (sub === 'consumidor final' || sub === 'particular') return false;
+    return true;
+  };
+
+  const openLogoSpecModal = (row: UnifiedDirectoryEntry) => {
+    const spec = row.logoSpec || row.editableRecord?.logoSpec;
+    setLogoModalEntry(row);
+    setLogoTechnique(spec?.technique || 'Bordado');
+    setLogoMaterial(spec?.material || '');
+    setLogoDimensions(spec?.dimensions || '');
+    setLogoPlacement(spec?.placement || '');
+    setLogoColors(spec?.colors || '');
+    setLogoMatrixCode(spec?.stitchOrMatrixCode || '');
+    setLogoEstimatedCost(spec?.estimatedUnitCost ? String(spec.estimatedUnitCost) : '');
+    setLogoNotes(spec?.notes || '');
+    setLogoPdfUrl(spec?.pdfUrl);
+    setLogoPdfName(spec?.pdfName);
+    setLogoError(null);
+  };
+
+  const handleLogoPdfChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setLogoError('Seleccioná un archivo en formato PDF.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setLogoError('El PDF del logo no debe superar los 10MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setLogoPdfUrl(reader.result as string);
+      setLogoPdfName(file.name);
+      setLogoError(null);
     };
-  }, []);
+    reader.readAsDataURL(file);
+  };
 
-  const unifiedList = useMemo<UnifiedContactRow[]>(() => {
-    const rows: UnifiedContactRow[] = [];
-    const seenKeys = new Set<string>();
+  const handleSaveLogoSpec = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!logoModalEntry) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para guardar la Ficha de Logo de la empresa.'
+    );
+    if (!auth.ok) return;
 
-    // 1. Custom saved contacts (highest priority so edits/notes win)
-    customContacts.forEach((c) => {
-      const k = `${c.category}:${(c.email || c.name || '').toLowerCase().trim()}`;
-      seenKeys.add(k);
-      rows.push({
-        uid: `custom-${c.id}`,
-        source: 'custom',
-        editableRecord: c,
-        category: c.category,
-        subCategory: c.subCategory,
-        name: fixUtf8Encoding(c.name),
-        companyOrOrg: c.companyOrOrg ? fixUtf8Encoding(c.companyOrOrg) : undefined,
-        phone: c.phone,
-        whatsapp: c.whatsapp,
-        email: c.email,
-        cuitOrDni: c.cuitOrDni,
-        branch: c.branch ? resolveConfiguredBranch(c.branch, true) : undefined,
-        address: c.address ? fixUtf8Encoding(c.address) : undefined,
-        notes: c.notes ? fixUtf8Encoding(c.notes) : undefined,
-      });
-    });
+    setIsSavingLogo(true);
+    setLogoError(null);
+    try {
+      const verifiedActor =
+        (isBranchPC && auth.operatorName) ||
+        resolveActorDisplayName(userSession, activeOperator, staffEmployees);
 
-    // 2. Colaboradores activos
-    employees.forEach((emp) => {
-      const email = String(emp.email || '').trim();
-      const name = fixUtf8Encoding(emp.name || emp.sellerName || email.split('@')[0] || 'Colaborador');
-      const k = `colaborador:${(email || name).toLowerCase()}`;
-      if (seenKeys.has(k)) return;
-      seenKeys.add(k);
-      rows.push({
-        uid: `emp-${emp.id}`,
-        source: 'colaborador',
-        category: 'colaborador',
-        subCategory: emp.sellerRole === 'encargado' ? 'Encargado General' : 'Colaborador Local',
-        name,
-        companyOrOrg: emp.branch ? resolveConfiguredBranch(emp.branch, true) : 'Pampero Gran Mendoza',
-        phone: emp.phone,
-        whatsapp: emp.phone,
-        email,
-        cuitOrDni: undefined,
-        branch: emp.branch ? resolveConfiguredBranch(emp.branch, true) : 'Todas',
-      });
-    });
+      const hasAnyLogoData = Boolean(
+        logoTechnique.trim() ||
+          logoMaterial.trim() ||
+          logoDimensions.trim() ||
+          logoPlacement.trim() ||
+          logoColors.trim() ||
+          logoMatrixCode.trim() ||
+          Number(logoEstimatedCost) > 0 ||
+          logoNotes.trim() ||
+          logoPdfUrl
+      );
 
-    // 3. Clientes registrados + Empresas de Visitas & Pedidos
-    users
-      .filter((u) => u.role === 'client' || (!u.role && u.type !== 'admin' && u.type !== 'empleado'))
-      .forEach((u) => {
-        const displayName = fixUtf8Encoding(u.clientData?.companyName || u.clientData?.fullName || u.name || u.email);
-        const k = `cliente:${(u.email || displayName).toLowerCase().trim()}`;
-        if (seenKeys.has(k)) return;
-        seenKeys.add(k);
-        rows.push({
-          uid: `usr-${u.id}`,
-          source: 'cliente',
-          category: 'cliente',
-          subCategory: u.clientType === 'empresa' ? 'Empresa' : 'Consumidor Final',
-          name: displayName,
-          companyOrOrg: u.clientData?.companyName ? fixUtf8Encoding(u.clientData.companyName) : undefined,
-          phone: u.phone || u.clientData?.phone,
-          whatsapp: u.phone || u.clientData?.phone,
-          email: u.email,
-          cuitOrDni: u.clientData?.cuit,
-          address: u.clientData?.address ? fixUtf8Encoding(u.clientData.address) : undefined,
-          branch: u.nearestBranch ? resolveConfiguredBranch(u.nearestBranch, true) : undefined,
-        });
-      });
+      const nextLogoSpec: CompanyLogoSpec | undefined = hasAnyLogoData
+        ? {
+            technique: logoTechnique.trim() || undefined,
+            material: logoMaterial.trim() || undefined,
+            dimensions: logoDimensions.trim() || undefined,
+            placement: logoPlacement.trim() || undefined,
+            colors: logoColors.trim() || undefined,
+            stitchOrMatrixCode: logoMatrixCode.trim() || undefined,
+            estimatedUnitCost:
+              logoEstimatedCost.trim() && Number(logoEstimatedCost) > 0
+                ? Number(logoEstimatedCost)
+                : undefined,
+            notes: logoNotes.trim() || undefined,
+            pdfUrl: logoPdfUrl,
+            pdfName: logoPdfName,
+            updatedAt: new Date().toISOString(),
+            updatedBy: verifiedActor,
+          }
+        : undefined;
 
-    crmOrders.forEach((o) => {
-      const nm = fixUtf8Encoding(o.clientName || '').trim();
-      if (!nm) return;
-      const k = `cliente:${(o.clientEmail || nm).toLowerCase()}`;
-      if (seenKeys.has(k)) return;
-      seenKeys.add(k);
-      rows.push({
-        uid: `ord-${o.id}`,
-        source: 'cliente',
+      const baseRec = logoModalEntry.editableRecord;
+      const payload: CRMContactRecord = {
+        id: baseRec?.id || '',
         category: 'cliente',
-        subCategory: o.clientType === 'empresa' ? 'Empresa CRM' : 'Cliente CRM',
-        name: nm,
-        companyOrOrg: o.clientType === 'empresa' ? nm : undefined,
-        phone: o.clientPhone,
-        whatsapp: o.clientPhone,
-        email: o.clientEmail,
-        address: o.companyLocation ? fixUtf8Encoding(o.companyLocation) : undefined,
-        branch: o.branch ? resolveConfiguredBranch(o.branch, true) : undefined,
-      });
-    });
+        subCategory: baseRec?.subCategory || logoModalEntry.subCategory || 'Empresa',
+        name: baseRec?.name || logoModalEntry.name,
+        companyOrOrg: baseRec?.companyOrOrg || logoModalEntry.companyOrOrg || logoModalEntry.name,
+        phone: baseRec?.phone || logoModalEntry.phone,
+        whatsapp: baseRec?.whatsapp || logoModalEntry.whatsapp,
+        email: baseRec?.email || logoModalEntry.email,
+        cuitOrDni: baseRec?.cuitOrDni || logoModalEntry.cuitOrDni,
+        branch: baseRec?.branch || logoModalEntry.branch || 'Todas',
+        address: baseRec?.address || logoModalEntry.address,
+        notes: baseRec?.notes || logoModalEntry.notes,
+        logoSpec: nextLogoSpec,
+        createdBy: baseRec?.createdBy || verifiedActor,
+        createdAt: baseRec?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
 
-    leadVisits.forEach((v) => {
-      const nm = fixUtf8Encoding(v.companyName || '').trim();
-      if (!nm) return;
-      const k = `cliente:${(v.email || nm).toLowerCase()}`;
-      if (seenKeys.has(k)) return;
-      seenKeys.add(k);
-      rows.push({
-        uid: `vis-${v.id}`,
-        source: 'cliente',
-        category: 'cliente',
-        subCategory: v.contactName ? `Contacto: ${fixUtf8Encoding(v.contactName)}` : 'Prospecto Visita',
-        name: v.contactName ? `${nm} (${fixUtf8Encoding(v.contactName)})` : nm,
-        companyOrOrg: nm,
-        phone: v.phone,
-        whatsapp: v.phone,
-        email: v.email,
-        address: v.companyLocation ? fixUtf8Encoding(v.companyLocation) : undefined,
-        branch: v.branch ? resolveConfiguredBranch(v.branch, true) : undefined,
-      });
-    });
-
-    // 4. Proveedores desde Pedidos a Proveedor
-    supplierOrders.forEach((so) => {
-      const sp = fixUtf8Encoding(so.supplierName || '').trim();
-      if (!sp) return;
-      const k = `proveedor:${sp.toLowerCase()}`;
-      if (seenKeys.has(k)) return;
-      seenKeys.add(k);
-      rows.push({
-        uid: `sup-${sp.toLowerCase()}`,
-        source: 'proveedor',
-        category: 'proveedor',
-        subCategory: 'Proveedor Textil / Indumentaria',
-        name: sp,
-        companyOrOrg: sp,
-        branch: so.branchDestination ? resolveConfiguredBranch(so.branchDestination, true) : undefined,
-        notes: so.responsibleStaff ? `Responsable interno: ${fixUtf8Encoding(so.responsibleStaff)}` : undefined,
-      });
-    });
-
-    return rows.sort((a, b) => a.name.localeCompare(b.name));
-  }, [customContacts, employees, users, crmOrders, leadVisits, supplierOrders, resolveConfiguredBranch]);
+      await saveCRMContact(payload);
+      setLogoModalEntry(null);
+    } catch (err) {
+      console.error('Error guardando Ficha de Logo:', err);
+      setLogoError('No se pudo guardar la ficha de logo. Intentá nuevamente.');
+    } finally {
+      setIsSavingLogo(false);
+    }
+  };
 
   const countsByCategory = useMemo(() => {
     const counts: Record<string, number> = {
@@ -294,20 +302,31 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
     return unifiedList.filter((r) => {
       if (categoryFilter !== 'todos' && r.category !== categoryFilter) return false;
       if (branchFilter !== 'todos') {
-        if (!r.branch || (r.branch.toLowerCase() !== 'todas' && !branchMatches(r.branch, branchFilter))) {
+        if (!r.branch || r.branch === 'Todas') {
+          // Mostrar contactos transversales cuando no pertenecen a una única sucursal
+        } else if (!branchMatches(r.branch, branchFilter)) {
           return false;
         }
       }
-      if (!q) return true;
-      return (
-        r.name.toLowerCase().includes(q) ||
-        (r.companyOrOrg || '').toLowerCase().includes(q) ||
-        (r.subCategory || '').toLowerCase().includes(q) ||
-        (r.email || '').toLowerCase().includes(q) ||
-        (r.phone || '').toLowerCase().includes(q) ||
-        (r.cuitOrDni || '').toLowerCase().includes(q) ||
-        (r.notes || '').toLowerCase().includes(q)
-      );
+      if (q) {
+        const hay = [
+          r.name,
+          r.companyOrOrg,
+          r.subCategory,
+          r.phone,
+          r.whatsapp,
+          r.email,
+          r.cuitOrDni,
+          r.branch,
+          r.address,
+          r.notes,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
   }, [unifiedList, categoryFilter, branchFilter, searchQuery]);
 
@@ -327,40 +346,21 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
     setShowModal(true);
   };
 
-  const openEditOrPromoteModal = (row: UnifiedContactRow) => {
-    if (row.editableRecord) {
-      const r = row.editableRecord;
-      setEditingRecord(r);
-      setFormCategory(r.category);
-      setFormSubCategory(r.subCategory || '');
-      setFormName(fixUtf8Encoding(r.name || ''));
-      setFormCompanyOrOrg(fixUtf8Encoding(r.companyOrOrg || ''));
-      setFormPhone(r.phone || '');
-      setFormWhatsapp(r.whatsapp || '');
-      setFormEmail(r.email || '');
-      setFormCuitOrDni(r.cuitOrDni || '');
-      setFormBranch(r.branch ? resolveConfiguredBranch(r.branch, true) : 'Todas');
-      setFormAddress(fixUtf8Encoding(r.address || ''));
-      setFormNotes(fixUtf8Encoding(r.notes || ''));
-    } else {
-      setEditingRecord(null);
-      setFormCategory(row.category);
-      setFormSubCategory(row.subCategory || '');
-      setFormName(row.name || '');
-      setFormCompanyOrOrg(row.companyOrOrg || '');
-      setFormPhone(row.phone || '');
-      setFormWhatsapp(row.whatsapp || '');
-      setFormEmail(row.email || '');
-      setFormCuitOrDni(row.cuitOrDni || '');
-      setFormBranch(row.branch || 'Todas');
-      setFormAddress(row.address || '');
-      setFormNotes(row.notes || '');
-    }
+  const openEditOrPromoteModal = (row: UnifiedDirectoryEntry) => {
+    setEditingRecord(row.editableRecord || null);
+    setFormCategory(row.category);
+    setFormSubCategory(row.subCategory || '');
+    setFormName(row.name || '');
+    setFormCompanyOrOrg(row.companyOrOrg || '');
+    setFormPhone(row.phone || '');
+    setFormWhatsapp(row.whatsapp || '');
+    setFormEmail(row.email || '');
+    setFormCuitOrDni(row.cuitOrDni || '');
+    setFormBranch(row.branch || 'Todas');
+    setFormAddress(row.address || '');
+    setFormNotes(row.notes || '');
     setShowModal(true);
   };
-
-  const { employees: staffEmployees } = useIndividualCollaborators();
-  const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -373,9 +373,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
     if (!auth.ok) return;
 
     setIsSaving(true);
-    const verifiedActor = (isBranchPC && auth.operatorName)
-      ? auth.operatorName
-      : (userSession?.name || userSession?.email || 'Equipo Pampero');
+    const verifiedActor =
+      (isBranchPC && auth.operatorName) ||
+      resolveActorDisplayName(userSession, activeOperator, staffEmployees);
     const payload: CRMContactRecord = {
       id: editingRecord?.id || '',
       category: formCategory,
@@ -389,6 +389,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
       branch: formBranch,
       address: formAddress.trim() || undefined,
       notes: formNotes.trim() || undefined,
+      logoSpec: editingRecord?.logoSpec,
       createdBy: editingRecord?.createdBy || verifiedActor,
       createdAt: editingRecord?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -399,13 +400,13 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
   };
 
   const handleDelete = async (rec: CRMContactRecord) => {
-    if (!confirm(`¿Eliminar el contacto "${rec.name}" de la agenda?`)) return;
     const auth = await ensureBranchOperatorSession(
       userSession,
       staffEmployees,
       'Validá tu contraseña de colaborador para eliminar este contacto.'
     );
     if (!auth.ok) return;
+    setConfirmDeleteId(null);
     await deleteCRMContact(rec.id);
   };
 
@@ -417,303 +418,630 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
   };
 
   const st = theme?.siteTexts;
-  const pageBg = theme?.contactsPageBgColor || '#FAF8F5';
-  const headerBg = theme?.contactsHeaderBgColor || '#18231C';
-  const headerTitleColor = theme?.contactsHeaderTextColor || '#FDB813';
-  const headerSubColor = theme?.contactsHeaderSubColor || '#DCD4C9';
+  const pageBg = theme?.contactsPageBgColor || '#F5F2EC';
+  const sidebarBg = theme?.contactsHeaderBgColor || theme?.sidebarBgColor || '#18231C';
+  const isSidebarDark = isColorDark(sidebarBg);
+  const sidebarText = isSidebarDark ? '#F5F2EC' : '#18231C';
+  const sidebarAccent = theme?.contactsHeaderTextColor || theme?.accentColor || '#FDB813';
+  const sidebarActiveBg = isSidebarDark ? '#24352A' : '#ECE5DC';
   const cardBg = theme?.contactsCardBgColor || '#FFFFFF';
   const cardBorder = theme?.contactsCardBorderColor || '#DCD4C9';
-  const btnBg = theme?.contactsButtonBg || '#FDB813';
-  const btnText = theme?.contactsButtonTextColor || '#18231C';
-  const activeTabBg = theme?.contactsActiveTabBg || '#18231C';
-  const activeTabText = theme?.contactsActiveTabText || '#FDB813';
+  const btnBg = theme?.contactsButtonBg || '#18231C';
+  const btnText = theme?.contactsButtonTextColor || '#FDB813';
+
+  const categoryNavItems = useMemo(() => {
+    const raw: Array<{
+      id: 'todos' | ContactCategory;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      count: number;
+    }> = [
+      {
+        id: 'todos',
+        label: st?.contactsTabTodosText || 'Todos los Contactos',
+        icon: Layers,
+        count: countsByCategory.todos || 0,
+      },
+      {
+        id: 'colaborador',
+        label: st?.contactsTabColaboradoresText || CATEGORY_META.colaborador.label,
+        icon: CATEGORY_META.colaborador.icon,
+        count: countsByCategory.colaborador || 0,
+      },
+      {
+        id: 'cliente',
+        label: st?.contactsTabClientesText || CATEGORY_META.cliente.label,
+        icon: CATEGORY_META.cliente.icon,
+        count: countsByCategory.cliente || 0,
+      },
+      {
+        id: 'proveedor',
+        label: st?.contactsTabProveedoresText || CATEGORY_META.proveedor.label,
+        icon: CATEGORY_META.proveedor.icon,
+        count: countsByCategory.proveedor || 0,
+      },
+      {
+        id: 'cuenta_importante',
+        label: st?.contactsTabCuentasText || CATEGORY_META.cuenta_importante.label,
+        icon: CATEGORY_META.cuenta_importante.icon,
+        count: countsByCategory.cuenta_importante || 0,
+      },
+    ];
+    return applyOrderedFilter(
+      raw,
+      (item) => item.id,
+      theme?.contactsTabOrder,
+      theme?.contactsHiddenTabs
+    );
+  }, [
+    st?.contactsTabTodosText,
+    st?.contactsTabColaboradoresText,
+    st?.contactsTabClientesText,
+    st?.contactsTabProveedoresText,
+    st?.contactsTabCuentasText,
+    countsByCategory,
+    theme?.contactsTabOrder,
+    theme?.contactsHiddenTabs,
+  ]);
+
+  React.useEffect(() => {
+    if (categoryNavItems.length > 0 && !categoryNavItems.some((i) => i.id === categoryFilter)) {
+      setCategoryFilter(categoryNavItems[0].id);
+    }
+  }, [categoryFilter, categoryNavItems]);
+
+  const activeCategoryMeta =
+    categoryNavItems.find((i) => i.id === categoryFilter) ||
+    categoryNavItems[0] || { label: st?.contactsTabTodosText || 'Todos los Contactos', icon: Layers };
+  const ActiveIcon = activeCategoryMeta.icon;
+
+  const canOpenDashboard = Boolean(onOpenDashboards) && hasDashboardsAccess(userSession);
+  const canOpenCostsModule = Boolean(onOpenCosts) && hasCostsAccess(userSession);
 
   return (
     <div
       style={{ backgroundColor: pageBg }}
-      className="min-h-screen text-[#18231C] flex flex-col animate-fadeIn"
+      className="h-screen w-full overflow-hidden flex font-sans text-[#18231C]"
     >
-      {/* Top Bar */}
-      <header
-        style={{ backgroundColor: headerBg }}
-        className="text-[#FAF8F5] px-4 sm:px-8 py-4 border-b border-black/20 flex items-center justify-between gap-4"
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <PamperoLogo
-            customUrl={theme?.customLogoUrl || theme?.logoUrl}
-            height={28}
-            size="sm"
-            navBgColor={headerBg}
-            onDarkBackground
-            variant="light"
-          />
-          <div className="min-w-0">
-            <h1
-              style={{ color: headerTitleColor }}
-              className="font-display font-bold text-base sm:text-lg uppercase tracking-wider truncate"
-            >
-              {st?.contactsTitle || 'Directorio de Contactos'}
-            </h1>
-            <p
-              style={{ color: headerSubColor }}
-              className="text-[11px] opacity-85 truncate"
-            >
-              {st?.contactsSubtitle ||
-                'Colaboradores, Clientes, Proveedores y Cuentas Importantes (ARCA, ATM, Proveedores del Estado, Bancos)'}
-            </p>
-          </div>
-        </div>
+      {/* Mobile Sidebar Backdrop */}
+      {isMobileSidebarOpen && (
+        <div
+          onClick={() => setIsMobileSidebarOpen(false)}
+          className="fixed inset-0 bg-black/50 z-40 md:hidden backdrop-blur-xs"
+        />
+      )}
 
-        <div className="flex items-center gap-2 shrink-0">
+      {/* UNIFIED COLLAPSIBLE DARK LEFT SIDEBAR */}
+      <aside
+        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r border-black/20 shadow-xl md:shadow-none transition-all duration-200 ${
+          isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
+      >
+        <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <PamperoLogo
+              customUrl={theme?.customLogoUrl || theme?.logoUrl}
+              height={28}
+              navBgColor={sidebarBg}
+              onDarkBackground={isSidebarDark}
+            />
+            <div className="min-w-0">
+              <span
+                style={{ color: sidebarAccent }}
+                className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
+              >
+                {st?.contactsTitle || 'CONTACTOS'}
+              </span>
+              <span className="text-[10px] opacity-75 block truncate">
+                {st?.contactsSubtitle || 'Directorio Unificado'}
+              </span>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => openNewModal('cuenta_importante')}
-            style={{ backgroundColor: btnBg, color: btnText }}
-            className="px-3.5 py-2 hover:brightness-105 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
+            onClick={() => setIsDesktopSidebarCollapsed(true)}
+            className="hidden md:flex p-1.5 rounded-xs hover:bg-white/10 opacity-75 hover:opacity-100 cursor-pointer transition-colors"
+            title="Ocultar barra lateral"
           >
-            <Plus className="w-4 h-4" />
-            <span>{st?.contactsNewBtnText || 'Nuevo Contacto'}</span>
+            <PanelLeftClose className="w-4 h-4" />
           </button>
+          <button
+            type="button"
+            onClick={() => setIsMobileSidebarOpen(false)}
+            className="md:hidden p-1.5 rounded-xs hover:bg-white/10 cursor-pointer"
+            title="Cerrar menú"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Sidebar Navigation by Contact Category */}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          <div className="space-y-1">
+            <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+              Directorio por Tipo
+            </p>
+
+            {categoryNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = categoryFilter === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setCategoryFilter(item.id);
+                    setIsMobileSidebarOpen(false);
+                  }}
+                  style={
+                    isActive
+                      ? {
+                          backgroundColor: sidebarActiveBg,
+                          color: sidebarAccent,
+                        }
+                      : undefined
+                  }
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xs text-xs font-bold transition-colors cursor-pointer text-left ${
+                    isActive
+                      ? 'shadow-2xs'
+                      : 'opacity-80 hover:opacity-100 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className="w-4 h-4 shrink-0"
+                      style={isActive ? { color: sidebarAccent } : undefined}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-xs bg-white/10 text-[10px] font-mono tabular-nums">
+                      {item.count}
+                    </span>
+                    {isActive && (
+                      <span
+                        style={{ backgroundColor: sidebarAccent }}
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                      />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1 pt-3 border-t border-white/10">
+            <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+              Alta Rápida
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileSidebarOpen(false);
+                openNewModal('cuenta_importante');
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-90 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+            >
+              <Plus className="w-4 h-4 shrink-0" style={{ color: sidebarAccent }} />
+              <span className="truncate">Nueva Cuenta / Organismo</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileSidebarOpen(false);
+                openNewModal('proveedor');
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+            >
+              <Truck className="w-4 h-4 shrink-0 text-amber-300" />
+              <span className="truncate">Nuevo Proveedor</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileSidebarOpen(false);
+                openNewModal('cliente');
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+            >
+              <Building2 className="w-4 h-4 shrink-0 text-sky-300" />
+              <span className="truncate">Nuevo Cliente / Empresa</span>
+            </button>
+          </div>
+
+          {(canOpenDashboard || canOpenCostsModule) && (
+            <div className="space-y-1 pt-3 border-t border-white/10">
+              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+                Accesos Directos
+              </p>
+              {canOpenDashboard && onOpenDashboards && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileSidebarOpen(false);
+                    onOpenDashboards('resumen');
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" style={{ color: sidebarAccent }} />
+                  <span className="truncate">Centro de Tableros</span>
+                </button>
+              )}
+              {canOpenCostsModule && onOpenCosts && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileSidebarOpen(false);
+                    onOpenCosts();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                >
+                  <Wallet className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <span className="truncate">Costos & Finanzas</span>
+                </button>
+              )}
+            </div>
+          )}
+        </nav>
+
+        {/* Sidebar Footer */}
+        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
+          <div className="px-2 py-1.5 rounded-xs bg-white/5 border border-white/10">
+            <span className="text-[9px] uppercase tracking-widest opacity-60 block">
+              Colaborador Activo
+            </span>
+            <span className="text-xs font-bold block truncate">{operatorName}</span>
+          </div>
+
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors"
+            style={{ backgroundColor: sidebarActiveBg, color: isSidebarDark ? '#FAF8F5' : '#18231C' }}
+            className="w-full py-2 px-3 hover:opacity-90 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">{st?.contactsBackBtnText || 'Volver al Hub'}</span>
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{st?.contactsBackBtnText || 'Volver al Hub'}</span>
           </button>
         </div>
-      </header>
+      </aside>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto p-4 sm:p-6 space-y-4">
-        {/* Category Selector Tabs */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('todos')}
-            style={
-              categoryFilter === 'todos'
-                ? { backgroundColor: activeTabBg, color: activeTabText, borderColor: activeTabBg }
-                : { backgroundColor: cardBg, borderColor: cardBorder }
-            }
-            className={`px-3.5 py-2 rounded-xs border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
-              categoryFilter === 'todos' ? '' : 'text-[#18231C] hover:bg-[#ECE5DC]'
-            }`}
-          >
-            <span>Todos</span>
-            <span className="font-mono tabular-nums text-[11px] opacity-80">({countsByCategory.todos})</span>
-          </button>
+      {/* MAIN WORKSPACE CONTENT AREA */}
+      <div className="flex-1 flex flex-col h-full min-w-0">
+        {/* Crisp White Workspace Bar */}
+        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              className="md:hidden p-2 hover:bg-black/5 rounded-xs text-[#18231C] cursor-pointer"
+              title="Abrir menú lateral"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
 
-          {(Object.keys(CATEGORY_META) as ContactCategory[]).map((cat) => {
-            const meta = CATEGORY_META[cat];
-            const Icon = meta.icon;
-            const active = categoryFilter === cat;
-            return (
+            {isDesktopSidebarCollapsed && (
               <button
-                key={cat}
                 type="button"
-                onClick={() => setCategoryFilter(cat)}
-                style={
-                  active
-                    ? { backgroundColor: activeTabBg, color: activeTabText, borderColor: activeTabBg }
-                    : { backgroundColor: cardBg, borderColor: cardBorder }
-                }
-                className={`px-3.5 py-2 rounded-xs border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
-                  active ? '' : 'text-[#18231C] hover:bg-[#ECE5DC]'
-                }`}
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{meta.label}</span>
-                <span className="font-mono tabular-nums text-[11px] opacity-80">({countsByCategory[cat] || 0})</span>
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
               </button>
-            );
-          })}
-        </div>
+            )}
 
-        {/* Search & Branch Filter */}
-        <div
-          style={{ backgroundColor: cardBg, borderColor: cardBorder }}
-          className="border rounded-xs p-3 flex flex-wrap items-center gap-3"
-        >
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-[#8C827A] absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                st?.contactsSearchPlaceholder ||
-                'Buscar por nombre, organismo, ARCA, ATM, CUIT, mail o teléfono...'
-              }
-              className="w-full pl-9 pr-3 py-2 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
-            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
+                <span>{st?.contactsTitle || 'Directorio de Contactos'}</span>
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>Sincronizado en vivo</span>
+              </div>
+              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
+                <ActiveIcon className="w-5 h-5 shrink-0 text-[#0F766E]" />
+                <span className="truncate">{activeCategoryMeta.label}</span>
+              </h1>
+            </div>
           </div>
 
-          <select
-            value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="px-3 py-2 text-xs border border-[#DCD4C9] rounded-xs bg-white font-semibold text-[#18231C] outline-none cursor-pointer"
-          >
-            <option value="todos">Local: Todos</option>
-            {configuredBranchNames.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <CustomActionButtonsBar
+              buttons={theme?.contactsCustomButtons}
+              fallbackWhatsapp={theme?.whatsappNumber}
+              compact
+            />
 
-          <span className="text-[11px] font-bold uppercase text-[#6F6860] tabular-nums ml-auto">
-            {filteredList.length} contactos
-          </span>
-        </div>
+            <button
+              type="button"
+              onClick={() =>
+                openNewModal(categoryFilter === 'todos' ? 'cuenta_importante' : categoryFilter)
+              }
+              style={{ backgroundColor: btnBg, color: btnText }}
+              className="px-3.5 py-1.5 hover:brightness-105 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{st?.contactsNewBtnText || 'Nuevo Contacto'}</span>
+            </button>
 
-        {/* Contacts Table */}
-        <div
-          style={{ backgroundColor: cardBg, borderColor: cardBorder }}
-          className="border rounded-xs overflow-hidden shadow-2xs"
-        >
-          {filteredList.length === 0 ? (
-            <div className="p-10 text-center space-y-2 text-[#6F6860]">
-              <p className="text-sm font-semibold text-[#18231C]">No se encontraron contactos con este filtro.</p>
-              <p className="text-xs">Podés agregar proveedores del Estado, cuentas de ARCA, ATM, bancos o clientes clave desde "Nuevo Contacto".</p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{st?.contactsBackBtnText || 'Volver al Hub'}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Content Viewport */}
+        <div className="flex-1 overflow-y-scroll min-w-0">
+          <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 space-y-4">
+            {/* Search & Branch Filter */}
+            <div
+              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+              className="border rounded-xs p-3 flex flex-wrap items-center gap-3"
+            >
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-4 h-4 text-[#8C827A] absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    st?.contactsSearchPlaceholder ||
+                    'Buscar por nombre, proveedor, organismo, ARCA, ATM, CUIT, mail o teléfono...'
+                  }
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                />
+              </div>
+
+              <select
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                className="px-3 py-2 text-xs border border-[#DCD4C9] rounded-xs bg-white font-semibold text-[#18231C] outline-none cursor-pointer"
+              >
+                <option value="todos">Local: Todos</option>
+                {configuredBranchNames.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+
+              <span className="text-[11px] font-bold uppercase text-[#6F6860] tabular-nums ml-auto">
+                {filteredList.length} contactos
+              </span>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] uppercase tracking-wider text-[#6F6860]">
-                  <tr>
-                    <th className="p-3 font-bold">Nombre / Organismo</th>
-                    <th className="p-3 font-bold">Categoría</th>
-                    <th className="p-3 font-bold">Teléfono / WhatsApp</th>
-                    <th className="p-3 font-bold">Email</th>
-                    <th className="p-3 font-bold">CUIT / DNI</th>
-                    <th className="p-3 font-bold">Local</th>
-                    <th className="p-3 font-bold text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ECE5DC]">
-                  {filteredList.map((row) => {
-                    const meta = CATEGORY_META[row.category];
-                    const cleanPhone = (row.whatsapp || row.phone || '').replace(/\D/g, '');
-                    return (
-                      <tr key={row.uid} className="hover:bg-[#FAF8F5]/80 transition-colors">
-                        <td className="p-3">
-                          <div className="font-bold text-[#18231C]">{row.name}</div>
-                          {(row.companyOrOrg && row.companyOrOrg !== row.name) && (
-                            <div className="text-[11px] text-[#6F6860]">{row.companyOrOrg}</div>
-                          )}
-                          {row.address && (
-                            <div className="text-[10px] text-[#8C827A] flex items-center gap-1 mt-0.5">
-                              <MapPin className="w-2.5 h-2.5 shrink-0" />
-                              <span>{row.address}</span>
-                            </div>
-                          )}
-                          {row.notes && (
-                            <div className="text-[10px] text-[#4A453F] mt-0.5 italic">{row.notes}</div>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <span className={`inline-flex px-2 py-0.5 rounded-xs border text-[10px] font-bold ${meta.badgeClass}`}>
-                            {meta.label}
-                          </span>
-                          {row.subCategory && (
-                            <span className="block text-[10px] text-[#6F6860] mt-1 font-medium">
-                              {row.subCategory}
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3 font-mono tabular-nums">
-                          {row.phone || row.whatsapp ? (
-                            <div className="flex items-center gap-1.5">
-                              <Phone className="w-3 h-3 text-[#6F6860] shrink-0" />
-                              <span>{row.whatsapp || row.phone}</span>
-                              {cleanPhone.length >= 7 && (
-                                <a
-                                  href={`https://wa.me/${cleanPhone}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="px-1.5 py-0.5 bg-[#25D366]/15 hover:bg-[#25D366]/25 text-emerald-800 rounded-xs text-[10px] font-sans font-bold inline-flex items-center gap-0.5"
-                                  title="Abrir WhatsApp"
-                                >
-                                  <MessageCircle className="w-2.5 h-2.5" />
-                                  <span>WA</span>
-                                </a>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-[#A69E94]">-</span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          {row.email ? (
-                            <div className="flex items-center gap-1.5">
-                              <Mail className="w-3 h-3 text-[#6F6860] shrink-0" />
-                              <span className="truncate max-w-[180px]">{row.email}</span>
-                              <button
-                                type="button"
-                                onClick={() => copyValue(`em-${row.uid}`, row.email)}
-                                className="p-1 hover:bg-[#ECE5DC] rounded-xs text-[#6F6860] cursor-pointer"
-                                title="Copiar email"
-                              >
-                                {copiedId === `em-${row.uid}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[#A69E94]">-</span>
-                          )}
-                        </td>
-                        <td className="p-3 font-mono tabular-nums">
-                          {row.cuitOrDni ? (
-                            <div className="flex items-center gap-1">
-                              <span>{row.cuitOrDni}</span>
-                              <button
-                                type="button"
-                                onClick={() => copyValue(`id-${row.uid}`, row.cuitOrDni)}
-                                className="p-1 hover:bg-[#ECE5DC] rounded-xs text-[#6F6860] cursor-pointer"
-                                title="Copiar CUIT/DNI"
-                              >
-                                {copiedId === `id-${row.uid}` ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[#A69E94]">-</span>
-                          )}
-                        </td>
-                        <td className="p-3 text-[11px] font-medium text-[#4A453F]">
-                          {row.branch || 'General'}
-                        </td>
-                        <td className="p-3 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openEditOrPromoteModal(row)}
-                              className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-bold text-[#18231C] flex items-center gap-1 cursor-pointer"
-                              title={row.editableRecord ? 'Editar contacto' : 'Guardar / completar ficha en agenda'}
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              <span>{row.editableRecord ? 'Editar' : 'Completar'}</span>
-                            </button>
-                            {row.editableRecord && (
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(row.editableRecord!)}
-                                className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-xs cursor-pointer"
-                                title="Eliminar contacto"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
+
+            {/* Contacts Table */}
+            <div
+              style={{ backgroundColor: cardBg, borderColor: cardBorder }}
+              className="border rounded-xs overflow-hidden shadow-2xs"
+            >
+              {filteredList.length === 0 ? (
+                <div className="p-10 text-center space-y-2 text-[#6F6860]">
+                  <p className="text-sm font-semibold text-[#18231C]">
+                    No se encontraron contactos con este filtro.
+                  </p>
+                  <p className="text-xs">
+                    Podés agregar proveedores, clientes o cuentas de ARCA, ATM y bancos desde "Nuevo Contacto".
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] uppercase tracking-wider text-[#6F6860]">
+                      <tr>
+                        <th className="p-3 font-bold">Nombre / Organismo</th>
+                        <th className="p-3 font-bold">Categoría</th>
+                        <th className="p-3 font-bold">Teléfono / WhatsApp</th>
+                        <th className="p-3 font-bold">Email</th>
+                        <th className="p-3 font-bold">CUIT / DNI</th>
+                        <th className="p-3 font-bold">Local</th>
+                        <th className="p-3 font-bold text-right">Acciones</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECE5DC]">
+                      {filteredList.map((row) => {
+                        const meta = CATEGORY_META[row.category];
+                        const cleanPhone = (row.whatsapp || row.phone || '').replace(/\D/g, '');
+                        return (
+                          <tr key={row.uid} className="hover:bg-[#FAF8F5]/80 transition-colors">
+                            <td className="p-3">
+                              <div className="font-bold text-[#18231C]">{row.name}</div>
+                              {row.companyOrOrg && row.companyOrOrg !== row.name && (
+                                <div className="text-[11px] text-[#6F6860]">{row.companyOrOrg}</div>
+                              )}
+                              {row.address && (
+                                <div className="text-[10px] text-[#8C827A] flex items-center gap-1 mt-0.5">
+                                  <MapPin className="w-2.5 h-2.5 shrink-0" />
+                                  <span>{row.address}</span>
+                                </div>
+                              )}
+                              {row.notes && (
+                                <div className="text-[10px] text-[#4A453F] mt-0.5 italic">{row.notes}</div>
+                              )}
+                              {isCompanyContact(row) && row.logoSpec && (
+                                <div className="mt-1.5 inline-flex items-center flex-wrap gap-1.5 px-2 py-0.5 bg-purple-50 border border-purple-200 rounded-xs text-[10px] text-purple-950 font-semibold">
+                                  <Palette className="w-3 h-3 text-purple-700 shrink-0" />
+                                  <span>
+                                    Logo: {row.logoSpec.technique || 'Especificación cargada'}
+                                    {row.logoSpec.dimensions ? ` · ${row.logoSpec.dimensions}` : ''}
+                                    {row.logoSpec.colors ? ` · ${row.logoSpec.colors}` : ''}
+                                  </span>
+                                  {row.logoSpec.pdfUrl && (
+                                    <a
+                                      href={row.logoSpec.pdfUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      download={row.logoSpec.pdfName || `Logo_${row.name}.pdf`}
+                                      className="underline font-bold text-purple-800 hover:text-purple-950"
+                                    >
+                                      PDF
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-xs border text-[10px] font-bold ${meta.badgeClass}`}
+                              >
+                                {meta.label}
+                              </span>
+                              {row.subCategory && (
+                                <span className="block text-[10px] text-[#6F6860] mt-1 font-medium">
+                                  {row.subCategory}
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-3 font-mono tabular-nums">
+                              {row.phone || row.whatsapp ? (
+                                <div className="flex items-center gap-1.5">
+                                  <Phone className="w-3 h-3 text-[#6F6860] shrink-0" />
+                                  <span>{row.whatsapp || row.phone}</span>
+                                  {cleanPhone.length >= 7 && (
+                                    <a
+                                      href={`https://wa.me/${cleanPhone}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-1.5 py-0.5 bg-[#25D366]/15 hover:bg-[#25D366]/25 text-emerald-800 rounded-xs text-[10px] font-sans font-bold inline-flex items-center gap-0.5"
+                                      title="Abrir WhatsApp"
+                                    >
+                                      <MessageCircle className="w-2.5 h-2.5" />
+                                      <span>WA</span>
+                                    </a>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-[#A69E94]">-</span>
+                              )}
+                            </td>
+                            <td className="p-3">
+                              {row.email ? (
+                                <div className="flex items-center gap-1.5">
+                                  <Mail className="w-3 h-3 text-[#6F6860] shrink-0" />
+                                  <span className="truncate max-w-[180px]">{row.email}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyValue(`em-${row.uid}`, row.email)}
+                                    className="p-1 hover:bg-[#ECE5DC] rounded-xs text-[#6F6860] cursor-pointer"
+                                    title="Copiar email"
+                                  >
+                                    {copiedId === `em-${row.uid}` ? (
+                                      <Check className="w-3 h-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[#A69E94]">-</span>
+                              )}
+                            </td>
+                            <td className="p-3 font-mono tabular-nums">
+                              {row.cuitOrDni ? (
+                                <div className="flex items-center gap-1">
+                                  <span>{row.cuitOrDni}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyValue(`id-${row.uid}`, row.cuitOrDni)}
+                                    className="p-1 hover:bg-[#ECE5DC] rounded-xs text-[#6F6860] cursor-pointer"
+                                    title="Copiar CUIT/DNI"
+                                  >
+                                    {copiedId === `id-${row.uid}` ? (
+                                      <Check className="w-3 h-3 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[#A69E94]">-</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-[11px] font-medium text-[#4A453F]">
+                              {row.branch || 'General'}
+                            </td>
+                            <td className="p-3 text-right">
+                              <div className="inline-flex items-center gap-1 flex-wrap justify-end">
+                                {isCompanyContact(row) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openLogoSpecModal(row)}
+                                    className={`px-2 py-1 border rounded-xs text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                                      row.logoSpec
+                                        ? 'bg-purple-50 hover:bg-purple-100 border-purple-300 text-purple-950'
+                                        : 'bg-[#FAF8F5] hover:bg-purple-50 border-[#DCD4C9] text-[#18231C]'
+                                    }`}
+                                    title={
+                                      row.logoSpec
+                                        ? 'Ver / editar Ficha Técnica de Logo de esta empresa'
+                                        : 'Cargar Ficha Técnica de Logo y PDF de esta empresa'
+                                    }
+                                  >
+                                    <Palette className="w-3 h-3 text-purple-700" />
+                                    <span>{row.logoSpec ? 'Ficha Logo ✓' : 'Ficha Logo'}</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditOrPromoteModal(row)}
+                                  className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-bold text-[#18231C] flex items-center gap-1 cursor-pointer"
+                                  title={
+                                    row.editableRecord
+                                      ? 'Editar contacto'
+                                      : 'Guardar / completar ficha en agenda'
+                                  }
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>{row.editableRecord ? 'Editar' : 'Completar'}</span>
+                                </button>
+                                {row.editableRecord && (
+                                  confirmDeleteId === row.editableRecord.id ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDelete(row.editableRecord!)}
+                                        className="px-2 py-1 bg-rose-600 text-white text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                                      >
+                                        Sí
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteId(null)}
+                                        className="px-2 py-1 bg-white border border-[#DCD4C9] text-[10px] font-bold rounded-xs cursor-pointer"
+                                      >
+                                        No
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(row.editableRecord!.id)}
+                                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-xs cursor-pointer"
+                                      title="Eliminar contacto"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
-      </main>
+      </div>
 
       {/* Modal Crear / Editar Contacto */}
       {showModal && (
@@ -724,7 +1052,11 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                 <User className="w-4 h-4 text-[#FDB813]" />
                 <span>{editingRecord ? 'Editar Contacto' : 'Guardar Contacto en Agenda'}</span>
               </h3>
-              <button type="button" onClick={() => setShowModal(false)} className="text-white/70 hover:text-white cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="text-white/70 hover:text-white cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -732,7 +1064,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
             <form onSubmit={handleSave} className="p-5 space-y-3.5 overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Categoría *</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Categoría *
+                  </label>
                   <select
                     value={formCategory}
                     onChange={(e) => {
@@ -752,7 +1086,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Subcategoría / Tipo</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Subcategoría / Tipo
+                  </label>
                   <input
                     type="text"
                     list="contact-subcategories"
@@ -771,7 +1107,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Nombre / Titular *</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Nombre / Titular *
+                  </label>
                   <input
                     type="text"
                     required
@@ -782,7 +1120,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Empresa / Organismo</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Empresa / Organismo
+                  </label>
                   <input
                     type="text"
                     value={formCompanyOrOrg}
@@ -795,7 +1135,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Teléfono</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Teléfono
+                  </label>
                   <input
                     type="text"
                     value={formPhone}
@@ -805,7 +1147,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">WhatsApp</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    WhatsApp
+                  </label>
                   <input
                     type="text"
                     value={formWhatsapp}
@@ -818,7 +1162,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Email</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Email
+                  </label>
                   <input
                     type="email"
                     value={formEmail}
@@ -828,7 +1174,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">CUIT / DNI / N° Cuenta</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    CUIT / DNI / N° Cuenta
+                  </label>
                   <input
                     type="text"
                     value={formCuitOrDni}
@@ -841,7 +1189,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Local Vinculado</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Local Vinculado
+                  </label>
                   <select
                     value={formBranch}
                     onChange={(e) => setFormBranch(e.target.value)}
@@ -856,7 +1206,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Dirección</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Dirección
+                  </label>
                   <input
                     type="text"
                     value={formAddress}
@@ -868,7 +1220,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
               </div>
 
               <div>
-                <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Notas / Datos Clave (CBU, Alias, Usuario Portal, Horarios)</label>
+                <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                  Notas / Datos Clave (CBU, Alias, Usuario Portal, Horarios)
+                </label>
                 <textarea
                   rows={2}
                   value={formNotes}
@@ -892,6 +1246,229 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({ userSession, t
                   className="px-5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold uppercase rounded-xs cursor-pointer disabled:opacity-50"
                 >
                   {isSaving ? 'Guardando...' : 'Guardar Contacto'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Ficha Técnica de Logo (Exclusivo para Empresas) */}
+      {logoModalEntry && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xl max-w-xl w-full overflow-hidden flex flex-col max-h-[92vh]">
+            <div className="bg-[#18231C] px-5 py-4 flex items-center justify-between text-white">
+              <div className="min-w-0">
+                <span className="text-[10px] font-black uppercase tracking-widest text-[#FDB813] block">
+                  Ficha Técnica de Logo — Empresa
+                </span>
+                <h3 className="font-bold text-sm uppercase tracking-wider truncate mt-0.5 flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-[#FDB813] shrink-0" />
+                  <span className="truncate">{logoModalEntry.companyOrOrg || logoModalEntry.name}</span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLogoModalEntry(null)}
+                className="text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLogoSpec} className="p-5 space-y-3.5 overflow-y-auto text-xs">
+              <div className="p-2.5 bg-purple-50/70 border border-purple-200 rounded-xs text-[11px] text-purple-950">
+                Esta ficha queda sincronizada con el <strong>Cotizador</strong>: cuando coticen para esta empresa, los vendedores verán al instante las especificaciones y el PDF del logo.
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Técnica / Aplicación
+                  </label>
+                  <select
+                    value={logoTechnique}
+                    onChange={(e) => setLogoTechnique(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs bg-white font-bold outline-none"
+                  >
+                    <option value="Bordado">Bordado</option>
+                    <option value="DTF">DTF</option>
+                    <option value="Serigrafía">Serigrafía</option>
+                    <option value="Sublimado">Sublimado</option>
+                    <option value="Vinilo Termotransferible">Vinilo Termotransferible</option>
+                    <option value="Transfer">Transfer</option>
+                    <option value="Aplique / Parche">Aplique / Parche</option>
+                    <option value="Mixto (Bordado + Estampado)">Mixto (Bordado + Estampado)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Material
+                  </label>
+                  <input
+                    type="text"
+                    value={logoMaterial}
+                    onChange={(e) => setLogoMaterial(e.target.value)}
+                    placeholder="Ej: Hilo poliéster alta resistencia / Film DTF"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Tamaño / Medidas
+                  </label>
+                  <input
+                    type="text"
+                    value={logoDimensions}
+                    onChange={(e) => setLogoDimensions(e.target.value)}
+                    placeholder="Ej: 8x4 cm pecho / 25x12 cm espalda"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Ubicación en Prenda
+                  </label>
+                  <input
+                    type="text"
+                    value={logoPlacement}
+                    onChange={(e) => setLogoPlacement(e.target.value)}
+                    placeholder="Ej: Bolsillo izquierdo + Espalda alta"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                  Colores / Pantone / Hilos
+                </label>
+                <input
+                  type="text"
+                  value={logoColors}
+                  onChange={(e) => setLogoColors(e.target.value)}
+                  placeholder="Ej: Negro, Amarillo Pantone 116C, Blanco (sin fondo)"
+                  className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Código de Matriz / Ponchado
+                  </label>
+                  <input
+                    type="text"
+                    value={logoMatrixCode}
+                    onChange={(e) => setLogoMatrixCode(e.target.value)}
+                    placeholder="Ej: MAT-2026-045 / 6.500 puntadas"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs font-mono outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Costo Unitario Ref. ($)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={logoEstimatedCost}
+                    onChange={(e) => setLogoEstimatedCost(e.target.value)}
+                    placeholder="Ej: 2500"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs font-mono outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* PDF del Logo */}
+              <div className="pt-2 border-t border-[#ECE5DC] space-y-2">
+                <label className="block text-[10px] font-black uppercase text-[#18231C] flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-purple-700" />
+                  <span>Archivo PDF del Logo (Arte / Vector / Ficha)</span>
+                </label>
+
+                {logoPdfUrl ? (
+                  <div className="p-2.5 bg-purple-50 border border-purple-200 rounded-xs flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-purple-950 truncate">
+                      {logoPdfName || 'Logo_Empresa.pdf'}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <a
+                        href={logoPdfUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        download={logoPdfName || 'Logo_Empresa.pdf'}
+                        className="px-2.5 py-1 bg-white hover:bg-purple-100 border border-purple-300 rounded-xs text-[11px] font-bold text-purple-950 inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Ver / Descargar</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogoPdfUrl(undefined);
+                          setLogoPdfName(undefined);
+                        }}
+                        className="p-1 text-rose-600 hover:bg-rose-50 rounded-xs cursor-pointer"
+                        title="Quitar PDF"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <label className="w-full py-2.5 px-3 bg-[#FAF8F5] hover:bg-purple-50 border-2 border-dashed border-[#DCD4C9] hover:border-purple-400 rounded-xs text-xs font-bold text-[#18231C] uppercase flex items-center justify-center gap-2 cursor-pointer transition-colors">
+                    <Upload className="w-4 h-4 text-purple-700" />
+                    <span>Subir PDF del Logo (máx. 10MB)</span>
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      className="hidden"
+                      onChange={handleLogoPdfChange}
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                  Observaciones Técnicas (Taller / Bordador)
+                </label>
+                <textarea
+                  rows={2}
+                  value={logoNotes}
+                  onChange={(e) => setLogoNotes(e.target.value)}
+                  placeholder="Ej: En camperas oscuras usar hilo blanco en el texto, en chombas claras usar azul marino..."
+                  className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs outline-none resize-none"
+                />
+              </div>
+
+              {logoError && (
+                <div className="p-2.5 bg-rose-50 border border-rose-300 text-rose-900 rounded-xs text-[11px] font-bold">
+                  {logoError}
+                </div>
+              )}
+
+              <div className="pt-3 border-t border-[#DCD4C9] flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLogoModalEntry(null)}
+                  className="px-3.5 py-2 text-xs font-bold text-[#6F6860] hover:text-[#18231C] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingLogo}
+                  className="px-5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold uppercase rounded-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingLogo ? 'Guardando...' : 'Guardar Ficha de Logo'}
                 </button>
               </div>
             </form>

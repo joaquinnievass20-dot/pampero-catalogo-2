@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BranchLocation,
   DragonfishParserConfig,
+  PriceListItem,
   Product,
   SalesBaseProductoItem,
   SalesBatchRecord,
+  SalesCashWithdrawalRecord,
   SalesCuentaCorrienteRecord,
   SalesHistorialCobroRecord,
   SalesModuleAppearanceConfig,
@@ -18,20 +20,34 @@ import {
   subscribeToSalesAppearanceConfig,
   subscribeToSalesBaseProducto,
   subscribeToSalesBatches,
+  subscribeToSalesCashWithdrawals,
   subscribeToSalesCuentaCorriente,
   subscribeToSalesHistorialCobros,
   subscribeToSalesNoVentas,
   subscribeToSalesParserConfig,
 } from '../../services/firebase';
+import { subscribeToPriceListItems } from '../../services/pricingFirebase';
 import {
   buildProductDictionary,
   DEFAULT_DRAGONFISH_PARSER_CONFIG,
   DEFAULT_SALES_APPEARANCE_CONFIG,
   normalizeSalesLocal,
 } from '../../utils/salesHelpers';
-import { getSalesAllowedTabs } from '../../utils/permissions';
+import {
+  DashboardHubSectionKey,
+  getSalesAllowedTabs,
+  hasAdminPanelAccess,
+  hasCostsAccess,
+  hasDashboardsAccess,
+} from '../../utils/permissions';
+import {
+  resolveActorDisplayName,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
+import { isColorDark } from '../../context/ThemeContext';
 import { PamperoLogo } from '../PamperoLogo';
-import { SalesDashboardsTab } from './SalesDashboardsTab';
+import { applyOrderedFilter } from '../../utils/customOrderHelpers';
+import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import { SalesCargaPublicoTab } from './SalesCargaPublicoTab';
 import { SalesCargaEmpresasTab } from './SalesCargaEmpresasTab';
 import { SalesCargaNoVentaTab } from './SalesCargaNoVentaTab';
@@ -43,12 +59,19 @@ import {
   BarChart3,
   Building2,
   CalendarCheck2,
+  ChevronRight,
   ClipboardList,
   Database,
   FileSpreadsheet,
   Landmark,
+  Menu,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
   TrendingUp,
+  Wallet,
+  X,
 } from 'lucide-react';
 
 interface SalesHubViewProps {
@@ -57,10 +80,12 @@ interface SalesHubViewProps {
   branches?: BranchLocation[];
   products?: Product[];
   onClose: () => void;
+  onOpenDashboards?: (section?: DashboardHubSectionKey) => void;
+  onOpenCosts?: () => void;
+  onOpenSalesAdmin?: () => void;
 }
 
 type SalesTabKey =
-  | 'tableros'
   | 'carga_publico'
   | 'carga_empresas'
   | 'carga_no_venta'
@@ -76,13 +101,16 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   branches = [],
   products = [],
   onClose,
+  onOpenDashboards,
+  onOpenCosts,
+  onOpenSalesAdmin,
 }) => {
   const allowedSalesTabs = useMemo(() => getSalesAllowedTabs(userSession), [userSession]);
   const allowedSet = useMemo(() => new Set<SalesTabPermissionKey>(allowedSalesTabs), [allowedSalesTabs]);
+  const { employees, activeOperator } = useIndividualCollaborators();
 
   const [activeTab, setActiveTab] = useState<SalesTabKey>(() => {
     const initialAllowed = new Set(getSalesAllowedTabs(userSession));
-    if (initialAllowed.has('tableros')) return 'tableros';
     if (initialAllowed.has('carga_publico')) return 'carga_publico';
     if (initialAllowed.has('carga_empresas')) return 'carga_empresas';
     if (initialAllowed.has('carga_no_venta')) return 'carga_no_venta';
@@ -91,11 +119,16 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     return 'base_general';
   });
 
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
+
   const [batches, setBatches] = useState<SalesBatchRecord[]>([]);
   const [noVentas, setNoVentas] = useState<SalesNoVentaRecord[]>([]);
   const [cuentaCorriente, setCuentaCorriente] = useState<SalesCuentaCorrienteRecord[]>([]);
   const [historialCobros, setHistorialCobros] = useState<SalesHistorialCobroRecord[]>([]);
   const [baseProducto, setBaseProducto] = useState<SalesBaseProductoItem[]>([]);
+  const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
   const [liveBranches, setLiveBranches] = useState<BranchLocation[]>(branches);
   const [parserConfig, setParserConfig] = useState<DragonfishParserConfig>(
     DEFAULT_DRAGONFISH_PARSER_CONFIG
@@ -110,6 +143,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     const unsubCC = subscribeToSalesCuentaCorriente(setCuentaCorriente);
     const unsubHist = subscribeToSalesHistorialCobros(setHistorialCobros);
     const unsubProd = subscribeToSalesBaseProducto(setBaseProducto);
+    const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);
+    const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
     const unsubParser = subscribeToSalesParserConfig((cfg) => {
       if (cfg) {
         setParserConfig({
@@ -148,6 +183,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       unsubCC();
       unsubHist();
       unsubProd();
+      unsubPriceItems();
+      unsubWithdrawals();
       unsubParser();
       unsubAppearance();
       unsubBranches();
@@ -173,210 +210,488 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   }, [batches]);
 
   const productDict = useMemo(
-    () => buildProductDictionary(baseProducto, products),
-    [baseProducto, products]
+    () => buildProductDictionary(baseProducto, products, priceListItems),
+    [baseProducto, products, priceListItems]
   );
 
-  const tabs = useMemo(() => {
+  interface SalesNavItem {
+    key: SalesTabKey;
+    perm: SalesTabPermissionKey;
+    category: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }
+
+  const navGroups = useMemo(() => {
     const lbls = appearanceConfig.tabLabels || {};
-    const allTabs: Array<{
-      key: SalesTabKey;
-      perm: SalesTabPermissionKey;
-      label: string;
-      icon: React.ReactNode;
-    }> = [
-      { key: 'tableros', perm: 'tableros', label: lbls.tableros || 'Tableros', icon: <BarChart3 className="w-3.5 h-3.5" /> },
-      { key: 'carga_publico', perm: 'carga_publico', label: lbls.carga_publico || 'Carga_Público', icon: <FileSpreadsheet className="w-3.5 h-3.5" /> },
-      { key: 'carga_empresas', perm: 'carga_empresas', label: lbls.carga_empresas || 'Carga_Empresas', icon: <Building2 className="w-3.5 h-3.5" /> },
-      { key: 'carga_no_venta', perm: 'carga_no_venta', label: lbls.carga_no_venta || 'Carga_No_Venta', icon: <ClipboardList className="w-3.5 h-3.5" /> },
-      { key: 'control_cierres', perm: 'control_cierres', label: lbls.control_cierres || 'Control_Cierres', icon: <CalendarCheck2 className="w-3.5 h-3.5" /> },
+    const allItems: SalesNavItem[] = [
+      {
+        key: 'carga_publico',
+        perm: 'carga_publico',
+        category: 'Cargas Diarias',
+        label: `1. ${lbls.carga_publico || 'Carga_Público'}`,
+        icon: FileSpreadsheet,
+      },
+      {
+        key: 'carga_empresas',
+        perm: 'carga_empresas',
+        category: 'Cargas Diarias',
+        label: `2. ${lbls.carga_empresas || 'Carga_Empresas'}`,
+        icon: Building2,
+      },
+      {
+        key: 'carga_no_venta',
+        perm: 'carga_no_venta',
+        category: 'Cargas Diarias',
+        label: `3. ${lbls.carga_no_venta || 'Carga_No_Venta'}`,
+        icon: ClipboardList,
+      },
+      {
+        key: 'control_cierres',
+        perm: 'control_cierres',
+        category: 'Control & Cobranzas',
+        label: `4. ${lbls.control_cierres || 'Control_Cierres'}`,
+        icon: CalendarCheck2,
+      },
       {
         key: 'cuenta_corriente',
         perm: 'cuenta_corriente',
-        label: `${lbls.cuenta_corriente || 'Cuenta_Corriente'} (${cuentaCorriente.length})`,
-        icon: <Landmark className="w-3.5 h-3.5" />,
+        category: 'Control & Cobranzas',
+        label: `5. ${lbls.cuenta_corriente || 'Cuenta_Corriente'}`,
+        icon: Landmark,
+        badge: cuentaCorriente.length > 0 ? cuentaCorriente.length : undefined,
       },
-      { key: 'base_general', perm: 'bases', label: lbls.base_general || 'Base_General', icon: <Database className="w-3.5 h-3.5" /> },
-      { key: 'base_no_ventas', perm: 'bases', label: lbls.base_no_ventas || 'Base_No_Ventas', icon: <TrendingUp className="w-3.5 h-3.5" /> },
-      { key: 'base_producto', perm: 'bases', label: lbls.base_producto || 'Base_Producto', icon: <Package className="w-3.5 h-3.5" /> },
+      {
+        key: 'base_general',
+        perm: 'bases',
+        category: 'Bases de Datos',
+        label: `6. ${lbls.base_general || 'Base_General'}`,
+        icon: Database,
+      },
+      {
+        key: 'base_no_ventas',
+        perm: 'bases',
+        category: 'Bases de Datos',
+        label: `7. ${lbls.base_no_ventas || 'Base_No_Ventas'}`,
+        icon: TrendingUp,
+      },
+      {
+        key: 'base_producto',
+        perm: 'bases',
+        category: 'Bases de Datos',
+        label: `8. ${lbls.base_producto || 'Base_Producto'}`,
+        icon: Package,
+      },
     ];
-    return allTabs.filter((t) => allowedSet.has(t.perm));
-  }, [allowedSet, cuentaCorriente.length, appearanceConfig.tabLabels]);
+
+    const allowedItems = allItems.filter((item) => allowedSet.has(item.perm));
+    const visible = applyOrderedFilter(
+      allowedItems,
+      (item) => item.key,
+      theme?.salesTabOrder,
+      theme?.salesHiddenTabs
+    );
+    const grouped: Array<{ title: string; items: SalesNavItem[] }> = [];
+    visible.forEach((item) => {
+      const last = grouped[grouped.length - 1];
+      if (last && last.title === item.category) {
+        last.items.push(item);
+      } else {
+        grouped.push({ title: item.category, items: [item] });
+      }
+    });
+    return { visible, grouped };
+  }, [allowedSet, cuentaCorriente.length, appearanceConfig.tabLabels, theme?.salesTabOrder, theme?.salesHiddenTabs]);
 
   useEffect(() => {
-    if (tabs.length > 0 && !tabs.some((t) => t.key === activeTab)) {
-      setActiveTab(tabs[0].key);
+    if (navGroups.visible.length > 0 && !navGroups.visible.some((t) => t.key === activeTab)) {
+      setActiveTab(navGroups.visible[0].key);
     }
-  }, [tabs, activeTab]);
+  }, [navGroups.visible, activeTab]);
 
-  const operatorName =
-    userSession.clientData?.fullName ||
-    (userSession.role === 'admin' ? 'Administrador Maestro' : userSession.email);
+  const activeTabMeta = useMemo(() => {
+    return (
+      navGroups.visible.find((t) => t.key === activeTab) ||
+      navGroups.visible[0] || {
+        key: 'carga_publico' as SalesTabKey,
+        perm: 'carga_publico' as SalesTabPermissionKey,
+        category: 'Operación',
+        label: 'Módulo Venta',
+        icon: TrendingUp,
+      }
+    );
+  }, [navGroups.visible, activeTab]);
+
+  const ActiveTabIcon = activeTabMeta.icon;
+  const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
+  const canOpenDashboard =
+    Boolean(onOpenDashboards) && (allowedSet.has('tableros') || hasDashboardsAccess(userSession));
+  const canJumpCosts = Boolean(onOpenCosts) && hasCostsAccess(userSession);
+  const canJumpSalesAdmin = Boolean(onOpenSalesAdmin) && hasAdminPanelAccess(userSession);
+
+  // Unified Sidebar & Header palette respecting visual configuration
+  const st = theme?.siteTexts;
+  const sidebarBg = appearanceConfig.headerBgColor || theme?.sidebarBgColor || '#18231C';
+  const isSidebarDark = isColorDark(sidebarBg);
+  const sidebarText = isSidebarDark ? '#F5F2EC' : '#18231C';
+  const sidebarAccent = appearanceConfig.accentColor || theme?.accentColor || '#FDB813';
+  const sidebarActiveBg = isSidebarDark ? '#24352A' : '#ECE5DC';
 
   return (
-    <div className="min-h-screen w-full bg-[#F5F2EC] flex flex-col font-sans">
-      {/* Top Bar Pampero */}
-      <header
-        style={{ backgroundColor: appearanceConfig.headerBgColor || '#18231C' }}
-        className="text-[#F5F2EC] border-b border-black/30 sticky top-0 z-40 shadow-md"
+    <div className="h-screen w-full overflow-hidden flex bg-[#F5F2EC] font-sans text-[#18231C]">
+      {/* Mobile Sidebar Backdrop */}
+      {isMobileSidebarOpen && (
+        <div
+          onClick={() => setIsMobileSidebarOpen(false)}
+          className="fixed inset-0 bg-black/50 z-40 md:hidden backdrop-blur-xs"
+        />
+      )}
+
+      {/* UNIFIED COLLAPSIBLE DARK LEFT SIDEBAR */}
+      <aside
+        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r border-black/20 shadow-xl md:shadow-none transition-all duration-200 ${
+          isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
       >
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3.5">
+        {/* Sidebar Header */}
+        <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
-              height={32}
-              navBgColor={appearanceConfig.headerBgColor || '#18231C'}
-              onDarkBackground={true}
+              height={28}
+              navBgColor={sidebarBg}
+              onDarkBackground={isSidebarDark}
             />
-            <div className="border-l border-white/20 pl-3.5">
+            <div className="min-w-0">
               <span
-                style={{ color: appearanceConfig.accentColor || '#FDB813' }}
-                className="text-[10px] font-black uppercase tracking-[0.22em] block leading-tight"
+                style={{ color: sidebarAccent }}
+                className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
               >
                 {appearanceConfig.moduleTitle || 'MÓDULO VENTA'}
               </span>
-              <span className="text-xs font-semibold text-[#DCD4C9]">
-                {appearanceConfig.moduleSubtitle || 'Cierres Dragonfish, Empresas, No Venta, Cta. Cte. & Tableros'}
+              <span className="text-[10px] opacity-75 block truncate">
+                Cierres & Cobranzas
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-xs bg-white/10 border border-white/15 text-[11px] font-bold text-[#F5F2EC]">
-              {operatorName}
+          <button
+            type="button"
+            onClick={() => setIsDesktopSidebarCollapsed(true)}
+            className="hidden md:flex p-1.5 rounded-xs hover:bg-white/10 opacity-75 hover:opacity-100 cursor-pointer transition-colors"
+            title="Ocultar barra lateral"
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsMobileSidebarOpen(false)}
+            className="md:hidden p-1.5 rounded-xs hover:bg-white/10 cursor-pointer"
+            title="Cerrar menú"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Grouped Navigation */}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          {navGroups.grouped.map((group) => (
+            <div key={group.title} className="space-y-1">
+              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+                {group.title}
+              </p>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.key);
+                      setIsMobileSidebarOpen(false);
+                    }}
+                    style={
+                      isActive
+                        ? {
+                            backgroundColor: sidebarActiveBg,
+                            color: sidebarAccent,
+                          }
+                        : undefined
+                    }
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xs text-xs font-bold transition-colors cursor-pointer text-left ${
+                      isActive
+                        ? 'shadow-2xs'
+                        : 'opacity-80 hover:opacity-100 hover:bg-white/10'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className="w-4 h-4 shrink-0"
+                        style={isActive ? { color: sidebarAccent } : undefined}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {typeof item.badge === 'number' && item.badge > 0 && (
+                        <span
+                          style={{ backgroundColor: sidebarAccent, color: '#18231C' }}
+                          className="px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-black tabular-nums leading-none shrink-0"
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                      {isActive && (
+                        <span
+                          style={{ backgroundColor: sidebarAccent }}
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                        />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+
+          {/* Direct Bridges Section */}
+          {(canOpenDashboard || canJumpCosts || canJumpSalesAdmin) && (
+            <div className="space-y-1 pt-3 border-t border-white/10">
+              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+                Accesos Directos
+              </p>
+              {canOpenDashboard && onOpenDashboards && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileSidebarOpen(false);
+                    onOpenDashboards('ventas');
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-90 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" style={{ color: sidebarAccent }} />
+                  <span className="truncate">{st?.salesDashBridgeBtnText || 'Dashboard Ventas'}</span>
+                </button>
+              )}
+              {canJumpCosts && onOpenCosts && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileSidebarOpen(false);
+                    onOpenCosts();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                >
+                  <Wallet className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <span className="truncate">{st?.salesCostsBridgeBtnText || 'Costos & Finanzas'}</span>
+                </button>
+              )}
+              {canJumpSalesAdmin && onOpenSalesAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileSidebarOpen(false);
+                    onOpenSalesAdmin();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-80 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                >
+                  <Settings className="w-4 h-4 shrink-0 opacity-75" />
+                  <span className="truncate">Configurar Ventas</span>
+                </button>
+              )}
+            </div>
+          )}
+        </nav>
+
+        {/* Sidebar Footer */}
+        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
+          <div className="px-2 py-1.5 rounded-xs bg-white/5 border border-white/10">
+            <span className="text-[9px] uppercase tracking-widest opacity-60 block">
+              Colaborador Activo
             </span>
+            <span className="text-xs font-bold block truncate">{operatorName}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            style={{ backgroundColor: sidebarActiveBg, color: isSidebarDark ? '#FAF8F5' : '#18231C' }}
+            className="w-full py-2 px-3 hover:opacity-90 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{st?.salesBackBtnText || 'Volver al Hub'}</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN WORKSPACE CONTENT AREA */}
+      <div className="flex-1 flex flex-col h-full min-w-0 bg-[#F5F2EC]">
+        {/* Crisp White Workspace Bar */}
+        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(true)}
+              className="md:hidden p-2 hover:bg-black/5 rounded-xs text-[#18231C] cursor-pointer"
+              title="Abrir menú lateral"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {isDesktopSidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
+              </button>
+            )}
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
+                <span>{appearanceConfig.moduleTitle || 'Módulo Venta'}</span>
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{activeTabMeta.category}</span>
+              </div>
+              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
+                <ActiveTabIcon className="w-5 h-5 shrink-0 text-[#B9522F]" />
+                <span className="truncate">{activeTabMeta.label}</span>
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <CustomActionButtonsBar
+              buttons={theme?.salesCustomButtons}
+              fallbackWhatsapp={theme?.whatsappNumber}
+              compact
+            />
+
+            {canOpenDashboard && onOpenDashboards && (
+              <button
+                type="button"
+                onClick={() => onOpenDashboards('ventas')}
+                style={{ backgroundColor: sidebarBg, color: sidebarAccent }}
+                className="px-3 py-1.5 hover:brightness-110 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{st?.salesDashBridgeBtnText || 'Dashboard Ventas'}</span>
+              </button>
+            )}
+
+            {canJumpCosts && onOpenCosts && (
+              <button
+                type="button"
+                onClick={onOpenCosts}
+                className="hidden lg:inline-flex px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Wallet className="w-3.5 h-3.5 text-emerald-700" />
+                <span>{st?.salesCostsBridgeBtnText || 'Costos'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onClose}
-              style={{
-                backgroundColor: appearanceConfig.accentColor || '#FDB813',
-                color: appearanceConfig.headerBgColor || '#18231C',
-              }}
-              className="px-3 py-1.5 rounded-xs hover:brightness-105 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all"
+              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Volver al Hub
+              <span className="hidden sm:inline">{st?.salesBackBtnText || 'Volver al Hub'}</span>
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Navigation Tabs Bar */}
-        <div
-          style={{ backgroundColor: appearanceConfig.navBarBgColor || '#111914' }}
-          className="border-t border-white/10"
-        >
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center gap-1 overflow-x-auto py-1.5">
-            {tabs.map((tab) => {
-              const isActive = activeTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key)}
-                  style={
-                    isActive
-                      ? {
-                          backgroundColor: appearanceConfig.accentColor || '#FDB813',
-                          color: appearanceConfig.headerBgColor || '#18231C',
-                        }
-                      : undefined
-                  }
-                  className={`px-3 py-2 rounded-xs text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                    isActive
-                      ? ''
-                      : 'text-[#DCD4C9] hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+        {/* Scrollable Content Viewport */}
+        <div className="flex-1 overflow-y-scroll min-w-0">
+          <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 space-y-4">
+            {activeTab === 'carga_publico' && allowedSet.has('carga_publico') && (
+              <SalesCargaPublicoTab
+                branchNames={configuredBranchNames}
+                batches={batches}
+                productDict={productDict}
+                userSession={userSession}
+                parserConfig={parserConfig}
+                appearanceConfig={appearanceConfig}
+                cashWithdrawals={cashWithdrawals}
+              />
+            )}
+
+            {activeTab === 'carga_empresas' && allowedSet.has('carga_empresas') && (
+              <SalesCargaEmpresasTab
+                branchNames={configuredBranchNames}
+                productDict={productDict}
+                userSession={userSession}
+                appearanceConfig={appearanceConfig}
+              />
+            )}
+
+            {activeTab === 'carga_no_venta' && allowedSet.has('carga_no_venta') && (
+              <SalesCargaNoVentaTab
+                branchNames={configuredBranchNames}
+                noVentas={noVentas}
+                productDict={productDict}
+                userSession={userSession}
+                appearanceConfig={appearanceConfig}
+              />
+            )}
+
+            {activeTab === 'control_cierres' && allowedSet.has('control_cierres') && (
+              <SalesControlCierresTab
+                rows={allRows}
+                branchNames={configuredBranchNames}
+                cashWithdrawals={cashWithdrawals}
+              />
+            )}
+
+            {activeTab === 'cuenta_corriente' && allowedSet.has('cuenta_corriente') && (
+              <SalesCuentaCorrienteTab
+                cuentaCorriente={cuentaCorriente}
+                historialCobros={historialCobros}
+                batches={batches}
+                allRows={allRows}
+                userSession={userSession}
+              />
+            )}
+
+            {(activeTab === 'base_general' ||
+              activeTab === 'base_no_ventas' ||
+              activeTab === 'base_producto') &&
+              allowedSet.has('bases') && (
+              <SalesBasesTab
+                key={activeTab}
+                initialSubTab={activeTab}
+                batches={batches}
+                allRows={allRows}
+                noVentas={noVentas}
+                baseProducto={baseProducto}
+                productDict={productDict}
+                userSession={userSession}
+                ignoreCreditNotesInDuplicateCheck={parserConfig.ignoreCreditNotesInDuplicateCheck}
+              />
+            )}
+
+            {navGroups.visible.length === 0 && (
+              <div className="bg-white border border-[#DCD4C9] rounded-xs p-8 text-center space-y-3 text-sm text-[#6F6860]">
+                <p>No tenés pestañas operativas habilitadas dentro del Módulo Venta.</p>
+                {canOpenDashboard && onOpenDashboards && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDashboards('ventas')}
+                    className="px-4 py-2 bg-[#18231C] text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-xs cursor-pointer"
+                  >
+                    Abrir Dashboard Ventas en Centro de Tableros
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto p-4 sm:p-6">
-        {activeTab === 'tableros' && allowedSet.has('tableros') && (
-          <SalesDashboardsTab
-            allRows={allRows}
-            noVentas={noVentas}
-            branchNames={configuredBranchNames}
-            appearanceConfig={appearanceConfig}
-          />
-        )}
-
-        {activeTab === 'carga_publico' && allowedSet.has('carga_publico') && (
-          <SalesCargaPublicoTab
-            branchNames={configuredBranchNames}
-            batches={batches}
-            productDict={productDict}
-            userSession={userSession}
-            parserConfig={parserConfig}
-            appearanceConfig={appearanceConfig}
-          />
-        )}
-
-        {activeTab === 'carga_empresas' && allowedSet.has('carga_empresas') && (
-          <SalesCargaEmpresasTab
-            branchNames={configuredBranchNames}
-            productDict={productDict}
-            userSession={userSession}
-            appearanceConfig={appearanceConfig}
-          />
-        )}
-
-        {activeTab === 'carga_no_venta' && allowedSet.has('carga_no_venta') && (
-          <SalesCargaNoVentaTab
-            branchNames={configuredBranchNames}
-            noVentas={noVentas}
-            productDict={productDict}
-            userSession={userSession}
-            appearanceConfig={appearanceConfig}
-          />
-        )}
-
-        {activeTab === 'control_cierres' && allowedSet.has('control_cierres') && (
-          <SalesControlCierresTab
-            rows={allRows}
-            branchNames={configuredBranchNames}
-          />
-        )}
-
-        {activeTab === 'cuenta_corriente' && allowedSet.has('cuenta_corriente') && (
-          <SalesCuentaCorrienteTab
-            cuentaCorriente={cuentaCorriente}
-            historialCobros={historialCobros}
-            batches={batches}
-            allRows={allRows}
-            userSession={userSession}
-          />
-        )}
-
-        {(activeTab === 'base_general' ||
-          activeTab === 'base_no_ventas' ||
-          activeTab === 'base_producto') &&
-          allowedSet.has('bases') && (
-          <SalesBasesTab
-            key={activeTab}
-            initialSubTab={activeTab}
-            batches={batches}
-            allRows={allRows}
-            noVentas={noVentas}
-            baseProducto={baseProducto}
-            productDict={productDict}
-            userSession={userSession}
-            ignoreCreditNotesInDuplicateCheck={parserConfig.ignoreCreditNotesInDuplicateCheck}
-          />
-        )}
-
-        {tabs.length === 0 && (
-          <div className="bg-white border border-[#DCD4C9] rounded-xs p-8 text-center text-sm text-[#6F6860]">
-            No tenés pestañas habilitadas dentro del Módulo Venta. Solicitale acceso al Administrador.
-          </div>
-        )}
-      </main>
+      </div>
     </div>
   );
 };

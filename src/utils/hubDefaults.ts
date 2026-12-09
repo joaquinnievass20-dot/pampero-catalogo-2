@@ -1,5 +1,5 @@
 export interface HubCardVisualDefaults {
-  id: 'admin' | 'catalog' | 'chat' | 'contacts' | 'costs' | 'crm' | 'rrhh' | 'sales';
+  id: 'admin' | 'catalog' | 'chat' | 'contacts' | 'costs' | 'crm' | 'dashboards' | 'pricing' | 'rrhh' | 'sales';
   label: string;
   defaultTitle: string;
   defaultDescription: string;
@@ -15,6 +15,22 @@ export interface HubCardVisualDefaults {
 }
 
 export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
+  {
+    id: 'dashboards',
+    label: 'Centro de Tableros',
+    defaultTitle: 'Centro de Tableros',
+    defaultDescription:
+      'Todos los dashboards reunidos en un solo lugar: Resumen General, Ventas, Costos & Márgenes, Gestión CRM y Analíticas Web con accesos directos.',
+    defaultBtnText: 'Ver Tableros',
+    defaultBtnBg: '#18231C',
+    defaultBtnTextColor: '#FDB813',
+    defaultArrowColor: '#FDB813',
+    defaultCardBg: '#FFFFFF',
+    defaultCardBorder: '#DCD4C9',
+    defaultIconBg: '#FFFBEB',
+    defaultIconColor: '#18231C',
+    defaultIconBorder: '#FCD34D',
+  },
   {
     id: 'crm',
     label: 'Gestión / CRM',
@@ -52,7 +68,7 @@ export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
     label: 'Costos & Finanzas',
     defaultTitle: 'Costos & Finanzas',
     defaultDescription:
-      'Dashboard de situación y liquidez, cheques emitidos y recibidos, caja chica por local y control de costos.',
+      'Cuadro de costos, rentabilidad y márgenes, facturas y vencimientos, cheques, caja chica por local y control de retiros.',
     defaultBtnText: 'Ir a Costos',
     defaultBtnBg: '#18231C',
     defaultBtnTextColor: '#F5F2EC',
@@ -64,11 +80,27 @@ export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
     defaultIconBorder: '#DCD4C9',
   },
   {
+    id: 'pricing',
+    label: 'Precios & Cotizador',
+    defaultTitle: 'Precios & Cotizaciones',
+    defaultDescription:
+      'Cotizador empresarial por escala y talles con PDF/CRM y consulta protegida de listas de precios (edición en Panel de Control).',
+    defaultBtnText: 'Ir a Precios & Cotizador',
+    defaultBtnBg: '#B45309',
+    defaultBtnTextColor: '#FFFFFF',
+    defaultArrowColor: '#FDB813',
+    defaultCardBg: '#FFFFFF',
+    defaultCardBorder: '#DCD4C9',
+    defaultIconBg: '#FEF3C7',
+    defaultIconColor: '#B45309',
+    defaultIconBorder: '#FCD34D',
+  },
+  {
     id: 'sales',
     label: 'Venta',
     defaultTitle: 'Venta',
     defaultDescription:
-      'Carga diaria Dragonfish, facturación de empresas, registro de no venta, control de cierres, cuenta corriente y tableros.',
+      'Carga diaria Dragonfish, facturación de empresas, registro de no venta, control de cierres, retiros y cuenta corriente.',
     defaultBtnText: 'Ir a Venta',
     defaultBtnBg: '#18231C',
     defaultBtnTextColor: '#FDB813',
@@ -152,12 +184,14 @@ export const HUB_CARD_DEFAULTS_MAP: Record<string, HubCardVisualDefaults> =
   }, {} as Record<string, HubCardVisualDefaults>);
 
 export const DEFAULT_HUB_ORDER: string[] = [
+  'dashboards',
   'admin',
   'catalog',
   'chat',
   'contacts',
   'costs',
   'crm',
+  'pricing',
   'rrhh',
   'sales',
 ];

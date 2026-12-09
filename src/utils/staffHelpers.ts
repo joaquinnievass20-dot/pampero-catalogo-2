@@ -350,3 +350,57 @@ export function useIndividualCollaborators() {
     lockOperatorNow,
   };
 }
+
+/**
+ * Resuelve de manera uniforme el nombre real de la cuenta / colaborador activo
+ * en todos los módulos (respetando colaborador validado en cuentas de sucursal).
+ */
+export function resolveActorDisplayName(
+  session?: UserSession | null,
+  activePcOperator?: string,
+  employees?: EmployeeAccount[]
+): string {
+  const cleanActive = fixUtf8Encoding(String(activePcOperator || '')).trim();
+  const staffList = Array.isArray(employees) && employees.length > 0 ? employees : getStoredEmployeesSnapshot();
+
+  if (session && isBranchAccountSession(session, staffList) && cleanActive) {
+    return cleanActive;
+  }
+
+  if (!session) {
+    return cleanActive || 'Colaborador';
+  }
+
+  const cleanEmail = String(session.email || '').toLowerCase().trim();
+  if (session.role === 'employee' && staffList.length > 0) {
+    const matched = staffList.find(
+      (e) =>
+        (session.id && e.id === session.id) ||
+        (cleanEmail && String(e.email || '').toLowerCase().trim() === cleanEmail)
+    );
+    if (matched) {
+      const empName = fixUtf8Encoding(String(matched.name || matched.sellerName || '')).trim();
+      if (empName && !matched.isBranchAccount) {
+        return empName;
+      }
+    }
+  }
+
+  const direct = fixUtf8Encoding(
+    String(
+      session.clientData?.fullName ||
+        session.name ||
+        session.sellerName ||
+        ''
+    )
+  ).trim();
+  if (direct) return direct;
+
+  if (session.role === 'admin' || cleanEmail === 'joaquinnievass20@gmail.com') {
+    return 'Administrador Maestro Joaquín Nievas';
+  }
+
+  const fromEmail = cleanEmail ? cleanEmail.split('@')[0] : '';
+  return fixUtf8Encoding(fromEmail || 'Colaborador');
+}
+

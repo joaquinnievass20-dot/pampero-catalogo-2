@@ -1,4 +1,4 @@
-import { EmployeeAccount, SalesTabPermissionKey, UserSession } from '../types';
+import { EmployeeAccount, PricingTabPermissionKey, SalesTabPermissionKey, UserSession } from '../types';
 
 export interface AdminPanelTabDefinition {
   key: string;
@@ -249,3 +249,90 @@ export function hasSalesAccess(userSession: UserSession | null | undefined): boo
   if (userSession.role !== 'employee') return false;
   return getSalesAllowedTabs(userSession).length > 0;
 }
+
+export interface PricingModuleTabDefinition {
+  key: PricingTabPermissionKey;
+  label: string;
+  badge: string;
+  description: string;
+}
+
+export const PRICING_TAB_DEFINITIONS: PricingModuleTabDefinition[] = [
+  {
+    key: 'cotizador',
+    label: 'Cotizador & Presupuestos',
+    badge: 'Vendedor',
+    description: 'Armar presupuestos con escala por cantidad, talles, bordado, PDF y envío a CRM',
+  },
+  {
+    key: 'listas',
+    label: 'Listas de Precios (Solo Consulta)',
+    badge: 'Consulta',
+    description: 'Consultar precios Lista, Público, Empresa y Mayorista sin acceso a costos ni edición (la edición vive en Panel de Control)',
+  },
+];
+
+export const ALL_PRICING_TAB_KEYS: PricingTabPermissionKey[] = PRICING_TAB_DEFINITIONS.map((t) => t.key);
+export const PRICING_SELLER_DEFAULT_TABS: PricingTabPermissionKey[] = ['cotizador', 'listas'];
+export const PRICING_TAB_KEY_SET = new Set<string>(ALL_PRICING_TAB_KEYS);
+
+export function getPricingAllowedTabs(userSession: UserSession | null | undefined): PricingTabPermissionKey[] {
+  if (!userSession) return [];
+  if (userSession.role === 'admin') return [...ALL_PRICING_TAB_KEYS];
+  if (userSession.role !== 'employee') return [];
+
+  const emp = resolveEmployeeRecord(userSession);
+  const rawAllowed = emp?.allowedTabs || userSession.allowedTabs || [];
+  const hasModuleFlag = Array.isArray(rawAllowed) && rawAllowed.includes('pricing');
+  const isConfigured = Boolean(emp?.pricingTabsConfigured || userSession.pricingTabsConfigured);
+  const explicitTabs = emp?.pricingTabs || userSession.pricingTabs;
+
+  if (isConfigured) {
+    if (!Array.isArray(explicitTabs) || explicitTabs.length === 0) return [];
+    return explicitTabs.filter((t): t is PricingTabPermissionKey => PRICING_TAB_KEY_SET.has(t));
+  }
+
+  if (!hasModuleFlag) return [];
+  if (Array.isArray(explicitTabs) && explicitTabs.length > 0) {
+    return explicitTabs.filter((t): t is PricingTabPermissionKey => PRICING_TAB_KEY_SET.has(t));
+  }
+  return [...PRICING_SELLER_DEFAULT_TABS];
+}
+
+export function hasPricingAccess(userSession: UserSession | null | undefined): boolean {
+  if (!userSession) return false;
+  if (userSession.role === 'admin') return true;
+  if (userSession.role !== 'employee') return false;
+  return getPricingAllowedTabs(userSession).length > 0;
+}
+
+export type DashboardHubSectionKey = 'resumen' | 'ventas' | 'costos' | 'crm' | 'catalogo';
+
+export function getDashboardsAllowedSections(
+  userSession: UserSession | null | undefined
+): DashboardHubSectionKey[] {
+  if (!userSession) return [];
+  if (userSession.role === 'admin') {
+    return ['resumen', 'ventas', 'costos', 'crm', 'catalogo'];
+  }
+  if (userSession.role !== 'employee') return [];
+
+  const allowed: DashboardHubSectionKey[] = [];
+  const salesTabs = getSalesAllowedTabs(userSession);
+  if (salesTabs.includes('tableros')) allowed.push('ventas');
+  if (hasCostsAccess(userSession)) allowed.push('costos');
+  if (hasCRMAccess(userSession)) allowed.push('crm');
+  const panelTabs = getEmployeePanelTabs(userSession);
+  if (panelTabs.includes('analytics')) allowed.push('catalogo');
+
+  if (allowed.length > 0) {
+    return ['resumen', ...allowed];
+  }
+  return [];
+}
+
+export function hasDashboardsAccess(userSession: UserSession | null | undefined): boolean {
+  return getDashboardsAllowedSections(userSession).length > 0;
+}
+
+

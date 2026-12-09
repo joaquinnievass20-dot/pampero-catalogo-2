@@ -19,6 +19,9 @@ import {
   Wallet,
   MessageSquare,
   Phone,
+  BarChart3,
+  TrendingUp,
+  Settings,
 } from 'lucide-react';
 import { saveFirestoreStoreConfig, recordAuditLog, syncCompanyColumnLabelFromText } from '../../services/firebase';
 
@@ -42,7 +45,10 @@ type SiteTextSectionId =
   | 'rrhh'
   | 'costs'
   | 'chat'
-  | 'contacts';
+  | 'contacts'
+  | 'sales'
+  | 'dashboards'
+  | 'admin_panel';
 
 const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   // 1. Header & Navbar
@@ -120,6 +126,9 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   hubSubtitle: '',
   hubRoleAdminText: 'Super Administrador',
   hubRoleEmployeeText: 'Encargado General · Todos los Locales',
+  hubDashboardsCardText: 'Centro de Tableros',
+  hubDashboardsCardDesc: 'Dashboard unificado de Ventas, Costos, Liquidez, Márgenes, CRM y Analítica Web en un solo lugar.',
+  hubDashboardsBtnText: 'Abrir Tableros',
   hubCrmCardText: 'Gestión / CRM',
   hubCrmCardDesc: 'Tablero Kanban con cotizaciones entrantes, pedidos en curso, visitas a empresas y seguimiento comercial.',
   hubCrmBtnText: 'Ir a Gestión / CRM',
@@ -132,6 +141,9 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   hubSalesCardText: 'Venta',
   hubSalesCardDesc: 'Carga diaria Dragonfish, facturación de empresas, registro de no venta, control de cierres, cuenta corriente y tableros.',
   hubSalesBtnText: 'Ir a Venta',
+  hubPricingCardText: 'Precios & Cotizaciones',
+  hubPricingCardDesc: 'Listas por rubro, directorio de proveedores, aumentos masivos, márgenes, sincronización al catálogo y cotizador empresarial.',
+  hubPricingBtnText: 'Ir a Precios',
   hubContactsCardText: 'Contactos & Directorio',
   hubContactsCardDesc: 'Listado unificado con filtros de colaboradores, clientes, proveedores y cuentas importantes.',
   hubContactsBtnText: 'Abrir Contactos',
@@ -214,12 +226,15 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   costsTitle: 'Costos & Finanzas',
   costsSubtitle: 'Liquidez, cheques, caja chica por local y control operativo',
   costsTabDashboardText: '1. Dashboard & Liquidez',
-  costsTabCostsText: '2. Costos y Ventas',
-  costsTabInvoicesText: '3. Facturas & Gastos',
+  costsTabCostsText: '1. Costos y Ventas',
+  costsTabSalesSyncText: '2. Rentabilidad & Márgenes',
+  costsTabInvoicesText: '3. Facturas y Vencimientos',
   costsTabChecksText: '4. Cheques Emitidos y Recibidos',
-  costsTabPettyCashText: '5. Caja Chica por Local',
+  costsTabPettyCashText: '5. Caja Chica & Retiros',
   costsDashTitle: 'Tablero Financiero & Liquidez Global',
   costsDashSubtitle: 'Cruce en tiempo real de ventas CRM, costos fijos/variables, cartera de cheques y saldos de caja chica.',
+  costsDashBridgeBtnText: 'Dashboard Costos',
+  costsSalesBridgeBtnText: 'Ir a Módulo Venta',
   costsBackBtnText: 'Volver al Hub',
 
   // 13. Chat Interno
@@ -235,6 +250,31 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   contactsNewBtnText: 'Nuevo Contacto',
   contactsBackBtnText: 'Volver al Hub',
   contactsSearchPlaceholder: 'Buscar por nombre, empresa, CUIT, teléfono, rubro...',
+  contactsTabTodosText: 'Todos los Contactos',
+  contactsTabColaboradoresText: 'Colaboradores',
+  contactsTabClientesText: 'Clientes / Empresas',
+  contactsTabProveedoresText: 'Proveedores',
+  contactsTabCuentasText: 'Cuentas Importantes',
+
+  // 15. Módulo Venta
+  salesDashBridgeBtnText: 'Dashboard Ventas',
+  salesCostsBridgeBtnText: 'Costos & Finanzas',
+  salesBackBtnText: 'Volver al Hub',
+
+  // 16. Centro de Tableros Unificado
+  dashboardsTitle: 'CENTRO DE TABLEROS',
+  dashboardsSubtitle: 'Analítica Unificada · Gran Mendoza',
+  dashboardsTabResumenText: 'Resumen General',
+  dashboardsTabVentasText: 'Ventas & Cierres',
+  dashboardsTabCostosText: 'Costos, Liquidez & Márgenes',
+  dashboardsTabCrmText: 'Gestión / CRM Comercial',
+  dashboardsTabCatalogoText: 'Catálogo & Analítica Web',
+  dashboardsBackBtnText: 'Volver al Hub',
+
+  // 17. Panel de Control
+  adminPanelTitle: 'Panel de Control',
+  adminPanelSubtitle: 'Gran Mendoza · v2.5.0',
+  adminPanelBackBtnText: 'Volver al Menú',
 };
 
 export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
@@ -251,6 +291,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
   }));
 
   const [isSaved, setIsSaved] = useState(false);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
 
   useEffect(() => {
     if (theme?.siteTexts || theme?.screenTexts) {
@@ -318,7 +359,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
   };
 
   const handleResetDefaults = () => {
-    if (!confirm('¿Deseás restaurar todos los textos predeterminados originales de la plataforma?')) return;
+    setConfirmResetAll(false);
     setSiteTexts({ ...DEFAULT_SITE_TEXTS });
     const updatedTheme: ThemeConfig = {
       ...theme,
@@ -378,6 +419,9 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
     { id: 'costs', label: '12. Costos & Finanzas', icon: Wallet },
     { id: 'chat', label: '13. Chat Interno', icon: MessageSquare },
     { id: 'contacts', label: '14. Contactos', icon: Phone },
+    { id: 'sales', label: '15. Módulo Venta', icon: TrendingUp },
+    { id: 'dashboards', label: '16. Tableros', icon: BarChart3 },
+    { id: 'admin_panel', label: '17. Panel Control', icon: Settings },
   ];
 
   return (
@@ -391,7 +435,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider">
-                Textos de la Interfaz & Mensajes (14 Secciones)
+                Textos de la Interfaz & Mensajes ({SECTIONS.length} Secciones)
               </h3>
               <p className="text-xs text-[#6F6860] mt-0.5">
                 Personalizá títulos, pestañas, botones, tarjetas del Hub, enlaces de acceso, placeholders y pie de página sin modificar código.
@@ -408,15 +452,34 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
               {isSaved ? <Check className="w-4 h-4 text-emerald-400" /> : <Save className="w-4 h-4 text-amber-400" />}
               {isSaved ? '¡Guardado con Éxito!' : 'Guardar Todos los Textos'}
             </button>
-            <button
-              type="button"
-              onClick={handleResetDefaults}
-              className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[11px] font-bold uppercase tracking-wider text-[#18231C] rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Restaurar textos de fábrica"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-[#B9522F]" />
-              Restablecer
-            </button>
+            {confirmResetAll ? (
+              <div className="flex items-center gap-1 bg-red-50 border border-red-300 px-2 py-1 rounded-xs">
+                <button
+                  type="button"
+                  onClick={handleResetDefaults}
+                  className="px-2 py-1 bg-red-700 hover:bg-red-800 text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                >
+                  Confirmar Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAll(false)}
+                  className="px-2 py-1 bg-white border border-[#DCD4C9] text-[#4A453F] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmResetAll(true)}
+                className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[11px] font-bold uppercase tracking-wider text-[#18231C] rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Restaurar textos de fábrica"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#B9522F]" />
+                Restablecer
+              </button>
+            )}
           </div>
         </div>
 
@@ -602,6 +665,10 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Etiqueta rol Encargado General', 'hubRoleEmployeeText', 'Encargado General · Todos los Locales')}
             {renderInput('Subtítulo personalizado Hub (opcional)', 'hubSubtitle', 'Dejá vacío para mostrar el saludo dinámico con el nombre del operador.', 'Si se deja vacío muestra el saludo automático con el nombre.', false, true)}
 
+            {renderInput('Tarjeta Centro de Tableros — Título', 'hubDashboardsCardText', 'Centro de Tableros')}
+            {renderInput('Tarjeta Centro de Tableros — Botón', 'hubDashboardsBtnText', 'Abrir Tableros')}
+            {renderInput('Tarjeta Centro de Tableros — Descripción', 'hubDashboardsCardDesc', DEFAULT_SITE_TEXTS.hubDashboardsCardDesc || '', undefined, true, true)}
+
             {renderInput('Tarjeta CRM — Título', 'hubCrmCardText', 'Gestión / CRM')}
             {renderInput('Tarjeta CRM — Botón', 'hubCrmBtnText', 'Ir a Gestión / CRM')}
             {renderInput('Tarjeta CRM — Descripción', 'hubCrmCardDesc', DEFAULT_SITE_TEXTS.hubCrmCardDesc || '', undefined, true, true)}
@@ -617,6 +684,10 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Tarjeta Venta — Título', 'hubSalesCardText', 'Venta')}
             {renderInput('Tarjeta Venta — Botón', 'hubSalesBtnText', 'Ir a Venta')}
             {renderInput('Tarjeta Venta — Descripción', 'hubSalesCardDesc', DEFAULT_SITE_TEXTS.hubSalesCardDesc || '', undefined, true, true)}
+
+            {renderInput('Tarjeta Precios & Cotizaciones — Título', 'hubPricingCardText', 'Precios & Cotizaciones')}
+            {renderInput('Tarjeta Precios & Cotizaciones — Botón', 'hubPricingBtnText', 'Ir a Precios')}
+            {renderInput('Tarjeta Precios & Cotizaciones — Descripción', 'hubPricingCardDesc', DEFAULT_SITE_TEXTS.hubPricingCardDesc || '', undefined, true, true)}
 
             {renderInput('Tarjeta Contactos — Título', 'hubContactsCardText', 'Contactos & Directorio')}
             {renderInput('Tarjeta Contactos — Botón', 'hubContactsBtnText', 'Abrir Contactos')}
@@ -762,11 +833,13 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Título cabecera Costos', 'costsTitle', 'Costos & Finanzas')}
             {renderInput('Botón Volver al Hub', 'costsBackBtnText', 'Volver al Hub')}
             {renderInput('Subtítulo cabecera Costos', 'costsSubtitle', DEFAULT_SITE_TEXTS.costsSubtitle || '', undefined, false, true)}
-            {renderInput('Pestaña 1 (Dashboard)', 'costsTabDashboardText', '1. Dashboard & Liquidez')}
-            {renderInput('Pestaña 2 (Costos y Ventas)', 'costsTabCostsText', '2. Costos y Ventas')}
-            {renderInput('Pestaña 3 (Facturas & Gastos)', 'costsTabInvoicesText', '3. Facturas & Gastos')}
+            {renderInput('Pestaña 1 (Costos y Ventas)', 'costsTabCostsText', '1. Costos y Ventas')}
+            {renderInput('Pestaña 2 (Rentabilidad & Márgenes)', 'costsTabSalesSyncText', '2. Rentabilidad & Márgenes')}
+            {renderInput('Pestaña 3 (Facturas & Vencimientos)', 'costsTabInvoicesText', '3. Facturas y Vencimientos')}
             {renderInput('Pestaña 4 (Cheques)', 'costsTabChecksText', '4. Cheques Emitidos y Recibidos')}
-            {renderInput('Pestaña 5 (Caja Chica)', 'costsTabPettyCashText', '5. Caja Chica por Local')}
+            {renderInput('Pestaña 5 (Caja Chica)', 'costsTabPettyCashText', '5. Caja Chica & Retiros')}
+            {renderInput('Botón Acceso Dashboard Costos', 'costsDashBridgeBtnText', 'Dashboard Costos')}
+            {renderInput('Botón Acceso Módulo Venta', 'costsSalesBridgeBtnText', 'Ir a Módulo Venta')}
             {renderInput('Título Dashboard Liquidez', 'costsDashTitle', 'Tablero Financiero & Liquidez Global')}
             {renderInput('Subtítulo Dashboard Liquidez', 'costsDashSubtitle', DEFAULT_SITE_TEXTS.costsDashSubtitle || '', undefined, true, true)}
           </div>
@@ -806,7 +879,68 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Botón Nuevo Contacto', 'contactsNewBtnText', 'Nuevo Contacto')}
             {renderInput('Botón Volver al Hub', 'contactsBackBtnText', 'Volver al Hub')}
             {renderInput('Placeholder del buscador', 'contactsSearchPlaceholder', 'Buscar por nombre, empresa, CUIT, teléfono, rubro...')}
+            {renderInput('Pestaña: Todos', 'contactsTabTodosText', 'Todos los Contactos')}
+            {renderInput('Pestaña: Colaboradores', 'contactsTabColaboradoresText', 'Colaboradores')}
+            {renderInput('Pestaña: Clientes / Empresas', 'contactsTabClientesText', 'Clientes / Empresas')}
+            {renderInput('Pestaña: Proveedores', 'contactsTabProveedoresText', 'Proveedores')}
+            {renderInput('Pestaña: Cuentas Importantes', 'contactsTabCuentasText', 'Cuentas Importantes')}
             {renderInput('Subtítulo cabecera Contactos', 'contactsSubtitle', DEFAULT_SITE_TEXTS.contactsSubtitle || '', undefined, true, true)}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 15: MÓDULO VENTA */}
+      {activeSection === 'sales' && (
+        <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] space-y-5 animate-fadeIn">
+          <div className="border-b border-[#DCD4C9] pb-3">
+            <h4 className="font-bold text-xs uppercase tracking-widest text-[#18231C] flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#B9522F]" />
+              Módulo Venta — Accesos y Navegación
+            </h4>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {renderInput('Botón Acceso Dashboard Ventas', 'salesDashBridgeBtnText', 'Dashboard Ventas')}
+            {renderInput('Botón Acceso Costos & Finanzas', 'salesCostsBridgeBtnText', 'Costos & Finanzas')}
+            {renderInput('Botón Volver al Hub', 'salesBackBtnText', 'Volver al Hub')}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 16: CENTRO DE TABLEROS */}
+      {activeSection === 'dashboards' && (
+        <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] space-y-5 animate-fadeIn">
+          <div className="border-b border-[#DCD4C9] pb-3">
+            <h4 className="font-bold text-xs uppercase tracking-widest text-[#18231C] flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#FDB813]" />
+              Centro de Tableros Unificado
+            </h4>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {renderInput('Título Centro de Tableros', 'dashboardsTitle', 'CENTRO DE TABLEROS')}
+            {renderInput('Subtítulo Centro de Tableros', 'dashboardsSubtitle', 'Analítica Unificada · Gran Mendoza')}
+            {renderInput('Pestaña: Resumen General', 'dashboardsTabResumenText', 'Resumen General')}
+            {renderInput('Pestaña: Ventas & Cierres', 'dashboardsTabVentasText', 'Ventas & Cierres')}
+            {renderInput('Pestaña: Costos & Liquidez', 'dashboardsTabCostosText', 'Costos, Liquidez & Márgenes')}
+            {renderInput('Pestaña: Gestión / CRM', 'dashboardsTabCrmText', 'Gestión / CRM Comercial')}
+            {renderInput('Pestaña: Catálogo Web', 'dashboardsTabCatalogoText', 'Catálogo & Analítica Web')}
+            {renderInput('Botón Volver al Hub', 'dashboardsBackBtnText', 'Volver al Hub')}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 17: PANEL DE CONTROL */}
+      {activeSection === 'admin_panel' && (
+        <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] space-y-5 animate-fadeIn">
+          <div className="border-b border-[#DCD4C9] pb-3">
+            <h4 className="font-bold text-xs uppercase tracking-widest text-[#18231C] flex items-center gap-2">
+              <Settings className="w-4 h-4 text-[#B9522F]" />
+              Panel de Control — Textos Generales
+            </h4>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {renderInput('Título barra lateral Panel', 'adminPanelTitle', 'Panel de Control')}
+            {renderInput('Subtítulo barra lateral Panel', 'adminPanelSubtitle', 'Gran Mendoza · v2.5.0')}
+            {renderInput('Botón Volver al Menú / Hub', 'adminPanelBackBtnText', 'Volver al Menú')}
           </div>
         </div>
       )}

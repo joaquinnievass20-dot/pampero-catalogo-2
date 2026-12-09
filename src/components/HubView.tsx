@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { UserSession, ThemeConfig, InternalChatThread } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink } from 'lucide-react';
 import { subscribeToFirestoreEmployees } from '../services/firebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess } from '../utils/permissions';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
-import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock } from '../utils/staffHelpers';
+import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock, resolveActorDisplayName } from '../utils/staffHelpers';
 import { HUB_CARD_DEFAULTS_MAP } from '../utils/hubDefaults';
+import { CustomActionButtonsBar } from './CustomActionButtonsBar';
+import { buildSafeExternalUrl, buildWhatsAppHref, dispatchInternalModuleNavigate } from '../utils/customOrderHelpers';
 
 interface HubViewProps {
   userSession: UserSession;
@@ -15,7 +17,9 @@ interface HubViewProps {
   onOpenRRHH?: () => void;
   onOpenCosts?: () => void;
   onOpenSales?: () => void;
+  onOpenPricing?: () => void;
   onOpenContacts?: () => void;
+  onOpenDashboards?: () => void;
   onOpenAdmin: () => void;
   onOpenCatalog: () => void;
   onLogout: () => void;
@@ -39,6 +43,15 @@ interface HubCardDescriptor {
   defaultBtnText: string;
   defaultArrowColor: string;
   badgeCount?: number;
+  externalHref?: string;
+  customCardColors?: {
+    bg?: string;
+    text?: string;
+    cardBg?: string;
+    border?: string;
+    iconBg?: string;
+    iconColor?: string;
+  };
 }
 
 export const HubView: React.FC<HubViewProps> = ({
@@ -48,7 +61,9 @@ export const HubView: React.FC<HubViewProps> = ({
   onOpenRRHH,
   onOpenCosts,
   onOpenSales,
+  onOpenPricing,
   onOpenContacts,
+  onOpenDashboards,
   onOpenAdmin,
   onOpenCatalog,
   onLogout,
@@ -80,12 +95,12 @@ export const HubView: React.FC<HubViewProps> = ({
   const canSeeRRHH = hasRRHHAccess(userSession) && Boolean(onOpenRRHH);
   const canSeeCosts = hasCostsAccess(userSession) && Boolean(onOpenCosts);
   const canSeeSales = hasSalesAccess(userSession) && Boolean(onOpenSales);
+  const canSeePricing = hasPricingAccess(userSession) && Boolean(onOpenPricing);
+  const canSeeDashboards = hasDashboardsAccess(userSession) && Boolean(onOpenDashboards);
   const canSeeAdminPanel = hasAdminPanelAccess(userSession);
   const canSeeContacts = Boolean(onOpenContacts);
 
-  const operatorName =
-    userSession.clientData?.fullName ||
-    (userSession.role === 'admin' ? 'Administrador Maestro Joaquín Nievas' : userSession.email?.split('@')[0] || 'Operador');
+  const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
 
   const operatorBranch = (userSession as any).branch || 'Gran Mendoza';
   const st = theme?.siteTexts;
@@ -162,6 +177,40 @@ export const HubView: React.FC<HubViewProps> = ({
       });
     }
 
+    if (canSeePricing && onOpenPricing) {
+      cards.push({
+        id: 'pricing',
+        title: st?.hubPricingCardText || HUB_CARD_DEFAULTS_MAP.pricing.defaultTitle,
+        description: st?.hubPricingCardDesc || HUB_CARD_DEFAULTS_MAP.pricing.defaultDescription,
+        btnText: st?.hubPricingBtnText || HUB_CARD_DEFAULTS_MAP.pricing.defaultBtnText,
+        btnId: 'btn-hub-pricing',
+        onClick: onOpenPricing,
+        hoverBorderClass: 'hover:border-teal-700',
+        iconBoxClass: 'bg-teal-50 text-teal-800 border-teal-200',
+        iconEl: <Calculator className="w-8 h-8" />,
+        defaultBtnBg: HUB_CARD_DEFAULTS_MAP.pricing.defaultBtnBg,
+        defaultBtnText: HUB_CARD_DEFAULTS_MAP.pricing.defaultBtnTextColor,
+        defaultArrowColor: HUB_CARD_DEFAULTS_MAP.pricing.defaultArrowColor,
+      });
+    }
+
+    if (canSeeDashboards && onOpenDashboards) {
+      cards.push({
+        id: 'dashboards',
+        title: st?.hubDashboardsCardText || HUB_CARD_DEFAULTS_MAP.dashboards.defaultTitle,
+        description: st?.hubDashboardsCardDesc || HUB_CARD_DEFAULTS_MAP.dashboards.defaultDescription,
+        btnText: st?.hubDashboardsBtnText || HUB_CARD_DEFAULTS_MAP.dashboards.defaultBtnText,
+        btnId: 'btn-hub-dashboards',
+        onClick: onOpenDashboards,
+        hoverBorderClass: 'hover:border-[#1E3A8A]',
+        iconBoxClass: 'bg-blue-50 text-[#1E3A8A] border-blue-200',
+        iconEl: <BarChart3 className="w-8 h-8" />,
+        defaultBtnBg: HUB_CARD_DEFAULTS_MAP.dashboards.defaultBtnBg,
+        defaultBtnText: HUB_CARD_DEFAULTS_MAP.dashboards.defaultBtnTextColor,
+        defaultArrowColor: HUB_CARD_DEFAULTS_MAP.dashboards.defaultArrowColor,
+      });
+    }
+
     if (canSeeContacts && onOpenContacts) {
       cards.push({
         id: 'contacts',
@@ -229,6 +278,46 @@ export const HubView: React.FC<HubViewProps> = ({
       defaultArrowColor: '#18231C',
     });
 
+    // Custom extra Hub cards created from Panel de Control
+    (theme?.hubCustomCards || [])
+      .filter((cc) => cc && cc.visible !== false && String(cc.title || '').trim())
+      .forEach((cc) => {
+        const isExternal = cc.actionType === 'url' || cc.actionType === 'whatsapp';
+        const externalHref =
+          cc.actionType === 'whatsapp'
+            ? buildWhatsAppHref(cc.actionValue, theme?.whatsappNumber)
+            : cc.actionType === 'url'
+              ? buildSafeExternalUrl(cc.actionValue)
+              : undefined;
+        cards.push({
+          id: cc.id,
+          title: cc.title,
+          description: cc.description || '',
+          btnText: cc.btnText || 'Abrir',
+          btnId: `btn-hub-custom-${cc.id}`,
+          onClick: () => {
+            if (cc.actionType === 'module') {
+              dispatchInternalModuleNavigate(cc.actionValue || 'hub');
+            }
+          },
+          externalHref: isExternal ? externalHref : undefined,
+          hoverBorderClass: 'hover:border-[#18231C]',
+          iconBoxClass: 'bg-amber-50 text-[#18231C] border-amber-200',
+          iconEl: <ExternalLink className="w-7 h-7" />,
+          defaultBtnBg: cc.bgColor || theme?.hubButtonBg || '#18231C',
+          defaultBtnText: cc.textColor || theme?.hubButtonTextColor || '#FDB813',
+          defaultArrowColor: cc.textColor || theme?.hubButtonTextColor || '#FDB813',
+          customCardColors: {
+            bg: cc.bgColor,
+            text: cc.textColor,
+            cardBg: cc.cardBg,
+            border: cc.border,
+            iconBg: cc.iconBg,
+            iconColor: cc.iconColor,
+          },
+        });
+      });
+
     const hiddenSet = new Set(Array.isArray(theme?.hubHiddenCards) ? theme.hubHiddenCards : []);
     const visible = cards.filter((c) => !hiddenSet.has(c.id));
 
@@ -251,12 +340,16 @@ export const HubView: React.FC<HubViewProps> = ({
     canSeeRRHH,
     canSeeCosts,
     canSeeSales,
+    canSeePricing,
+    canSeeDashboards,
     canSeeContacts,
     canSeeAdminPanel,
     onOpenCRM,
     onOpenRRHH,
     onOpenCosts,
     onOpenSales,
+    onOpenPricing,
+    onOpenDashboards,
     onOpenContacts,
     onOpenChat,
     onOpenAdmin,
@@ -267,6 +360,10 @@ export const HubView: React.FC<HubViewProps> = ({
     theme?.hubHiddenCards,
     theme?.hubUseAlphabeticalOrder,
     theme?.hubCardsOrder,
+    theme?.hubCustomCards,
+    theme?.hubButtonBg,
+    theme?.hubButtonTextColor,
+    theme?.whatsappNumber,
   ]);
 
   const visibleCardsCount = orderedCards.length;
@@ -311,7 +408,13 @@ export const HubView: React.FC<HubViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3.5 flex-wrap justify-end">
+            <CustomActionButtonsBar
+              buttons={theme?.hubCustomButtons}
+              fallbackWhatsapp={theme?.whatsappNumber}
+              onDarkBackground={isHubDark}
+              compact={true}
+            />
             <div className="flex items-center gap-2 text-right">
               <div className="hidden md:block">
                 <p className={`text-xs font-bold leading-tight ${isHubDark ? 'text-white' : 'text-[#18231C]'}`}>
@@ -532,11 +635,11 @@ export const HubView: React.FC<HubViewProps> = ({
         {/* Dynamic Action Cards (Ordered Alphabetically or by Custom Order) */}
         <div className={`grid ${gridColsClass}`}>
           {orderedCards.map((card) => {
-            const customColors = theme?.hubCardBtnColors?.[card.id];
+            const customColors = card.customCardColors || theme?.hubCardBtnColors?.[card.id];
             const cardDef = HUB_CARD_DEFAULTS_MAP[card.id];
-            const btnBg = customColors?.bg || card.defaultBtnBg;
-            const btnText = customColors?.text || card.defaultBtnText;
-            const arrowColor = customColors?.text || card.defaultArrowColor;
+            const btnBg = customColors?.bg || theme?.hubButtonBg || card.defaultBtnBg;
+            const btnText = customColors?.text || theme?.hubButtonTextColor || card.defaultBtnText;
+            const arrowColor = customColors?.text || theme?.hubButtonTextColor || card.defaultArrowColor;
             const cardBg = customColors?.cardBg || theme?.hubCardBgColor || '#FFFFFF';
             const cardBorder = customColors?.border || theme?.hubBorderColor || '#DCD4C9';
             const isCardDark = isColorDark(cardBg);
@@ -582,19 +685,36 @@ export const HubView: React.FC<HubViewProps> = ({
                 >
                   {card.description}
                 </p>
-                <button
-                  type="button"
-                  id={card.btnId}
-                  onClick={card.onClick}
-                  style={{ backgroundColor: btnBg, color: btnText, borderColor: btnBg }}
-                  className="w-full py-3.5 px-4 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
-                >
-                  <span>{card.btnText}</span>
-                  <ArrowRight
-                    style={{ color: arrowColor }}
-                    className="w-4 h-4 shrink-0 group-hover:translate-x-1 transition-transform"
-                  />
-                </button>
+                {card.externalHref ? (
+                  <a
+                    id={card.btnId}
+                    href={card.externalHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ backgroundColor: btnBg, color: btnText, borderColor: btnBg }}
+                    className="w-full py-3.5 px-4 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
+                  >
+                    <span>{card.btnText}</span>
+                    <ArrowRight
+                      style={{ color: arrowColor }}
+                      className="w-4 h-4 shrink-0 group-hover:translate-x-1 transition-transform"
+                    />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    id={card.btnId}
+                    onClick={card.onClick}
+                    style={{ backgroundColor: btnBg, color: btnText, borderColor: btnBg }}
+                    className="w-full py-3.5 px-4 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
+                  >
+                    <span>{card.btnText}</span>
+                    <ArrowRight
+                      style={{ color: arrowColor }}
+                      className="w-4 h-4 shrink-0 group-hover:translate-x-1 transition-transform"
+                    />
+                  </button>
+                )}
               </div>
             );
           })}

@@ -12,18 +12,20 @@ import {
   exportFullSystemBackup,
   validateSystemBackupPayload,
   restoreFullSystemBackup,
+  isMasterAdminSession,
 } from '../../services/firebase';
 import { UserSession } from '../../types';
 
 interface AdminSecurityTabProps {
   triggerSaveNotice: () => void;
   userSession?: UserSession | null;
+  onOpenDataReset?: () => void;
 }
 
 export const DEFAULT_ADMIN_EMAIL = 'admin@pampero.com';
 export const DEFAULT_ADMIN_PASSWORD = 'Pampero2026';
 
-export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveNotice, userSession }) => {
+export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveNotice, userSession, onOpenDataReset }) => {
   const [adminEmail, setAdminEmail] = useState(DEFAULT_ADMIN_EMAIL);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -721,6 +723,37 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
           <p className="text-[11px] text-[#6F6860] leading-relaxed">
             <strong>Importante:</strong> Guardá el archivo descargado en tu computadora o Google Drive al menos una vez por semana. La restauración vuelve a escribir los registros por ID sin afectar tus claves de acceso privadas.
           </p>
+        </div>
+      )}
+
+      {/* Acceso Exclusivo Propietario: Reiniciar Módulos desde Cero */}
+      {isMasterAdminSession(userSession) && onOpenDataReset && (
+        <div className="bg-white border-2 border-rose-500 rounded-xs p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 bg-rose-700 text-white rounded-xs shrink-0">
+              <Trash2 className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="font-bold text-sm uppercase tracking-wider text-[#18231C]">
+                  Reiniciar Módulos desde Cero
+                </h4>
+                <span className="px-2 py-0.5 bg-[#18231C] text-[#FDB813] text-[10px] font-black uppercase rounded-xs">
+                  Solo Propietario
+                </span>
+              </div>
+              <p className="text-xs text-[#6F6860] mt-0.5 leading-relaxed">
+                Elegí exactamente qué módulos y tablas querés vaciar (Gestión, Ventas, Costos, Precios, RRHH, Contactos o Chat) para arrancar con datos reales sin tocar tus cuentas ni tu catálogo.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDataReset}
+            className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider rounded-xs shrink-0 cursor-pointer transition-colors"
+          >
+            Elegir qué borrar
+          </button>
         </div>
       )}
 

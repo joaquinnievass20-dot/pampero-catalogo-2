@@ -6,6 +6,7 @@ import {
   CostCategoryConfig,
   CRMSale,
   CRMOrder,
+  SalesBatchRecord,
   UserSession,
 } from '../../types';
 import { 
@@ -15,9 +16,11 @@ import {
   subscribeToCostCategories,
   DEFAULT_COST_CATEGORIES,
   subscribeToCRMSales,
+  subscribeToSalesBatches,
   saveCRMSale,
   deleteCRMSale,
 } from '../../services/firebase';
+import { mergeSalesWithVentaBatches } from '../../utils/salesCostsSync';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
@@ -85,7 +88,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
   const [isLoading, setIsLoading] = useState(isAdmin);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  // Sales state (Cierres de Ventas Diarias desde Excel crm_sales)
+  // Sales state (Cierres de Ventas Diarias desde Excel crm_sales + Módulo Venta)
   const [sales, setSales] = useState<CRMSale[]>(() => {
     try {
       const saved = localStorage.getItem('pampero_crm_sales');
@@ -96,6 +99,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     } catch {}
     return [];
   });
+  const [salesBatches, setSalesBatches] = useState<SalesBatchRecord[]>([]);
   const [isSalesModalOpen, setIsSalesModalOpen] = useState(false);
 
   const handleSaveSale = async (sale: Partial<CRMSale>): Promise<boolean> => {
@@ -237,7 +241,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     return () => unsubscribe();
   }, [isAdmin]);
 
-  // 2. RBAC Subscription: Admin subscribes to crm_sales in real-time via onSnapshot
+  // 2. RBAC Subscription: Admin subscribes to crm_sales & Módulo Venta sales_batches in real-time
   useEffect(() => {
     if (!isAdmin) return;
     const unsubscribe = subscribeToCRMSales(
@@ -248,10 +252,30 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
         console.warn('[CRMCostsTab] Modo local activo para crm_sales:', err?.message || err);
       }
     );
-    return () => unsubscribe();
+    const unsubscribeBatches = subscribeToSalesBatches(setSalesBatches);
+    return () => {
+      unsubscribe();
+      unsubscribeBatches();
+    };
   }, [isAdmin]);
 
-  // Compute available Month/Year options from both expenses and sales (Admin only)
+  const syncedSalesSummary = useMemo(() => {
+    if (!isAdmin) {
+      return {
+        mergedSales: [] as CRMSale[],
+        ventaSyncedCount: 0,
+        ventaSyncedTotal: 0,
+        ventaTotalUnits: 0,
+        manualKeptCount: 0,
+        overriddenManualCount: 0,
+      };
+    }
+    return mergeSalesWithVentaBatches(sales, salesBatches, (b) => resolveBranch(b, false));
+  }, [sales, salesBatches, resolveBranch, isAdmin]);
+
+  const effectiveSales = syncedSalesSummary.mergedSales;
+
+  // Compute available Month/Year options from both expenses and effective sales (Admin only)
   const monthYearOptions = useMemo(() => {
     if (!isAdmin) return [];
     const set = new Set<string>();
@@ -260,7 +284,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
         set.add(e.date.substring(0, 7)); // YYYY-MM
       }
     });
-    sales.forEach((s) => {
+    effectiveSales.forEach((s) => {
       if (s.date && s.date.length >= 7) {
         set.add(s.date.substring(0, 7)); // YYYY-MM
       }
@@ -269,7 +293,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     const currentYM = new Date().toISOString().substring(0, 7);
     set.add(currentYM);
     return Array.from(set).sort().reverse();
-  }, [expenses, sales, isAdmin]);
+  }, [expenses, effectiveSales, isAdmin]);
 
   const formatMonthYearLabel = (ym: string) => {
     if (ym === 'todos') return 'Todos los Meses';
@@ -295,15 +319,15 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     });
   }, [expenses, selectedBranch, selectedMonthYear, searchDetail, isAdmin]);
 
-  // Filtered Sales (crm_sales) for Admin KPI and El Cruce Financiero
+  // Filtered Sales (Módulo Venta + crm_sales) for Admin KPI and El Cruce Financiero
   const filteredSales = useMemo(() => {
     if (!isAdmin) return [];
-    return sales.filter((item) => {
+    return effectiveSales.filter((item) => {
       const matchBranch = selectedBranch === 'todas' || branchMatches(item.branch, selectedBranch);
       const matchMonth = selectedMonthYear === 'todos' || (item.date && item.date.startsWith(selectedMonthYear));
       return matchBranch && matchMonth;
     });
-  }, [sales, selectedBranch, selectedMonthYear, isAdmin]);
+  }, [effectiveSales, selectedBranch, selectedMonthYear, isAdmin]);
 
   // Filtered Orders for Bloque 1 (Ingresos por Ventas de respaldo)
   const filteredOrders = useMemo(() => {
@@ -407,13 +431,16 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
       };
     }
 
-    // Bloque 1: Ingresos por ventas enlazados al cruce de crm_sales
+    // Bloque 1: Ingresos por ventas enlazados al cruce de Módulo Venta + crm_sales
     const salesRevenue = cruceFinanciero.ingresosTotales;
+    const syncedUnits = filteredSales.reduce((acc, s) => acc + (Number(s.unitsCount) || 0), 0);
     const totalOrdersUnits = filteredOrders.reduce((acc, o) => acc + (Number(o.totalUnits) || 0), 0);
     const ordersCount = cruceFinanciero.hasRealSales 
       ? cruceFinanciero.ventasDiasCount 
       : (filteredOrders.length > 0 ? filteredOrders.length : 8);
-    const unitsCount = totalOrdersUnits > 0 ? totalOrdersUnits : (cruceFinanciero.hasRealSales ? cruceFinanciero.ventasDiasCount * 14 : 460);
+    const unitsCount = syncedUnits > 0
+      ? syncedUnits
+      : (totalOrdersUnits > 0 ? totalOrdersUnits : (cruceFinanciero.hasRealSales ? cruceFinanciero.ventasDiasCount * 14 : 460));
     const averageTicket = ordersCount > 0 ? Math.round(salesRevenue / ordersCount) : 0;
 
     // Bloques 2 y 3: Desglose de Gastos
@@ -512,7 +539,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
       puntoEquilibrioCumplidoPct,
       estadoRentabilidad,
     };
-  }, [filteredOrders, filteredExpenses, isAdmin]);
+  }, [cruceFinanciero, filteredSales, filteredOrders, filteredExpenses, isAdmin]);
 
   const handleCategoryChange = (newCat: string) => {
     setFormCategory(newCat);
@@ -793,7 +820,11 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-fadeIn">
             <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-1">
               <span className="text-[10px] font-bold uppercase text-[#6F6860] block">
-                {cruceFinanciero.hasRealSales ? 'Ingresos por Ventas (Cierres)' : 'Ingresos por Ventas'}
+                {syncedSalesSummary.ventaSyncedCount > 0
+                  ? 'Ingresos por Ventas (Módulo Venta)'
+                  : cruceFinanciero.hasRealSales
+                    ? 'Ingresos por Ventas (Cierres)'
+                    : 'Ingresos por Ventas'}
               </span>
               <span className="text-xl font-bold font-mono tabular-nums text-emerald-700 block">
                 $ {cruceFinanciero.ingresosTotales.toLocaleString('es-AR')}

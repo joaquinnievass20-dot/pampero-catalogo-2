@@ -54,6 +54,8 @@ export interface UserSession {
   crmTabs?: CRMTabKey[];
   salesTabs?: SalesTabPermissionKey[];
   salesTabsConfigured?: boolean;
+  pricingTabs?: PricingTabPermissionKey[];
+  pricingTabsConfigured?: boolean;
   panelTabsConfigured?: boolean;
   rrhhConfigured?: boolean;
   canManageRRHH?: boolean;
@@ -79,16 +81,25 @@ export type SalesTabPermissionKey =
   | 'cuenta_corriente'
   | 'bases';
 
+export type PricingTabPermissionKey =
+  | 'cotizador'
+  | 'listas'
+  | 'proveedores'
+  | 'reglas'
+  | 'editar_precios';
+
 export interface EmployeeAccount {
   id: string;
   name: string;
   email: string;
   password?: string;
   role: 'employee';
-  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin', 'sales']
+  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin', 'sales', 'pricing']
   crmTabs?: CRMTabKey[]; // CRM specific tab permissions
   salesTabs?: SalesTabPermissionKey[]; // Venta module granular tab permissions
   salesTabsConfigured?: boolean;
+  pricingTabs?: PricingTabPermissionKey[]; // Precios & Cotizaciones granular tab permissions
+  pricingTabsConfigured?: boolean;
   crmTasksConfigured?: boolean;
   crmCalendarConfigured?: boolean;
   panelTabsConfigured?: boolean;
@@ -220,6 +231,45 @@ export interface NavCustomButton {
   bgColor?: string;
   textColor?: string;
   style?: 'primary' | 'secondary' | 'outline';
+  visible?: boolean;
+}
+
+export type InternalModuleTarget =
+  | 'hub'
+  | 'dashboards'
+  | 'sales'
+  | 'costs'
+  | 'crm'
+  | 'pricing'
+  | 'contacts'
+  | 'rrhh'
+  | 'admin'
+  | 'catalog';
+
+export interface ModuleCustomButton {
+  id: string;
+  label: string;
+  actionType: 'url' | 'whatsapp' | 'module';
+  actionValue?: string; // URL, WhatsApp message/number, or InternalModuleTarget
+  bgColor?: string;
+  textColor?: string;
+  style?: 'primary' | 'secondary' | 'outline';
+  visible?: boolean;
+}
+
+export interface HubCustomCard {
+  id: string;
+  title: string;
+  description: string;
+  btnText: string;
+  actionType: 'url' | 'whatsapp' | 'module';
+  actionValue: string;
+  bgColor?: string;
+  textColor?: string;
+  cardBg?: string;
+  border?: string;
+  iconBg?: string;
+  iconColor?: string;
   visible?: boolean;
 }
 
@@ -434,6 +484,12 @@ export interface SiteTextsConfig {
   hubSalesCardText?: string;
   hubSalesCardDesc?: string;
   hubSalesBtnText?: string;
+  hubPricingCardText?: string;
+  hubPricingCardDesc?: string;
+  hubPricingBtnText?: string;
+  hubDashboardsCardText?: string;
+  hubDashboardsCardDesc?: string;
+  hubDashboardsBtnText?: string;
   hubLogoutBtnText?: string;
 
   // 8. Módulo CRM y Tableros Kanban
@@ -508,8 +564,11 @@ export interface SiteTextsConfig {
   costsTabInvoicesText?: string;
   costsTabChecksText?: string;
   costsTabPettyCashText?: string;
+  costsTabSalesSyncText?: string;
   costsDashTitle?: string;
   costsDashSubtitle?: string;
+  costsDashBridgeBtnText?: string;
+  costsSalesBridgeBtnText?: string;
   costsBackBtnText?: string;
 
   // 13. Chat Interno & Mensajería
@@ -525,6 +584,31 @@ export interface SiteTextsConfig {
   contactsNewBtnText?: string;
   contactsBackBtnText?: string;
   contactsSearchPlaceholder?: string;
+  contactsTabTodosText?: string;
+  contactsTabColaboradoresText?: string;
+  contactsTabClientesText?: string;
+  contactsTabProveedoresText?: string;
+  contactsTabCuentasText?: string;
+
+  // 15. Módulo Venta (puentes y textos extra)
+  salesBackBtnText?: string;
+  salesDashBridgeBtnText?: string;
+  salesCostsBridgeBtnText?: string;
+
+  // 16. Centro de Tableros Unificado
+  dashboardsTitle?: string;
+  dashboardsSubtitle?: string;
+  dashboardsTabResumenText?: string;
+  dashboardsTabVentasText?: string;
+  dashboardsTabCostosText?: string;
+  dashboardsTabCrmText?: string;
+  dashboardsTabCatalogoText?: string;
+  dashboardsBackBtnText?: string;
+
+  // 17. Panel de Control
+  adminPanelTitle?: string;
+  adminPanelSubtitle?: string;
+  adminPanelBackBtnText?: string;
 
   // Compatibilidad con campos previos de screenTexts
   landingTitle1?: string;
@@ -761,6 +845,45 @@ export interface ThemeConfig {
   showFooterInstagramBtn?: boolean;
   showFooterAdminLink?: boolean;
 
+  // 15. Centro de Tableros Unificado (aislado)
+  dashboardsPageBgColor?: string;
+  dashboardsSidebarBgColor?: string;
+  dashboardsHeaderBgColor?: string;
+  dashboardsHeaderTextColor?: string;
+  dashboardsCardBgColor?: string;
+  dashboardsCardBorderColor?: string;
+  dashboardsAccentColor?: string;
+  dashboardsButtonBg?: string;
+  dashboardsButtonTextColor?: string;
+
+  // 16. Orden y Visibilidad de Pestañas / Secciones por Módulo
+  dashboardsTabOrder?: string[];
+  dashboardsHiddenTabs?: string[];
+  salesTabOrder?: string[];
+  salesHiddenTabs?: string[];
+  costsTabOrder?: string[];
+  costsHiddenTabs?: string[];
+  contactsTabOrder?: string[];
+  contactsHiddenTabs?: string[];
+  crmTabOrder?: string[];
+  crmHiddenTabs?: string[];
+  rrhhTabOrder?: string[];
+  pricingTabOrder?: string[];
+  adminGroupOrder?: string[];
+
+  // 17. Botones Extra Personalizables & Tarjetas Extra por Módulo
+  hubCustomButtons?: ModuleCustomButton[];
+  hubCustomCards?: HubCustomCard[];
+  dashboardsCustomButtons?: ModuleCustomButton[];
+  salesCustomButtons?: ModuleCustomButton[];
+  costsCustomButtons?: ModuleCustomButton[];
+  contactsCustomButtons?: ModuleCustomButton[];
+  crmCustomButtons?: ModuleCustomButton[];
+  rrhhCustomButtons?: ModuleCustomButton[];
+  pricingCustomButtons?: ModuleCustomButton[];
+  catalogCustomButtons?: ModuleCustomButton[];
+  adminCustomButtons?: ModuleCustomButton[];
+
   siteTexts?: SiteTextsConfig;
   screenTexts?: SiteTextsConfig;
 }
@@ -890,6 +1013,19 @@ export interface CRMOrder {
   invoicePdfUploadedBy?: string;
   totalInvoiced?: number;
   billingStatus?: 'sin_facturar' | 'facturado_parcial' | 'facturado_total';
+  paymentStatus?: 'pendiente' | 'parcial' | 'total';
+  amountPaid?: number;
+  paidAt?: string;
+  paymentMethod?: string;
+  linkedSalesInvoices?: Array<{
+    batchId: string;
+    comprobante: string;
+    dateIso: string;
+    amount: number;
+    amountPaidNow: number;
+    paymentMethod: string;
+    createdBy: string;
+  }>;
   prepTags?: ('en_taller' | 'en_bordados' | 'esperando_pedido')[];
   clientApprovalStatus?: 'pendiente' | 'aprobada' | 'rechazada' | 'approved' | 'rejected';
   clientApprovalDate?: string;
@@ -1075,6 +1211,11 @@ export interface CRMSale {
   registeredBy?: string;
   rawDate?: string;
   importedAt?: string;
+  source?: 'manual' | 'modulo_venta' | string;
+  unitsCount?: number;
+  invoicesCount?: number;
+  salonTotal?: number;
+  empresaTotal?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -1135,9 +1276,11 @@ export type ExpenseInvoiceType =
   | 'Factura A'
   | 'Factura B'
   | 'Factura C'
+  | 'Remito / Compra Proveedor'
   | 'Servicio / Impuesto'
   | 'Recibo / Ticket'
-  | 'Nota de Débito';
+  | 'Nota de Débito'
+  | 'Nota de Crédito';
 
 export interface ExpenseInvoiceRecord {
   id: string;
@@ -1439,6 +1582,21 @@ export interface InternalChatMessage {
 // --- DIRECTORIO UNIFICADO DE CONTACTOS ---
 export type ContactCategory = 'colaborador' | 'cliente' | 'proveedor' | 'cuenta_importante';
 
+export interface CompanyLogoSpec {
+  technique?: string; // Ej: 'Bordado', 'DTF', 'Serigrafía', 'Sublimado', 'Vinilo'
+  material?: string; // Ej: 'Hilo poliéster alta resistencia', 'Film DTF premium'
+  dimensions?: string; // Ej: '8 x 4 cm (pecho) / 25 x 12 cm (espalda)'
+  placement?: string; // Ej: 'Bolsillo izquierdo + Espalda'
+  colors?: string; // Ej: 'Negro, Amarillo Pantone 116C, Blanco'
+  stitchOrMatrixCode?: string; // Código de ponchado / matriz
+  estimatedUnitCost?: number;
+  notes?: string;
+  pdfUrl?: string; // Data URL del archivo PDF del logo
+  pdfName?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface CRMContactRecord {
   id: string;
   category: ContactCategory;
@@ -1452,6 +1610,7 @@ export interface CRMContactRecord {
   branch?: string;
   address?: string;
   notes?: string;
+  logoSpec?: CompanyLogoSpec;
   createdBy?: string;
   createdAt: string;
   updatedAt: string;
@@ -1537,6 +1696,7 @@ export interface SalesCuentaCorrienteRecord {
   medioPago?: string;
   observaciones?: string;
   highlightColor?: 'none' | 'yellow' | 'orange' | 'red' | 'cyan' | 'green';
+  linkedCrmOrderId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1565,6 +1725,23 @@ export interface SalesBaseProductoItem {
   price?: number;
   corpPrice?: number;
   updatedAt?: string;
+}
+
+export interface SalesCashWithdrawalRecord {
+  id: string;
+  dateIso: string; // YYYY-MM-DD
+  fecha: string; // d/M/yyyy
+  hora: string; // HH:mm
+  local: string; // CIUDAD | LUJAN DE CUYO | MAIPU | ...
+  amount: number;
+  responsible: string;
+  concept: string;
+  signatureDataUrl: string; // PNG base64 compacta de la firma manuscrita
+  syncToPettyCash?: boolean;
+  linkedPettyCashId?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type CustomSalesChartSource = 'ventas' | 'no_ventas';
@@ -1671,4 +1848,227 @@ export interface SalesModuleAppearanceConfig {
   registerNoVentaLabel: string;
   updatedAt?: string;
 }
+
+// ==========================================
+// MÓDULO LISTAS DE PRECIOS, PROVEEDORES & COTIZADOR
+// ==========================================
+
+export type BuiltinPriceSectorKey =
+  | '1-INDUSTRIA'
+  | '2-RURAL'
+  | '3-VTV'
+  | '4-NIÑOS'
+  | '5-CALZADO'
+  | '6-EPP'
+  | '7-ACCESORIOS'
+  | 'MAIPU'
+  | 'TRANSNET'
+  | 'LIQ_INVIERNO'
+  | 'LIQ_VERANO'
+  | 'WEEK_SALE'
+  | 'LIQ_CALZADO';
+
+export type PriceSectorKey = BuiltinPriceSectorKey | (string & {});
+
+export type PriceListColumnKey =
+  | 'code'
+  | 'name'
+  | 'sector'
+  | 'supplier'
+  | 'costo'
+  | 'maipu_mts'
+  | 'maipu_costura'
+  | 'transnet_lt250'
+  | 'transnet_gt250'
+  | 'publico'
+  | 'lista'
+  | 'lista1'
+  | 'empresa'
+  | 'empSinIva'
+  | 'mayorSinIva'
+  | 'promo'
+  | 'catalog';
+
+export type QuoteScaleRuleType = 'A' | 'B' | 'custom';
+
+export interface PricingSectorRule {
+  sector: PriceSectorKey;
+  sectorCode: number; // 1..7 para rubros principales, 8=MAIPU, 9=TRANSNET, 10+=liquidaciones o personalizadas
+  label: string;
+  shortLabel: string;
+  empSinIvaMult: number;     // Multiplicador sobre COSTO para EMP S/IVA (ej: 1.34, 1.5, 1.55)
+  mayorSinIvaMult: number;   // Multiplicador sobre COSTO para MAYOR S/IVA (ej: 1.4, 1.35, 1.25)
+  empresaMult: number;       // Multiplicador sobre COSTO para EMPRESA c/IVA (ej: 1.45 * 1.21 * 1.08)
+  publicoMult: number;       // Multiplicador sobre COSTO para PÚBLICO (ej: 2.1 o 2.0)
+  listaMode: 'costo_mult' | 'publico_mult' | 'neto_plus_iva' | 'promo_discount';
+  listaMult: number;         // Ej: 1.936 (1.6*1.21 sobre COSTO), 2.2 sobre COSTO, 1.21 o 1.1 sobre PÚBLICO, o 0.70 (-30%)
+  lista1Recargo: number;     // Default 0.08 (+8%)
+  scaleRuleType: QuoteScaleRuleType; // 'A': 10-50 (+10%), 51-119 (+5%), >=120 base. 'B': 10-20 (+36%), >=21 (+15%)
+  isLiquidacion?: boolean;
+  isCustom?: boolean;
+  defaultDiscountPct?: number;
+}
+
+export interface PriceListItem {
+  id: string;
+  code: string;
+  name: string;
+  sector: PriceSectorKey;
+  sectorCode: number; // 1..7 o 8+
+  supplierId?: string;
+  supplierName?: string;
+  costo: number;
+  publico: number;
+  lista: number;
+  lista1: number;       // +8%
+  empresa: number;
+  empSinIva: number;
+  mayorSinIva: number;
+  useAutoFormula: boolean;
+  hidden?: boolean;
+  // Campos Taller / Confección Propia (MAIPU)
+  fabricMeters?: number;     // MTS
+  fabricPricePerMeter?: number; // PX TELA X MT
+  sewingCost?: number;       // Costo taller / VERO
+  talleresExtraCost?: number; // Adicional avíos / empaque (ej: 650)
+  fabricMarkupWaste?: number; // Factor desperdicio (ej: 1.03)
+  // Campos Transnet / USD
+  usdCost?: number;
+  usdLt250?: number;
+  usdGt250?: number;
+  kgPerUnit?: number;
+  customUsdRate?: number;
+  // Campos Liquidaciones / Campañas
+  discountPct?: number; // ej: 20, 30, 40, 50, 60
+  stockQty?: number;
+  promoLista?: number;
+  syncWithCatalog?: boolean;
+  notes?: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface PricingSupplier {
+  id: string;
+  name: string;
+  cuit?: string;
+  contactName?: string;
+  phone?: string;
+  email?: string;
+  category?: string;
+  paymentTerms?: string;
+  defaultPriceListType?: 'COSTO' | 'USD' | 'TALLER';
+  lastBulkUpdatePct?: number;
+  lastBulkUpdateAt?: string;
+  notes?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type QuoteSizeMatrixType = 'letters' | 'pants' | 'kids' | 'footwear' | 'gloves' | 'none';
+
+export type PriceQuotePriceMode =
+  | 'auto_escala'
+  | 'empresa_mas_10'
+  | 'empresa_mas_5'
+  | 'empresa_base'
+  | 'empresa_mas_pct'
+  | 'lista_menos_iva'
+  | 'lista_menos_10_iva'
+  | 'lista_final'
+  | 'manual';
+
+export interface PriceQuoteLineItem {
+  id: string;
+  priceItemId?: string;
+  code: string;
+  name: string;
+  sector: PriceSectorKey;
+  sectorCode: number;
+  sizeMatrixType: QuoteSizeMatrixType;
+  sizes: Record<string, number>; // e.g. { M: 5, L: 10 } or { "42": 4, "44": 6 }
+  quantity: number;
+  unitPrice: number;
+  logoUnitCost: number;
+  totalLine: number;
+  baseEmpSinIva: number;
+  basePublico: number;
+  baseLista: number;
+  manualUnitPrice?: number;
+  notes?: string;
+}
+
+export type PriceQuoteStatus = 'borrador' | 'enviada' | 'aprobada' | 'crm_enviada' | 'vencida';
+
+export interface PriceQuoteRecord {
+  id: string;
+  quoteNumber: string; // e.g. "000142"
+  dateIso: string; // YYYY-MM-DD
+  createdBySeller: string;
+  validityText: string; // e.g. "1 DÍA", "15 DÍAS"
+  companyName: string;
+  companyActivity?: string;
+  companyAddress?: string;
+  buyerName?: string;
+  companyCuit?: string;
+  companyEmail?: string;
+  companyPhone?: string;
+  priceMode: PriceQuotePriceMode;
+  customPricePct?: number;
+  defaultLogoUnitCost: number;
+  applyIva: boolean;
+  ivaRate: number; // default 0.21
+  advancePct: number; // default 0.50
+  advanceAmount: number;
+  totalUnits: number;
+  subtotal: number;
+  ivaAmount: number;
+  total: number;
+  balanceAmount: number;
+  items: PriceQuoteLineItem[];
+  conditionsText: string;
+  status: PriceQuoteStatus;
+  linkedCrmOrderId?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PricingModuleAppearanceConfig {
+  moduleTitle: string;
+  moduleSubtitle: string;
+  headerBgColor: string;
+  navBarBgColor: string;
+  accentColor: string;
+  pageBgColor: string;
+  cardBgColor: string;
+  cardBorderColor: string;
+  quotePaperAccentColor: string;
+  buttonBgColor: string;
+  buttonTextColor: string;
+  positiveColor: string;
+  warningColor: string;
+  tabLabels: Record<string, string>;
+  updatedAt?: string;
+}
+
+export interface PricingModuleConfig {
+  usdRate: number; // e.g. 1500
+  lista1Recargo: number; // e.g. 0.08
+  defaultLogoCost: number; // e.g. 4800
+  defaultIvaRate: number; // e.g. 0.21
+  defaultAdvancePct: number; // e.g. 0.50
+  defaultValidityText: string; // e.g. "15 DÍAS"
+  defaultConditionsText: string;
+  nextQuoteSeq: number;
+  sectorRules: Record<string, PricingSectorRule>;
+  sectorOrder?: string[];
+  hiddenSectors?: string[];
+  hiddenColumns?: PriceListColumnKey[];
+  appearance: PricingModuleAppearanceConfig;
+  updatedAt?: string;
+}
+
+
 

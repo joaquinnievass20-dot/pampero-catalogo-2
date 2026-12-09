@@ -9,6 +9,11 @@ import {
   toSalesDisplayDate,
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
+import {
+  ensureBranchOperatorSession,
+  resolveActorDisplayName,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
 import { AlertTriangle, CheckCircle2, ClipboardList, Trash2 } from 'lucide-react';
 
 interface SalesCargaNoVentaTabProps {
@@ -26,6 +31,8 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
   userSession,
   appearanceConfig,
 }) => {
+  const { collaborators, employees, activeOperator } = useIndividualCollaborators();
+
   const localOptions = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
     branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
@@ -68,6 +75,14 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
       return;
     }
 
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para registrar esta No Venta.'
+    );
+    if (!auth.ok) return;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+
     const now = new Date();
     const dateIso = getTodayIsoLocal();
     const hora = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -85,7 +100,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
       articulo: articulo.trim() || (codigo.trim() ? 'No encontrado' : ''),
       sector,
       razon,
-      createdBy: userSession.clientData?.fullName || userSession.email || vendedor.trim(),
+      createdBy: actorName,
       createdAt: now.toISOString(),
     };
 
@@ -157,11 +172,17 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
             </label>
             <input
               type="text"
+              list="sales-noventa-collaborators"
               value={vendedor}
               onChange={(e) => setVendedor(e.target.value)}
-              placeholder="Nombre del vendedor..."
+              placeholder="Nombre del colaborador..."
               className="col-span-2 px-3 py-2 text-xs font-semibold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
             />
+            <datalist id="sales-noventa-collaborators">
+              {collaborators.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
           </div>
 
           <div className="grid grid-cols-3 items-center gap-2">

@@ -37,6 +37,7 @@ import { AdminAuditLogsTab } from './admin/AdminAuditLogsTab';
 import { AdminCalendarTab } from './admin/AdminCalendarTab';
 import { AdminRRHHTab } from './admin/AdminRRHHTab';
 import { AdminSalesStudioTab } from './admin/AdminSalesStudioTab';
+import { AdminDataResetTab } from './admin/AdminDataResetTab';
 import { ProductImageBgModal } from './admin/ProductImageBgModal';
 import { getEmployeePanelTabs } from '../utils/permissions';
 import { compressImage } from '../utils/imageCompressor';
@@ -51,6 +52,8 @@ import {
 } from '../utils/sizeUtils';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
+import { applyOrderedFilter } from '../utils/customOrderHelpers';
+import { CustomActionButtonsBar } from './CustomActionButtonsBar';
 import { saveCatalogBackup } from '../utils/backupManager';
 import { doc, deleteDoc } from 'firebase/firestore';
 import { 
@@ -65,6 +68,7 @@ import {
   deleteFirestoreBranch,
   recordAuditLog,
   subscribeToFirestoreEmployees,
+  isMasterAdminSession,
 } from '../services/firebase';
 import { 
   Palette, 
@@ -143,6 +147,7 @@ export type AdminTabKey =
   | 'uniform_simulator'
   | 'notifications'
   | 'security' 
+  | 'data_reset'
   | 'analytics'
   | 'audit_logs';
 
@@ -170,6 +175,7 @@ interface AdminPanelProps {
   volumeDiscounts?: QuantityDiscountRule[];
   onUpdateVolumeDiscounts?: (newRules: QuantityDiscountRule[]) => void;
   initialTab?: AdminTabKey;
+  onOpenPricingModule?: () => void;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -196,6 +202,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   volumeDiscounts = [],
   onUpdateVolumeDiscounts = () => {},
   initialTab: requestedInitialTab,
+  onOpenPricingModule,
 }) => {
   const isEmployee = userSession?.role === 'employee';
   const [liveEmployeesTick, setLiveEmployeesTick] = useState(0);
@@ -214,17 +221,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     return getEmployeePanelTabs(userSession);
   }, [isEmployee, userSession, liveEmployeesTick]);
 
+  const isMasterOwner = isMasterAdminSession(userSession);
+
   const isTabVisible = React.useCallback((tabKey: AdminTabKey) => {
+    if (tabKey === 'data_reset') return isMasterOwner;
     if (!isEmployee) return true;
     return employeePermissions.includes(tabKey);
-  }, [isEmployee, employeePermissions]);
+  }, [isEmployee, employeePermissions, isMasterOwner]);
 
   const defaultTab: AdminTabKey = isEmployee
     ? ((employeePermissions[0] as AdminTabKey) || 'products')
     : 'promos';
 
   const resolvedStartTab: AdminTabKey =
-    requestedInitialTab && (!isEmployee || employeePermissions.includes(requestedInitialTab))
+    requestedInitialTab &&
+    (requestedInitialTab !== 'data_reset' || isMasterOwner) &&
+    (!isEmployee || employeePermissions.includes(requestedInitialTab))
       ? requestedInitialTab
       : defaultTab;
 
@@ -876,8 +888,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       p.subCategory.toLowerCase().includes(productSearch.toLowerCase())
   );
 
-  const TAB_CATEGORIES = [
+  const RAW_TAB_CATEGORIES = [
     {
+      id: 'catalog',
       title: 'Catálogo & Productos',
       tabs: [
         { key: 'products', label: 'Productos & SKU', icon: Package },
@@ -889,6 +902,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ],
     },
     {
+      id: 'sales_ops',
       title: 'Ventas & Operaciones',
       tabs: [
         { key: 'promos', label: 'Promociones & Banners', icon: Tag },
@@ -901,12 +915,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ],
     },
     {
+      id: 'rrhh',
       title: 'RRHH & Personal',
       tabs: [
         { key: 'rrhh_admin', label: 'RRHH, Legajos y Horarios', icon: Users },
       ],
     },
     {
+      id: 'finance',
       title: 'Finanzas & Costos',
       tabs: [
         { key: 'prices', label: 'Precios & Descuentos', icon: DollarSign },
@@ -914,6 +930,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ],
     },
     {
+      id: 'site_config',
       title: 'Configuración del Sitio',
       tabs: [
         { key: 'theme', label: 'Logo & Estilos Visuales', icon: Palette },
@@ -923,14 +940,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ],
     },
     {
+      id: 'users_security',
       title: 'Usuarios & Seguridad',
       tabs: [
         { key: 'users', label: 'Usuarios & Clientes', icon: Users },
         { key: 'permissions', label: 'Permisos & Roles', icon: UserCheck },
         { key: 'security', label: 'Seguridad & 2FA', icon: ShieldCheck },
+        ...(isMasterOwner
+          ? [{ key: 'data_reset' as AdminTabKey, label: 'Reiniciar Datos (De Cero)', icon: Trash2 }]
+          : []),
       ],
     },
     {
+      id: 'audit_analytics',
       title: 'Auditoría & Analítica',
       tabs: [
         { key: 'audit_logs', label: 'Registro de Auditoría', icon: FileText },
@@ -938,6 +960,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ],
     },
   ];
+
+  const TAB_CATEGORIES = applyOrderedFilter(
+    RAW_TAB_CATEGORIES,
+    (cat) => cat.id,
+    theme.adminGroupOrder
+  );
 
   const getActiveTabInfo = () => {
     for (const cat of TAB_CATEGORIES) {
@@ -952,6 +980,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const activeTabInfo = getActiveTabInfo();
   const ActiveIcon = activeTabInfo.Icon;
 
+  const st = theme.siteTexts;
   const sidebarBg = theme.sidebarBgColor || theme.primaryColor || '#18231C';
   const isSidebarDark = isColorDark(sidebarBg);
   const sidebarText = theme.sidebarTextColor || (isSidebarDark ? '#DCD4C9' : '#18231C');
@@ -959,9 +988,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const sidebarAccent = theme.sidebarAccentColor || theme.accentColor || '#FDB813';
   const sidebarMutedText = isSidebarDark ? '#A69E94' : '#6F6860';
   const sidebarBorderClass = isSidebarDark ? 'border-white/10' : 'border-black/10';
+  const panelPageBg = theme.panelBgColor || '#FAF8F5';
+  const panelText = theme.panelTextColor || '#18231C';
+  const panelAccent = theme.panelAccentColor || '#B9522F';
+  const panelBorder = theme.panelBorderColor || '#DCD4C9';
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col md:flex-row bg-[#FAF8F5] text-[#18231C] w-screen h-screen overflow-hidden animate-fadeIn font-sans">
+    <div
+      style={{ backgroundColor: panelPageBg, color: panelText }}
+      className="fixed inset-0 z-50 flex flex-col md:flex-row w-screen h-screen overflow-hidden animate-fadeIn font-sans"
+    >
       
       {/* Mobile Sidebar Overlay */}
       {isMobileSidebarOpen && (
@@ -998,13 +1034,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wide whitespace-normal leading-tight"
               >
-                Panel de Control
+                {st?.adminPanelTitle || 'Panel de Control'}
               </h2>
               <span
                 style={{ color: sidebarText }}
                 className="text-[10px] opacity-80 block font-mono leading-tight mt-0.5"
               >
-                Gran Mendoza · v2.5.0
+                {st?.adminPanelSubtitle || 'Gran Mendoza · v2.5.0'}
               </span>
             </div>
           </div>
@@ -1106,16 +1142,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             className="w-full py-2 px-3 hover:opacity-90 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Volver al menú</span>
+            <span>{st?.adminPanelBackBtnText || 'Volver al menú'}</span>
           </button>
         </div>
       </aside>
 
       {/* MAIN DASHBOARD CONTENT AREA */}
-      <div className="flex-1 flex flex-col h-full min-w-0 bg-[#FAF8F5]">
+      <div
+        style={{ backgroundColor: panelPageBg }}
+        className="flex-1 flex flex-col h-full min-w-0"
+      >
         
         {/* Top Header Navigation Bar */}
-        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between shrink-0 shadow-2xs z-10">
+        <header
+          style={{ borderColor: panelBorder }}
+          className="bg-white border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1142,10 +1184,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
                 <span>{activeTabInfo.category}</span>
                 <ChevronRight className="w-3 h-3 text-[#A69E94]" />
-                <span className="text-[#B9522F]">{activeTabInfo.tab}</span>
+                <span style={{ color: panelAccent }}>{activeTabInfo.tab}</span>
               </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none">
-                <ActiveIcon className="w-5 h-5 text-[#B9522F]" />
+              <h1
+                style={{ color: panelText }}
+                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none"
+              >
+                <ActiveIcon className="w-5 h-5" style={{ color: panelAccent }} />
                 <span>{activeTabInfo.tab}</span>
                 {savedNotice && (
                   <span className="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-xs flex items-center gap-1 font-sans font-semibold">
@@ -1156,7 +1201,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <CustomActionButtonsBar
+              buttons={theme.adminCustomButtons}
+              fallbackWhatsapp={theme.whatsappNumber}
+              compact
+            />
+
             <button
               id="btn-return-hub-admin"
               type="button"
@@ -1165,7 +1216,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               title="Volver al menú principal"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Volver al Menú</span>
+              <span className="hidden sm:inline">{st?.adminPanelBackBtnText || 'Volver al Menú'}</span>
             </button>
 
             <button
@@ -1224,6 +1275,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               volumeDiscounts={volumeDiscounts}
               onUpdateVolumeDiscounts={onUpdateVolumeDiscounts}
               categories={currentHierarchy}
+              userSession={userSession || undefined}
+              onOpenPricingModule={onOpenPricingModule}
             />
           )}
 
@@ -2955,6 +3008,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <AdminSecurityTab
               triggerSaveNotice={triggerSaveNotice}
               userSession={userSession}
+              onOpenDataReset={isMasterOwner ? () => setActiveTab('data_reset') : undefined}
+            />
+          )}
+
+          {/* TAB 11B: REINICIAR DATOS POR MÓDULO (EXCLUSIVO PROPIETARIO) */}
+          {activeTab === 'data_reset' && isMasterOwner && (
+            <AdminDataResetTab
+              userSession={userSession}
+              triggerSaveNotice={triggerSaveNotice}
             />
           )}
 

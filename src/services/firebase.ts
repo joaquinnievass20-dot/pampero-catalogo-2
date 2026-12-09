@@ -77,6 +77,7 @@ import {
   SalesCuentaCorrienteRecord,
   SalesHistorialCobroRecord,
   SalesBaseProductoItem,
+  SalesCashWithdrawalRecord,
   CustomSalesChartConfig,
   DragonfishParserConfig,
   SalesModuleAppearanceConfig,
@@ -4393,6 +4394,7 @@ export const DEFAULT_COST_CATEGORIES: CostCategoryConfig[] = [
   { id: 'cat-costo-compra', name: 'Costo de compra', defaultType: 'Variable', isSystem: true },
   { id: 'cat-embalaje', name: 'Embalaje por prenda', defaultType: 'Variable', isSystem: true },
   { id: 'cat-comisiones-ventas', name: 'Comisiones por ventas', defaultType: 'Variable', isSystem: true },
+  { id: 'cat-fletes-logistica', name: 'Fletes y Logística', defaultType: 'Variable', isSystem: true },
 ];
 
 export async function fetchCostCategories(): Promise<CostCategoryConfig[]> {
@@ -7883,6 +7885,112 @@ export async function saveSalesBaseProducto(
 }
 
 // ==========================================
+// RETIROS DE EFECTIVO EN CIERRE DIARIO (Con Fecha, Monto y Firma Digital)
+// ==========================================
+const SALES_WITHDRAWALS_LS_KEY = 'pampero_sales_cash_withdrawals_v1';
+
+export function subscribeToSalesCashWithdrawals(
+  onUpdate: (items: SalesCashWithdrawalRecord[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_WITHDRAWALS_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'sales_cash_withdrawals'),
+      (snap) => {
+        const list: SalesCashWithdrawalRecord[] = snap.docs
+          .map((d) => ({
+            ...(d.data() as SalesCashWithdrawalRecord),
+            id: d.id,
+          }))
+          .sort(
+            (a, b) =>
+              (b.dateIso || '').localeCompare(a.dateIso || '') ||
+              (b.hora || '').localeCompare(a.hora || '') ||
+              (b.createdAt || '').localeCompare(a.createdAt || '')
+          );
+        try {
+          localStorage.setItem(SALES_WITHDRAWALS_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Cash withdrawals listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesCashWithdrawal(
+  record: SalesCashWithdrawalRecord
+): Promise<{ success: boolean; error?: string }> {
+  const docId = record.id || `ret-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const payload: SalesCashWithdrawalRecord = sanitizeObjectEncoding({
+    ...record,
+    id: docId,
+    amount: Math.max(0, Number(record.amount) || 0),
+    createdAt: record.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    const local: SalesCashWithdrawalRecord[] = JSON.parse(
+      localStorage.getItem(SALES_WITHDRAWALS_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...local.filter((w) => w.id !== docId)].sort(
+      (a, b) =>
+        (b.dateIso || '').localeCompare(a.dateIso || '') ||
+        (b.hora || '').localeCompare(a.hora || '')
+    );
+    localStorage.setItem(SALES_WITHDRAWALS_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'sales_cash_withdrawals', docId), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Retiro de Efectivo',
+      details: `Retiro de $${Number(payload.amount || 0).toLocaleString('es-AR')} en ${payload.local} (${payload.fecha}) · Retiró: ${payload.responsible} · ${payload.concept}`,
+      targetId: docId,
+    }).catch(() => {});
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE VENTA] Error guardando retiro de efectivo:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteSalesCashWithdrawal(id: string): Promise<void> {
+  try {
+    const local: SalesCashWithdrawalRecord[] = JSON.parse(
+      localStorage.getItem(SALES_WITHDRAWALS_LS_KEY) || '[]'
+    );
+    localStorage.setItem(
+      SALES_WITHDRAWALS_LS_KEY,
+      JSON.stringify(local.filter((w) => w.id !== id))
+    );
+  } catch {}
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'sales_cash_withdrawals', id));
+  } catch {}
+}
+
+// ==========================================
 // TABLEROS PERSONALIZADOS DE VENTA (store_config/sales_custom_charts)
 // ==========================================
 const SALES_CUSTOM_CHARTS_LS_KEY = 'pampero_sales_custom_charts_v1';
@@ -8096,6 +8204,10 @@ export const FULL_BACKUP_COLLECTIONS: Array<{
   { key: 'sales_cuenta_corriente', group: 'Módulo Venta', label: 'Cuenta_Corriente activa' },
   { key: 'sales_historial_cobros', group: 'Módulo Venta', label: 'Historial_Cobros' },
   { key: 'sales_product_base', group: 'Módulo Venta', label: 'Base_Producto' },
+  { key: 'sales_cash_withdrawals', group: 'Módulo Venta', label: 'Retiros de Efectivo (Firmados)' },
+  { key: 'price_list_items', group: 'Precios & Cotizador', label: 'Artículos de Listas de Precios' },
+  { key: 'price_suppliers', group: 'Precios & Cotizador', label: 'Proveedores de Listas' },
+  { key: 'price_quotes', group: 'Precios & Cotizador', label: 'Presupuestos Guardados' },
   { key: 'rrhh_legajos', group: 'RRHH & Costos', label: 'RRHH Legajos' },
   { key: 'rrhh_fichajes', group: 'RRHH & Costos', label: 'RRHH Fichajes' },
   { key: 'rrhh_settings', group: 'RRHH & Costos', label: 'RRHH Horarios y config' },
@@ -8261,6 +8373,461 @@ export async function restoreFullSystemBackup(
     };
   }
 }
+
+// ==========================================
+// REINICIO SELECTIVO DE MÓDULOS (EXCLUSIVO PROPIETARIO)
+// ==========================================
+
+export function isMasterAdminSession(session?: UserSession | null): boolean {
+  if (!session) return false;
+  const email = String(session.email || '').toLowerCase().trim();
+  return (
+    email === MASTER_ADMIN_EMAIL.toLowerCase() ||
+    email.includes('joaquinnievass20') ||
+    session.id === 'admin-master'
+  );
+}
+
+export interface ResettableDatasetSpec {
+  id: string;
+  moduleId: 'crm' | 'sales' | 'costs' | 'pricing' | 'rrhh' | 'contacts' | 'system';
+  label: string;
+  description: string;
+  collections: string[];
+  localStorageKeys: string[];
+  localStoragePrefixes?: string[];
+  isBaseOrCatalog?: boolean;
+}
+
+export interface ResettableModuleGroup {
+  id: ResettableDatasetSpec['moduleId'];
+  title: string;
+  subtitle: string;
+  datasets: ResettableDatasetSpec[];
+}
+
+export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
+  {
+    id: 'crm',
+    title: 'Gestión / CRM',
+    subtitle: 'Pedidos, seguimiento Kanban, visitas, tareas, faltantes y curva de talles',
+    datasets: [
+      {
+        id: 'crm_orders_active',
+        moduleId: 'crm',
+        label: 'Seguimiento de Pedidos (Activos)',
+        description: 'Tarjetas activas en el tablero de empresas y clientes.',
+        collections: ['crm_orders'],
+        localStorageKeys: ['pampero_crm_orders', 'pampero_last_correlative_order'],
+      },
+      {
+        id: 'crm_orders_history',
+        moduleId: 'crm',
+        label: 'Historial / Pedidos Retirados y Borrados',
+        description: 'Pedidos archivados o eliminados del tablero.',
+        collections: ['crm_deleted_orders'],
+        localStorageKeys: ['pampero_crm_deleted_orders'],
+      },
+      {
+        id: 'crm_visits',
+        moduleId: 'crm',
+        label: 'Visitas Comerciales / Prospectos',
+        description: 'Empresas visitadas y prospección comercial.',
+        collections: ['crm_leads_visitas'],
+        localStorageKeys: ['pampero_lead_visits'],
+      },
+      {
+        id: 'crm_tasks',
+        moduleId: 'crm',
+        label: 'Tareas Kanban',
+        description: 'Tareas operativas internas del equipo.',
+        collections: ['crm_tareas'],
+        localStorageKeys: ['pampero_crm_tasks'],
+      },
+      {
+        id: 'crm_calendar',
+        moduleId: 'crm',
+        label: 'Eventos de Calendario CRM',
+        description: 'Recordatorios y eventos agendados en CRM.',
+        collections: ['crm_calendar_events'],
+        localStorageKeys: ['pampero_crm_calendar_events'],
+      },
+      {
+        id: 'crm_suppliers',
+        moduleId: 'crm',
+        label: 'Pedidos a Proveedores',
+        description: 'Órdenes de compra y reposición a fábricas.',
+        collections: ['crm_pedidos_proveedor'],
+        localStorageKeys: ['pampero_supplier_orders'],
+      },
+      {
+        id: 'crm_shortages',
+        moduleId: 'crm',
+        label: 'Faltantes de Stock en Pedidos',
+        description: 'Pendientes de mercadería asociados a fichas CRM.',
+        collections: ['crm_order_shortages'],
+        localStorageKeys: ['pampero_crm_order_shortages'],
+      },
+      {
+        id: 'crm_sizing',
+        moduleId: 'crm',
+        label: 'Campañas de Curva de Talles y Respuestas',
+        description: 'Campañas corporativas de talles y formularios completados.',
+        collections: ['crm_sizing_campaigns', 'crm_employee_sizes'],
+        localStorageKeys: ['pampero_sizing_campaigns', 'pampero_employee_sizes'],
+      },
+      {
+        id: 'crm_legacy',
+        moduleId: 'crm',
+        label: 'Gastos y Cierres CRM Anteriores',
+        description: 'Registros históricos de cierres y gastos del CRM.',
+        collections: ['crm_expenses', 'crm_sales'],
+        localStorageKeys: ['pampero_crm_expenses', 'pampero_crm_sales'],
+      },
+    ],
+  },
+  {
+    id: 'sales',
+    title: 'Ventas',
+    subtitle: 'Base_General, No_Ventas, Cuenta Corriente, Historial de Cobros y Retiros',
+    datasets: [
+      {
+        id: 'sales_batches',
+        moduleId: 'sales',
+        label: 'Ventas y Facturas Cargadas (Salón + Empresas)',
+        description: 'Todos los lotes de Base_General cargados por salón y empresas.',
+        collections: ['sales_batches'],
+        localStorageKeys: ['pampero_sales_batches_v1'],
+      },
+      {
+        id: 'sales_no_ventas',
+        moduleId: 'sales',
+        label: 'Registro de No Ventas',
+        description: 'Motivos de no venta cargados por los vendedores.',
+        collections: ['sales_no_ventas'],
+        localStorageKeys: ['pampero_sales_no_ventas_v1'],
+      },
+      {
+        id: 'sales_cc',
+        moduleId: 'sales',
+        label: 'Cuentas Corrientes Activas',
+        description: 'Saldos pendientes de cobro en Cuenta Corriente.',
+        collections: ['sales_cuenta_corriente'],
+        localStorageKeys: ['pampero_sales_cc_v1'],
+      },
+      {
+        id: 'sales_historial_cobros',
+        moduleId: 'sales',
+        label: 'Historial de Cobros Liquidados',
+        description: 'Cuentas corrientes ya cobradas y liquidadas.',
+        collections: ['sales_historial_cobros'],
+        localStorageKeys: ['pampero_sales_historial_cc_v1'],
+      },
+      {
+        id: 'sales_withdrawals',
+        moduleId: 'sales',
+        label: 'Retiros de Efectivo Firmados',
+        description: 'Movimientos de retiro de caja de las sucursales.',
+        collections: ['sales_cash_withdrawals'],
+        localStorageKeys: ['pampero_sales_cash_withdrawals_v1'],
+      },
+      {
+        id: 'sales_product_base',
+        moduleId: 'sales',
+        label: 'Base_Producto de Ventas',
+        description: 'Diccionario de códigos/productos importados en Ventas.',
+        collections: ['sales_product_base'],
+        localStorageKeys: ['pampero_sales_product_base_v1'],
+        isBaseOrCatalog: true,
+      },
+    ],
+  },
+  {
+    id: 'costs',
+    title: 'Costos y Finanzas',
+    subtitle: 'Facturas de gastos, cheques y caja chica por sucursal',
+    datasets: [
+      {
+        id: 'finance_invoices',
+        moduleId: 'costs',
+        label: 'Facturas de Gastos / Proveedores',
+        description: 'Comprobantes de egresos y costos cargados.',
+        collections: ['finance_expense_invoices'],
+        localStorageKeys: ['pampero_finance_invoices'],
+      },
+      {
+        id: 'finance_checks',
+        moduleId: 'costs',
+        label: 'Cheques (Cartera y Emitidos)',
+        description: 'Registro de cheques, vencimientos y estados.',
+        collections: ['finance_checks'],
+        localStorageKeys: ['pampero_finance_checks'],
+      },
+      {
+        id: 'finance_petty_cash',
+        moduleId: 'costs',
+        label: 'Movimientos de Caja Chica',
+        description: 'Ingresos y egresos diarios de caja chica.',
+        collections: ['finance_petty_cash'],
+        localStorageKeys: ['pampero_finance_petty_cash'],
+      },
+    ],
+  },
+  {
+    id: 'pricing',
+    title: 'Precios y Cotizaciones',
+    subtitle: 'Presupuestos guardados, artículos de listas y proveedores de precios',
+    datasets: [
+      {
+        id: 'price_quotes',
+        moduleId: 'pricing',
+        label: 'Presupuestos / Cotizaciones Guardadas',
+        description: 'Cotizaciones generadas en el cotizador de precios.',
+        collections: ['price_quotes'],
+        localStorageKeys: ['pampero_price_quotes_v1'],
+      },
+      {
+        id: 'price_list_items',
+        moduleId: 'pricing',
+        label: 'Artículos de Listas de Precios',
+        description: 'Maestro de artículos con costos y márgenes por sector.',
+        collections: ['price_list_items'],
+        localStorageKeys: ['pampero_price_list_items_v1'],
+        isBaseOrCatalog: true,
+      },
+      {
+        id: 'price_suppliers',
+        moduleId: 'pricing',
+        label: 'Proveedores de Listas de Precios',
+        description: 'Lista de proveedores asociados a artículos.',
+        collections: ['price_suppliers'],
+        localStorageKeys: ['pampero_price_suppliers_v1'],
+        isBaseOrCatalog: true,
+      },
+    ],
+  },
+  {
+    id: 'rrhh',
+    title: 'RRHH',
+    subtitle: 'Fichajes de asistencia y legajos del personal',
+    datasets: [
+      {
+        id: 'rrhh_fichajes',
+        moduleId: 'rrhh',
+        label: 'Fichajes / Asistencias Diarias',
+        description: 'Entradas, salidas y registros de puntualidad.',
+        collections: ['rrhh_fichajes'],
+        localStorageKeys: ['pampero_rrhh_fichajes'],
+      },
+      {
+        id: 'rrhh_legajos',
+        moduleId: 'rrhh',
+        label: 'Legajos de Personal',
+        description: 'Fichas de RRHH de los empleados (no borra sus cuentas de acceso).',
+        collections: ['rrhh_legajos'],
+        localStorageKeys: ['pampero_rrhh_legajos'],
+        isBaseOrCatalog: true,
+      },
+    ],
+  },
+  {
+    id: 'contacts',
+    title: 'Contactos y Directorio',
+    subtitle: 'Agenda manual de clientes, cuentas importantes y fichas de logo',
+    datasets: [
+      {
+        id: 'crm_contacts',
+        moduleId: 'contacts',
+        label: 'Agenda de Contactos y Fichas de Logo',
+        description: 'Contactos creados en el directorio y fichas técnicas de logo de empresas.',
+        collections: ['crm_contacts'],
+        localStorageKeys: ['pampero_crm_contacts'],
+        isBaseOrCatalog: true,
+      },
+    ],
+  },
+  {
+    id: 'system',
+    title: 'Chat Interno y Auditoría',
+    subtitle: 'Conversaciones internas y registro de actividad',
+    datasets: [
+      {
+        id: 'internal_chat',
+        moduleId: 'system',
+        label: 'Chat Interno del Equipo',
+        description: 'Todos los hilos y mensajes internos entre colaboradores.',
+        collections: ['internal_chat_threads', 'internal_chat_messages'],
+        localStorageKeys: [],
+        localStoragePrefixes: ['pampero_chat_threads_', 'pampero_chat_msgs_'],
+      },
+      {
+        id: 'audit_logs',
+        moduleId: 'system',
+        label: 'Registro de Auditoría',
+        description: 'Historial de movimientos y acciones registradas en el sistema.',
+        collections: ['audit_logs'],
+        localStorageKeys: ['pampero_audit_logs'],
+      },
+    ],
+  },
+];
+
+export const ALL_RESETTABLE_DATASETS: ResettableDatasetSpec[] =
+  RESETTABLE_MODULE_GROUPS.flatMap((g) => g.datasets);
+
+const RESETTABLE_DATASET_MAP = new Map<string, ResettableDatasetSpec>(
+  ALL_RESETTABLE_DATASETS.map((d) => [d.id, d])
+);
+
+export async function fetchModuleResetCounts(
+  session?: UserSession | null
+): Promise<{ success: boolean; counts: Record<string, number>; error?: string }> {
+  if (!isMasterAdminSession(session)) {
+    return { success: false, counts: {}, error: 'Acceso restringido al propietario maestro.' };
+  }
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) {
+    return { success: false, counts: {}, error: 'No hay conexión activa con Cloud Firestore.' };
+  }
+
+  const counts: Record<string, number> = {};
+  await Promise.all(
+    ALL_RESETTABLE_DATASETS.map(async (ds) => {
+      let total = 0;
+      for (const colName of ds.collections) {
+        try {
+          const snap = await getDocs(collection(firestoreDb, colName));
+          total += snap.docs.length;
+        } catch (err) {
+          console.warn(`[RESET COUNT] No se pudo contar ${colName}:`, err);
+        }
+      }
+      counts[ds.id] = total;
+    })
+  );
+
+  return { success: true, counts };
+}
+
+export async function purgeSelectedModuleDatasets(
+  session: UserSession | null | undefined,
+  selectedDatasetIds: string[],
+  onProgress?: (label: string, stepIndex: number, totalSteps: number) => void
+): Promise<{
+  success: boolean;
+  deletedDocuments: number;
+  perDataset: Record<string, number>;
+  errors: string[];
+}> {
+  if (!isMasterAdminSession(session)) {
+    return {
+      success: false,
+      deletedDocuments: 0,
+      perDataset: {},
+      errors: ['Operación bloqueada: exclusiva del propietario maestro (joaquinnievass20@gmail.com).'],
+    };
+  }
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) {
+    return {
+      success: false,
+      deletedDocuments: 0,
+      perDataset: {},
+      errors: ['No hay conexión activa con Cloud Firestore.'],
+    };
+  }
+
+  const validDatasets = selectedDatasetIds
+    .map((id) => RESETTABLE_DATASET_MAP.get(id))
+    .filter((d): d is ResettableDatasetSpec => Boolean(d));
+
+  if (validDatasets.length === 0) {
+    return {
+      success: false,
+      deletedDocuments: 0,
+      perDataset: {},
+      errors: ['No seleccionaste ningún módulo o tabla para reiniciar.'],
+    };
+  }
+
+  let deletedDocuments = 0;
+  const perDataset: Record<string, number> = {};
+  const errors: string[] = [];
+
+  for (let i = 0; i < validDatasets.length; i++) {
+    const ds = validDatasets[i];
+    if (onProgress) onProgress(ds.label, i + 1, validDatasets.length);
+    let dsDeleted = 0;
+
+    for (const colName of ds.collections) {
+      try {
+        const snap = await getDocs(collection(firestoreDb, colName));
+        const docs = snap.docs;
+        for (let offset = 0; offset < docs.length; offset += 400) {
+          const chunk = docs.slice(offset, offset + 400);
+          const wb = writeBatch(firestoreDb);
+          chunk.forEach((docSnap) => {
+            wb.delete(docSnap.ref);
+          });
+          await wb.commit();
+          dsDeleted += chunk.length;
+          deletedDocuments += chunk.length;
+        }
+      } catch (err: any) {
+        errors.push(`${ds.label} (${colName}): ${err?.message || String(err)}`);
+      }
+    }
+
+    // Limpiar caché local asociada para que no reaparezcan datos viejos
+    try {
+      ds.localStorageKeys.forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {}
+      });
+      if (ds.localStoragePrefixes && ds.localStoragePrefixes.length > 0) {
+        const keysToRemove: string[] = [];
+        for (let kIdx = 0; kIdx < localStorage.length; kIdx++) {
+          const k = localStorage.key(kIdx);
+          if (k && ds.localStoragePrefixes.some((p) => k.startsWith(p))) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach((k) => {
+          try {
+            localStorage.removeItem(k);
+          } catch {}
+        });
+      }
+    } catch {}
+
+    perDataset[ds.id] = dsDeleted;
+  }
+
+  // Registrar en auditoría si no se eligió borrar audit_logs
+  if (!selectedDatasetIds.includes('audit_logs')) {
+    try {
+      recordAuditLog({
+        userName: session?.email || MASTER_ADMIN_EMAIL,
+        module: 'Panel de Control / Reinicio',
+        action: 'Reinicio Selectivo de Módulos',
+        details: `Eliminados ${deletedDocuments} registros en ${validDatasets.length} bloques: ${validDatasets
+          .map((d) => d.label)
+          .join(', ')}`,
+        metadata: { selectedDatasetIds, deletedDocuments, perDataset },
+      });
+    } catch {}
+  }
+
+  return {
+    success: errors.length === 0,
+    deletedDocuments,
+    perDataset,
+    errors,
+  };
+}
+
 
 
 

@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Product, UserSession, ThemeConfig, MainCategory, Promotion } from '../types';
 import { ProductCard } from './ProductCard';
+import { CustomActionButtonsBar } from './CustomActionButtonsBar';
 import { CATEGORY_HIERARCHY, CategoryStructure, loadStoredCategoryHierarchy } from '../data/categories';
 import { getColorHex } from '../utils/colorUtils';
 import { trackSearchEvent, trackFilterEvent } from '../utils/analytics';
@@ -467,22 +468,30 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </p>
             </div>
 
-            {/* Active promo alert badge if filtered */}
-            {activePromoFilter && (
-              <button
-                type="button"
-                onClick={onClearPromoFilter}
-                style={{
-                  backgroundColor: `${accent}15`,
-                  borderColor: accent,
-                  color: accent,
-                }}
-                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs border text-xs font-bold uppercase tracking-wider cursor-pointer"
-              >
-                <span>Filtro activo: {activePromoFilter}</span>
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <CustomActionButtonsBar
+                buttons={theme.catalogCustomButtons}
+                fallbackWhatsapp={theme.whatsappNumber}
+                compact
+              />
+
+              {/* Active promo alert badge if filtered */}
+              {activePromoFilter && (
+                <button
+                  type="button"
+                  onClick={onClearPromoFilter}
+                  style={{
+                    backgroundColor: `${accent}15`,
+                    borderColor: accent,
+                    color: accent,
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs border text-xs font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  <span>Filtro activo: {activePromoFilter}</span>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

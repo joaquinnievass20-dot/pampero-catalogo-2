@@ -1,20 +1,33 @@
 import React, { useMemo, useState } from 'react';
-import { SalesGeneralRow } from '../../types';
+import * as XLSX from 'xlsx';
+import { SalesCashWithdrawalRecord, SalesGeneralRow } from '../../types';
 import {
   formatARS,
   normalizeSalesLocal,
   toSalesDisplayDate,
 } from '../../utils/salesHelpers';
-import { CalendarCheck2, CheckCircle2, Filter, XCircle } from 'lucide-react';
+import { groupWithdrawalsByDayBranch } from '../../utils/salesCostsSync';
+import {
+  Banknote,
+  CalendarCheck2,
+  CheckCircle2,
+  Download,
+  Eye,
+  Filter,
+  X,
+  XCircle,
+} from 'lucide-react';
 
 interface SalesControlCierresTabProps {
   rows: SalesGeneralRow[];
   branchNames: string[];
+  cashWithdrawals?: SalesCashWithdrawalRecord[];
 }
 
 export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
   rows,
   branchNames,
+  cashWithdrawals = [],
 }) => {
   const localColumns = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
@@ -32,12 +45,50 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
     rows.forEach((r) => {
       if (r.dateIso && /^\d{4}-\d{2}/.test(r.dateIso)) set.add(r.dateIso.slice(0, 7));
     });
+    cashWithdrawals.forEach((w) => {
+      if (w.dateIso && /^\d{4}-\d{2}/.test(w.dateIso)) set.add(w.dateIso.slice(0, 7));
+    });
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [rows]);
+  }, [rows, cashWithdrawals]);
 
   const [selectedMonth, setSelectedMonth] = useState<string>(() => availableMonths[0] || '');
   const [branchFilter, setBranchFilter] = useState<string>('TODOS');
   const [onlyPublico, setOnlyPublico] = useState<boolean>(true);
+  const [previewWithdrawal, setPreviewWithdrawal] = useState<SalesCashWithdrawalRecord | null>(null);
+
+  const withdrawalsByDayBranch = useMemo(
+    () => groupWithdrawalsByDayBranch(cashWithdrawals),
+    [cashWithdrawals]
+  );
+
+  const filteredWithdrawals = useMemo(() => {
+    return cashWithdrawals.filter((w) => {
+      if (selectedMonth && !w.dateIso.startsWith(selectedMonth)) return false;
+      if (branchFilter !== 'TODOS' && normalizeSalesLocal(w.local) !== branchFilter) return false;
+      return true;
+    });
+  }, [cashWithdrawals, selectedMonth, branchFilter]);
+
+  const totalWithdrawalsFiltered = useMemo(
+    () => filteredWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0),
+    [filteredWithdrawals]
+  );
+
+  const handleExportWithdrawalsXlsx = () => {
+    const wsRows = filteredWithdrawals.map((w) => ({
+      Fecha: w.fecha,
+      Hora: w.hora,
+      Local: w.local,
+      'Quién se lo llevó': w.responsible,
+      Motivo: w.concept,
+      Monto: Number(w.amount) || 0,
+      'Firmado Digitalmente': w.signatureDataUrl ? 'SÍ' : 'NO',
+    }));
+    const ws = XLSX.utils.json_to_sheet(wsRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Planilla_Retiros');
+    XLSX.writeFile(wb, `Planilla_Retiros_Efectivo_${selectedMonth || 'Todos'}.xlsx`);
+  };
 
   const filteredRows = useMemo(() => {
     return rows.filter((r) => {
@@ -203,28 +254,45 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   <th className="py-2 px-2 text-right">Cta Cte</th>
                   <th className="py-2 px-2 text-right">Cheques</th>
                   <th className="py-2 px-2.5 text-right bg-amber-300">TOTAL DEL DÍA</th>
+                  <th className="py-2 px-2.5">Retiros (Planilla)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE5DC]">
-                {dailySummaryRows.map((row) => (
-                  <tr key={row.key} className="hover:bg-amber-50/40">
-                    <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">{row.fecha}</td>
-                    <td className="py-1.5 px-2.5 font-bold text-[#18231C] whitespace-nowrap">{row.local}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.ef)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.db)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.cr)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.mp)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.md)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.cc)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.ch)}</td>
-                    <td className="py-1.5 px-2.5 text-right font-black text-[#18231C] bg-amber-50/50 tabular-nums">
-                      {formatARS(row.total)}
-                    </td>
-                  </tr>
-                ))}
+                {dailySummaryRows.map((row) => {
+                  const dayW = withdrawalsByDayBranch.get(row.key);
+                  const retTotal = dayW?.total || 0;
+                  const whoList = dayW
+                    ? Array.from(new Set(dayW.items.map((w) => w.responsible).filter(Boolean))).join(', ')
+                    : '';
+                  return (
+                    <tr key={row.key} className="hover:bg-amber-50/40">
+                      <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">{row.fecha}</td>
+                      <td className="py-1.5 px-2.5 font-bold text-[#18231C] whitespace-nowrap">{row.local}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.ef)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.db)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.cr)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.mp)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.md)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.cc)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.ch)}</td>
+                      <td className="py-1.5 px-2.5 text-right font-black text-[#18231C] bg-amber-50/50 tabular-nums">
+                        {formatARS(row.total)}
+                      </td>
+                      <td className="py-1.5 px-2.5 whitespace-nowrap">
+                        {retTotal > 0 ? (
+                          <span className="text-[10px] font-semibold text-[#18231C]">
+                            <strong className="font-mono">{formatARS(retTotal)}</strong> · {whoList || 'Registrado'}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-[#8C827A]">-</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {dailySummaryRows.length === 0 && (
                   <tr>
-                    <td colSpan={10} className="py-12 text-center text-xs text-[#6F6860]">
+                    <td colSpan={11} className="py-12 text-center text-xs text-[#6F6860]">
                       No hay cierres cargados para los filtros seleccionados.
                     </td>
                   </tr>
@@ -278,6 +346,154 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Planilla Histórica Digital de Retiros de Efectivo (con Firma) */}
+      <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
+        <div className="p-3.5 border-b border-[#DCD4C9] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+              <Banknote className="w-4 h-4 text-[#B9522F]" />
+              <span>
+                Planilla Digital de Retiros de Efectivo ({filteredWithdrawals.length})
+              </span>
+            </h4>
+            <p className="text-[11px] text-[#6F6860] mt-0.5">
+              Total registrado en el filtro actual (solo registro informativo, no descuenta ventas):{' '}
+              <strong className="font-mono text-[#18231C]">{formatARS(totalWithdrawalsFiltered)}</strong>
+            </p>
+          </div>
+          {filteredWithdrawals.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportWithdrawalsXlsx}
+              className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Exportar Planilla (.xlsx)</span>
+            </button>
+          )}
+        </div>
+
+        <div className="overflow-x-auto max-h-80">
+          <table className="w-full text-left text-[11px]">
+            <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] font-black uppercase text-[10px] text-[#18231C] sticky top-0">
+              <tr>
+                <th className="py-2 px-3">Fecha / Hora</th>
+                <th className="py-2 px-3">Local</th>
+                <th className="py-2 px-3">Quién se lo llevó</th>
+                <th className="py-2 px-3">Motivo</th>
+                <th className="py-2 px-3 text-right">Monto</th>
+                <th className="py-2 px-3 text-center">Firma Digital</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#ECE5DC]">
+              {filteredWithdrawals.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-xs text-[#6F6860]">
+                    Sin retiros de efectivo registrados para este mes/local.
+                  </td>
+                </tr>
+              ) : (
+                filteredWithdrawals.map((w) => (
+                  <tr key={w.id} className="hover:bg-amber-50/40">
+                    <td className="py-1.5 px-3 font-mono whitespace-nowrap">
+                      <span className="font-bold text-[#18231C]">{w.fecha}</span>
+                      <span className="text-[10px] text-[#6F6860] ml-1.5">{w.hora}</span>
+                    </td>
+                    <td className="py-1.5 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
+                    <td className="py-1.5 px-3 font-semibold text-[#18231C]">{w.responsible}</td>
+                    <td className="py-1.5 px-3 text-[#4A453F]">{w.concept}</td>
+                    <td className="py-1.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
+                      {formatARS(w.amount)}
+                    </td>
+                    <td className="py-1.5 px-3 text-center">
+                      {w.signatureDataUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewWithdrawal(w)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] rounded-xs cursor-pointer"
+                        >
+                          <img
+                            src={w.signatureDataUrl}
+                            alt={`Firma ${w.responsible}`}
+                            className="h-5 w-14 object-contain"
+                          />
+                          <Eye className="w-3 h-3 text-[#6F6860]" />
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-[#8C827A]">Sin firma</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {previewWithdrawal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="bg-[#18231C] px-4 py-3 flex items-center justify-between text-white">
+              <span className="font-bold text-xs uppercase tracking-wider text-[#FDB813]">
+                Comprobante Digital de Retiro
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewWithdrawal(null)}
+                className="text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2 p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Fecha y Hora</span>
+                  <span className="font-mono font-bold text-[#18231C]">
+                    {previewWithdrawal.fecha} · {previewWithdrawal.hora}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Local</span>
+                  <span className="font-bold text-[#18231C]">{previewWithdrawal.local}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Quién se lo llevó</span>
+                  <span className="font-bold text-[#18231C]">{previewWithdrawal.responsible}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Monto</span>
+                  <span className="font-mono font-black text-[#18231C]">
+                    {formatARS(previewWithdrawal.amount)}
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Motivo</span>
+                  <span className="text-[#18231C]">{previewWithdrawal.concept}</span>
+                </div>
+              </div>
+              <div className="border border-[#DCD4C9] rounded-xs p-2 bg-[#FAF8F5]">
+                <img
+                  src={previewWithdrawal.signatureDataUrl}
+                  alt={`Firma de ${previewWithdrawal.responsible}`}
+                  className="w-full h-36 object-contain"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPreviewWithdrawal(null)}
+                  className="px-4 py-2 text-xs font-black bg-[#18231C] text-[#FDB813] rounded-xs uppercase cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -18,6 +18,8 @@ import {
 import { canManageRRHH, hasAdminPanelAccess } from '../../utils/permissions';
 import { PamperoLogo } from '../PamperoLogo';
 import { isColorDark } from '../../context/ThemeContext';
+import { applyOrderedFilter } from '../../utils/customOrderHelpers';
+import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import {
   getBranchColor,
   resolveDayScheduleEntry,
@@ -525,10 +527,11 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   ).padStart(2, '0')}:${String(nowDate.getSeconds()).padStart(2, '0')}`;
 
   const st = theme?.siteTexts;
-  const rrhhSections: Array<{ key: 'checkin' | 'my_legajo'; label: string; category: string; icon: any }> = [
+  const rawRrhhSections: Array<{ key: 'checkin' | 'my_legajo'; label: string; category: string; icon: any }> = [
     { key: 'checkin', label: st?.rrhhFichajeTabText || 'Fichaje Entrada / Salida', category: 'Asistencia & GPS', icon: Navigation },
     { key: 'my_legajo', label: st?.rrhhLegajoTabText || 'Mi Legajo, Calendario y Vacaciones', category: 'Legajo Personal', icon: FileText },
   ];
+  const rrhhSections = applyOrderedFilter(rawRrhhSections, (s) => s.key, theme?.rrhhTabOrder);
   const activeSectionMeta = rrhhSections.find((s) => s.key === activeSection) || rrhhSections[0];
   const ActiveSectionIcon = activeSectionMeta.icon;
   void hubBg;
@@ -758,7 +761,12 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <CustomActionButtonsBar
+              buttons={theme?.rrhhCustomButtons}
+              fallbackWhatsapp={theme?.whatsappNumber}
+              compact
+            />
             {canOpenAdminRRHH && (
               <button
                 type="button"

@@ -17,11 +17,17 @@ import {
   ExpenseInvoiceStatus,
   ExpenseInvoiceType,
   ExpenseType,
+  PriceListItem,
+  SalesBatchRecord,
+  SalesCashWithdrawalRecord,
 } from '../../types';
 import {
   subscribeToCRMExpenses,
   saveCRMExpense,
+  deleteCRMExpense,
   subscribeToCRMSales,
+  subscribeToSalesBatches,
+  subscribeToSalesCashWithdrawals,
   subscribeToCRMOrders,
   subscribeToCostCategories,
   DEFAULT_COST_CATEGORIES,
@@ -42,22 +48,35 @@ import {
   DEFAULT_COMPANY_COLUMNS,
   KanbanColumnConfig,
 } from '../../services/firebase';
+import { mergeSalesWithVentaBatches } from '../../utils/salesCostsSync';
+import { subscribeToPriceListItems } from '../../services/pricingFirebase';
+import { computeGrossMarginPct } from '../../utils/pricingEngine';
 import { CRMCostsTab } from '../crm/CRMCostsTab';
 import { PamperoLogo } from '../PamperoLogo';
 import { isColorDark } from '../../context/ThemeContext';
+import { applyOrderedFilter } from '../../utils/customOrderHelpers';
+import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import { CostsChartsSection } from './CostsChartsSection';
+import { CostsMarginAnalysisTab } from './CostsMarginAnalysisTab';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import {
   branchMatches,
   getConfiguredBranchNames,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
-import { resolveEmployeeRecord } from '../../utils/permissions';
+import {
+  DashboardHubSectionKey,
+  hasDashboardsAccess,
+  hasSalesAccess,
+  resolveEmployeeRecord,
+} from '../../utils/permissions';
 import {
   ensureBranchOperatorSession,
   isBranchAccountSession,
+  resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
+import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
 import {
   Wallet,
   LayoutDashboard,
@@ -86,6 +105,7 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
+  BarChart2,
 } from 'lucide-react';
 
 interface CostsHubViewProps {
@@ -93,9 +113,12 @@ interface CostsHubViewProps {
   theme?: ThemeConfig;
   branches?: BranchLocation[];
   onClose: () => void;
+  onOpenDashboards?: (section?: DashboardHubSectionKey) => void;
+  onOpenSales?: () => void;
+  initialTab?: CostsSubTab;
 }
 
-type CostsSubTab = 'dashboard' | 'costs' | 'invoices' | 'checks' | 'petty_cash';
+export type CostsSubTab = 'dashboard' | 'costs' | 'margins' | 'invoices' | 'checks' | 'petty_cash';
 
 const CHECK_STATUS_LABELS: Record<FinancialCheckStatus, string> = {
   en_cartera: 'En cartera',
@@ -117,9 +140,11 @@ const INVOICE_TYPES: ExpenseInvoiceType[] = [
   'Factura A',
   'Factura B',
   'Factura C',
+  'Remito / Compra Proveedor',
   'Servicio / Impuesto',
   'Recibo / Ticket',
   'Nota de Débito',
+  'Nota de Crédito',
 ];
 
 const PAYMENT_METHODS = ['Transferencia', 'Efectivo', 'Cheque', 'Caja Chica', 'Tarjeta'];
@@ -165,20 +190,27 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   theme,
   branches: propBranches,
   onClose,
+  onOpenDashboards,
+  onOpenSales,
+  initialTab,
 }) => {
   const st = theme?.siteTexts;
   const accent = theme?.accentColor || '#FDB813';
-  const [activeTab, setActiveTab] = useState<CostsSubTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<CostsSubTab>(initialTab || 'costs');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
+  const { suppliers: directorySuppliers } = useUnifiedDirectory();
 
   const [expenses, setExpenses] = useState<CRMExpense[]>([]);
   const [sales, setSales] = useState<CRMSale[]>([]);
+  const [salesBatches, setSalesBatches] = useState<SalesBatchRecord[]>([]);
+  const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
   const [orders, setOrders] = useState<CRMOrder[]>([]);
   const [costCategories, setCostCategories] = useState<CostCategoryConfig[]>(DEFAULT_COST_CATEGORIES);
   const [checks, setChecks] = useState<FinancialCheckRecord[]>([]);
   const [pettyCash, setPettyCash] = useState<PettyCashMovement[]>([]);
   const [invoices, setInvoices] = useState<ExpenseInvoiceRecord[]>([]);
+  const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
   const [remoteBranches, setRemoteBranches] = useState<BranchLocation[]>(propBranches || []);
   const [companyColumns, setCompanyColumns] = useState<KanbanColumnConfig[]>(() => {
     try {
@@ -286,8 +318,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [pcConcept, setPcConcept] = useState('');
   const [pcAmount, setPcAmount] = useState('');
   const [pcReceipt, setPcReceipt] = useState('');
-  const [pcResponsible, setPcResponsible] = useState(
-    userSession.clientData?.fullName || userSession.email?.split('@')[0] || 'Operador'
+  const [pcResponsible, setPcResponsible] = useState(() =>
+    resolveActorDisplayName(userSession)
   );
   const [pcNotes, setPcNotes] = useState('');
   const [isSavingPc, setIsSavingPc] = useState(false);
@@ -302,6 +334,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   useEffect(() => {
     const unsubExp = subscribeToCRMExpenses(setExpenses);
     const unsubSales = subscribeToCRMSales(setSales);
+    const unsubBatches = subscribeToSalesBatches(setSalesBatches);
+    const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
     const unsubOrders = subscribeToCRMOrders(setOrders);
     const unsubCats = subscribeToCostCategories((cats) => {
       if (Array.isArray(cats) && cats.length > 0) {
@@ -320,9 +354,12 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       }
     });
     const unsubReads = subscribeToReadNotifications(notifUserKey, setReadNotifIds);
+    const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);
     return () => {
       unsubExp();
       unsubSales();
+      unsubBatches();
+      unsubWithdrawals();
       unsubOrders();
       unsubCats();
       unsubChecks();
@@ -331,8 +368,32 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       unsubBranches();
       unsubKanban();
       unsubReads();
+      unsubPriceItems();
     };
   }, [notifUserKey]);
+
+  const marginOverview = useMemo(() => {
+    const activeWithCost = priceListItems.filter((it) => !it.hidden && Number(it.costo || 0) > 0);
+    if (activeWithCost.length === 0) {
+      return { count: 0, avgLista: 0, avgEmp: 0, lowCount: 0 };
+    }
+    let sumLista = 0;
+    let sumEmp = 0;
+    let lowCount = 0;
+    activeWithCost.forEach((it) => {
+      const mL = computeGrossMarginPct(it.costo, it.lista);
+      const mE = computeGrossMarginPct(it.costo, it.empSinIva);
+      sumLista += mL;
+      sumEmp += mE;
+      if (mE < 20) lowCount += 1;
+    });
+    return {
+      count: activeWithCost.length,
+      avgLista: Number((sumLista / activeWithCost.length).toFixed(1)),
+      avgEmp: Number((sumEmp / activeWithCost.length).toFixed(1)),
+      lowCount,
+    };
+  }, [priceListItems]);
 
   const branchOptions = useMemo(() => {
     const source = (remoteBranches && remoteBranches.length > 0 ? remoteBranches : propBranches) || [];
@@ -349,10 +410,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
   const { employees: staffEmployees, activeOperator: activePcOperator } = useIndividualCollaborators();
   const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
-  const activeOperatorName =
-    (isBranchPC && activePcOperator) ||
-    userSession.clientData?.fullName ||
-    (userSession.role === 'admin' ? 'Administrador General' : userSession.email?.split('@')[0] || 'Encargado');
+  const activeOperatorName = resolveActorDisplayName(userSession, activePcOperator, staffEmployees);
 
   // --- LIVE FINANCIAL NOTIFICATIONS (Facturas + Cheques + Pedidos sin Monto) ---
   interface FinancialAlertItem {
@@ -551,11 +609,20 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     await saveReadNotifications(notifUserKey, next);
   };
 
+  const salesSyncResult = useMemo(
+    () =>
+      mergeSalesWithVentaBatches(sales, salesBatches, (raw) =>
+        resolveConfiguredBranchName(raw, remoteBranches, false)
+      ),
+    [sales, salesBatches, remoteBranches]
+  );
+  const effectiveSales = salesSyncResult.mergedSales;
+
   // --- DASHBOARD METRICS ---
   const dashboardStats = useMemo(() => {
     const matchMonth = (dateStr?: string) => !dashMonth || (dateStr || '').startsWith(dashMonth);
 
-    const periodSales = sales.filter((s) => matchMonth(s.date) && branchMatches(s.branch, dashBranch));
+    const periodSales = effectiveSales.filter((s) => matchMonth(s.date) && branchMatches(s.branch, dashBranch));
     const periodExpenses = expenses.filter((e) => matchMonth(e.date) && branchMatches(e.branch, dashBranch));
 
     const totalSales = periodSales.reduce((acc, s) => acc + (Number(s.amount ?? s.totalDaily) || 0), 0);
@@ -638,7 +705,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       const bPc = pettyCash
         .filter((m) => branchMatches(m.branch, bName))
         .reduce((acc, m) => acc + (m.movementType === 'ingreso' ? Number(m.amount) || 0 : -(Number(m.amount) || 0)), 0);
-      const bSales = sales
+      const bSales = effectiveSales
         .filter((s) => matchMonth(s.date) && branchMatches(s.branch, bName))
         .reduce((acc, s) => acc + (Number(s.amount ?? s.totalDaily) || 0), 0);
       const bCosts = expenses
@@ -747,18 +814,25 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       branchBreakdown,
       upcomingMaturities,
     };
-  }, [sales, expenses, orders, checks, pettyCash, invoices, dashMonth, dashBranch, branchOptions, companyColumns, approvedStartIndex, todayIso]);
+  }, [effectiveSales, expenses, orders, checks, pettyCash, invoices, dashMonth, dashBranch, branchOptions, companyColumns, approvedStartIndex, todayIso]);
 
   // --- INVOICE HANDLERS ---
-  const openNewInvoiceModal = () => {
+  const openNewInvoiceModal = (preset?: 'compra_mercaderia' | 'gasto_fijo') => {
     setEditingInvoice(null);
     setInvType('Factura A');
     setInvNumber('');
     setInvSupplier('');
     setInvCuit('');
-    const firstCat = costCategories[0]?.name || 'Alquiler y expensas';
-    setInvCategory(firstCat);
-    setInvCostType(costCategories[0]?.defaultType || 'Fijo');
+    if (preset === 'compra_mercaderia') {
+      const purchaseCat =
+        costCategories.find((c) => c.name.toLowerCase().includes('compra'))?.name || 'Costo de compra';
+      setInvCategory(purchaseCat);
+      setInvCostType('Variable');
+    } else {
+      const firstCat = costCategories[0]?.name || 'Alquiler y expensas';
+      setInvCategory(firstCat);
+      setInvCostType(costCategories[0]?.defaultType || 'Fijo');
+    }
     setInvBranch(branchOptions[0] || 'Pampero Maipú');
     setInvIssueDate(todayIso);
     setInvDueDate(todayIso);
@@ -843,13 +917,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
       if (invSyncExpense && invStatus !== 'anulada') {
         const expId = linkedExpenseId || `exp-inv-${invId}`;
+        const signedAmount = invType === 'Nota de Crédito' ? -parsedAmount : parsedAmount;
         const expRecord: CRMExpense = sanitizeObjectEncoding({
           id: expId,
           date: invStatus === 'pagada' ? (invPaidDate || todayIso) : (invIssueDate || todayIso),
           branch: invBranch,
           type: invCostType,
           category: invCategory,
-          amount: parsedAmount,
+          amount: signedAmount,
           detail: `${invType} #${invNumber.trim()} · ${invSupplier.trim()}`,
           registeredBy: actorName,
           createdAt: editingInvoice?.createdAt || new Date().toISOString(),
@@ -857,6 +932,9 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         });
         await saveCRMExpense(expRecord);
         linkedExpenseId = expId;
+      } else if (linkedExpenseId && (invStatus === 'anulada' || !invSyncExpense)) {
+        await deleteCRMExpense(linkedExpenseId).catch(() => {});
+        linkedExpenseId = undefined;
       }
 
       const record: ExpenseInvoiceRecord = sanitizeObjectEncoding({
@@ -981,9 +1059,13 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       'Validá tu contraseña de colaborador para eliminar esta factura.'
     );
     if (!auth.ok) return;
+    const target = invoices.find((i) => i.id === id);
     setInvoices((prev) => prev.filter((i) => i.id !== id));
     setConfirmDeleteInvId(null);
     await deleteExpenseInvoice(id);
+    if (target?.linkedExpenseId) {
+      await deleteCRMExpense(target.linkedExpenseId).catch(() => {});
+    }
     showToast('Factura eliminada');
   };
 
@@ -1306,31 +1388,64 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     ? userSession.branch
     : branchOptions[0] || 'Maipú';
 
+  const rawCostsTabs: Array<{
+    key: CostsSubTab;
+    category: string;
+    label: string;
+    icon: any;
+    badge: number;
+  }> = [
+    { key: 'costs', category: 'Control & Rentabilidad', label: st?.costsTabCostsText || '1. Costos y Ventas', icon: Receipt, badge: 0 },
+    {
+      key: 'margins',
+      category: 'Control & Rentabilidad',
+      label: st?.costsTabSalesSyncText || '2. Rentabilidad & Márgenes',
+      icon: BarChart2,
+      badge: marginOverview.lowCount,
+    },
+    {
+      key: 'invoices',
+      category: 'Comprobantes & Caja',
+      label: st?.costsTabInvoicesText || '3. Facturas y Vencimientos',
+      icon: FileText,
+      badge: invoiceSummary.overdueCount + invoiceSummary.soonCount,
+    },
+    { key: 'checks', category: 'Comprobantes & Caja', label: st?.costsTabChecksText || '4. Cheques Emitidos y Recibidos', icon: FileSpreadsheet, badge: 0 },
+    { key: 'petty_cash', category: 'Comprobantes & Caja', label: st?.costsTabPettyCashText || '5. Caja Chica & Retiros', icon: Store, badge: 0 },
+  ];
+
+  const orderedCostsTabs = applyOrderedFilter(
+    rawCostsTabs,
+    (t) => t.key,
+    theme?.costsTabOrder,
+    theme?.costsHiddenTabs
+  );
+
   const costsNavCategories: Array<{
     title: string;
     tabs: Array<{ key: CostsSubTab; label: string; icon: any; badge: number }>;
-  }> = [
-    {
-      title: 'Situación & Control',
-      tabs: [
-        { key: 'dashboard', label: st?.costsTabDashboardText || '1. Dashboard & Liquidez', icon: LayoutDashboard, badge: 0 },
-        { key: 'costs', label: st?.costsTabCostsText || '2. Costos y Ventas', icon: Receipt, badge: 0 },
-      ],
-    },
-    {
-      title: 'Comprobantes & Caja',
-      tabs: [
-        {
-          key: 'invoices',
-          label: st?.costsTabInvoicesText || '3. Facturas y Vencimientos',
-          icon: FileText,
-          badge: invoiceSummary.overdueCount + invoiceSummary.soonCount,
-        },
-        { key: 'checks', label: st?.costsTabChecksText || '4. Cheques Emitidos y Recibidos', icon: FileSpreadsheet, badge: 0 },
-        { key: 'petty_cash', label: st?.costsTabPettyCashText || '5. Caja Chica por Local', icon: Store, badge: 0 },
-      ],
-    },
-  ];
+  }> = [];
+  orderedCostsTabs.forEach((tab) => {
+    const last = costsNavCategories[costsNavCategories.length - 1];
+    if (last && last.title === tab.category) {
+      last.tabs.push(tab);
+    } else {
+      costsNavCategories.push({ title: tab.category, tabs: [tab] });
+    }
+  });
+
+  useEffect(() => {
+    if (
+      activeTab !== 'dashboard' &&
+      orderedCostsTabs.length > 0 &&
+      !orderedCostsTabs.some((t) => t.key === activeTab)
+    ) {
+      setActiveTab(orderedCostsTabs[0].key);
+    }
+  }, [activeTab, orderedCostsTabs.map((t) => t.key).join('|')]);
+
+  const canOpenDashboard = Boolean(onOpenDashboards) && hasDashboardsAccess(userSession);
+  const canOpenSalesModule = Boolean(onOpenSales) && hasSalesAccess(userSession);
 
   const activeTabMeta = (() => {
     for (const cat of costsNavCategories) {
@@ -1338,10 +1453,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       if (found) return { category: cat.title, ...found };
     }
     return {
-      category: 'Situación & Control',
-      key: 'dashboard' as CostsSubTab,
-      label: st?.costsTabDashboardText || '1. Dashboard & Liquidez',
-      icon: LayoutDashboard,
+      category: 'Control & Rentabilidad',
+      key: 'costs' as CostsSubTab,
+      label: st?.costsTabCostsText || '1. Costos y Ventas',
+      icon: Receipt,
       badge: 0,
     };
   })();
@@ -1363,8 +1478,6 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const costsAccent = theme?.costsAccentColor || accent;
   const costsBtnBg = theme?.costsButtonBg || '#18231C';
   const costsBtnText = theme?.costsButtonTextColor || '#FDB813';
-  void costsBtnBg;
-  void costsBtnText;
 
   return (
     <div
@@ -1492,6 +1605,47 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
               </div>
             </div>
           ))}
+
+          {(canOpenDashboard || canOpenSalesModule) && (
+            <div className="space-y-1.5 pt-3 border-t border-white/10">
+              <span
+                style={{ color: sidebarMutedText }}
+                className="px-3 text-[10px] font-black uppercase tracking-[0.18em] block"
+              >
+                Accesos Directos
+              </span>
+              <div className="space-y-0.5">
+                {canOpenDashboard && onOpenDashboards && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileSidebarOpen(false);
+                      onOpenDashboards('costos');
+                    }}
+                    style={{ color: sidebarText }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xs text-xs font-bold hover:bg-black/15 transition-all cursor-pointer text-left"
+                  >
+                    <LayoutDashboard style={{ color: sidebarAccent }} className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{st?.costsDashBridgeBtnText || 'Dashboard Costos'}</span>
+                  </button>
+                )}
+                {canOpenSalesModule && onOpenSales && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileSidebarOpen(false);
+                      onOpenSales();
+                    }}
+                    style={{ color: sidebarText }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xs text-xs font-bold hover:bg-black/15 transition-all cursor-pointer text-left"
+                  >
+                    <Receipt className="w-4 h-4 shrink-0 text-amber-400" />
+                    <span className="truncate">{st?.costsSalesBridgeBtnText || 'Ir a Módulo Venta'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Sidebar Bottom Operator & Return */}
@@ -1594,6 +1748,24 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </span>
               )}
             </button>
+
+            <CustomActionButtonsBar
+              buttons={theme?.costsCustomButtons}
+              fallbackWhatsapp={theme?.whatsappNumber}
+              compact
+            />
+
+            {canOpenDashboard && onOpenDashboards && (
+              <button
+                type="button"
+                onClick={() => onOpenDashboards('costos')}
+                style={{ backgroundColor: costsBtnBg, color: costsBtnText }}
+                className="px-3 py-1.5 hover:brightness-110 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LayoutDashboard className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{st?.costsDashBridgeBtnText || 'Dashboard Costos'}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1729,7 +1901,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
             {/* Interactive Donut & Bar Charts */}
             <CostsChartsSection
-              sales={sales}
+              sales={effectiveSales}
               expenses={expenses}
               invoices={invoices}
               checks={checks}
@@ -1742,13 +1914,15 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             {/* How the business is performing: Operating summary & CRM Pipeline */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className="lg:col-span-2 bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5 flex-wrap">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
                       Resultado Operativo y Desempeño por Local
                     </h4>
-                    <span className="text-[11px] text-[#6F6860]">
+                    <span className="text-[11px] text-[#6F6860] block">
                       {dashMonth ? `Período seleccionado: ${dashMonth}` : 'Acumulado histórico'}
+                      {salesSyncResult.ventaSyncedCount > 0 &&
+                        ` · Sincronizado con Módulo Venta (${salesSyncResult.ventaSyncedCount} cierre(s))`}
                     </span>
                   </div>
                   <button
@@ -2086,6 +2260,40 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </table>
               </div>
             </div>
+
+            {/* Resumen de Rentabilidad & Márgenes de Listas de Precios */}
+            <div
+              style={{ backgroundColor: costsCardBg, borderColor: costsCardBorder }}
+              className="border rounded-xs p-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+                  <BarChart2 className="w-4 h-4 text-[#B9522F]" />
+                  Análisis de Costos & Márgenes de Productos ({marginOverview.count} artículos con costo)
+                </h4>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#6F6860] font-mono tabular-nums">
+                  <span>
+                    Margen Lista: <strong className="text-emerald-700">{marginOverview.avgLista}%</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Margen Emp. s/IVA: <strong className="text-[#18231C]">{marginOverview.avgEmp}%</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className={marginOverview.lowCount > 0 ? 'text-rose-700 font-bold' : ''}>
+                    Alertas &lt;20%: {marginOverview.lowCount}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('margins')}
+                className="px-3.5 py-2 bg-[#18231C] hover:brightness-110 text-[#FDB813] rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <BarChart2 className="w-3.5 h-3.5" />
+                Abrir Rentabilidad & Márgenes
+              </button>
+            </div>
           </div>
         )}
 
@@ -2098,6 +2306,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             orders={orders}
             embeddedInCostsHub={true}
             userSession={userSession}
+          />
+        )}
+
+        {/* === SUB-TAB 3: RENTABILIDAD & MÁRGENES (LISTAS DE PRECIOS) === */}
+        {activeTab === 'margins' && (
+          <CostsMarginAnalysisTab
+            cardBg={costsCardBg}
+            cardBorder={costsCardBorder}
           />
         )}
 
@@ -2219,14 +2435,24 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={openNewInvoiceModal}
-                className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" style={{ color: accent }} />
-                <span>Cargar Factura</span>
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => openNewInvoiceModal('compra_mercaderia')}
+                  className="px-3.5 py-2 bg-[#B9522F] hover:bg-[#9E3E1E] text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Factura de Compra (Mercadería)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewInvoiceModal('gasto_fijo')}
+                  className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" style={{ color: accent }} />
+                  <span>Cargar Factura / Servicio</span>
+                </button>
+              </div>
             </div>
 
             {/* Invoices Table */}
@@ -2271,8 +2497,11 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               <div className="font-semibold text-[#18231C]">{fixUtf8Encoding(inv.category)}</div>
-                              <div className="text-[10px] font-bold uppercase text-[#6F6860]">
-                                Costo {inv.costType}
+                              <div className="text-[10px] font-bold uppercase text-[#6F6860] flex items-center gap-1.5">
+                                <span>Costo {inv.costType}</span>
+                                {inv.linkedExpenseId && (
+                                  <span className="text-emerald-700 font-semibold">· En Costos</span>
+                                )}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-[#4A453F] whitespace-nowrap">
@@ -2850,6 +3079,66 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </table>
               </div>
             </div>
+
+            {/* Retiros de Efectivo Firmados desde Módulo Venta (referencia en vivo) */}
+            {cashWithdrawals.length > 0 && (
+              <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
+                      Planilla de Retiros Firmados en Cierre Diario (Módulo Venta)
+                    </h4>
+                    <p className="text-[11px] text-[#6F6860]">
+                      Registro informativo de quién retiró dinero por sucursal (no descuenta saldo de Caja Chica ni ventas · {cashWithdrawals.filter((w) => branchMatches(w.local, pcBranchFilter)).length} registro(s)).
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-[#18231C]">
+                    Total registrado:{' '}
+                    {formatARS(
+                      cashWithdrawals
+                        .filter((w) => branchMatches(w.local, pcBranchFilter))
+                        .reduce((acc, w) => acc + (Number(w.amount) || 0), 0)
+                    )}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto max-h-60 border border-[#DCD4C9] rounded-xs">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-bold uppercase text-[#18231C] sticky top-0">
+                      <tr>
+                        <th className="py-2 px-3">Fecha / Hora</th>
+                        <th className="py-2 px-3">Local</th>
+                        <th className="py-2 px-3">Quién se lo llevó</th>
+                        <th className="py-2 px-3">Motivo</th>
+                        <th className="py-2 px-3 text-right">Monto</th>
+                        <th className="py-2 px-3">Firma</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECE5DC]">
+                      {cashWithdrawals
+                        .filter((w) => branchMatches(w.local, pcBranchFilter))
+                        .slice(0, 20)
+                        .map((w) => (
+                          <tr key={w.id} className="hover:bg-[#FAF8F5]/70">
+                            <td className="py-2 px-3 font-mono whitespace-nowrap">
+                              {w.fecha} · {w.hora}
+                            </td>
+                            <td className="py-2 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
+                            <td className="py-2 px-3 font-semibold text-[#18231C]">{w.responsible}</td>
+                            <td className="py-2 px-3 text-[#4A453F]">{w.concept}</td>
+                            <td className="py-2 px-3 text-right font-mono font-bold text-[#18231C] whitespace-nowrap">
+                              {formatARS(w.amount)}
+                            </td>
+                            <td className="py-2 px-3 text-[11px] font-semibold text-[#6F6860]">
+                              {w.signatureDataUrl ? 'Firmado' : 'Sin firma'}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
           </div>
@@ -2953,12 +3242,16 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                           type="button"
                           onClick={() => {
                             markAlertAsRead(alert.id);
-                            setActiveTab(alert.targetTab);
                             setShowNotifModal(false);
+                            if (alert.targetTab === 'dashboard' && onOpenDashboards) {
+                              onOpenDashboards('costos');
+                            } else {
+                              setActiveTab(alert.targetTab === 'dashboard' ? 'costs' : alert.targetTab);
+                            }
                           }}
                           className="px-2.5 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[10px] font-bold uppercase rounded-xs cursor-pointer"
                         >
-                          {alert.kind === 'missing_order_amount' ? 'Ver en Pipeline' : 'Ir al listado'}
+                          {alert.kind === 'missing_order_amount' ? 'Ver en Dashboard' : 'Ir al listado'}
                         </button>
                         {!isRead && (
                           <button
@@ -3002,6 +3295,43 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveInvoice} className="p-5 space-y-3.5 text-xs overflow-y-auto">
+              {!editingInvoice && (
+                <div className="flex flex-wrap items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] mr-1">Atajo rápido:</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInvType('Factura A');
+                      const cat =
+                        costCategories.find((c) => c.name.toLowerCase().includes('compra'))?.name ||
+                        'Costo de compra';
+                      setInvCategory(cat);
+                      setInvCostType('Variable');
+                      setInvSyncExpense(true);
+                      setInvSyncCalendar(true);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-bold bg-[#B9522F] text-white rounded-xs cursor-pointer"
+                  >
+                    Compra de Mercadería (Costo Variable)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInvType('Servicio / Impuesto');
+                      const cat =
+                        costCategories.find((c) => c.defaultType === 'Fijo')?.name ||
+                        'Alquiler y expensas';
+                      setInvCategory(cat);
+                      setInvCostType('Fijo');
+                      setInvSyncExpense(true);
+                      setInvSyncCalendar(true);
+                    }}
+                    className="px-2.5 py-1 text-[11px] font-bold bg-white border border-[#DCD4C9] text-[#18231C] rounded-xs cursor-pointer"
+                  >
+                    Servicio / Alquiler (Costo Fijo)
+                  </button>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Tipo Comprobante *</label>
@@ -3050,12 +3380,29 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Proveedor / Ente Emisor *</label>
                   <input
                     type="text"
+                    list="costs-unified-suppliers"
                     required
                     value={invSupplier}
-                    onChange={(e) => setInvSupplier(e.target.value)}
-                    placeholder="Ej: Edemsa, Ecogas, AFIP, Textil Macata, Propietario..."
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setInvSupplier(val);
+                      const matched = directorySuppliers.find(
+                        (s) => s.name.toLowerCase() === val.trim().toLowerCase()
+                      );
+                      if (matched?.cuitOrDni && !invCuit.trim()) {
+                        setInvCuit(matched.cuitOrDni);
+                      }
+                    }}
+                    placeholder="Elegí un proveedor sincronizado o escribí uno nuevo..."
                     className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
                   />
+                  <datalist id="costs-unified-suppliers">
+                    {directorySuppliers.map((sup) => (
+                      <option key={sup.uid} value={sup.name}>
+                        {sup.cuitOrDni ? `CUIT ${sup.cuitOrDni}` : sup.subCategory || 'Proveedor'}
+                      </option>
+                    ))}
+                  </datalist>
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">CUIT (opcional)</label>

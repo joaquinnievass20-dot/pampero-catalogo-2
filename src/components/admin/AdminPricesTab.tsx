@@ -1,33 +1,62 @@
-import React, { useState } from 'react';
-import { Product, QuantityDiscountRule, CategoryHierarchyItem, MainCategory } from '../../types';
-import { 
-  DollarSign, 
-  FileSpreadsheet, 
-  Upload, 
-  Check, 
-  Download, 
-  Search, 
-  Edit3, 
-  AlertCircle,
-  TrendingUp,
+import React, { useEffect, useState } from 'react';
+import {
+  CRMContactRecord,
+  PriceListItem,
+  PricingModuleConfig,
+  PricingSupplier,
+  Product,
+  QuantityDiscountRule,
+  CategoryHierarchyItem,
+  UserSession,
+} from '../../types';
+import {
+  DollarSign,
+  FileSpreadsheet,
+  Check,
+  Download,
+  Search,
+  Edit3,
   Building2,
   HelpCircle,
-  Sparkles,
   ArrowRight,
-  ClipboardCopy,
   Plus,
   Trash2,
-  Tag,
   Percent,
+  Power,
+  Sliders,
+  Calculator,
+  Sparkles,
+  Tag,
   Layers,
-  Power
 } from 'lucide-react';
-import { recordAuditLog, saveFirestoreProducts } from '../../services/firebase';
+import {
+  recordAuditLog,
+  saveFirestoreProducts,
+  subscribeToCRMContacts,
+} from '../../services/firebase';
+import {
+  subscribeToPriceListItems,
+  subscribeToPriceSuppliers,
+  subscribeToPricingModuleConfig,
+} from '../../services/pricingFirebase';
+import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
+import { PricingListsTab } from '../pricing/PricingListsTab';
+import { PricingSuppliersTab } from '../pricing/PricingSuppliersTab';
+import { PricingRulesTab } from '../pricing/PricingRulesTab';
 import {
   inferDefaultRangeForSuffix,
   normalizeSpecialSuffix,
   resolveSpecialRangeSizes,
 } from '../../utils/sizeUtils';
+
+type AdminPriceSubTab =
+  | 'lists_master'
+  | 'suppliers'
+  | 'rules'
+  | 'volume_discounts'
+  | 'manual_table'
+  | 'paste_sheet'
+  | 'instructions';
 
 interface AdminPricesTabProps {
   products: Product[];
@@ -36,7 +65,9 @@ interface AdminPricesTabProps {
   volumeDiscounts?: QuantityDiscountRule[];
   onUpdateVolumeDiscounts?: (rules: QuantityDiscountRule[]) => void;
   categories?: CategoryHierarchyItem[];
-  initialSubTab?: 'instructions' | 'paste_sheet' | 'manual_table' | 'volume_discounts';
+  initialSubTab?: AdminPriceSubTab;
+  userSession?: UserSession;
+  onOpenPricingModule?: () => void;
 }
 
 // Clean Argentine peso currency strings: "$ 18.791,50" or "18.791" or "18791" -> 18791
@@ -75,8 +106,42 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
   onUpdateVolumeDiscounts = (_rules: QuantityDiscountRule[]) => {},
   categories = [],
   initialSubTab,
+  userSession,
+  onOpenPricingModule,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'instructions' | 'paste_sheet' | 'manual_table' | 'volume_discounts'>(initialSubTab || 'instructions');
+  const [activeSubTab, setActiveSubTab] = useState<AdminPriceSubTab>(initialSubTab || 'lists_master');
+  const [priceItems, setPriceItems] = useState<PriceListItem[]>([]);
+  const [suppliers, setSuppliers] = useState<PricingSupplier[]>([]);
+  const [contacts, setContacts] = useState<CRMContactRecord[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(DEFAULT_PRICING_MODULE_CONFIG);
+
+  useEffect(() => {
+    const unsubItems = subscribeToPriceListItems(setPriceItems);
+    const unsubSup = subscribeToPriceSuppliers(setSuppliers);
+    const unsubCfg = subscribeToPricingModuleConfig(setPricingConfig);
+    const unsubContacts = subscribeToCRMContacts(setContacts);
+    return () => {
+      unsubItems();
+      unsubSup();
+      unsubCfg();
+      unsubContacts();
+    };
+  }, []);
+
+  const effectiveSession: UserSession = userSession || {
+    role: 'admin',
+    name: 'Administrador Maestro',
+    email: 'admin@pampero.local',
+  };
+
+  const handleToggleProductCatalogActive = (productId: string) => {
+    const updated = products.map((p) =>
+      p.id === productId ? { ...p, inStock: p.inStock === false ? true : false } : p
+    );
+    onUpdateProducts(updated);
+    triggerSaveNotice();
+  };
+
   const [searchQuery, setSearchQuery] = useState('');
   const [pasteData, setPasteData] = useState('');
   const [matchedPreview, setMatchedPreview] = useState<Array<{
@@ -427,93 +492,177 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
   };
 
   return (
-    <div className="p-4 sm:p-6 space-y-6">
-      {/* Top Banner Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs">
+    <div className="p-3 sm:p-5 space-y-4">
+      {/* Top Command Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-white rounded-xs border border-[#DCD4C9]">
         <div>
-          <h3 className="font-bold text-sm text-[#18231C] uppercase tracking-wider flex items-center gap-2">
+          <h3 className="font-black text-sm text-[#18231C] uppercase tracking-wider flex items-center gap-2">
             <DollarSign className="w-4 h-4 text-[#B9522F]" />
-            Actualización de Precios Pampero Gran Mendoza
+            Administración Maestra de Precios, Proveedores & Activación de Catálogo
           </h3>
-          <p className="text-xs text-[#6F6860]">
-            Sincronizá los precios del catálogo con tus planillas de Excel o modificalos manualmente uno por uno.
+          <p className="text-xs text-[#6F6860] mt-0.5">
+            Solo visible desde el Panel de Control: editá listas, ocultá filas/columnas/pestañas, aplicá aumentos por proveedor y activá o pausá productos en el Catálogo Público sin recargarlos.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenPricingModule && (
+            <button
+              type="button"
+              onClick={onOpenPricingModule}
+              className="px-3.5 py-2 bg-[#18231C] hover:brightness-110 text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Abrir Cotizador (Hub)</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportCSV}
-            className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 transition-colors"
+            className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <Download className="w-3.5 h-3.5 text-[#B9522F]" />
-            Descargar Plantilla Excel (.CSV)
-          </button>
-          <button
-            type="button"
-            onClick={handleLoadDemoData}
-            className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 transition-colors"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-            Cargar Ejemplo de Prueba
+            CSV Catálogo
           </button>
         </div>
       </div>
 
-      {/* Sub Tabs Navigation */}
-      <div className="flex border-b border-[#DCD4C9] bg-[#FAF8F5] gap-2 px-2 pt-2 text-xs font-bold uppercase tracking-wider">
+      {/* Unified Sub Tabs Navigation */}
+      <div className="flex flex-wrap border-b border-[#DCD4C9] bg-[#FAF8F5] gap-1 px-2 pt-2 text-[11px] font-black uppercase tracking-wider">
         <button
           type="button"
-          onClick={() => setActiveSubTab('instructions')}
-          className={`py-2.5 px-4 border-b-2 transition-all flex items-center gap-1.5 ${
-            activeSubTab === 'instructions'
-              ? 'border-[#B9522F] text-[#B9522F] bg-white shadow-2xs'
+          onClick={() => setActiveSubTab('lists_master')}
+          className={`py-2.5 px-3.5 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+            activeSubTab === 'lists_master'
+              ? 'border-[#B9522F] text-[#B9522F] bg-white'
               : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
           }`}
         >
-          <HelpCircle className="w-4 h-4 text-[#B9522F]" />
-          Instructivo Paso a Paso (Leé esto primero)
+          <FileSpreadsheet className="w-3.5 h-3.5" />
+          1. Listas de Precios & Catálogo ({priceItems.length})
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveSubTab('paste_sheet')}
-          className={`py-2.5 px-4 border-b-2 transition-all flex items-center gap-1.5 ${
-            activeSubTab === 'paste_sheet'
-              ? 'border-[#B9522F] text-[#B9522F] bg-white shadow-2xs'
+          onClick={() => setActiveSubTab('suppliers')}
+          className={`py-2.5 px-3.5 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+            activeSubTab === 'suppliers'
+              ? 'border-[#B9522F] text-[#B9522F] bg-white'
               : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
           }`}
         >
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-          Pegar desde Excel / Sheets
+          <Building2 className="w-3.5 h-3.5" />
+          2. Proveedores & Aumentos ({suppliers.length})
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveSubTab('manual_table')}
-          className={`py-2.5 px-4 border-b-2 transition-all flex items-center gap-1.5 ${
-            activeSubTab === 'manual_table'
-              ? 'border-[#B9522F] text-[#B9522F] bg-white shadow-2xs'
+          onClick={() => setActiveSubTab('rules')}
+          className={`py-2.5 px-3.5 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+            activeSubTab === 'rules'
+              ? 'border-[#B9522F] text-[#B9522F] bg-white'
               : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
           }`}
         >
-          <Edit3 className="w-4 h-4 text-blue-600" />
-          Edición en Tabla Directa ({products.length} productos)
+          <Sliders className="w-3.5 h-3.5" />
+          3. Reglas & Multiplicadores
         </button>
 
         <button
           type="button"
           id="tab-volume-discounts"
           onClick={() => setActiveSubTab('volume_discounts')}
-          className={`py-2.5 px-4 border-b-2 transition-all flex items-center gap-1.5 ${
+          className={`py-2.5 px-3.5 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
             activeSubTab === 'volume_discounts'
-              ? 'border-[#B9522F] text-[#B9522F] bg-white shadow-2xs'
+              ? 'border-[#B9522F] text-[#B9522F] bg-white'
               : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
           }`}
         >
-          <Percent className="w-4 h-4 text-amber-600" />
-          Descuentos por Volumen / Escala ({volumeDiscounts.length})
+          <Percent className="w-3.5 h-3.5" />
+          4. Descuentos Escala ({volumeDiscounts.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('manual_table')}
+          className={`py-2.5 px-3.5 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+            activeSubTab === 'manual_table'
+              ? 'border-[#B9522F] text-[#B9522F] bg-white'
+              : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+          }`}
+        >
+          <Edit3 className="w-3.5 h-3.5" />
+          5. Catálogo Directo ({products.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('paste_sheet')}
+          className={`py-2.5 px-3.5 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+            activeSubTab === 'paste_sheet'
+              ? 'border-[#B9522F] text-[#B9522F] bg-white'
+              : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+          }`}
+        >
+          <FileSpreadsheet className="w-3.5 h-3.5" />
+          Pegado Rápido
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('instructions')}
+          className={`py-2.5 px-3.5 border-b-2 transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+            activeSubTab === 'instructions'
+              ? 'border-[#B9522F] text-[#B9522F] bg-white'
+              : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+          }`}
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+          Guía
         </button>
       </div>
+
+      {/* 1. LISTAS DE PRECIOS MAESTRAS + ACTIVACIÓN DIRECTA EN CATÁLOGO */}
+      {activeSubTab === 'lists_master' && (
+        <PricingListsTab
+          priceItems={priceItems}
+          suppliers={suppliers}
+          products={products}
+          config={pricingConfig}
+          userSession={effectiveSession}
+          canSeeCosts={true}
+          canEditPrices={true}
+          onSyncCatalogProducts={(updated) => {
+            onUpdateProducts(updated);
+            triggerSaveNotice();
+          }}
+        />
+      )}
+
+      {/* 2. PROVEEDORES & AUMENTOS MASIVOS */}
+      {activeSubTab === 'suppliers' && (
+        <PricingSuppliersTab
+          priceItems={priceItems}
+          suppliers={suppliers}
+          contacts={contacts}
+          products={products}
+          config={pricingConfig}
+          userSession={effectiveSession}
+          onSyncCatalogProducts={(updated) => {
+            onUpdateProducts(updated);
+            triggerSaveNotice();
+          }}
+        />
+      )}
+
+      {/* 3. REGLAS & MULTIPLICADORES POR RUBRO */}
+      {activeSubTab === 'rules' && (
+        <PricingRulesTab
+          config={pricingConfig}
+          priceItems={priceItems}
+          userSession={effectiveSession}
+        />
+      )}
 
       {/* 1. INSTRUCTIVO ILUSTRADO PASO A PASO */}
       {activeSubTab === 'instructions' && (
@@ -762,7 +911,8 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
                 <tr>
                   <th className="p-2.5">Código</th>
                   <th className="p-2.5">Artículo</th>
-                  <th className="p-2.5">Precio Minorista ($)</th>
+                  <th className="p-2.5 text-center">Catálogo Web</th>
+                  <th className="p-2.5">Precio Lista ($)</th>
                   <th className="p-2.5">Precio Empresa ($)</th>
                   <th className="p-2.5">% Descuento</th>
                 </tr>
@@ -776,11 +926,27 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
                   })
                   .map((p) => {
                     const current = editablePrices[p.id] || { price: p.price, corporatePrice: p.corporatePrice || 0, discount: p.discountPercentage || 0 };
+                    const isCatalogLive = p.inStock !== false;
                     return (
                       <React.Fragment key={p.id}>
-                        <tr className="hover:bg-[#FAF8F5]">
+                        <tr className={`hover:bg-[#FAF8F5] ${!isCatalogLive ? 'opacity-65 bg-neutral-50' : ''}`}>
                           <td className="p-2.5 font-mono font-bold text-[#B9522F]">{p.code}</td>
                           <td className="p-2.5 font-semibold text-[#18231C]">{p.name}</td>
+                          <td className="p-2.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleProductCatalogActive(p.id)}
+                              className={`px-2 py-1 rounded-xs border text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 cursor-pointer ${
+                                isCatalogLive
+                                  ? 'bg-emerald-50 border-emerald-400 text-emerald-800 hover:bg-emerald-100'
+                                  : 'bg-neutral-100 border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-200'
+                              }`}
+                              title={isCatalogLive ? 'Visible en Catálogo — clic para pausar' : 'Pausado — clic para activar en Catálogo'}
+                            >
+                              <Power className="w-3 h-3" />
+                              {isCatalogLive ? 'Activo' : 'Pausado'}
+                            </button>
+                          </td>
                           <td className="p-2.5">
                             <input
                               type="number"
@@ -822,6 +988,9 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
                                 <span className="font-mono text-[10px] text-amber-700">
                                   ({resolveSpecialRangeSizes(range).join(', ')})
                                 </span>
+                              </td>
+                              <td className="p-2 text-center text-[10px] text-amber-700 font-mono">
+                                —
                               </td>
                               <td className="p-2">
                                 <input

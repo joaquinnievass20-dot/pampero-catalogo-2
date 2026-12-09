@@ -3,7 +3,12 @@ import {
   ThemeConfig,
   SiteTextsConfig,
   NavCustomButton,
+  ModuleCustomButton,
+  HubCustomCard,
+  InternalModuleTarget,
   SalesModuleAppearanceConfig,
+  PricingModuleAppearanceConfig,
+  PricingModuleConfig,
   BranchLocation,
 } from '../../types';
 import { 
@@ -30,11 +35,16 @@ import {
   MessageSquare,
   Phone,
   TrendingUp,
+  Calculator,
   ArrowUp,
   ArrowDown,
   Plus,
   Trash2,
-  MousePointer
+  MousePointer,
+  BarChart3,
+  Settings,
+  ListOrdered,
+  Sparkles as SparklesExtra,
 } from 'lucide-react';
 import { isColorDark } from '../../context/ThemeContext';
 import {
@@ -43,8 +53,14 @@ import {
   saveSalesAppearanceConfig,
   subscribeToFirestoreBranches,
 } from '../../services/firebase';
+import {
+  subscribeToPricingModuleConfig,
+  savePricingModuleConfig,
+} from '../../services/pricingFirebase';
 import { DEFAULT_HUB_ORDER, HUB_CARD_DEFAULTS_MAP } from '../../utils/hubDefaults';
 import { DEFAULT_SALES_APPEARANCE_CONFIG, normalizeSalesLocal } from '../../utils/salesHelpers';
+import { DEFAULT_PRICING_APPEARANCE, DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
+import { INTERNAL_MODULE_OPTIONS } from '../../utils/customOrderHelpers';
 
 export type SectionKey = 
   | 'navbar'
@@ -62,7 +78,10 @@ export type SectionKey =
   | 'costs'
   | 'chat'
   | 'contacts'
-  | 'sales';
+  | 'sales'
+  | 'pricing'
+  | 'dashboards'
+  | 'admin_panel';
 
 interface SectionDefinition {
   id: SectionKey;
@@ -201,7 +220,38 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
     icon: TrendingUp,
     description: 'Colores de tableros, gráficos, sucursales, botones ENVIAR/No Venta y nombres de pestañas (sincronizado con Estudio de Venta).',
     badge: 'Ventas'
+  },
+  {
+    id: 'pricing',
+    name: '16. Módulo Precios, Proveedores & Cotizador',
+    shortLabel: 'Precios & Cotiz.',
+    icon: Calculator,
+    description: 'Colores propios de cabecera, pestañas, papel de presupuesto, tarjetas, botones y títulos de pestañas del módulo de precios.',
+    badge: 'Precios'
+  },
+  {
+    id: 'dashboards',
+    name: '17. Centro de Tableros Unificado',
+    shortLabel: 'Tableros',
+    icon: BarChart3,
+    description: 'Colores propios, orden y visibilidad de tableros (Resumen, Ventas, Costos, CRM, Catálogo), botones extra y textos.',
+    badge: 'Analítica'
+  },
+  {
+    id: 'admin_panel',
+    name: '18. Panel de Control (Colores, Orden de Grupos y Botones)',
+    shortLabel: 'Panel Control',
+    icon: Settings,
+    description: 'Personalizá fondo, acentos, orden de los grupos de la barra lateral, botones rápidos y textos del Panel de Control.',
+    badge: 'Admin'
   }
+];
+
+const PRICING_TAB_LABEL_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'cotizador', label: 'Pestaña 1 · Cotizador & Presupuestos' },
+  { key: 'listas', label: 'Pestaña 2 · Listas de Precios' },
+  { key: 'proveedores', label: 'Pestaña 3 · Proveedores & Costos' },
+  { key: 'reglas', label: 'Pestaña 4 · Reglas & Márgenes' },
 ];
 
 const SALES_TAB_LABEL_FIELDS: Array<{ key: string; label: string }> = [
@@ -235,14 +285,25 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
 }) => {
   const [selectedSection, setSelectedSection] = useState<SectionKey>('navbar');
   const [savingNotice, setSavingNotice] = useState(false);
+  const [confirmResetSection, setConfirmResetSection] = useState(false);
+
+  useEffect(() => {
+    setConfirmResetSection(false);
+  }, [selectedSection]);
 
   const [salesAppearance, setSalesAppearance] = useState<SalesModuleAppearanceConfig>(
     DEFAULT_SALES_APPEARANCE_CONFIG
+  );
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(
+    DEFAULT_PRICING_MODULE_CONFIG
   );
   const [branches, setBranches] = useState<BranchLocation[]>([]);
   const salesSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const salesDirtyRef = useRef(false);
   const latestSalesRef = useRef<SalesModuleAppearanceConfig>(DEFAULT_SALES_APPEARANCE_CONFIG);
+  const pricingSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pricingDirtyRef = useRef(false);
+  const latestPricingRef = useRef<PricingModuleConfig>(DEFAULT_PRICING_MODULE_CONFIG);
 
   useEffect(() => {
     const unsubSales = subscribeToSalesAppearanceConfig((cfg) => {
@@ -261,14 +322,22 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
       setSalesAppearance(merged);
       latestSalesRef.current = merged;
     });
+    const unsubPricing = subscribeToPricingModuleConfig((cfg) => {
+      setPricingConfig(cfg);
+      latestPricingRef.current = cfg;
+    });
     const unsubBranches = subscribeToFirestoreBranches((list) => {
       setBranches(list);
     });
     return () => {
       unsubSales();
+      unsubPricing();
       unsubBranches();
       if (salesSaveTimerRef.current) {
         clearTimeout(salesSaveTimerRef.current);
+      }
+      if (pricingSaveTimerRef.current) {
+        clearTimeout(pricingSaveTimerRef.current);
       }
     };
   }, []);
@@ -296,6 +365,27 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
     }, 450);
   };
 
+  const pricingAppearance: PricingModuleAppearanceConfig =
+    pricingConfig.appearance || DEFAULT_PRICING_APPEARANCE;
+
+  const schedulePricingAppearanceSave = (nextAppearance: PricingModuleAppearanceConfig) => {
+    const nextCfg: PricingModuleConfig = {
+      ...latestPricingRef.current,
+      appearance: nextAppearance,
+    };
+    setPricingConfig(nextCfg);
+    latestPricingRef.current = nextCfg;
+    pricingDirtyRef.current = true;
+    if (pricingSaveTimerRef.current) {
+      clearTimeout(pricingSaveTimerRef.current);
+    }
+    pricingSaveTimerRef.current = setTimeout(async () => {
+      await savePricingModuleConfig(latestPricingRef.current);
+      pricingDirtyRef.current = false;
+      pricingSaveTimerRef.current = null;
+    }, 450);
+  };
+
   const activeSectionDef = SYSTEM_SECTIONS.find((s) => s.id === selectedSection) || SYSTEM_SECTIONS[0];
   const siteTexts: SiteTextsConfig = theme.siteTexts || theme.screenTexts || {};
 
@@ -309,6 +399,14 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
     if (selectedSection === 'sales' || salesDirtyRef.current) {
       await saveSalesAppearanceConfig(latestSalesRef.current);
       salesDirtyRef.current = false;
+    }
+    if (pricingSaveTimerRef.current) {
+      clearTimeout(pricingSaveTimerRef.current);
+      pricingSaveTimerRef.current = null;
+    }
+    if (selectedSection === 'pricing' || pricingDirtyRef.current) {
+      await savePricingModuleConfig(latestPricingRef.current);
+      pricingDirtyRef.current = false;
     }
     triggerSaveNotice();
     setTimeout(() => setSavingNotice(false), 2000);
@@ -715,9 +813,613 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
     );
   };
 
-  // Helper para restablecer la sección activa
+  // Helper universal para ordenar y mostrar/ocultar pestañas o grupos de cualquier módulo
+  const renderTabOrderEditor = (
+    title: string,
+    subtitle: string,
+    items: Array<{ id: string; label: string }>,
+    orderField: keyof ThemeConfig,
+    hiddenField?: keyof ThemeConfig
+  ) => {
+    const rawOrder = (theme[orderField] as string[] | undefined) || [];
+    const ids = items.map((i) => i.id);
+    const currentOrder =
+      rawOrder.length > 0
+        ? [...rawOrder.filter((id) => ids.includes(id)), ...ids.filter((id) => !rawOrder.includes(id))]
+        : ids;
+    const labelMap = new Map(items.map((i) => [i.id, i.label]));
+    const hiddenSet = new Set<string>(
+      hiddenField ? ((theme[hiddenField] as string[] | undefined) || []) : []
+    );
+
+    const moveItem = (idx: number, dir: -1 | 1) => {
+      const target = idx + dir;
+      if (target < 0 || target >= currentOrder.length) return;
+      const copy = [...currentOrder];
+      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      onLiveChange(orderField, copy);
+    };
+
+    const toggleHidden = (id: string) => {
+      if (!hiddenField) return;
+      const next = new Set(hiddenSet);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        // Evitar ocultar todas las pestañas a la vez
+        const remainingVisible = currentOrder.filter((k) => k !== id && !next.has(k)).length;
+        if (remainingVisible === 0) return;
+        next.add(id);
+      }
+      onLiveChange(hiddenField, Array.from(next));
+    };
+
+    const resetOrder = () => {
+      onLiveChange(orderField, undefined);
+      if (hiddenField) onLiveChange(hiddenField, undefined);
+    };
+
+    return (
+      <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+              <ListOrdered className="w-3.5 h-3.5 text-[#B9522F]" />
+              {title}
+            </span>
+            <p className="text-[10px] text-[#6F6860] mt-0.5">{subtitle}</p>
+          </div>
+          {(rawOrder.length > 0 || hiddenSet.size > 0) && (
+            <button
+              type="button"
+              onClick={resetOrder}
+              className="px-2 py-1 text-[10px] font-bold uppercase text-[#6F6860] hover:text-[#18231C] bg-white border border-[#DCD4C9] rounded-xs cursor-pointer"
+            >
+              Restaurar orden
+            </button>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          {currentOrder.map((id, idx) => {
+            const isVisible = !hiddenSet.has(id);
+            return (
+              <div
+                key={id}
+                className="flex items-center justify-between gap-2 p-2 bg-white border border-[#DCD4C9] rounded-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10px] font-mono font-bold text-[#8C827A] w-4 shrink-0">
+                    {idx + 1}.
+                  </span>
+                  {hiddenField ? (
+                    <label className="flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isVisible}
+                        onChange={() => toggleHidden(id)}
+                        className="accent-[#18231C] shrink-0"
+                      />
+                      <span className={`truncate ${!isVisible ? 'line-through opacity-50' : ''}`}>
+                        {labelMap.get(id) || id}
+                      </span>
+                    </label>
+                  ) : (
+                    <span className="text-xs font-bold text-[#18231C] truncate">
+                      {labelMap.get(id) || id}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => moveItem(idx, -1)}
+                    disabled={idx === 0}
+                    className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                    title="Subir"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => moveItem(idx, 1)}
+                    disabled={idx === currentOrder.length - 1}
+                    className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                    title="Bajar"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  // Helper universal para botones extra en la cabecera de cualquier módulo
+  const renderModuleCustomButtonsEditor = (
+    title: string,
+    subtitle: string,
+    field: keyof ThemeConfig,
+    buttons: ModuleCustomButton[]
+  ) => {
+    const updateList = (next: ModuleCustomButton[]) => onLiveChange(field, next);
+
+    const handleAdd = () => {
+      const nextBtn: ModuleCustomButton = {
+        id: `${String(field)}-${Date.now()}`,
+        label: 'Nuevo Acceso',
+        actionType: 'module',
+        actionValue: 'dashboards',
+        style: 'primary',
+        bgColor: '#18231C',
+        textColor: '#FDB813',
+        visible: true,
+      };
+      updateList([...buttons, nextBtn]);
+    };
+
+    const handlePatch = (id: string, patch: Partial<ModuleCustomButton>) => {
+      updateList(buttons.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+    };
+
+    const handleMove = (idx: number, dir: -1 | 1) => {
+      const target = idx + dir;
+      if (target < 0 || target >= buttons.length) return;
+      const copy = [...buttons];
+      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      updateList(copy);
+    };
+
+    const handleRemove = (id: string) => {
+      updateList(buttons.filter((b) => b.id !== id));
+    };
+
+    return (
+      <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+              <MousePointer className="w-3.5 h-3.5 text-[#B9522F]" />
+              {title} ({buttons.length})
+            </span>
+            <p className="text-[10px] text-[#6F6860] mt-0.5">{subtitle}</p>
+          </div>
+          <button
+            type="button"
+            onClick={handleAdd}
+            className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 text-amber-400" />
+            Agregar Botón Extra
+          </button>
+        </div>
+
+        {buttons.length === 0 ? (
+          <p className="text-[11px] text-[#6F6860] italic">
+            Sin botones extra en este módulo. Podés agregar enlaces a otro módulo, WhatsApp o URL externa.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {buttons.map((btn, idx) => (
+              <div key={btn.id} className="p-3 bg-white border border-[#DCD4C9] rounded-xs space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9]/50 pb-1.5">
+                  <span className="text-[11px] font-bold text-[#18231C]">
+                    #{idx + 1} · {btn.label}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#4A453F] cursor-pointer mr-1">
+                      <input
+                        type="checkbox"
+                        checked={btn.visible !== false}
+                        onChange={(e) => handlePatch(btn.id, { visible: e.target.checked })}
+                        className="accent-[#18231C]"
+                      />
+                      Visible
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, -1)}
+                      disabled={idx === 0}
+                      className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                      title="Subir"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, 1)}
+                      disabled={idx === buttons.length - 1}
+                      className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                      title="Bajar"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemove(btn.id)}
+                      className="p-1 text-red-600 hover:text-red-800 cursor-pointer"
+                      title="Eliminar botón"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Texto del Botón</label>
+                    <input
+                      type="text"
+                      value={btn.label}
+                      onChange={(e) => handlePatch(btn.id, { label: e.target.value })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Acción</label>
+                    <select
+                      value={btn.actionType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as ModuleCustomButton['actionType'];
+                        handlePatch(btn.id, {
+                          actionType: nextType,
+                          actionValue:
+                            nextType === 'module'
+                              ? (INTERNAL_MODULE_OPTIONS[0]?.value || 'dashboards')
+                              : '',
+                        });
+                      }}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                    >
+                      <option value="module">Ir a Módulo Interno</option>
+                      <option value="url">Abrir URL / Planilla / Drive</option>
+                      <option value="whatsapp">Abrir WhatsApp</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">
+                      {btn.actionType === 'module'
+                        ? 'Módulo Destino'
+                        : btn.actionType === 'whatsapp'
+                          ? 'Mensaje o Número|Mensaje'
+                          : 'URL Destino'}
+                    </label>
+                    {btn.actionType === 'module' ? (
+                      <select
+                        value={btn.actionValue || 'dashboards'}
+                        onChange={(e) => handlePatch(btn.id, { actionValue: e.target.value as InternalModuleTarget })}
+                        className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                      >
+                        {INTERNAL_MODULE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={btn.actionValue || ''}
+                        onChange={(e) => handlePatch(btn.id, { actionValue: e.target.value })}
+                        placeholder={btn.actionType === 'whatsapp' ? 'Hola, consulta interna...' : 'https://...'}
+                        className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Estilo</label>
+                    <select
+                      value={btn.style || 'primary'}
+                      onChange={(e) => handlePatch(btn.id, { style: e.target.value as ModuleCustomButton['style'] })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                    >
+                      <option value="primary">Sólido</option>
+                      <option value="secondary">Secundario Suave</option>
+                      <option value="outline">Borde Transparente</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Color Fondo</label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="color"
+                        value={(btn.bgColor || '#18231C').startsWith('#') ? (btn.bgColor || '#18231C') : '#18231C'}
+                        onChange={(e) => handlePatch(btn.id, { bgColor: e.target.value })}
+                        className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                      />
+                      <input
+                        type="text"
+                        value={btn.bgColor || ''}
+                        onChange={(e) => handlePatch(btn.id, { bgColor: e.target.value })}
+                        placeholder="#18231C"
+                        className="flex-1 min-w-0 px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Color Texto</label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="color"
+                        value={(btn.textColor || '#FDB813').startsWith('#') ? (btn.textColor || '#FDB813') : '#FDB813'}
+                        onChange={(e) => handlePatch(btn.id, { textColor: e.target.value })}
+                        className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                      />
+                      <input
+                        type="text"
+                        value={btn.textColor || ''}
+                        onChange={(e) => handlePatch(btn.id, { textColor: e.target.value })}
+                        placeholder="#FDB813"
+                        className="flex-1 min-w-0 px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Helper para Tarjetas Extra Personalizadas en el Hub Interno
+  const renderHubCustomCardsEditor = () => {
+    const cards: HubCustomCard[] = theme.hubCustomCards || [];
+    const updateCards = (next: HubCustomCard[]) => onLiveChange('hubCustomCards', next);
+
+    const handleAdd = () => {
+      const nextCard: HubCustomCard = {
+        id: `hub-card-${Date.now()}`,
+        title: 'Acceso Directo Nuevo',
+        description: 'Enlace personalizado del equipo hacia herramienta, planilla o módulo.',
+        btnText: 'Abrir Acceso',
+        actionType: 'url',
+        actionValue: 'https://',
+        bgColor: '#18231C',
+        textColor: '#FDB813',
+        cardBg: '#FFFFFF',
+        iconBg: '#FAF8F5',
+        iconColor: '#18231C',
+        visible: true,
+      };
+      updateCards([...cards, nextCard]);
+    };
+
+    const handlePatch = (id: string, patch: Partial<HubCustomCard>) => {
+      updateCards(cards.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    };
+
+    const handleMove = (idx: number, dir: -1 | 1) => {
+      const target = idx + dir;
+      if (target < 0 || target >= cards.length) return;
+      const copy = [...cards];
+      [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      updateCards(copy);
+    };
+
+    const handleRemove = (id: string) => {
+      updateCards(cards.filter((c) => c.id !== id));
+    };
+
+    return (
+      <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+              <SparklesExtra className="w-3.5 h-3.5 text-[#B9522F]" />
+              Tarjetas Extra en la Grilla del Hub ({cards.length})
+            </span>
+            <p className="text-[10px] text-[#6F6860] mt-0.5">
+              Sumá tus propias tarjetas al menú del Hub (ej: Google Drive, AFIP/ARCA, WhatsApp Proveedores o salto directo a otro módulo).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleAdd}
+            className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+          >
+            <Plus className="w-3 h-3 text-amber-400" />
+            Agregar Tarjeta al Hub
+          </button>
+        </div>
+
+        {cards.length === 0 ? (
+          <p className="text-[11px] text-[#6F6860] italic">Sin tarjetas extra agregadas al Hub.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {cards.map((card, idx) => (
+              <div key={card.id} className="p-3 bg-white border border-[#DCD4C9] rounded-xs space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9]/50 pb-1.5">
+                  <span className="text-[11px] font-bold text-[#18231C]">
+                    #{idx + 1} · {card.title}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#4A453F] cursor-pointer mr-1">
+                      <input
+                        type="checkbox"
+                        checked={card.visible !== false}
+                        onChange={(e) => handlePatch(card.id, { visible: e.target.checked })}
+                        className="accent-[#18231C]"
+                      />
+                      Visible
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, -1)}
+                      disabled={idx === 0}
+                      className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMove(idx, 1)}
+                      disabled={idx === cards.length - 1}
+                      className="p-1 border border-[#DCD4C9] rounded-xs disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemove(card.id)}
+                      className="p-1 text-red-600 hover:text-red-800 cursor-pointer"
+                      title="Eliminar tarjeta"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Título Tarjeta</label>
+                    <input
+                      type="text"
+                      value={card.title}
+                      onChange={(e) => handlePatch(card.id, { title: e.target.value })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Texto del Botón</label>
+                    <input
+                      type="text"
+                      value={card.btnText}
+                      onChange={(e) => handlePatch(card.id, { btnText: e.target.value })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Descripción</label>
+                    <input
+                      type="text"
+                      value={card.description}
+                      onChange={(e) => handlePatch(card.id, { description: e.target.value })}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Acción</label>
+                    <select
+                      value={card.actionType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as HubCustomCard['actionType'];
+                        handlePatch(card.id, {
+                          actionType: nextType,
+                          actionValue:
+                            nextType === 'module'
+                              ? (INTERNAL_MODULE_OPTIONS[0]?.value || 'dashboards')
+                              : '',
+                        });
+                      }}
+                      className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                    >
+                      <option value="url">Abrir URL Externa / Drive</option>
+                      <option value="module">Ir a Módulo Interno</option>
+                      <option value="whatsapp">Abrir WhatsApp</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] uppercase font-bold text-[#6F6860] mb-0.5">Destino</label>
+                    {card.actionType === 'module' ? (
+                      <select
+                        value={card.actionValue || 'dashboards'}
+                        onChange={(e) => handlePatch(card.id, { actionValue: e.target.value })}
+                        className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                      >
+                        {INTERNAL_MODULE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={card.actionValue || ''}
+                        onChange={(e) => handlePatch(card.id, { actionValue: e.target.value })}
+                        placeholder={card.actionType === 'whatsapp' ? 'Mensaje o Número|Mensaje' : 'https://...'}
+                        className="w-full px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                      />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Botón:</span>
+                    <input
+                      type="color"
+                      value={(card.bgColor || '#18231C').startsWith('#') ? (card.bgColor || '#18231C') : '#18231C'}
+                      onChange={(e) => handlePatch(card.id, { bgColor: e.target.value })}
+                      className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={card.bgColor || '#18231C'}
+                      onChange={(e) => handlePatch(card.id, { bgColor: e.target.value })}
+                      className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Texto Btn:</span>
+                    <input
+                      type="color"
+                      value={(card.textColor || '#FDB813').startsWith('#') ? (card.textColor || '#FDB813') : '#FDB813'}
+                      onChange={(e) => handlePatch(card.id, { textColor: e.target.value })}
+                      className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={card.textColor || '#FDB813'}
+                      onChange={(e) => handlePatch(card.id, { textColor: e.target.value })}
+                      className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Fondo Card:</span>
+                    <input
+                      type="color"
+                      value={(card.cardBg || '#FFFFFF').startsWith('#') ? (card.cardBg || '#FFFFFF') : '#FFFFFF'}
+                      onChange={(e) => handlePatch(card.id, { cardBg: e.target.value })}
+                      className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={card.cardBg || '#FFFFFF'}
+                      onChange={(e) => handlePatch(card.id, { cardBg: e.target.value })}
+                      className="flex-1 min-w-0 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-mono uppercase"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-[#6F6860] w-16 shrink-0 font-semibold">Ícono:</span>
+                    <input
+                      type="color"
+                      value={(card.iconBg || '#FAF8F5').startsWith('#') ? (card.iconBg || '#FAF8F5') : '#FAF8F5'}
+                      onChange={(e) => handlePatch(card.id, { iconBg: e.target.value })}
+                      className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                      title="Fondo ícono"
+                    />
+                    <input
+                      type="color"
+                      value={(card.iconColor || '#18231C').startsWith('#') ? (card.iconColor || '#18231C') : '#18231C'}
+                      onChange={(e) => handlePatch(card.id, { iconColor: e.target.value })}
+                      className="w-6 h-6 rounded-xs border border-[#DCD4C9] cursor-pointer"
+                      title="Color ícono"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Helper para restablecer la sección activa (confirmación inline de 2 pasos)
   const handleResetSection = () => {
-    if (!confirm(`¿Restablecer los valores visuales de "${activeSectionDef.name}" a los predeterminados oficiales?`)) return;
+    setConfirmResetSection(false);
 
     let updated = { ...theme };
     let updatedTexts = { ...siteTexts };
@@ -792,6 +1494,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.catalogButtonHoverBg;
         delete updated.catalogSecondaryButtonBg;
         delete updated.catalogSecondaryButtonText;
+        delete updated.catalogCustomButtons;
         delete updatedTexts.catalogTitle;
         delete updatedTexts.catalogSubtitle;
         delete updatedTexts.catalogSearchPlaceholder;
@@ -862,10 +1565,15 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.hubCardsOrder;
         delete updated.hubHiddenCards;
         delete updated.hubCardBtnColors;
+        delete updated.hubCustomButtons;
+        delete updated.hubCustomCards;
         delete updatedTexts.hubHeaderTag;
         delete updatedTexts.hubHeaderSub;
         delete updatedTexts.hubTitle;
         delete updatedTexts.hubSubtitle;
+        delete updatedTexts.hubDashboardsCardText;
+        delete updatedTexts.hubDashboardsCardDesc;
+        delete updatedTexts.hubDashboardsBtnText;
         delete updatedTexts.hubCrmCardText;
         delete updatedTexts.hubCrmCardDesc;
         delete updatedTexts.hubCrmBtnText;
@@ -906,6 +1614,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.crmButtonHoverBg;
         delete updated.crmSecondaryButtonBg;
         delete updated.crmSecondaryButtonText;
+        delete updated.crmTabOrder;
+        delete updated.crmHiddenTabs;
+        delete updated.crmCustomButtons;
         delete updatedTexts.crmTitle;
         delete updatedTexts.crmSubtitle;
         delete updatedTexts.crmBackBtnText;
@@ -979,6 +1690,8 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.rrhhButtonBg;
         delete updated.rrhhButtonTextColor;
         delete updated.rrhhExitButtonBg;
+        delete updated.rrhhTabOrder;
+        delete updated.rrhhCustomButtons;
         delete updatedTexts.rrhhTitle;
         delete updatedTexts.rrhhSubtitle;
         delete updatedTexts.rrhhFichajeTabText;
@@ -998,15 +1711,21 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.costsAccentColor;
         delete updated.costsButtonBg;
         delete updated.costsButtonTextColor;
+        delete updated.costsTabOrder;
+        delete updated.costsHiddenTabs;
+        delete updated.costsCustomButtons;
         delete updatedTexts.costsTitle;
         delete updatedTexts.costsSubtitle;
         delete updatedTexts.costsTabDashboardText;
         delete updatedTexts.costsTabCostsText;
+        delete updatedTexts.costsTabSalesSyncText;
         delete updatedTexts.costsTabInvoicesText;
         delete updatedTexts.costsTabChecksText;
         delete updatedTexts.costsTabPettyCashText;
         delete updatedTexts.costsDashTitle;
         delete updatedTexts.costsDashSubtitle;
+        delete updatedTexts.costsDashBridgeBtnText;
+        delete updatedTexts.costsSalesBridgeBtnText;
         delete updatedTexts.costsBackBtnText;
         break;
       case 'chat':
@@ -1036,13 +1755,27 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         delete updated.contactsButtonTextColor;
         delete updated.contactsActiveTabBg;
         delete updated.contactsActiveTabText;
+        delete updated.contactsTabOrder;
+        delete updated.contactsHiddenTabs;
+        delete updated.contactsCustomButtons;
         delete updatedTexts.contactsTitle;
         delete updatedTexts.contactsSubtitle;
         delete updatedTexts.contactsNewBtnText;
         delete updatedTexts.contactsBackBtnText;
         delete updatedTexts.contactsSearchPlaceholder;
+        delete updatedTexts.contactsTabTodosText;
+        delete updatedTexts.contactsTabColaboradoresText;
+        delete updatedTexts.contactsTabClientesText;
+        delete updatedTexts.contactsTabProveedoresText;
+        delete updatedTexts.contactsTabCuentasText;
         break;
       case 'sales': {
+        delete updated.salesTabOrder;
+        delete updated.salesHiddenTabs;
+        delete updated.salesCustomButtons;
+        delete updatedTexts.salesBackBtnText;
+        delete updatedTexts.salesDashBridgeBtnText;
+        delete updatedTexts.salesCostsBridgeBtnText;
         if (salesSaveTimerRef.current) {
           clearTimeout(salesSaveTimerRef.current);
           salesSaveTimerRef.current = null;
@@ -1058,6 +1791,56 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         saveSalesAppearanceConfig(resetCfg).catch(() => {});
         break;
       }
+      case 'pricing': {
+        delete updated.pricingTabOrder;
+        delete updated.pricingCustomButtons;
+        if (pricingSaveTimerRef.current) {
+          clearTimeout(pricingSaveTimerRef.current);
+          pricingSaveTimerRef.current = null;
+        }
+        const resetPricingCfg: PricingModuleConfig = {
+          ...latestPricingRef.current,
+          appearance: { ...DEFAULT_PRICING_APPEARANCE },
+        };
+        setPricingConfig(resetPricingCfg);
+        latestPricingRef.current = resetPricingCfg;
+        pricingDirtyRef.current = false;
+        savePricingModuleConfig(resetPricingCfg).catch(() => {});
+        break;
+      }
+      case 'dashboards':
+        delete updated.dashboardsPageBgColor;
+        delete updated.dashboardsSidebarBgColor;
+        delete updated.dashboardsHeaderBgColor;
+        delete updated.dashboardsHeaderTextColor;
+        delete updated.dashboardsCardBgColor;
+        delete updated.dashboardsCardBorderColor;
+        delete updated.dashboardsAccentColor;
+        delete updated.dashboardsButtonBg;
+        delete updated.dashboardsButtonTextColor;
+        delete updated.dashboardsTabOrder;
+        delete updated.dashboardsHiddenTabs;
+        delete updated.dashboardsCustomButtons;
+        delete updatedTexts.dashboardsTitle;
+        delete updatedTexts.dashboardsSubtitle;
+        delete updatedTexts.dashboardsTabResumenText;
+        delete updatedTexts.dashboardsTabVentasText;
+        delete updatedTexts.dashboardsTabCostosText;
+        delete updatedTexts.dashboardsTabCrmText;
+        delete updatedTexts.dashboardsTabCatalogoText;
+        delete updatedTexts.dashboardsBackBtnText;
+        break;
+      case 'admin_panel':
+        delete updated.panelBgColor;
+        delete updated.panelTextColor;
+        delete updated.panelAccentColor;
+        delete updated.panelBorderColor;
+        delete updated.adminGroupOrder;
+        delete updated.adminCustomButtons;
+        delete updatedTexts.adminPanelTitle;
+        delete updatedTexts.adminPanelSubtitle;
+        delete updatedTexts.adminPanelBackBtnText;
+        break;
     }
 
     updated.siteTexts = updatedTexts;
@@ -1160,15 +1943,35 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleResetSection}
-            className="px-3 py-2 bg-white border border-[#DCD4C9] hover:bg-neutral-100 text-[#6F6860] hover:text-red-700 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-            title="Restablecer valores originales de esta sección"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Restablecer Sección</span>
-          </button>
+          {confirmResetSection ? (
+            <div className="flex items-center gap-1.5 bg-red-50 border border-red-300 px-2 py-1 rounded-xs">
+              <span className="text-[10px] font-bold text-red-800 uppercase">¿Restablecer?</span>
+              <button
+                type="button"
+                onClick={handleResetSection}
+                className="px-2 py-1 bg-red-700 hover:bg-red-800 text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+              >
+                Sí, Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmResetSection(false)}
+                className="px-2 py-1 bg-white border border-[#DCD4C9] text-[#4A453F] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+              >
+                No
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmResetSection(true)}
+              className="px-3 py-2 bg-white border border-[#DCD4C9] hover:bg-neutral-100 text-[#6F6860] hover:text-red-700 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Restablecer valores originales de esta sección"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Restablecer Sección</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1406,6 +2209,12 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color de Botones Secundarios (Filtros, Precio, Orden)', 'catalogSecondaryButtonBg', theme.catalogSecondaryButtonBg, '#FAF8F5')}
                 {renderColorField('Color de Texto en Botones Secundarios', 'catalogSecondaryButtonText', theme.catalogSecondaryButtonText, '#18231C')}
                 {renderColorField('Color de Botón Catálogo (Hover)', 'catalogButtonHoverBg', theme.catalogButtonHoverBg, theme.hoverAccentColor || '#FDB813')}
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera del Catálogo',
+                  'Agregá botones extra (ej. WhatsApp Empresas, Promociones, Link Externo) junto al título de colección.',
+                  'catalogCustomButtons',
+                  theme.catalogCustomButtons || []
+                )}
               </>
             )}
 
@@ -1517,7 +2326,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2">
                         <div>
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
-                            Orden, Visibilidad y Colores Propios por Tarjeta del Hub (8 Módulos)
+                            Orden, Visibilidad y Colores Propios por Tarjeta del Hub ({currentOrder.length} Módulos)
                           </span>
                           <span className="text-[10px] text-[#6F6860]">
                             Cada ficha muestra su color oficial actual y podés personalizar botón, ícono y tarjeta por separado.
@@ -1693,6 +2502,15 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     </div>
                   );
                 })()}
+
+                {renderHubCustomCardsEditor()}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera del Hub',
+                  'Agregá accesos directos en la barra superior del Hub Interno.',
+                  'hubCustomButtons',
+                  theme.hubCustomButtons || []
+                )}
               </>
             )}
 
@@ -1710,6 +2528,28 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color de Botones Secundarios CRM (Notificaciones, Faltantes)', 'crmSecondaryButtonBg', theme.crmSecondaryButtonBg, '#FFFFFF')}
                 {renderColorField('Color de Texto en Botones Secundarios CRM', 'crmSecondaryButtonText', theme.crmSecondaryButtonText, '#18231C')}
                 {renderColorField('Color de Botón CRM (Hover)', 'crmButtonHoverBg', theme.crmButtonHoverBg, theme.accentColor || '#FDB813')}
+
+                {renderTabOrderEditor(
+                  'Orden y Visibilidad de Pestañas en Gestión / CRM',
+                  'Reordená u ocultá pestañas del CRM (siempre respetando los permisos de cada rol).',
+                  [
+                    { id: 'overview', label: siteTexts.crmTabOverviewText || 'Tablero General' },
+                    { id: 'visits', label: siteTexts.crmTabVisitsText || '1. Visitas Comerciales' },
+                    { id: 'board', label: siteTexts.crmTabBoardText || '2. Seguimiento Empresas' },
+                    { id: 'tasks', label: siteTexts.crmTabTasksText || '3. Tareas' },
+                    { id: 'calendar', label: siteTexts.crmTabCalendarText || '4. Calendario' },
+                    { id: 'suppliers', label: siteTexts.crmTabSuppliersText || '5. Pedidos Proveedor' },
+                  ],
+                  'crmTabOrder',
+                  'crmHiddenTabs'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera de Gestión / CRM',
+                  'Agregá botones rápidos en la barra superior del CRM.',
+                  'crmCustomButtons',
+                  theme.crmCustomButtons || []
+                )}
               </>
             )}
 
@@ -1816,6 +2656,23 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                   {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
                   {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
                 </div>
+
+                {renderTabOrderEditor(
+                  'Orden de Secciones en RRHH',
+                  'Elegí qué pestaña aparece primero en el menú lateral de RRHH.',
+                  [
+                    { id: 'checkin', label: siteTexts.rrhhFichajeTabText || 'Fichaje Entrada / Salida' },
+                    { id: 'my_legajo', label: siteTexts.rrhhLegajoTabText || 'Mi Legajo, Calendario y Vacaciones' },
+                  ],
+                  'rrhhTabOrder'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera de RRHH',
+                  'Agregá accesos rápidos en la cabecera del módulo RRHH.',
+                  'rrhhCustomButtons',
+                  theme.rrhhCustomButtons || []
+                )}
               </>
             )}
 
@@ -1840,6 +2697,27 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                   {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
                   {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
                 </div>
+
+                {renderTabOrderEditor(
+                  'Orden y Visibilidad de Pestañas de Costos & Finanzas',
+                  'Definí el orden y visibilidad de las pestañas operativas en Costos.',
+                  [
+                    { id: 'costs', label: siteTexts.costsTabCostsText || '1. Costos y Ventas' },
+                    { id: 'margins', label: siteTexts.costsTabSalesSyncText || '2. Rentabilidad & Márgenes' },
+                    { id: 'invoices', label: siteTexts.costsTabInvoicesText || '3. Facturas y Vencimientos' },
+                    { id: 'checks', label: siteTexts.costsTabChecksText || '4. Cheques Emitidos y Recibidos' },
+                    { id: 'petty_cash', label: siteTexts.costsTabPettyCashText || '5. Caja Chica & Retiros' },
+                  ],
+                  'costsTabOrder',
+                  'costsHiddenTabs'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera de Costos & Finanzas',
+                  'Agregá botones rápidos en la cabecera de Costos.',
+                  'costsCustomButtons',
+                  theme.costsCustomButtons || []
+                )}
               </>
             )}
 
@@ -1871,6 +2749,27 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Texto Pestaña de Filtro Activa', 'contactsActiveTabText', theme.contactsActiveTabText, '#FDB813')}
                 {renderColorField('Color Botón Nuevo Contacto', 'contactsButtonBg', theme.contactsButtonBg, '#FDB813')}
                 {renderColorField('Color Texto Botón Nuevo Contacto', 'contactsButtonTextColor', theme.contactsButtonTextColor, '#18231C')}
+
+                {renderTabOrderEditor(
+                  'Orden y Visibilidad de Filtros del Directorio',
+                  'Elegí el orden de las categorías de contactos en la barra lateral.',
+                  [
+                    { id: 'todos', label: siteTexts.contactsTabTodosText || 'Todos los Contactos' },
+                    { id: 'colaborador', label: siteTexts.contactsTabColaboradoresText || 'Colaboradores' },
+                    { id: 'cliente', label: siteTexts.contactsTabClientesText || 'Clientes / Empresas' },
+                    { id: 'proveedor', label: siteTexts.contactsTabProveedoresText || 'Proveedores' },
+                    { id: 'cuenta_importante', label: siteTexts.contactsTabCuentasText || 'Cuentas Importantes' },
+                  ],
+                  'contactsTabOrder',
+                  'contactsHiddenTabs'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera de Contactos',
+                  'Agregá accesos rápidos en la cabecera del Directorio de Contactos.',
+                  'contactsCustomButtons',
+                  theme.contactsCustomButtons || []
+                )}
               </>
             )}
 
@@ -1959,6 +2858,164 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     })}
                   </div>
                 </div>
+
+                {renderTabOrderEditor(
+                  'Orden y Visibilidad de Pestañas de Módulo Venta',
+                  'Reordená u ocultá las pestañas operativas de la barra lateral de Venta.',
+                  [
+                    { id: 'carga_publico', label: salesAppearance.tabLabels?.carga_publico || '1. Carga_Público' },
+                    { id: 'carga_empresas', label: salesAppearance.tabLabels?.carga_empresas || '2. Carga_Empresas' },
+                    { id: 'carga_no_venta', label: salesAppearance.tabLabels?.carga_no_venta || '3. Carga_No_Venta' },
+                    { id: 'control_cierres', label: salesAppearance.tabLabels?.control_cierres || '4. Control_Cierres' },
+                    { id: 'cuenta_corriente', label: salesAppearance.tabLabels?.cuenta_corriente || '5. Cuenta_Corriente' },
+                    { id: 'base_general', label: salesAppearance.tabLabels?.base_general || '6. Base_General' },
+                    { id: 'base_no_ventas', label: salesAppearance.tabLabels?.base_no_ventas || '7. Base_No_Ventas' },
+                    { id: 'base_producto', label: salesAppearance.tabLabels?.base_producto || '8. Base_Producto' },
+                  ],
+                  'salesTabOrder',
+                  'salesHiddenTabs'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera de Módulo Venta',
+                  'Agregá botones rápidos en la cabecera del Módulo Venta.',
+                  'salesCustomButtons',
+                  theme.salesCustomButtons || []
+                )}
+              </>
+            )}
+
+            {/* 16. MÓDULO PRECIOS, PROVEEDORES & COTIZADOR */}
+            {selectedSection === 'pricing' && (
+              <>
+                {renderCustomColorControl('Fondo Cabecera Módulo Precios', pricingAppearance.headerBgColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, headerBgColor: v })
+                )}
+                {renderCustomColorControl('Fondo Barra de Pestañas', pricingAppearance.navBarBgColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, navBarBgColor: v })
+                )}
+                {renderCustomColorControl('Color de Acento / Pestaña Activa', pricingAppearance.accentColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, accentColor: v })
+                )}
+                {renderCustomColorControl('Fondo General de Página', pricingAppearance.pageBgColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, pageBgColor: v })
+                )}
+                {renderCustomColorControl('Fondo Tarjetas & Tablas', pricingAppearance.cardBgColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, cardBgColor: v })
+                )}
+                {renderCustomColorControl('Borde de Tarjetas & Tablas', pricingAppearance.cardBorderColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, cardBorderColor: v })
+                )}
+                {renderCustomColorControl('Fondo Botones Principales', pricingAppearance.buttonBgColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, buttonBgColor: v })
+                )}
+                {renderCustomColorControl('Texto Botones Principales', pricingAppearance.buttonTextColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, buttonTextColor: v })
+                )}
+                {renderCustomColorControl('Acento Papel de Presupuesto (PDF/Impresión)', pricingAppearance.quotePaperAccentColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, quotePaperAccentColor: v })
+                )}
+                {renderCustomColorControl('Indicador Positivo / Margen Saludable', pricingAppearance.positiveColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, positiveColor: v })
+                )}
+                {renderCustomColorControl('Indicador Alerta / Margen Bajo', pricingAppearance.warningColor, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, warningColor: v })
+                )}
+
+                {renderTabOrderEditor(
+                  'Orden de Pestañas en Precios & Cotizador',
+                  'Elegí si aparece primero el Cotizador o las Listas de Precios.',
+                  [
+                    { id: 'cotizador', label: pricingAppearance.tabLabels?.cotizador || '1. Cotizador & Presupuestos' },
+                    { id: 'listas', label: pricingAppearance.tabLabels?.listas || '2. Listas de Precios (Consulta)' },
+                  ],
+                  'pricingTabOrder'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera de Precios & Cotizador',
+                  'Agregá accesos rápidos en la cabecera superior de Precios & Cotizador.',
+                  'pricingCustomButtons',
+                  theme.pricingCustomButtons || []
+                )}
+              </>
+            )}
+
+            {/* 17. CENTRO DE TABLEROS UNIFICADO */}
+            {selectedSection === 'dashboards' && (
+              <>
+                {renderColorField('Fondo General de Página Tableros', 'dashboardsPageBgColor', theme.dashboardsPageBgColor, '#F5F2EC')}
+                {renderColorField('Fondo Barra Lateral Tableros', 'dashboardsSidebarBgColor', theme.dashboardsSidebarBgColor, theme.sidebarBgColor || '#18231C')}
+                {renderColorField('Fondo Cabecera Superior Tableros', 'dashboardsHeaderBgColor', theme.dashboardsHeaderBgColor, '#FFFFFF')}
+                {renderColorField('Color Texto Cabecera Tableros', 'dashboardsHeaderTextColor', theme.dashboardsHeaderTextColor, '#18231C')}
+                {renderColorField('Fondo Tarjetas KPI Tableros', 'dashboardsCardBgColor', theme.dashboardsCardBgColor, '#FFFFFF')}
+                {renderColorField('Borde Tarjetas KPI Tableros', 'dashboardsCardBorderColor', theme.dashboardsCardBorderColor, '#DCD4C9')}
+                {renderColorField('Color de Acento / Ítem Activo Tableros', 'dashboardsAccentColor', theme.dashboardsAccentColor, theme.accentColor || '#FDB813')}
+                {renderColorField('Color Botón Acceso Directo Tableros', 'dashboardsButtonBg', theme.dashboardsButtonBg, '#18231C')}
+                {renderColorField('Texto Botón Acceso Directo Tableros', 'dashboardsButtonTextColor', theme.dashboardsButtonTextColor, '#FDB813')}
+
+                {renderTabOrderEditor(
+                  'Orden y Visibilidad de Tableros en Centro de Tableros',
+                  'Reordená u ocultá pestañas del Centro de Tableros Unificado.',
+                  [
+                    { id: 'resumen', label: siteTexts.dashboardsTabResumenText || 'Resumen General' },
+                    { id: 'ventas', label: siteTexts.dashboardsTabVentasText || 'Ventas & Cierres' },
+                    { id: 'costos', label: siteTexts.dashboardsTabCostosText || 'Costos, Liquidez & Márgenes' },
+                    { id: 'crm', label: siteTexts.dashboardsTabCrmText || 'Gestión / CRM Comercial' },
+                    { id: 'catalogo', label: siteTexts.dashboardsTabCatalogoText || 'Catálogo & Analítica Web' },
+                  ],
+                  'dashboardsTabOrder',
+                  'dashboardsHiddenTabs'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera de Centro de Tableros',
+                  'Agregá botones rápidos en la cabecera del Centro de Tableros.',
+                  'dashboardsCustomButtons',
+                  theme.dashboardsCustomButtons || []
+                )}
+              </>
+            )}
+
+            {/* 18. PANEL DE CONTROL */}
+            {selectedSection === 'admin_panel' && (
+              <>
+                {renderColorField('Fondo Principal del Panel de Control', 'panelBgColor', theme.panelBgColor, '#FAF8F5')}
+                {renderColorField('Color Textos Principales Panel', 'panelTextColor', theme.panelTextColor, '#18231C')}
+                {renderColorField('Color Acento / Íconos Activos Panel', 'panelAccentColor', theme.panelAccentColor, '#B9522F')}
+                {renderColorField('Color Borde Cabecera y Contenedores', 'panelBorderColor', theme.panelBorderColor, '#DCD4C9')}
+
+                <div className="pt-2 border-t border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Barra Lateral del Panel de Control (Compartida)
+                  </span>
+                  {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
+                  {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
+                  {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
+                  {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
+                </div>
+
+                {renderTabOrderEditor(
+                  'Orden de Grupos en la Barra Lateral del Panel de Control',
+                  'Mové hacia arriba los grupos de configuración que usás con mayor frecuencia.',
+                  [
+                    { id: 'catalog', label: 'Catálogo & Productos' },
+                    { id: 'sales_ops', label: 'Ventas & Operaciones' },
+                    { id: 'rrhh', label: 'RRHH & Personal' },
+                    { id: 'finance', label: 'Finanzas & Costos' },
+                    { id: 'site_config', label: 'Configuración del Sitio' },
+                    { id: 'users_security', label: 'Usuarios & Seguridad' },
+                    { id: 'audit_analytics', label: 'Auditoría & Analítica' },
+                  ],
+                  'adminGroupOrder'
+                )}
+
+                {renderModuleCustomButtonsEditor(
+                  'Botones Extra en Cabecera del Panel de Control',
+                  'Agregá botones rápidos (ej. ir a Tableros, Catálogo, Drive) en la barra superior del Panel.',
+                  'adminCustomButtons',
+                  theme.adminCustomButtons || []
+                )}
               </>
             )}
           </div>
@@ -2079,6 +3136,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Subtítulo del Hub (opcional)', 'hubSubtitle', siteTexts.hubSubtitle, '')}
                 {renderTextField('Etiqueta Rol Super Administrador', 'hubRoleAdminText', siteTexts.hubRoleAdminText, 'Super Administrador')}
                 {renderTextField('Etiqueta Rol Encargado General', 'hubRoleEmployeeText', siteTexts.hubRoleEmployeeText, 'Encargado General · Todos los Locales')}
+                {renderTextField('Título Tarjeta Centro de Tableros', 'hubDashboardsCardText', siteTexts.hubDashboardsCardText, 'Centro de Tableros')}
+                {renderTextField('Descripción Tarjeta Centro de Tableros', 'hubDashboardsCardDesc', siteTexts.hubDashboardsCardDesc, 'Dashboard unificado de Ventas, Costos, Liquidez, Márgenes, CRM y Analítica Web en un solo lugar.', true)}
+                {renderTextField('Botón Tarjeta Centro de Tableros', 'hubDashboardsBtnText', siteTexts.hubDashboardsBtnText, 'Abrir Tableros')}
                 {renderTextField('Título Tarjeta Gestión / CRM', 'hubCrmCardText', siteTexts.hubCrmCardText, 'Gestión / CRM')}
                 {renderTextField('Descripción Tarjeta CRM', 'hubCrmCardDesc', siteTexts.hubCrmCardDesc, 'Tablero Kanban con cotizaciones, pedidos, visitas y seguimiento.', true)}
                 {renderTextField('Botón Tarjeta CRM', 'hubCrmBtnText', siteTexts.hubCrmBtnText, 'Ir a Gestión / CRM')}
@@ -2091,6 +3151,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Título Tarjeta Venta', 'hubSalesCardText', siteTexts.hubSalesCardText, 'Venta')}
                 {renderTextField('Descripción Tarjeta Venta', 'hubSalesCardDesc', siteTexts.hubSalesCardDesc, 'Carga diaria Dragonfish, facturación de empresas, no venta, control de cierres y tableros.', true)}
                 {renderTextField('Botón Tarjeta Venta', 'hubSalesBtnText', siteTexts.hubSalesBtnText, 'Ir a Venta')}
+                {renderTextField('Título Tarjeta Precios & Cotizaciones', 'hubPricingCardText', siteTexts.hubPricingCardText, 'Precios & Cotizaciones')}
+                {renderTextField('Descripción Tarjeta Precios & Cotizaciones', 'hubPricingCardDesc', siteTexts.hubPricingCardDesc, 'Listas por rubro, directorio de proveedores, aumentos masivos, márgenes y cotizador empresarial.', true)}
+                {renderTextField('Botón Tarjeta Precios & Cotizaciones', 'hubPricingBtnText', siteTexts.hubPricingBtnText, 'Ir a Precios')}
                 {renderTextField('Título Tarjeta Contactos', 'hubContactsCardText', siteTexts.hubContactsCardText, 'Contactos & Directorio')}
                 {renderTextField('Descripción Tarjeta Contactos', 'hubContactsCardDesc', siteTexts.hubContactsCardDesc, 'Directorio unificado de clientes, proveedores, colaboradores y cuentas clave.', true)}
                 {renderTextField('Botón Tarjeta Contactos', 'hubContactsBtnText', siteTexts.hubContactsBtnText, 'Abrir Contactos')}
@@ -2202,13 +3265,15 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               <>
                 {renderTextField('Título Módulo Costos', 'costsTitle', siteTexts.costsTitle, 'Costos & Finanzas')}
                 {renderTextField('Subtítulo Módulo Costos', 'costsSubtitle', siteTexts.costsSubtitle, 'Liquidez, cheques, caja chica por local y control operativo', true)}
-                {renderTextField('Pestaña 1: Dashboard', 'costsTabDashboardText', siteTexts.costsTabDashboardText, '1. Dashboard & Liquidez')}
-                {renderTextField('Pestaña 2: Costos y Ventas', 'costsTabCostsText', siteTexts.costsTabCostsText, '2. Costos y Ventas')}
-                {renderTextField('Pestaña 3: Facturas & Gastos', 'costsTabInvoicesText', siteTexts.costsTabInvoicesText, '3. Facturas & Gastos')}
+                {renderTextField('Pestaña 1: Costos y Ventas', 'costsTabCostsText', siteTexts.costsTabCostsText, '1. Costos y Ventas')}
+                {renderTextField('Pestaña 2: Rentabilidad & Márgenes', 'costsTabSalesSyncText', siteTexts.costsTabSalesSyncText, '2. Rentabilidad & Márgenes')}
+                {renderTextField('Pestaña 3: Facturas y Vencimientos', 'costsTabInvoicesText', siteTexts.costsTabInvoicesText, '3. Facturas y Vencimientos')}
                 {renderTextField('Pestaña 4: Cheques', 'costsTabChecksText', siteTexts.costsTabChecksText, '4. Cheques Emitidos y Recibidos')}
-                {renderTextField('Pestaña 5: Caja Chica', 'costsTabPettyCashText', siteTexts.costsTabPettyCashText, '5. Caja Chica por Local')}
+                {renderTextField('Pestaña 5: Caja Chica', 'costsTabPettyCashText', siteTexts.costsTabPettyCashText, '5. Caja Chica & Retiros')}
                 {renderTextField('Título Dashboard Liquidez', 'costsDashTitle', siteTexts.costsDashTitle, 'Tablero Financiero & Liquidez Global')}
                 {renderTextField('Subtítulo Dashboard Liquidez', 'costsDashSubtitle', siteTexts.costsDashSubtitle, 'Cruce en tiempo real de ventas CRM, costos, cheques y caja chica.', true)}
+                {renderTextField('Botón Acceso Dashboard Costos', 'costsDashBridgeBtnText', siteTexts.costsDashBridgeBtnText, 'Dashboard Costos')}
+                {renderTextField('Botón Acceso Módulo Venta', 'costsSalesBridgeBtnText', siteTexts.costsSalesBridgeBtnText, 'Ir a Módulo Venta')}
                 {renderTextField('Botón Volver al Hub', 'costsBackBtnText', siteTexts.costsBackBtnText, 'Volver al Hub')}
               </>
             )}
@@ -2232,6 +3297,11 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Texto Botón Nuevo Contacto', 'contactsNewBtnText', siteTexts.contactsNewBtnText, 'Nuevo Contacto')}
                 {renderTextField('Texto Botón Volver al Hub', 'contactsBackBtnText', siteTexts.contactsBackBtnText, 'Volver al Hub')}
                 {renderTextField('Placeholder del Buscador', 'contactsSearchPlaceholder', siteTexts.contactsSearchPlaceholder, 'Buscar por nombre, empresa, CUIT, teléfono, rubro...')}
+                {renderTextField('Pestaña: Todos', 'contactsTabTodosText', siteTexts.contactsTabTodosText, 'Todos los Contactos')}
+                {renderTextField('Pestaña: Colaboradores', 'contactsTabColaboradoresText', siteTexts.contactsTabColaboradoresText, 'Colaboradores')}
+                {renderTextField('Pestaña: Clientes / Empresas', 'contactsTabClientesText', siteTexts.contactsTabClientesText, 'Clientes / Empresas')}
+                {renderTextField('Pestaña: Proveedores', 'contactsTabProveedoresText', siteTexts.contactsTabProveedoresText, 'Proveedores')}
+                {renderTextField('Pestaña: Cuentas Importantes', 'contactsTabCuentasText', siteTexts.contactsTabCuentasText, 'Cuentas Importantes')}
               </>
             )}
 
@@ -2256,6 +3326,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderCustomTextControl('Texto Botón Carga No Venta', salesAppearance.registerNoVentaLabel, (v) =>
                   scheduleSalesSave({ ...salesAppearance, registerNoVentaLabel: v })
                 )}
+                {renderTextField('Botón Acceso Dashboard Ventas', 'salesDashBridgeBtnText', siteTexts.salesDashBridgeBtnText, 'Dashboard Ventas')}
+                {renderTextField('Botón Acceso Costos', 'salesCostsBridgeBtnText', siteTexts.salesCostsBridgeBtnText, 'Costos & Finanzas')}
+                {renderTextField('Botón Volver al Hub (Venta)', 'salesBackBtnText', siteTexts.salesBackBtnText, 'Volver al Hub')}
 
                 <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
@@ -2285,6 +3358,70 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     ))}
                   </div>
                 </div>
+              </>
+            )}
+
+            {/* 16. MÓDULO PRECIOS TEXTS & PESTAÑAS */}
+            {selectedSection === 'pricing' && (
+              <>
+                {renderCustomTextControl('Título Superior Módulo Precios', pricingAppearance.moduleTitle, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, moduleTitle: v })
+                )}
+                {renderCustomTextControl('Subtítulo Superior Módulo Precios', pricingAppearance.moduleSubtitle, (v) =>
+                  schedulePricingAppearanceSave({ ...pricingAppearance, moduleSubtitle: v }), true
+                )}
+
+                <div className="p-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
+                    Nombres de Pestañas del Módulo Precios & Cotizador
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {PRICING_TAB_LABEL_FIELDS.map(({ key, label }) => (
+                      <div key={key} className="bg-white p-2.5 border border-[#DCD4C9] rounded-xs">
+                        <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                          {label}
+                        </label>
+                        <input
+                          type="text"
+                          value={pricingAppearance.tabLabels?.[key] || ''}
+                          onChange={(e) =>
+                            schedulePricingAppearanceSave({
+                              ...pricingAppearance,
+                              tabLabels: {
+                                ...pricingAppearance.tabLabels,
+                                [key]: e.target.value,
+                              },
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* 17. CENTRO DE TABLEROS TEXTS */}
+            {selectedSection === 'dashboards' && (
+              <>
+                {renderTextField('Título Centro de Tableros', 'dashboardsTitle', siteTexts.dashboardsTitle, 'CENTRO DE TABLEROS')}
+                {renderTextField('Subtítulo Centro de Tableros', 'dashboardsSubtitle', siteTexts.dashboardsSubtitle, 'Analítica Unificada · Gran Mendoza')}
+                {renderTextField('Pestaña: Resumen General', 'dashboardsTabResumenText', siteTexts.dashboardsTabResumenText, 'Resumen General')}
+                {renderTextField('Pestaña: Ventas & Cierres', 'dashboardsTabVentasText', siteTexts.dashboardsTabVentasText, 'Ventas & Cierres')}
+                {renderTextField('Pestaña: Costos & Liquidez', 'dashboardsTabCostosText', siteTexts.dashboardsTabCostosText, 'Costos, Liquidez & Márgenes')}
+                {renderTextField('Pestaña: Gestión / CRM', 'dashboardsTabCrmText', siteTexts.dashboardsTabCrmText, 'Gestión / CRM Comercial')}
+                {renderTextField('Pestaña: Catálogo Web', 'dashboardsTabCatalogoText', siteTexts.dashboardsTabCatalogoText, 'Catálogo & Analítica Web')}
+                {renderTextField('Botón Volver al Hub', 'dashboardsBackBtnText', siteTexts.dashboardsBackBtnText, 'Volver al Hub')}
+              </>
+            )}
+
+            {/* 18. PANEL DE CONTROL TEXTS */}
+            {selectedSection === 'admin_panel' && (
+              <>
+                {renderTextField('Título Panel de Control', 'adminPanelTitle', siteTexts.adminPanelTitle, 'Panel de Control')}
+                {renderTextField('Subtítulo Panel de Control', 'adminPanelSubtitle', siteTexts.adminPanelSubtitle, 'Gran Mendoza · v2.5.0')}
+                {renderTextField('Botón Volver al Menú / Hub', 'adminPanelBackBtnText', siteTexts.adminPanelBackBtnText, 'Volver al Menú')}
               </>
             )}
           </div>
@@ -2364,15 +3501,29 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     const btnBg = custom.bg || def.defaultBtnBg;
                     const btnText = custom.text || def.defaultBtnTextColor;
                     const titleText =
+                      (cardId === 'dashboards' && siteTexts.hubDashboardsCardText) ||
                       (cardId === 'crm' && siteTexts.hubCrmCardText) ||
                       (cardId === 'rrhh' && siteTexts.hubRrhhCardText) ||
                       (cardId === 'costs' && siteTexts.hubCostsCardText) ||
                       (cardId === 'sales' && siteTexts.hubSalesCardText) ||
+                      (cardId === 'pricing' && siteTexts.hubPricingCardText) ||
                       (cardId === 'contacts' && siteTexts.hubContactsCardText) ||
                       (cardId === 'chat' && siteTexts.hubChatCardText) ||
                       (cardId === 'admin' && siteTexts.hubAdminCardText) ||
                       (cardId === 'catalog' && siteTexts.hubCatalogCardText) ||
                       def.defaultTitle;
+                    const btnLabel =
+                      (cardId === 'dashboards' && siteTexts.hubDashboardsBtnText) ||
+                      (cardId === 'crm' && siteTexts.hubCrmBtnText) ||
+                      (cardId === 'rrhh' && siteTexts.hubRrhhBtnText) ||
+                      (cardId === 'costs' && siteTexts.hubCostsBtnText) ||
+                      (cardId === 'sales' && siteTexts.hubSalesBtnText) ||
+                      (cardId === 'pricing' && siteTexts.hubPricingBtnText) ||
+                      (cardId === 'contacts' && siteTexts.hubContactsBtnText) ||
+                      (cardId === 'chat' && siteTexts.hubChatBtnText) ||
+                      (cardId === 'admin' && siteTexts.hubAdminBtnText) ||
+                      (cardId === 'catalog' && siteTexts.hubCatalogBtnText) ||
+                      def.defaultBtnText;
 
                     return (
                       <div
@@ -2402,7 +3553,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                           className="px-2 py-1 rounded-xs text-[10px] font-bold uppercase text-center truncate"
                           style={{ backgroundColor: btnBg, color: btnText }}
                         >
-                          {def.defaultBtnText}
+                          {btnLabel}
                         </div>
                       </div>
                     );
@@ -2500,6 +3651,100 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               </div>
             </div>
           </div>
+        ) : selectedSection === 'pricing' ? (
+          <div
+            className="rounded-xs border overflow-hidden transition-all"
+            style={{
+              backgroundColor: pricingAppearance.pageBgColor || '#F5F2EC',
+              borderColor: pricingAppearance.cardBorderColor || '#DCD4C9',
+            }}
+          >
+            <div
+              className="px-4 py-3 flex items-center justify-between border-b border-black/20"
+              style={{ backgroundColor: pricingAppearance.headerBgColor || '#18231C' }}
+            >
+              <div>
+                <span
+                  className="text-xs font-extrabold uppercase tracking-wider block"
+                  style={{ color: pricingAppearance.accentColor || '#FDB813' }}
+                >
+                  {pricingAppearance.moduleTitle || 'PRECIOS, PROVEEDORES & COTIZADOR'}
+                </span>
+                <span className="text-[10px] text-[#DCD4C9]">
+                  {pricingAppearance.moduleSubtitle ||
+                    'Listas por rubro, proveedores, costos y presupuestos'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="px-3 py-1 rounded-xs text-[10px] font-black uppercase"
+                style={{
+                  backgroundColor: pricingAppearance.buttonBgColor || '#18231C',
+                  color: pricingAppearance.buttonTextColor || '#FDB813',
+                }}
+              >
+                + Nuevo Presupuesto
+              </button>
+            </div>
+            <div
+              className="px-4 py-2 flex items-center gap-2 overflow-x-auto border-b border-white/10"
+              style={{ backgroundColor: pricingAppearance.navBarBgColor || '#111914' }}
+            >
+              {PRICING_TAB_LABEL_FIELDS.map(({ key }, i) => (
+                <span
+                  key={key}
+                  className="px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase shrink-0"
+                  style={{
+                    backgroundColor: i === 0 ? pricingAppearance.accentColor || '#FDB813' : 'transparent',
+                    color: i === 0 ? '#18231C' : '#DCD4C9',
+                  }}
+                >
+                  {pricingAppearance.tabLabels?.[key] || key}
+                </span>
+              ))}
+            </div>
+            <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div
+                className="p-3 rounded-xs border sm:col-span-2 space-y-1.5"
+                style={{
+                  backgroundColor: pricingAppearance.cardBgColor || '#FFFFFF',
+                  borderColor: pricingAppearance.cardBorderColor || '#DCD4C9',
+                }}
+              >
+                <div
+                  className="px-2.5 py-1 rounded-xs text-[10px] font-black uppercase text-white flex justify-between"
+                  style={{ backgroundColor: pricingAppearance.quotePaperAccentColor || '#18231C' }}
+                >
+                  <span>Presupuesto Nº 000142</span>
+                  <span>F18 Escala Activa</span>
+                </div>
+                <p className="text-[11px] text-[#18231C] font-semibold">
+                  Vista previa de hoja de presupuesto y tarjetas de listas de precios.
+                </p>
+              </div>
+              <div
+                className="p-3 rounded-xs border flex flex-col justify-between"
+                style={{
+                  backgroundColor: pricingAppearance.cardBgColor || '#FFFFFF',
+                  borderColor: pricingAppearance.cardBorderColor || '#DCD4C9',
+                }}
+              >
+                <span className="text-[10px] uppercase font-bold text-[#6F6860]">Margen Bruto</span>
+                <span
+                  className="text-lg font-mono font-black"
+                  style={{ color: pricingAppearance.positiveColor || '#16A34A' }}
+                >
+                  +42.5%
+                </span>
+                <span
+                  className="text-[10px] font-bold"
+                  style={{ color: pricingAppearance.warningColor || '#B9522F' }}
+                >
+                  Alerta bajo margen &lt; 20%
+                </span>
+              </div>
+            </div>
+          </div>
         ) : selectedSection === 'chat' ? (
           <div
             className="rounded-xs border overflow-hidden transition-all"
@@ -2562,6 +3807,87 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               </div>
             </div>
           </div>
+        ) : selectedSection === 'dashboards' ? (
+          <div
+            className="rounded-xs border overflow-hidden transition-all flex"
+            style={{
+              backgroundColor: theme.dashboardsPageBgColor || '#F5F2EC',
+              borderColor: theme.dashboardsCardBorderColor || '#DCD4C9',
+            }}
+          >
+            <div
+              className="w-40 p-3 space-y-2 shrink-0"
+              style={{ backgroundColor: theme.dashboardsSidebarBgColor || theme.sidebarBgColor || '#18231C' }}
+            >
+              <span
+                className="text-[10px] font-black uppercase tracking-wider block"
+                style={{ color: theme.dashboardsAccentColor || theme.accentColor || '#FDB813' }}
+              >
+                {siteTexts.dashboardsTitle || 'CENTRO DE TABLEROS'}
+              </span>
+              <div className="space-y-1">
+                <div className="px-2 py-1 rounded-xs bg-white/10 text-[10px] font-bold text-white">
+                  {siteTexts.dashboardsTabResumenText || 'Resumen General'}
+                </div>
+                <div className="px-2 py-1 rounded-xs text-[10px] font-semibold text-white/75">
+                  {siteTexts.dashboardsTabVentasText || 'Ventas & Cierres'}
+                </div>
+                <div className="px-2 py-1 rounded-xs text-[10px] font-semibold text-white/75">
+                  {siteTexts.dashboardsTabCostosText || 'Costos & Liquidez'}
+                </div>
+              </div>
+            </div>
+            <div className="flex-1 min-w-0">
+              <div
+                className="px-4 py-2.5 border-b flex items-center justify-between gap-2"
+                style={{
+                  backgroundColor: theme.dashboardsHeaderBgColor || '#FFFFFF',
+                  borderColor: theme.dashboardsCardBorderColor || '#DCD4C9',
+                  color: theme.dashboardsHeaderTextColor || '#18231C',
+                }}
+              >
+                <span className="text-xs font-extrabold uppercase">
+                  {siteTexts.dashboardsTabResumenText || 'Resumen General'}
+                </span>
+                <span
+                  className="px-2.5 py-1 rounded-xs text-[10px] font-black uppercase"
+                  style={{
+                    backgroundColor: theme.dashboardsButtonBg || '#18231C',
+                    color: theme.dashboardsButtonTextColor || '#FDB813',
+                  }}
+                >
+                  {siteTexts.dashboardsBackBtnText || 'Volver al Hub'}
+                </span>
+              </div>
+              <div className="p-3 grid grid-cols-2 gap-2">
+                <div
+                  className="p-2.5 rounded-xs border"
+                  style={{
+                    backgroundColor: theme.dashboardsCardBgColor || '#FFFFFF',
+                    borderColor: theme.dashboardsCardBorderColor || '#DCD4C9',
+                  }}
+                >
+                  <span className="text-[10px] uppercase font-bold text-[#6F6860] block">KPI Consolidado</span>
+                  <span className="text-sm font-mono font-black text-[#18231C]">$ 12.450.000</span>
+                </div>
+                <div
+                  className="p-2.5 rounded-xs border"
+                  style={{
+                    backgroundColor: theme.dashboardsCardBgColor || '#FFFFFF',
+                    borderColor: theme.dashboardsCardBorderColor || '#DCD4C9',
+                  }}
+                >
+                  <span className="text-[10px] uppercase font-bold text-[#6F6860] block">Acento Activo</span>
+                  <span
+                    className="inline-block mt-1 px-2 py-0.5 rounded-xs text-[10px] font-black uppercase text-[#18231C]"
+                    style={{ backgroundColor: theme.dashboardsAccentColor || '#FDB813' }}
+                  >
+                    En vivo
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
         ) : (
           <div
             className="p-5 rounded-xs border transition-all"
@@ -2579,11 +3905,13 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 selectedSection === 'rrhh' ? (theme.rrhhPageBgColor || '#F5F2EC') :
                 selectedSection === 'costs' ? (theme.costsPageBgColor || '#F5F2EC') :
                 selectedSection === 'contacts' ? (theme.contactsPageBgColor || '#F5F2EC') :
+                selectedSection === 'admin_panel' ? (theme.panelBgColor || '#FAF8F5') :
                 (theme.footerBgColor || theme.primaryColor || '#18231C'),
               borderColor:
                 selectedSection === 'rrhh' ? (theme.rrhhCardBorderColor || '#DCD4C9') :
                 selectedSection === 'costs' ? (theme.costsCardBorderColor || '#DCD4C9') :
                 selectedSection === 'contacts' ? (theme.contactsCardBorderColor || '#DCD4C9') :
+                selectedSection === 'admin_panel' ? (theme.panelBorderColor || '#DCD4C9') :
                 '#DCD4C9'
             }}
           >
@@ -2602,6 +3930,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                       selectedSection === 'crm' ? (theme.crmHeaderTextColor || '#18231C') :
                       selectedSection === 'corporate_services' ? (theme.corporateServicesTextColor || '#18231C') :
                       selectedSection === 'sidebar' ? (theme.sidebarTextColor || '#F5F2EC') :
+                      selectedSection === 'admin_panel' ? (theme.panelTextColor || '#18231C') :
                       selectedSection === 'rrhh' ? '#18231C' :
                       selectedSection === 'costs' ? '#18231C' :
                       selectedSection === 'contacts' ? '#18231C' :
@@ -2620,6 +3949,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                   {selectedSection === 'rrhh' && (siteTexts.rrhhTitle || 'Recursos Humanos')}
                   {selectedSection === 'costs' && (siteTexts.costsTitle || 'Costos & Finanzas')}
                   {selectedSection === 'contacts' && (siteTexts.contactsTitle || 'Contactos & Directorio')}
+                  {selectedSection === 'admin_panel' && (siteTexts.adminPanelTitle || 'Panel de Control')}
                   {selectedSection === 'footer' && (siteTexts.footerTagline || 'Catálogo digital de exhibición oficial')}
                 </span>
                 <p
@@ -2635,7 +3965,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                       selectedSection === 'crm' ? (theme.crmSecondaryTextColor || '#6F6860') :
                       selectedSection === 'corporate_services' ? (theme.corporateServicesSecondaryTextColor || '#6F6860') :
                       selectedSection === 'sidebar' ? (theme.sidebarTextColor || '#DCD4C9') :
-                      (selectedSection === 'rrhh' || selectedSection === 'costs' || selectedSection === 'contacts') ? '#6F6860' :
+                      (selectedSection === 'rrhh' || selectedSection === 'costs' || selectedSection === 'contacts' || selectedSection === 'admin_panel') ? '#6F6860' :
                       (theme.footerSecondaryTextColor || '#DCD4C9')
                   }}
                 >
@@ -2660,6 +3990,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     selectedSection === 'rrhh' ? (theme.rrhhButtonBg || '#18231C') :
                     selectedSection === 'costs' ? (theme.costsButtonBg || '#18231C') :
                     selectedSection === 'contacts' ? (theme.contactsButtonBg || '#FDB813') :
+                    selectedSection === 'admin_panel' ? (theme.panelAccentColor || '#B9522F') :
                     (theme.footerButtonBg || theme.footerAccentColor || '#FDB813'),
                   color:
                     selectedSection === 'navbar' ? (theme.navbarButtonTextColor || '#FFFFFF') :
@@ -2674,6 +4005,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     selectedSection === 'rrhh' ? (theme.rrhhButtonTextColor || '#FFFFFF') :
                     selectedSection === 'costs' ? (theme.costsButtonTextColor || '#FFFFFF') :
                     selectedSection === 'contacts' ? (theme.contactsButtonTextColor || '#18231C') :
+                    selectedSection === 'admin_panel' ? '#FFFFFF' :
                     (theme.footerButtonTextColor || '#FFFFFF')
                 }}
               >
@@ -2687,8 +4019,9 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {selectedSection === 'corporate_services' && (siteTexts.corporateQuoteBtnText || 'SOLICITAR COTIZACIÓN')}
                 {selectedSection === 'sidebar' && 'Ítem Activo'}
                 {selectedSection === 'rrhh' && (siteTexts.rrhhFichajeBtnText || 'Registrar Llegada Ahora')}
-                {selectedSection === 'costs' && (siteTexts.costsTabDashboardText || 'Dashboard & Liquidez')}
+                {selectedSection === 'costs' && (siteTexts.costsDashBridgeBtnText || 'Dashboard Costos')}
                 {selectedSection === 'contacts' && (siteTexts.contactsNewBtnText || 'Nuevo Contacto')}
+                {selectedSection === 'admin_panel' && (siteTexts.adminPanelBackBtnText || 'Volver al Menú')}
                 {selectedSection === 'footer' && 'CONSULTAR POR WHATSAPP'}
               </button>
             </div>

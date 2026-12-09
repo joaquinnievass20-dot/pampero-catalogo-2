@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CRMOrder,
   SalesBatchRecord,
   SalesCompanyType,
   SalesCuentaCorrienteRecord,
@@ -8,9 +9,12 @@ import {
   UserSession,
 } from '../../types';
 import {
+  saveCRMOrder,
   saveSalesBatch,
   saveSalesCuentaCorrienteBulk,
+  subscribeToCRMOrders,
 } from '../../services/firebase';
+import { generateSalesInvoicePdfDataUrl } from '../../utils/pdfGenerators';
 import {
   formatARS,
   UnifiedProductDictionary,
@@ -24,13 +28,21 @@ import {
   formatSalesDia,
 } from '../../utils/salesHelpers';
 import {
+  ensureBranchOperatorSession,
+  resolveActorDisplayName,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
+import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
+import {
   AlertTriangle,
   Building2,
   CheckCircle2,
   FileText,
   HelpCircle,
+  Link2,
   Plus,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 
@@ -75,6 +87,9 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
   userSession,
   appearanceConfig,
 }) => {
+  const { collaborators, employees, activeOperator } = useIndividualCollaborators();
+  const { clients: directoryClients } = useUnifiedDirectory();
+
   const localOptions = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
     branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
@@ -97,6 +112,78 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successModal, setSuccessModal] = useState<string | null>(null);
+
+  // Sincronización directa con Ficha de Gestión (CRM)
+  const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
+  const [syncToCrmFicha, setSyncToCrmFicha] = useState<boolean>(false);
+  const [selectedCrmOrderId, setSelectedCrmOrderId] = useState<string>('');
+  const [invoicePdfUrl, setInvoicePdfUrl] = useState<string | undefined>(undefined);
+  const [invoicePdfName, setInvoicePdfName] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const unsub = subscribeToCRMOrders((list) => setCrmOrders(list));
+    return () => unsub();
+  }, []);
+
+  const activeCompanyOrders = useMemo(() => {
+    const normCompany = razonSocial.trim().toLowerCase();
+    const list = crmOrders.filter(
+      (o) => !o.deletedFromCRM && !o.archivedToHistory && o.clientType !== 'consumidor_final'
+    );
+    return list.sort((a, b) => {
+      const aMatch =
+        normCompany.length >= 2 &&
+        (a.clientName || '').toLowerCase().includes(normCompany)
+          ? 1
+          : 0;
+      const bMatch =
+        normCompany.length >= 2 &&
+        (b.clientName || '').toLowerCase().includes(normCompany)
+          ? 1
+          : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+      return (b.updatedAt || b.date || '').localeCompare(a.updatedAt || a.date || '');
+    });
+  }, [crmOrders, razonSocial]);
+
+  const matchingCrmOrdersCount = useMemo(() => {
+    const normCompany = razonSocial.trim().toLowerCase();
+    if (normCompany.length < 2) return 0;
+    return activeCompanyOrders.filter((o) =>
+      (o.clientName || '').toLowerCase().includes(normCompany)
+    ).length;
+  }, [activeCompanyOrders, razonSocial]);
+
+  useEffect(() => {
+    const normCompany = razonSocial.trim().toLowerCase();
+    if (normCompany.length < 2) return;
+    const match = activeCompanyOrders.find((o) =>
+      (o.clientName || '').toLowerCase().includes(normCompany)
+    );
+    if (match && !selectedCrmOrderId) {
+      setSelectedCrmOrderId(match.id);
+    }
+  }, [razonSocial, activeCompanyOrders, selectedCrmOrderId]);
+
+  const handleUploadInvoicePdf = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setErrorMsg('⚠️ Seleccioná un archivo en formato PDF para adjuntar a la ficha.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setErrorMsg('⚠️ El PDF de factura no puede superar los 10MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setInvoicePdfUrl(reader.result as string);
+      setInvoicePdfName(file.name);
+      setErrorMsg(null);
+    };
+    reader.readAsDataURL(file);
+  };
 
   const ivaMultiplier = useMemo(() => {
     const found = SALES_IVA_CONDITIONS.find((c) => c.value === condicionIva);
@@ -174,6 +261,12 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
     const rowsToInject: SalesGeneralRow[] = [];
     let totalFactura = 0;
     let totalCC = 0;
+    let sumEf = 0;
+    let sumDb = 0;
+    let sumCr = 0;
+    let sumMp = 0;
+    let sumMd = 0;
+    let sumCh = 0;
 
     lines.forEach((ln, idx) => {
       const cod = ln.codigo.trim();
@@ -197,17 +290,28 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
         cc = 0,
         ch = 0;
 
-      if (pagoTexto.includes('EFECTIVO') || pagoTexto.includes('PESOS')) ef = subtotalFila;
-      else if (pagoTexto.includes('DEBITO') || pagoTexto.includes('DÉBITO')) db = subtotalFila;
-      else if (pagoTexto.includes('CHEQUE') || pagoTexto.includes('CHQ')) ch = subtotalFila;
-      else if (pagoTexto.includes('MERCADO') || pagoTexto.includes('MP')) mp = subtotalFila;
-      else if (pagoTexto.includes('MODO') || pagoTexto.includes('MD')) md = subtotalFila;
-      else if (
+      if (pagoTexto.includes('EFECTIVO') || pagoTexto.includes('PESOS')) {
+        ef = subtotalFila;
+        sumEf += ef;
+      } else if (pagoTexto.includes('DEBITO') || pagoTexto.includes('DÉBITO')) {
+        db = subtotalFila;
+        sumDb += db;
+      } else if (pagoTexto.includes('CHEQUE') || pagoTexto.includes('CHQ')) {
+        ch = subtotalFila;
+        sumCh += ch;
+      } else if (pagoTexto.includes('MERCADO') || pagoTexto.includes('MP')) {
+        mp = subtotalFila;
+        sumMp += mp;
+      } else if (pagoTexto.includes('MODO') || pagoTexto.includes('MD')) {
+        md = subtotalFila;
+        sumMd += md;
+      } else if (
         pagoTexto.includes('CREDITO') ||
         pagoTexto.includes('CRÉDITO') ||
         pagoTexto.includes('TARJETA')
       ) {
         cr = subtotalFila;
+        sumCr += cr;
       } else {
         cc = subtotalFila;
         totalCC += cc;
@@ -253,6 +357,14 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
       return;
     }
 
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para registrar esta factura de empresa.'
+    );
+    if (!auth.ok) return;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+
     setIsSaving(true);
     try {
       const batch: SalesBatchRecord = {
@@ -262,7 +374,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
         dateIso: fechaIso,
         comprobante: comprobante.trim(),
         rows: rowsToInject,
-        createdBy: userSession.clientData?.fullName || userSession.email || 'Operador',
+        createdBy: actorName,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -272,6 +384,11 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
         setErrorMsg(`Error guardando factura: ${res.error || 'Error desconocido'}`);
         return;
       }
+
+      const selectedCrmOrder =
+        syncToCrmFicha && selectedCrmOrderId
+          ? activeCompanyOrders.find((o) => o.id === selectedCrmOrderId) || null
+          : null;
 
       if (totalCC > 0) {
         const ccRec: SalesCuentaCorrienteRecord = {
@@ -283,17 +400,122 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
           comprobante: comprobante.trim(),
           origen: 'Empresa',
           montoDeuda: Math.round(totalCC * 100) / 100,
+          linkedCrmOrderId: selectedCrmOrder?.id,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
         await saveSalesCuentaCorrienteBulk([ccRec]);
       }
 
+      let crmSyncNotice = '';
+      if (selectedCrmOrder) {
+        const finalPdfUrl =
+          invoicePdfUrl ||
+          generateSalesInvoicePdfDataUrl({
+            comprobante: comprobante.trim(),
+            dateIso: fechaIso,
+            local: localNorm,
+            vendedor: vendedorFinal,
+            razonSocial: clienteFinal,
+            cuit: cuitFinal,
+            tipoEmpresa: tipoEmpresa || 'Empresa',
+            items: rowsToInject.map((r) => ({
+              codigo: r.codigo,
+              detalle: r.detalle,
+              cantidad: r.cantidad,
+              precioUnitario: r.precioUnitario,
+            })),
+            total: Math.round(totalFactura * 100) / 100,
+            payments: {
+              efectivo: sumEf,
+              debito: sumDb,
+              credito: sumCr,
+              mercadoPago: sumMp,
+              modo: sumMd,
+              cheque: sumCh,
+              cuentaCorriente: totalCC,
+            },
+          });
+        const finalPdfName =
+          invoicePdfName ||
+          `Factura_${comprobante.trim().replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+
+        const immediatePaid = Math.max(0, Math.round((totalFactura - totalCC) * 100) / 100);
+        const existingLinked = Array.isArray(selectedCrmOrder.linkedSalesInvoices)
+          ? selectedCrmOrder.linkedSalesInvoices
+          : [];
+        const newLinkedEntry = {
+          comprobante: comprobante.trim(),
+          fecha: toSalesDisplayDate(fechaIso),
+          montoTotal: Math.round(totalFactura * 100) / 100,
+          montoPagado: immediatePaid,
+          pdfUrl: finalPdfUrl,
+          pdfName: finalPdfName,
+          syncedAt: new Date().toISOString(),
+        };
+        const nextLinked = [
+          newLinkedEntry,
+          ...existingLinked.filter(
+            (x) => String(x.comprobante || '').trim().toUpperCase() !== comprobante.trim().toUpperCase()
+          ),
+        ];
+        const nextTotalInvoiced = Math.round(
+          ((Number(selectedCrmOrder.totalInvoiced) || 0) + totalFactura) * 100
+        ) / 100;
+        const refTotalForBilling = Number(selectedCrmOrder.totalEstimated) || nextTotalInvoiced;
+        const nextBillingStatus: 'facturado_parcial' | 'facturado_total' =
+          nextTotalInvoiced >= refTotalForBilling ? 'facturado_total' : 'facturado_parcial';
+
+        const nextAmountPaid = Math.round(
+          ((Number(selectedCrmOrder.amountPaid) || 0) + immediatePaid) * 100
+        ) / 100;
+        const refTotalForPayment = Math.max(nextTotalInvoiced, Number(selectedCrmOrder.totalEstimated) || 0);
+        let nextPaymentStatus: 'pendiente' | 'parcial' | 'total' =
+          selectedCrmOrder.paymentStatus || 'pendiente';
+        if (nextAmountPaid > 0) {
+          nextPaymentStatus =
+            refTotalForPayment > 0 && nextAmountPaid >= refTotalForPayment ? 'total' : 'parcial';
+        }
+
+        const updatedOrder: CRMOrder = {
+          ...selectedCrmOrder,
+          totalInvoiced: nextTotalInvoiced,
+          billingStatus: nextBillingStatus,
+          invoicePdfUrl: finalPdfUrl,
+          invoicePdfName: finalPdfName,
+          invoicePdfUploadedAt: new Date().toISOString(),
+          invoicePdfUploadedBy: actorName,
+          amountPaid: nextAmountPaid,
+          paymentStatus: nextPaymentStatus,
+          paidAt: immediatePaid > 0 ? new Date().toISOString() : selectedCrmOrder.paidAt,
+          paymentMethod:
+            immediatePaid > 0
+              ? sumEf > 0
+                ? 'Efectivo'
+                : sumCh > 0
+                ? 'Cheque'
+                : sumMp > 0
+                ? 'Mercado Pago'
+                : 'Transferencia / Tarjeta'
+              : selectedCrmOrder.paymentMethod,
+          linkedSalesInvoices: nextLinked,
+          updatedAt: new Date().toISOString(),
+        };
+
+        await saveCRMOrder(updatedOrder);
+        crmSyncNotice = `\n\n🔗 Factura subida directamente a la ficha CRM ${
+          selectedCrmOrder.trackingCode || selectedCrmOrder.orderNumber || selectedCrmOrder.id
+        } (${selectedCrmOrder.clientName}).${
+          immediatePaid > 0 ? ` Pago registrado: ${formatARS(immediatePaid)}.` : ''
+        }`;
+      }
+
       setSuccessModal(
         `✅ Factura ${comprobante.trim()} cargada con éxito.\n\nTotal con IVA: ${formatARS(totalFactura)}` +
           (totalCC > 0
             ? `\n\n📒 Se registró en Cuenta Corriente por ${formatARS(totalCC)}.`
-            : '')
+            : '') +
+          crmSyncNotice
       );
 
       // Limpiar cabecera y filas igual que el script
@@ -305,6 +527,10 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
       setTipoEmpresa('');
       setCondicionIva('');
       setLines([createEmptyLine(), createEmptyLine(), createEmptyLine()]);
+      setSyncToCrmFicha(false);
+      setSelectedCrmOrderId('');
+      setInvoicePdfUrl(undefined);
+      setInvoicePdfName(undefined);
     } finally {
       setIsSaving(false);
     }
@@ -367,11 +593,30 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                 </label>
                 <input
                   type="text"
+                  list="sales-empresas-clients"
                   value={razonSocial}
-                  onChange={(e) => setRazonSocial(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRazonSocial(val);
+                    const matched = directoryClients.find(
+                      (c) =>
+                        (c.companyOrOrg || c.name).toLowerCase() === val.trim().toLowerCase() ||
+                        c.name.toLowerCase() === val.trim().toLowerCase()
+                    );
+                    if (matched?.cuitOrDni && !cuit.trim()) {
+                      setCuit(matched.cuitOrDni);
+                    }
+                  }}
                   placeholder="Nombre de la empresa / cliente"
                   className="col-span-2 px-3 py-1.5 text-xs font-semibold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
                 />
+                <datalist id="sales-empresas-clients">
+                  {directoryClients.map((c) => (
+                    <option key={c.uid} value={c.companyOrOrg || c.name}>
+                      {c.cuitOrDni ? `CUIT ${c.cuitOrDni}` : c.subCategory || 'Cliente'}
+                    </option>
+                  ))}
+                </datalist>
               </div>
 
               <div className="grid grid-cols-3 items-center gap-2">
@@ -380,11 +625,17 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                 </label>
                 <input
                   type="text"
+                  list="sales-empresas-collaborators"
                   value={vendedor}
                   onChange={(e) => setVendedor(e.target.value)}
-                  placeholder="Nombre del vendedor"
+                  placeholder="Nombre del colaborador"
                   className="col-span-2 px-3 py-1.5 text-xs font-semibold border border-[#18231C]/40 rounded-xs bg-amber-50/60 outline-none"
                 />
+                <datalist id="sales-empresas-collaborators">
+                  {collaborators.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="grid grid-cols-3 items-center gap-2">
@@ -487,6 +738,96 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                 <span>{isSaving ? 'REGISTRANDO...' : appearanceConfig?.registerInvoiceLabel || 'REGISTRAR FACTURA'}</span>
               </button>
             </div>
+          </div>
+
+          {/* Sincronización directa con Ficha de Gestión (CRM) */}
+          <div className="pt-3 border-t border-[#ECE5DC] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={syncToCrmFicha}
+                  onChange={(e) => setSyncToCrmFicha(e.target.checked)}
+                  className="w-4 h-4 accent-[#18231C] cursor-pointer"
+                />
+                <span className="text-xs font-black uppercase text-[#18231C] flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Subir factura directamente a Ficha de Gestión (CRM)</span>
+                </span>
+              </label>
+              {matchingCrmOrdersCount > 0 && !syncToCrmFicha && (
+                <button
+                  type="button"
+                  onClick={() => setSyncToCrmFicha(true)}
+                  className="px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 rounded-xs text-[10px] font-bold cursor-pointer"
+                >
+                  {matchingCrmOrdersCount} ficha(s) de esta empresa encontrada(s) · Activar
+                </button>
+              )}
+            </div>
+
+            {syncToCrmFicha && (
+              <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-xs grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-emerald-950 mb-1">
+                    Ficha CRM destino *
+                  </label>
+                  <select
+                    value={selectedCrmOrderId}
+                    onChange={(e) => setSelectedCrmOrderId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs font-bold border border-emerald-300 rounded-xs bg-white text-[#18231C] outline-none cursor-pointer"
+                  >
+                    <option value="">Seleccionar ficha de seguimiento...</option>
+                    {activeCompanyOrders.map((ord) => (
+                      <option key={ord.id} value={ord.id}>
+                        {(ord.trackingCode || ord.orderNumber || `#${ord.id.slice(-5)}`)} — {ord.clientName} ({ord.branch || 'Mza'})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-emerald-900/80 mt-1">
+                    Actualiza el monto facturado, adjunta el PDF y sincroniza el cobro con el fondo verde de la tarjeta.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-emerald-950 mb-1">
+                    PDF de Factura (opcional)
+                  </label>
+                  {invoicePdfUrl ? (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white border border-emerald-300 rounded-xs">
+                      <span className="text-[11px] font-mono font-bold text-emerald-950 truncate">
+                        {invoicePdfName || 'Factura.pdf'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInvoicePdfUrl(undefined);
+                          setInvoicePdfName(undefined);
+                        }}
+                        className="text-red-600 hover:text-red-800 cursor-pointer shrink-0"
+                        title="Quitar PDF"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="w-full px-3 py-1.5 bg-white hover:bg-emerald-50 border border-dashed border-emerald-400 rounded-xs text-[11px] font-bold text-emerald-950 flex items-center justify-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Adjuntar PDF (o se genera automático)</span>
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        className="hidden"
+                        onChange={handleUploadInvoicePdf}
+                      />
+                    </label>
+                  )}
+                  <p className="text-[10px] text-emerald-900/80 mt-1">
+                    Si no adjuntás un archivo, se genera automáticamente un PDF oficial con el detalle cargado.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

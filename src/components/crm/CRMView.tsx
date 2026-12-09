@@ -49,6 +49,8 @@ import {
   getChatParticipantKey,
 } from '../../services/firebase';
 import { isColorDark } from '../../context/ThemeContext';
+import { applyOrderedFilter } from '../../utils/customOrderHelpers';
+import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { formatDateTime } from '../../utils/dateUtils';
 import { 
@@ -97,6 +99,7 @@ import {
   Lock,
   Archive,
   RotateCcw,
+  BarChart3,
 } from 'lucide-react';
 import { exportOrdersToExcel, importOrdersFromExcel } from '../../utils/kanbanExcelUtils';
 import {
@@ -117,10 +120,15 @@ import { CRMOrderShortagesModal } from './CRMOrderShortagesModal';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
 import {
+  DashboardHubSectionKey,
+  hasDashboardsAccess,
+} from '../../utils/permissions';
+import {
   useIndividualCollaborators,
   isBranchAccountSession,
   ensureBranchOperatorSession,
   requestBranchOperatorUnlock,
+  resolveActorDisplayName,
 } from '../../utils/staffHelpers';
 
 interface CRMTabErrorBoundaryProps {
@@ -217,6 +225,7 @@ interface CRMViewProps {
   initialTab?: CRMTabKey;
   activeTab?: CRMTabKey;
   onTabChange?: (tab: CRMTabKey) => void;
+  onOpenDashboards?: (section?: DashboardHubSectionKey) => void;
 }
 
 const STATUS_COLUMNS: { id: CRMOrderStatus; label: string; color: string; bgColor: string }[] = [
@@ -239,6 +248,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
   initialTab,
   activeTab: activeTabProp,
   onTabChange: onTabChangeProp,
+  onOpenDashboards,
 }) => {
   const [orders, setOrders] = useState<CRMOrder[]>([]);
   const [visits, setVisits] = useState<LeadVisit[]>([]);
@@ -383,8 +393,6 @@ export const CRMView: React.FC<CRMViewProps> = ({
     return false;
   }, [userSession, effectiveSellerRole, assignedSellerName, sellersList]);
 
-  const activeStaffUser = userSession?.clientData?.fullName || (userSession?.role === 'admin' ? 'Administrador General' : userSession?.email?.split('@')[0] || 'Personal Pampero');
-
   const {
     collaborators: individualCollaborators,
     employees: allStaffEmployees,
@@ -392,6 +400,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     remainingSeconds,
     lockOperatorNow,
   } = useIndividualCollaborators();
+  const activeStaffUser = resolveActorDisplayName(userSession, activeOperator, allStaffEmployees);
   const isCurrentBranchAccount = isBranchAccountSession(userSession, allStaffEmployees);
 
   // Allowed CRM tabs based on Admin or Employee Permissions
@@ -564,7 +573,28 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [viewingOrder, setViewingOrder] = useState<CRMOrder | null>(null);
+  const [quickPaidChecked, setQuickPaidChecked] = useState(false);
+  const [quickAmountPaid, setQuickAmountPaid] = useState('');
+  const [quickPaymentMethod, setQuickPaymentMethod] = useState('Transferencia');
+  const [savingQuickPayment, setSavingQuickPayment] = useState(false);
+  const [quickPaymentFeedback, setQuickPaymentFeedback] = useState<string | null>(null);
   const [showObsModal, setShowObsModal] = useState(false);
+
+  useEffect(() => {
+    if (!viewingOrder) {
+      setQuickPaidChecked(false);
+      setQuickAmountPaid('');
+      setQuickPaymentMethod('Transferencia');
+      setQuickPaymentFeedback(null);
+      return;
+    }
+    const amt = Math.max(0, Number(viewingOrder.amountPaid) || 0);
+    const isPaidInit = amt > 0 || viewingOrder.paymentStatus === 'parcial' || viewingOrder.paymentStatus === 'total';
+    setQuickPaidChecked(isPaidInit);
+    setQuickAmountPaid(amt > 0 ? String(amt) : '');
+    setQuickPaymentMethod(viewingOrder.paymentMethod || 'Transferencia');
+    setQuickPaymentFeedback(null);
+  }, [viewingOrder?.id, viewingOrder?.amountPaid, viewingOrder?.paymentStatus, viewingOrder?.paymentMethod]);
   const [showShortagesModal, setShowShortagesModal] = useState(false);
   const [selectedOrderForDetail, setSelectedOrderForDetail] = useState<CRMOrder | null>(null);
   const [excelNotice, setExcelNotice] = useState<string | null>(null);
@@ -1543,15 +1573,23 @@ export const CRMView: React.FC<CRMViewProps> = ({
       icon: Truck,
     },
   ];
-  const visibleCrmNavItems = crmNavItems.filter((tab) => allowedCrmTabs.includes(tab.key));
+  const visibleCrmNavItems = applyOrderedFilter(
+    crmNavItems.filter((tab) => allowedCrmTabs.includes(tab.key)),
+    (tab) => tab.key,
+    theme?.crmTabOrder,
+    theme?.crmHiddenTabs
+  );
   const activeCrmMeta = visibleCrmNavItems.find((t) => t.key === activeTab) || visibleCrmNavItems[0] || crmNavItems[0];
   const ActiveCrmIcon = activeCrmMeta.icon;
-  const crmNavGroups = ['Resumen General', 'Embudo Comercial', 'Operación & Agenda']
-    .map((groupName) => ({
-      title: groupName,
-      items: visibleCrmNavItems.filter((t) => t.category === groupName),
-    }))
-    .filter((g) => g.items.length > 0);
+  const crmNavGroups: Array<{ title: string; items: typeof visibleCrmNavItems }> = [];
+  visibleCrmNavItems.forEach((tab) => {
+    const last = crmNavGroups[crmNavGroups.length - 1];
+    if (last && last.title === tab.category) {
+      last.items.push(tab);
+    } else {
+      crmNavGroups.push({ title: tab.category, items: [tab] });
+    }
+  });
 
   const getOrderShortagesList = (ord: CRMOrder): CRMOrderShortageItem[] => {
     const map = new Map<string, CRMOrderShortageItem>();
@@ -1612,6 +1650,74 @@ export const CRMView: React.FC<CRMViewProps> = ({
             ? 'Factura Cargada'
             : null;
     return { isApproved, hasInvoice, displayAmount, amountLabel, shortTag, billingLabel };
+  };
+
+  const getOrderPaymentInfo = (ord: CRMOrder) => {
+    const mi = getOrderMoneyInfo(ord);
+    const refTotal = Math.max(0, Number(mi.displayAmount) || 0);
+    const rawPaid = Math.max(0, Number(ord.amountPaid) || 0);
+    let paidPct = 0;
+    if (ord.paymentStatus === 'total') {
+      paidPct = 100;
+    } else if (refTotal > 0 && rawPaid > 0) {
+      paidPct = Math.min(100, Math.round((rawPaid / refTotal) * 100));
+    } else if (rawPaid > 0) {
+      paidPct = 100;
+    }
+    const status: 'pendiente' | 'parcial' | 'total' =
+      paidPct >= 100 ? 'total' : paidPct > 0 || ord.paymentStatus === 'parcial' ? 'parcial' : 'pendiente';
+    const remaining = Math.max(0, refTotal - rawPaid);
+    return { refTotal, rawPaid, paidPct, status, remaining };
+  };
+
+  const handleSaveQuickPayment = async () => {
+    if (!viewingOrder) return;
+    setSavingQuickPayment(true);
+    setQuickPaymentFeedback(null);
+    try {
+      const mi = getOrderMoneyInfo(viewingOrder);
+      const refTotal = Math.max(0, Number(mi.displayAmount) || 0);
+      const parsedPaid = quickPaidChecked ? Math.max(0, Number(quickAmountPaid) || 0) : 0;
+      let nextPaymentStatus: 'pendiente' | 'parcial' | 'total' = 'pendiente';
+      if (quickPaidChecked && parsedPaid > 0) {
+        if (refTotal > 0 && parsedPaid >= refTotal) {
+          nextPaymentStatus = 'total';
+        } else if (refTotal === 0) {
+          nextPaymentStatus = 'total';
+        } else {
+          nextPaymentStatus = 'parcial';
+        }
+      }
+      const updated = sanitizeObjectEncoding({
+        ...viewingOrder,
+        amountPaid: parsedPaid,
+        paymentStatus: nextPaymentStatus,
+        paidAt: parsedPaid > 0 ? new Date().toISOString() : undefined,
+        paymentMethod: parsedPaid > 0 ? (quickPaymentMethod || 'Transferencia') : undefined,
+        updatedAt: new Date().toISOString(),
+      });
+      await saveCRMOrder(updated);
+      setOrders((prev) => [updated, ...prev.filter((o) => o.id !== updated.id)]);
+      setViewingOrder(updated);
+      recordAuditLog({
+        userName: activeStaffUser,
+        module: 'CRM / Cobranza',
+        action: 'Registrar Pago en Ficha',
+        details: `Pedido ${updated.trackingCode || updated.orderNumber || updated.id} (${updated.clientName}): ${
+          nextPaymentStatus === 'pendiente'
+            ? 'Marcado sin pago'
+            : `$${parsedPaid.toLocaleString('es-AR')} (${nextPaymentStatus === 'total' ? 'Pago Total' : 'Pago Parcial'})`
+        }`,
+        metadata: { orderId: updated.id, amountPaid: parsedPaid, paymentStatus: nextPaymentStatus },
+      });
+      setQuickPaymentFeedback('Pago actualizado');
+      setTimeout(() => setQuickPaymentFeedback(null), 2500);
+    } catch (err) {
+      console.error('Error guardando pago rápido:', err);
+      setQuickPaymentFeedback('Error al guardar el pago');
+    } finally {
+      setSavingQuickPayment(false);
+    }
   };
 
   const st = theme?.siteTexts;
@@ -1894,6 +2000,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
               </div>
             )}
 
+            <CustomActionButtonsBar
+              buttons={theme?.crmCustomButtons}
+              fallbackWhatsapp={theme?.whatsappNumber}
+              compact
+            />
+
             {onOpenChat && (
               <button
                 type="button"
@@ -1946,6 +2058,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{st?.crmNewOrderBtnText || 'Nueva Empresa / Pedido'}</span>
+              </button>
+            )}
+
+            {onOpenDashboards && hasDashboardsAccess(userSession) && (
+              <button
+                type="button"
+                onClick={() => onOpenDashboards('crm')}
+                className="px-3 py-1.5 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                title="Abrir Centro de Tableros"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-[#B9522F]" />
+                <span className="hidden xl:inline">Centro Tableros</span>
               </button>
             )}
 
@@ -2462,6 +2586,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
                           const isDelayed =
                             daysOld > 7 && (order.status === 'cotizacion' || order.status === 'sena_50');
 
+                          const paymentInfo = getOrderPaymentInfo(order);
+
                           if (compactView) {
                             return (
                               <div
@@ -2469,17 +2595,37 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                 draggable
                                 onDragStart={(e) => handleDragStart(e, order.id)}
                                 onClick={() => setViewingOrder(order)}
-                                className={`bg-white rounded-sm px-3 py-2 border hover:border-[#18231C] shadow-2xs transition-all cursor-pointer flex items-center justify-between gap-2 select-none ${
-                                  isDelayed ? 'border-rose-300' : 'border-[#DCD4C9]'
+                                className={`relative overflow-hidden bg-white rounded-sm px-3 py-2 border hover:border-[#18231C] shadow-2xs transition-all cursor-pointer flex items-center justify-between gap-2 select-none ${
+                                  isDelayed
+                                    ? 'border-rose-300'
+                                    : paymentInfo.paidPct >= 100
+                                    ? 'border-emerald-400'
+                                    : 'border-[#DCD4C9]'
                                 }`}
                               >
-                                <div className="min-w-0 flex-1">
+                                {paymentInfo.paidPct > 0 && (
+                                  <div
+                                    aria-hidden="true"
+                                    style={{ width: `${paymentInfo.paidPct}%`, backgroundColor: '#DCFCE7' }}
+                                    className={`absolute inset-y-0 left-0 pointer-events-none transition-all duration-300 z-0 ${
+                                      paymentInfo.paidPct < 100 ? 'border-r border-emerald-300/80' : ''
+                                    }`}
+                                  />
+                                )}
+                                <div className="relative z-10 min-w-0 flex-1">
                                   <span className="font-bold text-xs text-[#18231C] block truncate uppercase">
                                     {fixUtf8Encoding(order.clientName)}
                                   </span>
-                                  <span className="text-[10px] font-mono text-[#6F6860] block truncate">
-                                    {order.trackingCode || order.orderNumber || `#${order.id.slice(-6)}`}
-                                  </span>
+                                  <div className="flex items-center gap-2 text-[10px] font-mono text-[#6F6860] truncate">
+                                    <span className="truncate">
+                                      {order.trackingCode || order.orderNumber || `#${order.id.slice(-6)}`}
+                                    </span>
+                                    {paymentInfo.paidPct > 0 && (
+                                      <span className="text-emerald-800 font-bold shrink-0">
+                                        · Pagado {paymentInfo.paidPct}%
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                                 <button
                                   type="button"
@@ -2487,7 +2633,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                     e.stopPropagation();
                                     setViewingOrder(order);
                                   }}
-                                  className="p-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] rounded-xs text-[#18231C] border border-[#DCD4C9] cursor-pointer shrink-0"
+                                  className="relative z-10 p-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] rounded-xs text-[#18231C] border border-[#DCD4C9] cursor-pointer shrink-0"
                                   title="Ver ficha completa"
                                 >
                                   <Eye className="w-3.5 h-3.5" />
@@ -2528,16 +2674,28 @@ export const CRMView: React.FC<CRMViewProps> = ({
                               draggable
                               onDragStart={(e) => handleDragStart(e, order.id)}
                               onClick={() => setViewingOrder(order)}
-                              className={`p-3 rounded-sm border bg-white shadow-2xs cursor-grab active:cursor-grabbing hover:shadow-sm transition-all select-none space-y-2 ${
+                              className={`relative overflow-hidden p-3 rounded-sm border bg-white shadow-2xs cursor-grab active:cursor-grabbing hover:shadow-sm transition-all select-none ${
                                 normalizedApproval === 'rechazada'
-                                  ? 'border-rose-400 bg-rose-50/20 hover:border-rose-600'
+                                  ? 'border-rose-400 hover:border-rose-600'
                                   : isDelayed
-                                  ? 'border-rose-300 bg-rose-50/15 hover:border-rose-500'
+                                  ? 'border-rose-300 hover:border-rose-500'
+                                  : paymentInfo.paidPct >= 100
+                                  ? 'border-emerald-400 hover:border-emerald-700'
                                   : normalizedApproval === 'aprobada'
                                   ? 'border-emerald-300 hover:border-emerald-600'
                                   : 'border-[#DCD4C9] hover:border-[#18231C]'
                               }`}
                             >
+                              {paymentInfo.paidPct > 0 && (
+                                <div
+                                  aria-hidden="true"
+                                  style={{ width: `${paymentInfo.paidPct}%`, backgroundColor: '#DCFCE7' }}
+                                  className={`absolute inset-y-0 left-0 pointer-events-none transition-all duration-300 z-0 ${
+                                    paymentInfo.paidPct < 100 ? 'border-r border-emerald-300/80' : ''
+                                  }`}
+                                />
+                              )}
+                              <div className="relative z-10 space-y-2">
                               {/* Line 1: Tracking Code + Quiet Status Flags */}
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -2610,6 +2768,25 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                   </span>
                                 </div>
 
+                                {paymentInfo.paidPct > 0 && (
+                                  <div
+                                    className="mt-1 flex items-center justify-between gap-2 text-[10px] font-bold text-emerald-900"
+                                    title={`Pagado: $${paymentInfo.rawPaid.toLocaleString('es-AR')} de $${paymentInfo.refTotal.toLocaleString('es-AR')}`}
+                                  >
+                                    <span className="inline-flex items-center gap-1">
+                                      <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
+                                      <span>
+                                        {paymentInfo.paidPct >= 100
+                                          ? 'Pagado 100%'
+                                          : `Pagado ${paymentInfo.paidPct}%`}
+                                      </span>
+                                    </span>
+                                    <span className="font-mono tabular-nums text-emerald-950">
+                                      $ {paymentInfo.rawPaid.toLocaleString('es-AR')}
+                                    </span>
+                                  </div>
+                                )}
+
                                 {/* Prep tags solo activos en Producción (Etapa 3) */}
                                 {inPrepStage && effectivePrepTags.length > 0 && (
                                   <div className="flex flex-wrap gap-1 mt-1.5">
@@ -2634,7 +2811,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
                               {/* Line 3: Single Quiet Neutral Details Block */}
                               {hasCalmDetails && (
-                                <div className="bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-2.5 py-2 space-y-1 text-[11px] text-[#4A453F]">
+                                <div className={`${paymentInfo.paidPct > 0 ? 'bg-white/80' : 'bg-[#FAF8F5]'} border border-[#ECE5DC] rounded-xs px-2.5 py-2 space-y-1 text-[11px] text-[#4A453F]`}>
                                   {normalizedApproval === 'aprobada' && (
                                     <div className="flex items-center gap-1.5 text-emerald-800 font-bold text-[10px]">
                                       <CheckCircle2 className="w-3 h-3 shrink-0 text-emerald-600" />
@@ -2818,6 +2995,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                     </button>
                                   );
                                 })()}
+                              </div>
                               </div>
                             </div>
                           );
@@ -3036,6 +3214,149 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 </div>
               </div>
 
+              {/* Control Rápido de Pago (Cobranza) */}
+              {(() => {
+                const mi = getOrderMoneyInfo(viewingOrder);
+                const refTotal = Math.max(0, Number(mi.displayAmount) || 0);
+                const livePaidNum = quickPaidChecked ? Math.max(0, Number(quickAmountPaid) || 0) : 0;
+                const livePct =
+                  refTotal > 0
+                    ? Math.min(100, Math.round((livePaidNum / refTotal) * 100))
+                    : livePaidNum > 0
+                    ? 100
+                    : 0;
+                const liveRemaining = Math.max(0, refTotal - livePaidNum);
+                return (
+                  <div className="p-3 bg-white border border-emerald-200 rounded-xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={quickPaidChecked}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setQuickPaidChecked(checked);
+                            if (checked && (!quickAmountPaid || Number(quickAmountPaid) <= 0) && refTotal > 0) {
+                              setQuickAmountPaid(String(refTotal));
+                            }
+                            if (!checked) {
+                              setQuickAmountPaid('');
+                            }
+                          }}
+                          className="w-4 h-4 accent-emerald-700 cursor-pointer"
+                        />
+                        <span className="text-[11px] font-black uppercase text-[#18231C]">
+                          ¿Se pagó este pedido?
+                        </span>
+                      </label>
+                      <span
+                        className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-xs border ${
+                          livePct >= 100
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                            : livePct > 0
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-[#FAF8F5] text-[#6F6860] border-[#DCD4C9]'
+                        }`}
+                      >
+                        {livePct >= 100 ? 'Pagado Total (100%)' : livePct > 0 ? `Pagado Parcial (${livePct}%)` : 'Sin pago registrado'}
+                      </span>
+                    </div>
+
+                    {/* Preview barra de llenado proporcional */}
+                    <div className="relative h-5 w-full rounded-xs border border-[#DCD4C9] bg-white overflow-hidden">
+                      <div
+                        style={{ width: `${livePct}%`, backgroundColor: '#DCFCE7' }}
+                        className="absolute inset-y-0 left-0 transition-all duration-300"
+                      />
+                      <div className="relative z-10 h-full px-2 flex items-center justify-between text-[10px] font-bold text-[#18231C]">
+                        <span>Abonado: $ {livePaidNum.toLocaleString('es-AR')}</span>
+                        <span className="font-mono">
+                          {refTotal > 0 ? `Resta: $ ${liveRemaining.toLocaleString('es-AR')} (${livePct}%)` : `${livePct}%`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {quickPaidChecked && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                            ¿Cuánto se pagó? ($)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={quickAmountPaid}
+                            onChange={(e) => setQuickAmountPaid(e.target.value)}
+                            placeholder={refTotal > 0 ? String(refTotal) : '0'}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono font-bold border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-emerald-700"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                            Medio de pago
+                          </label>
+                          <select
+                            value={quickPaymentMethod}
+                            onChange={(e) => setQuickPaymentMethod(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs font-bold border border-[#DCD4C9] rounded-xs bg-white outline-none"
+                          >
+                            <option value="Transferencia">Transferencia</option>
+                            <option value="Efectivo">Efectivo</option>
+                            <option value="Cheque">Cheque</option>
+                            <option value="Tarjeta">Tarjeta</option>
+                            <option value="Cuenta Corriente">Cuenta Corriente</option>
+                            <option value="Otro">Otro</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                      <div className="flex items-center gap-1.5">
+                        {refTotal > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickPaidChecked(true);
+                                setQuickAmountPaid(String(Math.round(refTotal * 0.5)));
+                              }}
+                              className="px-2 py-1 text-[10px] font-bold uppercase bg-[#FAF8F5] hover:bg-emerald-50 border border-[#DCD4C9] text-[#18231C] rounded-xs cursor-pointer"
+                            >
+                              50% Seña
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickPaidChecked(true);
+                                setQuickAmountPaid(String(refTotal));
+                              }}
+                              className="px-2 py-1 text-[10px] font-bold uppercase bg-[#FAF8F5] hover:bg-emerald-50 border border-[#DCD4C9] text-emerald-900 rounded-xs cursor-pointer"
+                            >
+                              100% Total
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 ml-auto">
+                        {quickPaymentFeedback && (
+                          <span className="text-[10px] font-bold text-emerald-700">{quickPaymentFeedback}</span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingQuickPayment}
+                          onClick={handleSaveQuickPayment}
+                          className="px-3 py-1.5 bg-[#18231C] hover:bg-black disabled:opacity-50 text-white rounded-xs text-[10px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1"
+                        >
+                          <Save className="w-3 h-3 text-[#FDB813]" />
+                          <span>{savingQuickPayment ? 'Guardando...' : 'Guardar Pago'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {(() => {
                 const viewShortages = getOrderShortagesList(viewingOrder);
                 const pendingCount = viewShortages.filter((s) => s.status !== 'recibido').length;
@@ -3217,6 +3538,40 @@ export const CRMView: React.FC<CRMViewProps> = ({
                   >
                     Ver Factura
                   </a>
+                </div>
+              )}
+
+              {Array.isArray(viewingOrder.linkedSalesInvoices) && viewingOrder.linkedSalesInvoices.length > 0 && (
+                <div className="p-2.5 bg-emerald-50/60 border border-emerald-200 rounded-xs space-y-1.5">
+                  <span className="text-[10px] font-black uppercase text-emerald-900 block">
+                    Facturas vinculadas desde Ventas ({viewingOrder.linkedSalesInvoices.length})
+                  </span>
+                  {viewingOrder.linkedSalesInvoices.map((inv, idx) => (
+                    <div
+                      key={`${inv.comprobante}-${idx}`}
+                      className="flex items-center justify-between gap-2 text-[11px] bg-white px-2 py-1.5 rounded-xs border border-emerald-100"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono font-bold text-[#18231C]">{inv.comprobante}</span>
+                        <span className="text-[#6F6860] ml-1.5">({inv.fecha})</span>
+                        <span className="block text-[10px] text-emerald-800 font-semibold">
+                          Total: $ {Number(inv.montoTotal || 0).toLocaleString('es-AR')}
+                          {inv.montoPagado > 0 ? ` · Abonado: $ ${Number(inv.montoPagado).toLocaleString('es-AR')}` : ' · A Cuenta Corriente'}
+                        </span>
+                      </div>
+                      {inv.pdfUrl && (
+                        <a
+                          href={inv.pdfUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          download={inv.pdfName || `Factura_${inv.comprobante}.pdf`}
+                          className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xs text-[10px] font-bold text-emerald-900 shrink-0"
+                        >
+                          PDF
+                        </a>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -3546,6 +3901,13 @@ const OrderDetailModal: React.FC<{
   const [billingStatus, setBillingStatus] = useState<'sin_facturar' | 'facturado_parcial' | 'facturado_total'>(
     order.billingStatus || 'sin_facturar'
   );
+  const [isPaid, setIsPaid] = useState<boolean>(
+    Boolean((Number(order.amountPaid) || 0) > 0 || order.paymentStatus === 'parcial' || order.paymentStatus === 'total')
+  );
+  const [amountPaid, setAmountPaid] = useState<string>(
+    (Number(order.amountPaid) || 0) > 0 ? String(order.amountPaid) : ''
+  );
+  const [paymentMethod, setPaymentMethod] = useState<string>(order.paymentMethod || 'Transferencia');
   const [prepTags, setPrepTags] = useState<('en_taller' | 'en_bordados' | 'esperando_pedido')[]>(
     Array.isArray(order.prepTags) ? order.prepTags : []
   );
@@ -3660,6 +4022,22 @@ const OrderDetailModal: React.FC<{
         : prevHistory;
 
     const nextDateIso = orderDateInput ? `${orderDateInput}T12:00:00.000Z` : order.date;
+    const computedEstimated = totalEstimated.trim() === '' ? (order.totalEstimated || 0) : Math.max(0, Number(totalEstimated) || 0);
+    const computedInvoiced = isStage2OrLater
+      ? (totalInvoiced.trim() === '' ? (order.totalInvoiced || undefined) : Math.max(0, Number(totalInvoiced) || 0))
+      : order.totalInvoiced;
+    const paymentRefTotal = Math.max(0, Number(computedInvoiced) || computedEstimated || 0);
+    const parsedAmountPaid = isPaid ? Math.max(0, Number(amountPaid) || 0) : 0;
+    let nextPaymentStatus: 'pendiente' | 'parcial' | 'total' = 'pendiente';
+    if (isPaid && parsedAmountPaid > 0) {
+      if (paymentRefTotal > 0 && parsedAmountPaid >= paymentRefTotal) {
+        nextPaymentStatus = 'total';
+      } else if (paymentRefTotal === 0) {
+        nextPaymentStatus = 'total';
+      } else {
+        nextPaymentStatus = 'parcial';
+      }
+    }
 
     onSave({
       ...order,
@@ -3676,11 +4054,13 @@ const OrderDetailModal: React.FC<{
       branch,
       companyLocation: companyLocation.trim() || undefined,
       locationUrl: locationUrl.trim() || undefined,
-      totalEstimated: totalEstimated.trim() === '' ? (order.totalEstimated || 0) : Math.max(0, Number(totalEstimated) || 0),
-      totalInvoiced: isStage2OrLater
-        ? (totalInvoiced.trim() === '' ? (order.totalInvoiced || undefined) : Math.max(0, Number(totalInvoiced) || 0))
-        : order.totalInvoiced,
+      totalEstimated: computedEstimated,
+      totalInvoiced: computedInvoiced,
       billingStatus: isStage2OrLater ? billingStatus : (order.billingStatus || 'sin_facturar'),
+      amountPaid: parsedAmountPaid,
+      paymentStatus: nextPaymentStatus,
+      paidAt: parsedAmountPaid > 0 ? (order.paidAt || new Date().toISOString()) : undefined,
+      paymentMethod: parsedAmountPaid > 0 ? (paymentMethod || 'Transferencia') : undefined,
       prepTags: isStage3Produccion ? prepTags : (Array.isArray(order.prepTags) ? order.prepTags : []),
       blockReason: blockReason.trim() || undefined,
       observations: cleanObs || undefined,
@@ -4265,6 +4645,117 @@ const OrderDetailModal: React.FC<{
               </>
             )}
           </div>
+
+          {/* Control de Pago (Cobranza) — Pinta el fondo verde proporcional en el tablero */}
+          {(() => {
+            const refTotal = Math.max(
+              0,
+              (isStage2OrLater && Number(totalInvoiced) > 0 ? Number(totalInvoiced) : 0) ||
+                Number(totalEstimated) ||
+                Number(order.totalInvoiced) ||
+                Number(order.totalEstimated) ||
+                0
+            );
+            const curPaid = isPaid ? Math.max(0, Number(amountPaid) || 0) : 0;
+            const pct = refTotal > 0 ? Math.min(100, Math.round((curPaid / refTotal) * 100)) : curPaid > 0 ? 100 : 0;
+            return (
+              <div className="pt-3 border-t border-[#ECE5DC] space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isPaid}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsPaid(checked);
+                        if (checked && (!amountPaid || Number(amountPaid) <= 0) && refTotal > 0) {
+                          setAmountPaid(String(refTotal));
+                        }
+                        if (!checked) {
+                          setAmountPaid('');
+                        }
+                      }}
+                      className="w-4 h-4 accent-emerald-700 cursor-pointer"
+                    />
+                    <span className="text-[10px] text-[#18231C] uppercase font-black">
+                      Control de Pago (Cobranza) — ¿Se pagó?
+                    </span>
+                  </label>
+                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-xs">
+                    {pct >= 100 ? 'Pagado 100%' : pct > 0 ? `Pagado ${pct}%` : 'Pendiente de pago'}
+                  </span>
+                </div>
+
+                <div className="relative h-5 w-full rounded-xs border border-[#DCD4C9] bg-white overflow-hidden">
+                  <div
+                    style={{ width: `${pct}%`, backgroundColor: '#DCFCE7' }}
+                    className="absolute inset-y-0 left-0 transition-all duration-300"
+                  />
+                  <div className="relative z-10 h-full px-2 flex items-center justify-between text-[10px] font-bold text-[#18231C]">
+                    <span>Abonado: $ {curPaid.toLocaleString('es-AR')}</span>
+                    <span className="font-mono">
+                      {refTotal > 0 ? `Total ref: $ ${refTotal.toLocaleString('es-AR')} (${pct}%)` : `${pct}%`}
+                    </span>
+                  </div>
+                </div>
+
+                {isPaid && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
+                          Monto Pagado ($)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={amountPaid}
+                          onChange={(e) => setAmountPaid(e.target.value)}
+                          placeholder={refTotal > 0 ? String(refTotal) : '0'}
+                          className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-mono font-bold text-emerald-800"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
+                          Medio de Pago
+                        </label>
+                        <select
+                          value={paymentMethod}
+                          onChange={(e) => setPaymentMethod(e.target.value)}
+                          className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold text-[#18231C]"
+                        >
+                          <option value="Transferencia">Transferencia</option>
+                          <option value="Efectivo">Efectivo</option>
+                          <option value="Cheque">Cheque</option>
+                          <option value="Tarjeta">Tarjeta</option>
+                          <option value="Cuenta Corriente">Cuenta Corriente</option>
+                          <option value="Otro">Otro</option>
+                        </select>
+                      </div>
+                    </div>
+                    {refTotal > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setAmountPaid(String(Math.round(refTotal * 0.5)))}
+                          className="px-2 py-1 bg-[#FAF8F5] hover:bg-emerald-50 border border-[#DCD4C9] rounded-xs text-[10px] font-bold uppercase text-[#18231C] cursor-pointer"
+                        >
+                          Cargar 50% ($ {Math.round(refTotal * 0.5).toLocaleString('es-AR')})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAmountPaid(String(refTotal))}
+                          className="px-2 py-1 bg-[#FAF8F5] hover:bg-emerald-50 border border-[#DCD4C9] rounded-xs text-[10px] font-bold uppercase text-emerald-900 cursor-pointer"
+                        >
+                          Cargar 100% ($ {refTotal.toLocaleString('es-AR')})
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
 
           <div>
             <label className="block text-[10px] text-red-700 uppercase font-bold mb-1">

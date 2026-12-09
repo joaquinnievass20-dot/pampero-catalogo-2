@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { EmployeeAccount, SalesTabPermissionKey } from '../../types';
+import { EmployeeAccount, PricingTabPermissionKey, SalesTabPermissionKey } from '../../types';
 import {
   saveFirestoreEmployee,
   subscribeToFirestoreEmployees,
@@ -7,7 +7,11 @@ import {
 import {
   ADMIN_PANEL_TAB_DEFINITIONS,
   ADMIN_PANEL_TAB_KEYS,
+  ALL_PRICING_TAB_KEYS,
   ALL_SALES_TAB_KEYS,
+  PRICING_SELLER_DEFAULT_TABS,
+  PRICING_TAB_DEFINITIONS,
+  PRICING_TAB_KEY_SET,
   SALES_OPERATOR_DEFAULT_TABS,
   SALES_TAB_DEFINITIONS,
   SALES_TAB_KEY_SET,
@@ -25,6 +29,7 @@ import {
   Clock,
   Wallet,
   TrendingUp,
+  Calculator,
 } from 'lucide-react';
 
 interface AdminPermissionsTabProps {
@@ -82,6 +87,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [expandedPanelEmpId, setExpandedPanelEmpId] = useState<string | null>(null);
   const [expandedSalesEmpId, setExpandedSalesEmpId] = useState<string | null>(null);
+  const [expandedPricingEmpId, setExpandedPricingEmpId] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = subscribeToFirestoreEmployees((remote) => {
@@ -149,6 +155,22 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
       );
     }
     return [...ALL_SALES_TAB_KEYS];
+  };
+
+  const getResolvedPricingTabs = (target: EmployeeAccount): PricingTabPermissionKey[] => {
+    const hasFlag = Boolean((target.allowedTabs || []).includes('pricing'));
+    if (target.pricingTabsConfigured) {
+      return (target.pricingTabs || []).filter((t): t is PricingTabPermissionKey =>
+        PRICING_TAB_KEY_SET.has(t)
+      );
+    }
+    if (!hasFlag) return [];
+    if (Array.isArray(target.pricingTabs) && target.pricingTabs.length > 0) {
+      return target.pricingTabs.filter((t): t is PricingTabPermissionKey =>
+        PRICING_TAB_KEY_SET.has(t)
+      );
+    }
+    return [...PRICING_SELLER_DEFAULT_TABS];
   };
 
   const persistEmployeeUpdate = async (empId: string, updatedEmp: EmployeeAccount, msg: string) => {
@@ -344,6 +366,58 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     );
   };
 
+  const handleTogglePricingTab = async (empId: string, pricingTabKey: PricingTabPermissionKey) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const currentTabs = getResolvedPricingTabs(target);
+    const exists = currentTabs.includes(pricingTabKey);
+    const nextTabs = exists
+      ? currentTabs.filter((k) => k !== pricingTabKey)
+      : [...currentTabs, pricingTabKey];
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'pricing');
+    const nextAllowed = nextTabs.length > 0 ? [...baseAllowed, 'pricing'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      pricingTabsConfigured: true,
+      pricingTabs: nextTabs,
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `Permisos de Precios & Cotizador actualizados para ${updatedEmp.name}`
+    );
+  };
+
+  const handleSetPricingPreset = async (
+    empId: string,
+    nextPricingTabs: PricingTabPermissionKey[],
+    presetLabel: string
+  ) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'pricing');
+    const nextAllowed = nextPricingTabs.length > 0 ? [...baseAllowed, 'pricing'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      pricingTabsConfigured: true,
+      pricingTabs: [...nextPricingTabs],
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `${presetLabel} aplicado a ${updatedEmp.name}`
+    );
+  };
+
   const handleTogglePanelTab = async (empId: string, panelTabKey: string) => {
     const target = employees.find((e) => e.id === empId);
     if (!target) return;
@@ -478,6 +552,8 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
       crmTabs: [],
       salesTabs: [],
       salesTabsConfigured: true,
+      pricingTabs: [],
+      pricingTabsConfigured: true,
       crmTasksConfigured: true,
       crmCalendarConfigured: true,
       panelTabsConfigured: true,
@@ -568,6 +644,12 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     cierres/tableros
                   </span>
                 </th>
+                <th className="py-3.5 px-2.5 text-center">
+                  <div className="text-teal-800">Precios & Cotiz.</div>
+                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                    listas/proveed.
+                  </span>
+                </th>
                 <th className="py-3.5 px-3 text-center">
                   <div className="text-[#18231C]">Panel de Control</div>
                   <span className="text-[9px] font-normal text-[#6F6860] lowercase">
@@ -582,11 +664,13 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                 const assignedTabs = getResolvedTabs(emp);
                 const resolvedPanelTabs = getResolvedPanelTabs(emp);
                 const resolvedSalesTabs = getResolvedSalesTabs(emp);
+                const resolvedPricingTabs = getResolvedPricingTabs(emp);
                 const hasRRHH = getResolvedRRHHAccess(emp);
                 const hasCosts = getResolvedCostsAccess(emp);
                 const managesRRHH = Boolean(emp.canManageRRHH || resolvedPanelTabs.includes('rrhh_admin'));
                 const isPanelExpanded = expandedPanelEmpId === emp.id;
                 const isSalesExpanded = expandedSalesEmpId === emp.id;
+                const isPricingExpanded = expandedPricingEmpId === emp.id;
 
                 const resolvedSellerRole: 'vendedor' | 'local' | 'encargado' =
                   emp.sellerRole === 'encargado'
@@ -800,6 +884,32 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                         </button>
                       </td>
 
+                      {/* Precios & Cotizador Dropdown Checklist Trigger */}
+                      <td className="py-3.5 px-2.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedPricingEmpId(isPricingExpanded ? null : emp.id)}
+                          className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                            resolvedPricingTabs.length > 0
+                              ? 'bg-teal-800 border-teal-900 text-white hover:bg-teal-900'
+                              : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                          }`}
+                          title="Elegir pestañas del Módulo Precios, Proveedores & Cotizador permitidas"
+                        >
+                          <Calculator className="w-3.5 h-3.5" />
+                          <span className="tabular-nums">
+                            {resolvedPricingTabs.length > 0
+                              ? `Precios (${resolvedPricingTabs.length}/${ALL_PRICING_TAB_KEYS.length})`
+                              : 'Sin Precios'}
+                          </span>
+                          {isPricingExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </td>
+
                       {/* Panel de Control Dropdown Checklist Trigger */}
                       <td className="py-3.5 px-3 text-center">
                         <button
@@ -854,7 +964,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {/* Expandable Checklist Dropdown for Panel de Control Windows */}
                     {isPanelExpanded && (
                       <tr className="bg-[#FAF8F5]">
-                        <td colSpan={15} className="p-4 border-b border-[#DCD4C9]">
+                        <td colSpan={16} className="p-4 border-b border-[#DCD4C9]">
                           <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
@@ -946,7 +1056,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {/* Expandable Checklist Dropdown for Módulo Venta Sub-Tabs */}
                     {isSalesExpanded && (
                       <tr className="bg-[#FAF8F5]">
-                        <td colSpan={15} className="p-4 border-b border-[#DCD4C9]">
+                        <td colSpan={16} className="p-4 border-b border-[#DCD4C9]">
                           <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
                             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
@@ -1038,6 +1148,131 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                                           {tab.label}
                                         </span>
                                         <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-amber-50 border border-amber-200 text-amber-900 shrink-0">
+                                          {tab.badge}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] text-[#6F6860] block leading-tight mt-1">
+                                        {tab.description}
+                                      </span>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* Expandable Checklist Dropdown for Precios, Proveedores & Cotizador */}
+                    {isPricingExpanded && (
+                      <tr className="bg-[#FAF8F5]">
+                        <td colSpan={16} className="p-4 border-b border-[#DCD4C9]">
+                          <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
+                              <div>
+                                <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+                                  <Calculator className="w-4 h-4 text-teal-700" />
+                                  <span>
+                                    Permisos de Precios, Proveedores & Cotizador para {emp.name}
+                                  </span>
+                                </h4>
+                                <p className="text-[11px] text-[#6F6860] mt-0.5">
+                                  Los costos internos de compra solo son visibles si habilitás &ldquo;Proveedores & Costos&rdquo;.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetPricingPreset(
+                                      emp.id,
+                                      PRICING_SELLER_DEFAULT_TABS,
+                                      'Perfil Vendedor (Cotizador + Listas sin Costos)'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Solo Vendedor
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetPricingPreset(
+                                      emp.id,
+                                      ['cotizador', 'listas', 'editar_precios'],
+                                      'Perfil Encargado (+Editar Listas sin Costos)'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Encargado (+Editar)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetPricingPreset(
+                                      emp.id,
+                                      ALL_PRICING_TAB_KEYS,
+                                      'Acceso completo a Precios & Costos'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Todas
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetPricingPreset(
+                                      emp.id,
+                                      [],
+                                      'Módulo Precios & Cotizador deshabilitado'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Ninguna
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedPricingEmpId(null)}
+                                  className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Cerrar
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {PRICING_TAB_DEFINITIONS.map((tab) => {
+                                const checked = resolvedPricingTabs.includes(tab.key);
+                                return (
+                                  <label
+                                    key={tab.key}
+                                    className={`flex items-start gap-2.5 p-3 rounded-xs border cursor-pointer transition-colors ${
+                                      checked
+                                        ? 'bg-white border-teal-700 shadow-2xs'
+                                        : 'bg-[#FAF8F5] border-[#DCD4C9] hover:bg-white'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={isSaving}
+                                      checked={checked}
+                                      onChange={() => handleTogglePricingTab(emp.id, tab.key)}
+                                      className="mt-0.5 accent-teal-700 cursor-pointer"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <span className="text-xs font-bold text-[#18231C] leading-tight">
+                                          {tab.label}
+                                        </span>
+                                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-teal-50 border border-teal-200 text-teal-900 shrink-0">
                                           {tab.badge}
                                         </span>
                                       </div>

@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  CRMOrder,
   SalesBatchRecord,
   SalesCuentaCorrienteRecord,
   SalesGeneralRow,
@@ -8,10 +9,12 @@ import {
 } from '../../types';
 import {
   deleteSalesCuentaCorriente,
+  saveCRMOrder,
   saveSalesBatchesBulk,
   saveSalesCuentaCorriente,
   saveSalesCuentaCorrienteBulk,
   saveSalesHistorialCobrosBulk,
+  subscribeToCRMOrders,
 } from '../../services/firebase';
 import {
   formatARS,
@@ -20,6 +23,11 @@ import {
   SALES_CC_PAYMENT_METHODS,
   toSalesDisplayDate,
 } from '../../utils/salesHelpers';
+import {
+  ensureBranchOperatorSession,
+  resolveActorDisplayName,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
 import {
   CheckCircle2,
   Download,
@@ -54,10 +62,17 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   allRows,
   userSession,
 }) => {
+  const { employees, activeOperator } = useIndividualCollaborators();
   const [subView, setSubView] = useState<'activas' | 'historial'>('activas');
   const [search, setSearch] = useState('');
   const [isWorking, setIsWorking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
+
+  useEffect(() => {
+    const unsub = subscribeToCRMOrders((list) => setCrmOrders(list));
+    return () => unsub();
+  }, []);
 
   const filteredActive = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -171,6 +186,14 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       return;
     }
 
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para liquidar los cobros de Cuenta Corriente.'
+    );
+    if (!auth.ok) return;
+    const verifiedSettler = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+
     setIsWorking(true);
     setNotice(null);
     try {
@@ -178,6 +201,7 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       const settledHistory: SalesHistorialCobroRecord[] = [];
       const settledCCIds: string[] = [];
       const modifiedBatchesMap = new Map<string, SalesBatchRecord>();
+      const modifiedCrmOrdersMap = new Map<string, CRMOrder>();
 
       toSettle.forEach((ccRow) => {
         const compKey = String(ccRow.comprobante || '').trim().toUpperCase();
@@ -243,10 +267,59 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
           fechaPagoIso: payIso,
           medioPago: payMethod,
           observaciones: ccRow.observaciones || '',
-          settledBy: userSession.clientData?.fullName || userSession.email || 'Operador',
+          settledBy: verifiedSettler,
           settledAt: new Date().toISOString(),
         });
         settledCCIds.push(ccRow.id);
+
+        // Sincronizar cobro liquidado con Ficha CRM vinculada
+        const matchedOrd =
+          (ccRow.linkedCrmOrderId
+            ? crmOrders.find((o) => o.id === ccRow.linkedCrmOrderId)
+            : undefined) ||
+          crmOrders.find(
+            (o) =>
+              Array.isArray(o.linkedSalesInvoices) &&
+              o.linkedSalesInvoices.some(
+                (inv) => String(inv.comprobante || '').trim().toUpperCase() === compKey
+              )
+          );
+        if (matchedOrd) {
+          const baseOrd = modifiedCrmOrdersMap.get(matchedOrd.id) || matchedOrd;
+          const paidDelta = Math.max(0, Number(ccRow.montoDeuda) || 0);
+          const nextAmountPaid = Math.round(((Number(baseOrd.amountPaid) || 0) + paidDelta) * 100) / 100;
+          const refTotal = Math.max(
+            Number(baseOrd.totalInvoiced) || 0,
+            Number(baseOrd.totalEstimated) || 0
+          );
+          const nextPaymentStatus: 'pendiente' | 'parcial' | 'total' =
+            nextAmountPaid <= 0
+              ? 'pendiente'
+              : (refTotal > 0 && nextAmountPaid >= refTotal) || refTotal === 0
+              ? 'total'
+              : 'parcial';
+
+          const nextLinkedInvoices = Array.isArray(baseOrd.linkedSalesInvoices)
+            ? baseOrd.linkedSalesInvoices.map((inv) =>
+                String(inv.comprobante || '').trim().toUpperCase() === compKey
+                  ? {
+                      ...inv,
+                      montoPagado: Math.round(((Number(inv.montoPagado) || 0) + paidDelta) * 100) / 100,
+                    }
+                  : inv
+              )
+            : baseOrd.linkedSalesInvoices;
+
+          modifiedCrmOrdersMap.set(matchedOrd.id, {
+            ...baseOrd,
+            amountPaid: nextAmountPaid,
+            paymentStatus: nextPaymentStatus,
+            paidAt: new Date().toISOString(),
+            paymentMethod: ccRow.medioPago || baseOrd.paymentMethod || 'Transferencia',
+            linkedSalesInvoices: nextLinkedInvoices,
+            updatedAt: new Date().toISOString(),
+          });
+        }
       });
 
       if (modifiedBatchesMap.size > 0) {
@@ -255,12 +328,20 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       if (settledHistory.length > 0) {
         await saveSalesHistorialCobrosBulk(settledHistory);
       }
+      if (modifiedCrmOrdersMap.size > 0) {
+        await Promise.all(
+          Array.from(modifiedCrmOrdersMap.values()).map((ord) => saveCRMOrder(ord))
+        );
+      }
       for (const id of settledCCIds) {
         await deleteSalesCuentaCorriente(id);
       }
 
       setNotice(
-        `✅ ¡COBRO LIQUIDADO! Se procesaron ${settledHistory.length} comprobantes, se actualizó Base_General y pasaron a Historial_Cobros.`
+        `✅ ¡COBRO LIQUIDADO! Se procesaron ${settledHistory.length} comprobantes, se actualizó Base_General y pasaron a Historial_Cobros.` +
+          (modifiedCrmOrdersMap.size > 0
+            ? ` Además se actualizaron los pagos en ${modifiedCrmOrdersMap.size} ficha(s) de Gestión CRM.`
+            : '')
       );
     } finally {
       setIsWorking(false);
