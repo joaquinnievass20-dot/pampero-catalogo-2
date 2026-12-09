@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { UserSession, ThemeConfig, InternalChatThread, PriceQuoteRecord, SalesCashWithdrawalRecord } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, Sparkles } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History } from 'lucide-react';
 import { subscribeToFirestoreEmployees, subscribeToSalesCashWithdrawals } from '../services/firebase';
 import { subscribeToPriceQuotes } from '../services/pricingFirebase';
 import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes } from '../utils/permissions';
@@ -499,7 +499,7 @@ export const HubView: React.FC<HubViewProps> = ({
               className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-[#FDB813]/15 hover:bg-[#FDB813]/25 text-[#FDB813] text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border border-[#FDB813]/40"
               title={`Actualización ${CURRENT_APP_VERSION} (${CURRENT_RELEASE_DATE}) · Ver novedades`}
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <History className="w-3.5 h-3.5 shrink-0" />
               <span className="font-mono">{CURRENT_APP_VERSION}</span>
               <span className="hidden lg:inline text-[10px] opacity-90">· Novedades</span>
               {hasUnseenUpdate && (
@@ -867,7 +867,7 @@ export const HubView: React.FC<HubViewProps> = ({
         >
           <div className="flex items-center gap-2.5 text-center sm:text-left flex-wrap justify-center sm:justify-start">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] font-mono text-[11px] font-black uppercase tracking-wider shrink-0">
-              <Sparkles className="w-3 h-3" />
+              <History className="w-3 h-3" />
               <span>Actualización {CURRENT_APP_VERSION}</span>
             </span>
             <span className={`font-semibold ${isHubPageDark ? 'text-neutral-200' : 'text-[#18231C]'}`}>

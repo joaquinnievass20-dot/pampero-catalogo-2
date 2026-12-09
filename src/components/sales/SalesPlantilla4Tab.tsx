@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   PriceListItem,
   SalesCuentaCorrienteRecord,
@@ -21,9 +21,12 @@ import {
   Building2,
   Clock,
   DollarSign,
+  Download,
   PackageX,
   Percent,
   Receipt,
+  Search,
+  Store,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -36,6 +39,8 @@ interface SalesPlantilla4TabProps {
   historialCobros: SalesHistorialCobroRecord[];
   liqProfiles: SalesLiqColaboradorProfile[];
   priceListItems: PriceListItem[];
+  branchNames?: string[];
+  selectedGlobalBranch?: string;
   appearanceConfig?: SalesModuleAppearanceConfig;
 }
 
@@ -72,6 +77,8 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
   historialCobros,
   liqProfiles,
   priceListItems,
+  branchNames = [],
+  selectedGlobalBranch = 'TODOS',
   appearanceConfig,
 }) => {
   const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
@@ -79,9 +86,27 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
   const primaryColor = app.primaryColor || '#FDB813';
   const todayIso = getTodayIsoLocal();
 
-  const [deadStockDays, setDeadStockDays] = useState<30 | 60 | 90>(60);
+  const [deadStockDays, setDeadStockDays] = useState<30 | 60 | 90 | 180 | 0>(60);
+  const [deadStockLocal, setDeadStockLocal] = useState<string>(
+    selectedGlobalBranch && selectedGlobalBranch !== 'TODOS'
+      ? normalizeSalesLocal(selectedGlobalBranch)
+      : 'TODOS'
+  );
+  const [deadStockStatus, setDeadStockStatus] = useState<'all_slow' | 'zero' | 'low'>('all_slow');
+  const [lowSalesThreshold, setLowSalesThreshold] = useState<number>(3);
   const [deadStockSector, setDeadStockSector] = useState<string>('TODOS');
+  const [deadStockSearch, setDeadStockSearch] = useState<string>('');
+  const [deadStockSort, setDeadStockSort] = useState<'units_asc' | 'days_desc' | 'price_desc'>('units_asc');
+  const [deadStockVisibleCount, setDeadStockVisibleCount] = useState<number>(50);
   const [selectedLiqProfileId, setSelectedLiqProfileId] = useState<string>(liqProfiles[0]?.id || '');
+
+  useEffect(() => {
+    if (selectedGlobalBranch && selectedGlobalBranch !== 'TODOS') {
+      setDeadStockLocal(normalizeSalesLocal(selectedGlobalBranch));
+    } else {
+      setDeadStockLocal('TODOS');
+    }
+  }, [selectedGlobalBranch]);
 
   // =========================================================================
   // 1. TICKET PROMEDIO, UPT (PRENDAS POR TICKET) Y TASA DE CONVERSIÓN REAL
@@ -416,88 +441,361 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
   }, [cuentaCorriente, historialCobros, todayIso]);
 
   // =========================================================================
-  // 4. PRODUCTOS SIN MOVIMIENTO / BAJA ROTACIÓN (30 / 60 / 90 DÍAS)
+  // 4. PRODUCTOS SIN VENTA O MUY POCA VENTA POR LOCAL
   // =========================================================================
   const deadStockStats = useMemo(() => {
-    const activeItems = priceListItems.filter((item) => !item.hidden);
-    const sectors = Array.from(new Set(activeItems.map((i) => String(i.sector || 'OTROS')))).sort();
-
-    // Índice de última fecha de venta y unidades vendidas en el rango elegido
-    const lastSaleByCode = new Map<string, string>();
-    const lastSaleByName = new Map<string, string>();
-    const unitsInWindowByCode = new Map<string, number>();
-    const unitsInWindowByName = new Map<string, number>();
-
+    // 1) Locales disponibles (combinando branchNames configurados + locales presentes en ventas)
+    const localsSet = new Set<string>();
+    branchNames.forEach((b) => {
+      const n = normalizeSalesLocal(b);
+      if (n && n !== 'SIN LOCAL') localsSet.add(n);
+    });
     allRows.forEach((r) => {
-      const code = (r.codigo || '').trim().toUpperCase();
-      const name = fixUtf8Encoding(r.detalle || '').trim().toUpperCase();
-      const d = (r.dateIso || '').slice(0, 10);
-      const qty = Math.max(0, Number(r.cantidad) || 0);
-      const age = d ? daysBetweenIso(d, todayIso) : 9999;
+      const n = normalizeSalesLocal(r.local || '');
+      if (n && n !== 'SIN LOCAL') localsSet.add(n);
+    });
+    if (localsSet.size === 0) {
+      localsSet.add('CIUDAD');
+      localsSet.add('LUJAN DE CUYO');
+      localsSet.add('MAIPU');
+    }
+    const availableLocals = Array.from(localsSet).sort((a, b) => a.localeCompare(b, 'es'));
 
-      if (code) {
-        if (!lastSaleByCode.has(code) || d > (lastSaleByCode.get(code) || '')) {
-          lastSaleByCode.set(code, d);
+    // 2) Universo completo de productos: Lista de Precios / Base Producto + cualquier producto vendido en historial
+    interface CatalogEntry {
+      key: string;
+      code: string;
+      codeNorm: string;
+      name: string;
+      nameNorm: string;
+      sector: string;
+      lista: number;
+    }
+
+    const catalogMap = new Map<string, CatalogEntry>();
+    const codeToCatalogKey = new Map<string, string>();
+    const nameToCatalogKey = new Map<string, string>();
+
+    priceListItems
+      .filter((item) => !item.hidden)
+      .forEach((item) => {
+        const code = String(item.code || '').trim();
+        const codeNorm = code.toUpperCase();
+        const name = fixUtf8Encoding(item.name || '').trim();
+        const nameNorm = name.toUpperCase();
+        if (!codeNorm && !nameNorm) return;
+        const key = codeNorm || `NAME::${nameNorm}`;
+        if (!catalogMap.has(key)) {
+          catalogMap.set(key, {
+            key,
+            code: code || '—',
+            codeNorm,
+            name: name || code || 'Sin nombre',
+            nameNorm,
+            sector: fixUtf8Encoding(String(item.sector || 'OTROS')).trim() || 'OTROS',
+            lista: Number(item.lista || item.publico || 0),
+          });
+          if (codeNorm) codeToCatalogKey.set(codeNorm, key);
+          if (nameNorm) nameToCatalogKey.set(nameNorm, key);
         }
-        if (age <= deadStockDays) {
-          unitsInWindowByCode.set(code, (unitsInWindowByCode.get(code) || 0) + qty);
-        }
+      });
+
+    // Incorporar artículos que hayan tenido ventas históricas aunque no estén cargados en lista de precios
+    allRows.forEach((r) => {
+      const code = String(r.codigo || '').trim();
+      const codeNorm = code.toUpperCase();
+      const name = fixUtf8Encoding(r.detalle || '').trim();
+      const nameNorm = name.toUpperCase();
+      if (!codeNorm && !nameNorm) return;
+      if (
+        (codeNorm && codeToCatalogKey.has(codeNorm)) ||
+        (nameNorm && nameToCatalogKey.has(nameNorm))
+      ) {
+        return;
       }
-      if (name) {
-        if (!lastSaleByName.has(name) || d > (lastSaleByName.get(name) || '')) {
-          lastSaleByName.set(name, d);
-        }
-        if (age <= deadStockDays) {
-          unitsInWindowByName.set(name, (unitsInWindowByName.get(name) || 0) + qty);
-        }
+      const key = codeNorm || `NAME::${nameNorm}`;
+      if (!catalogMap.has(key)) {
+        const qty = Math.max(1, Number(r.cantidad) || 1);
+        const unitPrice = (Number(r.total) || 0) / qty;
+        catalogMap.set(key, {
+          key,
+          code: code || '—',
+          codeNorm,
+          name: name || code || 'Artículo histórico',
+          nameNorm,
+          sector: 'HISTÓRICO VENTAS',
+          lista: unitPrice > 0 ? Math.round(unitPrice) : 0,
+        });
+        if (codeNorm) codeToCatalogKey.set(codeNorm, key);
+        if (nameNorm) nameToCatalogKey.set(nameNorm, key);
       }
     });
 
-    const filteredCatalog = activeItems.filter(
-      (i) => deadStockSector === 'TODOS' || String(i.sector) === deadStockSector
+    const allCatalog = Array.from(catalogMap.values());
+    const sectors = Array.from(new Set(allCatalog.map((i) => i.sector))).sort((a, b) =>
+      a.localeCompare(b, 'es')
     );
 
-    const zeroMovement: Array<{
+    // 3) Indexar ventas por producto y por local (unidades en ventana, facturación y última venta)
+    interface SalesBucket {
+      units: number;
+      revenue: number;
+      lastSaleDate: string;
+    }
+
+    const salesByProductLocal = new Map<string, Map<string, SalesBucket>>();
+    const salesByProductGlobal = new Map<string, SalesBucket>();
+
+    allRows.forEach((r) => {
+      const codeNorm = String(r.codigo || '').trim().toUpperCase();
+      const nameNorm = fixUtf8Encoding(r.detalle || '').trim().toUpperCase();
+      const productKey =
+        (codeNorm && codeToCatalogKey.get(codeNorm)) ||
+        (nameNorm && nameToCatalogKey.get(nameNorm));
+      if (!productKey) return;
+
+      const local = normalizeSalesLocal(r.local || '');
+      const d = (r.dateIso || '').slice(0, 10);
+      const qty = Math.max(0, Number(r.cantidad) || 0);
+      const rev = Math.max(0, Number(r.total) || 0);
+      const inWindow = deadStockDays === 0 || (d ? daysBetweenIso(d, todayIso) <= deadStockDays : false);
+
+      // Global bucket
+      const gCur = salesByProductGlobal.get(productKey) || { units: 0, revenue: 0, lastSaleDate: '' };
+      if (d && (!gCur.lastSaleDate || d > gCur.lastSaleDate)) gCur.lastSaleDate = d;
+      if (inWindow) {
+        gCur.units += qty;
+        gCur.revenue += rev;
+      }
+      salesByProductGlobal.set(productKey, gCur);
+
+      // Local bucket
+      if (local && local !== 'SIN LOCAL') {
+        let localMap = salesByProductLocal.get(productKey);
+        if (!localMap) {
+          localMap = new Map<string, SalesBucket>();
+          salesByProductLocal.set(productKey, localMap);
+        }
+        const lCur = localMap.get(local) || { units: 0, revenue: 0, lastSaleDate: '' };
+        if (d && (!lCur.lastSaleDate || d > lCur.lastSaleDate)) lCur.lastSaleDate = d;
+        if (inWindow) {
+          lCur.units += qty;
+          lCur.revenue += rev;
+        }
+        localMap.set(local, lCur);
+      }
+    });
+
+    const sectorFilteredCatalog = allCatalog.filter(
+      (i) => deadStockSector === 'TODOS' || i.sector === deadStockSector
+    );
+
+    // 4) Resumen gráfico por local (Sin venta / Muy poca venta / Rotación activa)
+    const branchSummary = availableLocals.map((local) => {
+      let zeroCount = 0;
+      let lowCount = 0;
+      let activeCount = 0;
+      sectorFilteredCatalog.forEach((item) => {
+        const u = salesByProductLocal.get(item.key)?.get(local)?.units || 0;
+        if (u === 0) zeroCount += 1;
+        else if (u <= lowSalesThreshold) lowCount += 1;
+        else activeCount += 1;
+      });
+      const total = sectorFilteredCatalog.length;
+      return {
+        local,
+        zeroCount,
+        lowCount,
+        activeCount,
+        total,
+        zeroPct: total > 0 ? (zeroCount / total) * 100 : 0,
+        lowPct: total > 0 ? (lowCount / total) * 100 : 0,
+        activePct: total > 0 ? (activeCount / total) * 100 : 0,
+      };
+    });
+
+    // 5) Lista detallada según local seleccionado, estado, umbral y búsqueda
+    const q = deadStockSearch.trim().toLowerCase();
+    const isSpecificLocal = deadStockLocal !== 'TODOS' && availableLocals.includes(deadStockLocal);
+
+    const rows: Array<{
+      key: string;
       code: string;
       name: string;
       sector: string;
       lista: number;
+      units: number;
+      revenue: number;
+      otherLocalsUnits: number;
+      unitsByLocal: Record<string, number>;
       lastSaleDate: string;
       daysSinceSale: number | null;
+      status: 'zero' | 'low' | 'active';
     }> = [];
 
-    let withMovementCount = 0;
+    let zeroCountScope = 0;
+    let lowCountScope = 0;
+    let activeCountScope = 0;
 
-    filteredCatalog.forEach((item) => {
-      const c = (item.code || '').trim().toUpperCase();
-      const n = fixUtf8Encoding(item.name || '').trim().toUpperCase();
-      const soldInWindow = (c ? unitsInWindowByCode.get(c) || 0 : 0) + (n ? unitsInWindowByName.get(n) || 0 : 0);
-      if (soldInWindow > 0) {
-        withMovementCount += 1;
-      } else {
-        const lastD = (c && lastSaleByCode.get(c)) || (n && lastSaleByName.get(n)) || '';
-        zeroMovement.push({
-          code: item.code || '—',
-          name: fixUtf8Encoding(item.name || ''),
-          sector: String(item.sector || 'OTROS'),
-          lista: Number(item.lista || item.publico || 0),
-          lastSaleDate: lastD,
-          daysSinceSale: lastD ? daysBetweenIso(lastD, todayIso) : null,
-        });
+    sectorFilteredCatalog.forEach((item) => {
+      const localMap = salesByProductLocal.get(item.key);
+      const gBucket = salesByProductGlobal.get(item.key);
+      const unitsByLocal: Record<string, number> = {};
+      availableLocals.forEach((loc) => {
+        unitsByLocal[loc] = localMap?.get(loc)?.units || 0;
+      });
+
+      const targetBucket = isSpecificLocal ? localMap?.get(deadStockLocal) : gBucket;
+      const units = targetBucket?.units || 0;
+      const revenue = targetBucket?.revenue || 0;
+      const lastSaleDate = targetBucket?.lastSaleDate || '';
+      const otherLocalsUnits = isSpecificLocal
+        ? Math.max(0, (gBucket?.units || 0) - units)
+        : 0;
+
+      const status: 'zero' | 'low' | 'active' =
+        units === 0 ? 'zero' : units <= lowSalesThreshold ? 'low' : 'active';
+
+      if (status === 'zero') zeroCountScope += 1;
+      else if (status === 'low') lowCountScope += 1;
+      else activeCountScope += 1;
+
+      if (deadStockStatus === 'all_slow' && status === 'active') return;
+      if (deadStockStatus === 'zero' && status !== 'zero') return;
+      if (deadStockStatus === 'low' && status !== 'low') return;
+
+      if (q) {
+        const hay = `${item.code} ${item.name} ${item.sector}`.toLowerCase();
+        if (!hay.includes(q)) return;
       }
+
+      rows.push({
+        key: item.key,
+        code: item.code,
+        name: item.name,
+        sector: item.sector,
+        lista: item.lista,
+        units,
+        revenue,
+        otherLocalsUnits,
+        unitsByLocal,
+        lastSaleDate,
+        daysSinceSale: lastSaleDate ? daysBetweenIso(lastSaleDate, todayIso) : null,
+        status,
+      });
     });
 
-    zeroMovement.sort((a, b) => (b.daysSinceSale ?? 9999) - (a.daysSinceSale ?? 9999));
+    rows.sort((a, b) => {
+      if (deadStockSort === 'units_asc') {
+        if (a.units !== b.units) return a.units - b.units;
+        return (b.daysSinceSale ?? 99999) - (a.daysSinceSale ?? 99999);
+      }
+      if (deadStockSort === 'days_desc') {
+        const da = a.daysSinceSale ?? 99999;
+        const db = b.daysSinceSale ?? 99999;
+        if (da !== db) return db - da;
+        return a.units - b.units;
+      }
+      if (b.lista !== a.lista) return b.lista - a.lista;
+      return a.units - b.units;
+    });
 
     return {
+      availableLocals,
       sectors,
-      totalCatalog: filteredCatalog.length,
-      withMovementCount,
-      zeroMovementCount: zeroMovement.length,
-      rotationPct: filteredCatalog.length > 0 ? (withMovementCount / filteredCatalog.length) * 100 : 0,
-      items: zeroMovement.slice(0, 40),
+      branchSummary,
+      totalCatalog: sectorFilteredCatalog.length,
+      zeroCountScope,
+      lowCountScope,
+      activeCountScope,
+      rotationPct:
+        sectorFilteredCatalog.length > 0
+          ? ((activeCountScope + lowCountScope) / sectorFilteredCatalog.length) * 100
+          : 0,
+      isSpecificLocal,
+      allFilteredRows: rows,
+      items: rows.slice(0, deadStockVisibleCount),
     };
-  }, [priceListItems, allRows, deadStockDays, deadStockSector, todayIso]);
+  }, [
+    priceListItems,
+    allRows,
+    branchNames,
+    deadStockDays,
+    deadStockLocal,
+    deadStockStatus,
+    lowSalesThreshold,
+    deadStockSector,
+    deadStockSearch,
+    deadStockSort,
+    deadStockVisibleCount,
+    todayIso,
+  ]);
+
+  const handleExportSlowProductsCsv = () => {
+    if (deadStockStats.allFilteredRows.length === 0) return;
+    const esc = (v: string | number) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const periodLabel = deadStockDays === 0 ? 'Todo_el_historial' : `Ultimos_${deadStockDays}d`;
+    const localLabel = deadStockLocal === 'TODOS' ? 'Todos_los_locales' : deadStockLocal.replace(/\s+/g, '_');
+
+    const headers = deadStockStats.isSpecificLocal
+      ? [
+          'Código',
+          'Artículo',
+          'Rubro',
+          'Estado',
+          `Unidades (${deadStockLocal})`,
+          `Facturación (${deadStockLocal})`,
+          'Unidades Otros Locales',
+          'Precio Lista',
+          `Última Venta (${deadStockLocal})`,
+        ]
+      : [
+          'Código',
+          'Artículo',
+          'Rubro',
+          'Estado',
+          'Unidades Totales',
+          ...deadStockStats.availableLocals.map((l) => `Unidades ${l}`),
+          'Precio Lista',
+          'Última Venta',
+        ];
+
+    const csvRows = [headers.map(esc).join(';')];
+    deadStockStats.allFilteredRows.forEach((item) => {
+      const estadoTxt = item.status === 'zero' ? 'Sin venta (0 u.)' : `Muy poca venta (${item.units} u.)`;
+      const rowData = deadStockStats.isSpecificLocal
+        ? [
+            item.code,
+            item.name,
+            item.sector,
+            estadoTxt,
+            item.units,
+            Math.round(item.revenue),
+            item.otherLocalsUnits,
+            Math.round(item.lista),
+            item.lastSaleDate || 'Sin registro',
+          ]
+        : [
+            item.code,
+            item.name,
+            item.sector,
+            estadoTxt,
+            item.units,
+            ...deadStockStats.availableLocals.map((l) => item.unitsByLocal[l] || 0),
+            Math.round(item.lista),
+            item.lastSaleDate || 'Sin registro',
+          ];
+      csvRows.push(rowData.map(esc).join(';'));
+    });
+
+    const blob = new Blob(['\uFEFF' + csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Baja_Rotacion_${localLabel}_${periodLabel}_${todayIso}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // =========================================================================
   // 5. EVOLUCIÓN LIQ_COLABORADOR & AMORTIZACIÓN DE CAPITAL USD
@@ -1043,80 +1341,380 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
         </div>
       </div>
 
-      {/* FILA 5: PRODUCTOS SIN MOVIMIENTO / BAJA ROTACIÓN */}
-      <div style={{ backgroundColor: cardBg }} className="border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-2.5">
+      {/* FILA 5: PRODUCTOS SIN VENTA O MUY POCA VENTA POR LOCAL */}
+      <div style={{ backgroundColor: cardBg }} className="border border-white/10 rounded-xs p-4 space-y-4 min-w-0">
+        {/* Header + Export */}
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-3">
           <div>
-            <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-2">
-              <PackageX className="w-4 h-4 text-amber-400" />
-              Productos sin Movimiento / Baja Rotación
+            <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white flex items-center gap-2">
+              <PackageX className="w-4 h-4 text-[#FDB813]" />
+              Productos Sin Venta o Muy Poca Venta por Local
             </h4>
-            <p className="text-[11px] text-neutral-400 tabular-nums">
-              {deadStockStats.zeroMovementCount} de {deadStockStats.totalCatalog} artículos activos sin ventas en los últimos {deadStockDays} días (rotación activa: {deadStockStats.rotationPct.toFixed(1)}%)
+            <p className="text-[11px] text-neutral-400 tabular-nums mt-0.5">
+              {deadStockLocal === 'TODOS' ? 'Consolidado de todos los locales' : `Local ${deadStockLocal}`} ·{' '}
+              <strong className="text-rose-400">{deadStockStats.zeroCountScope} sin venta (0 u.)</strong> ·{' '}
+              <strong className="text-amber-300">
+                {deadStockStats.lowCountScope} con muy poca venta (1–{lowSalesThreshold} u.)
+              </strong>{' '}
+              · <strong className="text-emerald-400">{deadStockStats.activeCountScope} con rotación activa</strong>{' '}
+              ({deadStockDays === 0 ? 'todo el historial' : `últimos ${deadStockDays} días`})
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {/* Período */}
             <div className="flex items-center bg-[#1B1B1B] border border-white/15 rounded-xs p-0.5 text-[10px] font-black">
-              {([30, 60, 90] as const).map((d) => (
+              {([
+                { v: 30 as const, l: '30d' },
+                { v: 60 as const, l: '60d' },
+                { v: 90 as const, l: '90d' },
+                { v: 180 as const, l: '180d' },
+                { v: 0 as const, l: 'Todo' },
+              ]).map((p) => (
                 <button
-                  key={d}
+                  key={p.v}
                   type="button"
-                  onClick={() => setDeadStockDays(d)}
-                  className={`px-2.5 py-1 rounded-xs cursor-pointer transition-colors ${
-                    deadStockDays === d ? 'bg-[#FDB813] text-[#18231C]' : 'text-neutral-300 hover:text-white'
+                  onClick={() => setDeadStockDays(p.v)}
+                  className={`px-2 py-1 rounded-xs cursor-pointer transition-colors ${
+                    deadStockDays === p.v ? 'bg-[#FDB813] text-[#18231C]' : 'text-neutral-300 hover:text-white'
                   }`}
                 >
-                  {d} días
+                  {p.l}
                 </button>
               ))}
             </div>
-            <select
-              value={deadStockSector}
-              onChange={(e) => setDeadStockSector(e.target.value)}
-              className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-white outline-none"
+            <button
+              type="button"
+              onClick={handleExportSlowProductsCsv}
+              disabled={deadStockStats.allFilteredRows.length === 0}
+              className="px-2.5 py-1.5 rounded-xs bg-[#252525] hover:bg-white/15 disabled:opacity-40 border border-white/15 text-[10px] font-black uppercase tracking-wider text-[#FDB813] flex items-center gap-1.5 cursor-pointer transition-colors"
+              title="Descargar esta lista en formato Excel / CSV"
             >
-              <option value="TODOS">Todos los rubros</option>
-              {deadStockStats.sectors.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+              <Download className="w-3.5 h-3.5" />
+              <span>Exportar CSV ({deadStockStats.allFilteredRows.length})</span>
+            </button>
           </div>
         </div>
 
+        {/* Gráfico Comparativo por Local (clickeable para filtrar la tabla) */}
+        <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
+              <Store className="w-3.5 h-3.5 text-[#FDB813]" />
+              Comparativo de Baja Rotación por Local (clic en un local para filtrar la lista)
+            </span>
+            <div className="flex flex-wrap items-center gap-3 text-[10px] font-bold">
+              <span className="flex items-center gap-1 text-rose-300">
+                <span className="w-2.5 h-2.5 rounded-xs bg-rose-500 inline-block" /> Sin venta (0 u.)
+              </span>
+              <span className="flex items-center gap-1 text-amber-300">
+                <span className="w-2.5 h-2.5 rounded-xs bg-amber-400 inline-block" /> Muy poca venta (1–{lowSalesThreshold} u.)
+              </span>
+              <span className="flex items-center gap-1 text-emerald-300">
+                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> Rotación activa (&gt;{lowSalesThreshold} u.)
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {deadStockStats.branchSummary.map((b) => {
+              const isSelected = deadStockLocal === b.local;
+              return (
+                <button
+                  key={b.local}
+                  type="button"
+                  onClick={() => {
+                    setDeadStockLocal(isSelected ? 'TODOS' : b.local);
+                    setDeadStockVisibleCount(50);
+                  }}
+                  className={`text-left p-3 rounded-xs border transition-all cursor-pointer space-y-2 ${
+                    isSelected
+                      ? 'bg-[#252525] border-[#FDB813] shadow-sm'
+                      : 'bg-[#121212] border-white/10 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black uppercase text-white truncate">{b.local}</span>
+                    <span className="text-[10px] font-mono font-bold text-neutral-400 tabular-nums shrink-0">
+                      {b.zeroCount + b.lowCount} de {b.total} art.
+                    </span>
+                  </div>
+
+                  {/* Barra apilada Rojo / Ámbar / Verde */}
+                  <div className="w-full h-3 bg-black/60 rounded-xs overflow-hidden flex">
+                    {b.zeroPct > 0 && (
+                      <div
+                        style={{ width: `${b.zeroPct}%` }}
+                        className="h-full bg-rose-500/90"
+                        title={`Sin venta: ${b.zeroCount} artículos (${b.zeroPct.toFixed(1)}%)`}
+                      />
+                    )}
+                    {b.lowPct > 0 && (
+                      <div
+                        style={{ width: `${b.lowPct}%` }}
+                        className="h-full bg-amber-400/90"
+                        title={`Muy poca venta (1–${lowSalesThreshold} u.): ${b.lowCount} artículos (${b.lowPct.toFixed(1)}%)`}
+                      />
+                    )}
+                    {b.activePct > 0 && (
+                      <div
+                        style={{ width: `${b.activePct}%` }}
+                        className="h-full bg-emerald-500/85"
+                        title={`Rotación activa: ${b.activeCount} artículos (${b.activePct.toFixed(1)}%)`}
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
+                    <span className="text-rose-400 font-bold">0 u.: {b.zeroCount}</span>
+                    <span className="text-amber-300 font-bold">
+                      1–{lowSalesThreshold} u.: {b.lowCount}
+                    </span>
+                    <span className="text-emerald-400 font-bold">
+                      &gt;{lowSalesThreshold} u.: {b.activeCount}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Barra de Filtros de la Lista */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Selector de Local */}
+          <select
+            value={deadStockLocal}
+            onChange={(e) => {
+              setDeadStockLocal(e.target.value);
+              setDeadStockVisibleCount(50);
+            }}
+            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-white outline-none cursor-pointer"
+          >
+            <option value="TODOS">Local: Todos (comparar columnas)</option>
+            {deadStockStats.availableLocals.map((loc) => (
+              <option key={loc} value={loc}>
+                Local: {loc}
+              </option>
+            ))}
+          </select>
+
+          {/* Selector de Estado */}
+          <div className="flex items-center bg-[#1B1B1B] border border-white/15 rounded-xs p-0.5 text-[10px] font-black">
+            {([
+              { id: 'all_slow' as const, label: 'Sin venta + Muy poca' },
+              { id: 'zero' as const, label: 'Solo 0 ventas' },
+              { id: 'low' as const, label: `Solo 1–${lowSalesThreshold} u.` },
+            ]).map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => {
+                  setDeadStockStatus(st.id);
+                  setDeadStockVisibleCount(50);
+                }}
+                className={`px-2 py-1 rounded-xs cursor-pointer transition-colors ${
+                  deadStockStatus === st.id ? 'bg-[#FDB813] text-[#18231C]' : 'text-neutral-300 hover:text-white'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Umbral de "Muy poca venta" */}
+          <select
+            value={lowSalesThreshold}
+            onChange={(e) => setLowSalesThreshold(Number(e.target.value) || 3)}
+            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-amber-300 outline-none cursor-pointer"
+            title="Definir cuántas unidades se consideran muy poca venta"
+          >
+            <option value={1}>Poca venta: ≤ 1 u.</option>
+            <option value={2}>Poca venta: ≤ 2 u.</option>
+            <option value={3}>Poca venta: ≤ 3 u.</option>
+            <option value={5}>Poca venta: ≤ 5 u.</option>
+            <option value={10}>Poca venta: ≤ 10 u.</option>
+          </select>
+
+          {/* Rubro */}
+          <select
+            value={deadStockSector}
+            onChange={(e) => {
+              setDeadStockSector(e.target.value);
+              setDeadStockVisibleCount(50);
+            }}
+            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-white outline-none cursor-pointer"
+          >
+            <option value="TODOS">Todos los rubros</option>
+            {deadStockStats.sectors.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+
+          {/* Orden */}
+          <select
+            value={deadStockSort}
+            onChange={(e) => setDeadStockSort(e.target.value as any)}
+            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-neutral-200 outline-none cursor-pointer"
+          >
+            <option value="units_asc">Orden: Menos vendidos primero</option>
+            <option value="days_desc">Orden: Más días sin vender</option>
+            <option value="price_desc">Orden: Mayor precio lista</option>
+          </select>
+
+          {/* Buscador */}
+          <div className="relative flex-1 min-w-[180px]">
+            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2" />
+            <input
+              type="text"
+              value={deadStockSearch}
+              onChange={(e) => setDeadStockSearch(e.target.value)}
+              placeholder="Buscar código o artículo..."
+              className="w-full pl-8 pr-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs text-white placeholder:text-neutral-500 outline-none focus:border-[#FDB813]"
+            />
+          </div>
+        </div>
+
+        {/* Tabla Detallada */}
         {deadStockStats.items.length === 0 ? (
-          <p className="text-xs text-emerald-400 py-6 text-center font-bold">
-            Todos los artículos de la lista registraron ventas en los últimos {deadStockDays} días.
+          <p className="text-xs text-emerald-400 py-8 text-center font-bold bg-[#1B1B1B] rounded-xs border border-white/10">
+            No se encontraron productos con ese criterio de baja rotación en el período seleccionado.
           </p>
         ) : (
-          <div className="overflow-x-auto max-h-60 overflow-y-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 sticky top-0">
-                <tr>
-                  <th className="py-2 px-2.5 text-left">Código</th>
-                  <th className="py-2 px-2.5 text-left">Artículo</th>
-                  <th className="py-2 px-2.5 text-left">Rubro</th>
-                  <th className="py-2 px-2.5 text-right">Precio Lista</th>
-                  <th className="py-2 px-2.5 text-right">Última Venta</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {deadStockStats.items.map((item, idx) => (
-                  <tr key={`${item.code}_${idx}`} className="hover:bg-white/5">
-                    <td className="py-1.5 px-2.5 font-mono text-neutral-300">{item.code}</td>
-                    <td className="py-1.5 px-2.5 font-semibold text-white">{item.name}</td>
-                    <td className="py-1.5 px-2.5 text-neutral-400">{item.sector}</td>
-                    <td className="py-1.5 px-2.5 text-right font-mono tabular-nums text-[#FDB813]">
-                      {formatARS(item.lista)}
-                    </td>
-                    <td className="py-1.5 px-2.5 text-right font-mono tabular-nums text-rose-400">
-                      {item.lastSaleDate ? `Hace ${item.daysSinceSale}d (${item.lastSaleDate})` : 'Sin registro'}
-                    </td>
+          <div className="space-y-2">
+            <div className="overflow-x-auto max-h-[380px] overflow-y-auto border border-white/10 rounded-xs">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1B1B1B] text-[10px] font-black uppercase text-neutral-300 sticky top-0 z-10">
+                  <tr>
+                    <th className="py-2 px-2.5 text-left">Código</th>
+                    <th className="py-2 px-2.5 text-left">Artículo</th>
+                    <th className="py-2 px-2 text-left">Rubro</th>
+                    <th className="py-2 px-2 text-center">Estado</th>
+                    {deadStockStats.isSpecificLocal ? (
+                      <>
+                        <th className="py-2 px-2 text-right">Unid. {deadStockLocal}</th>
+                        <th className="py-2 px-2 text-right">Ventas $</th>
+                        <th className="py-2 px-2 text-right" title="Unidades vendidas en los otros locales durante el mismo período">
+                          Otros Locales
+                        </th>
+                      </>
+                    ) : (
+                      <>
+                        <th className="py-2 px-2 text-right">Total Unid.</th>
+                        {deadStockStats.availableLocals.map((loc) => (
+                          <th key={loc} className="py-2 px-2 text-right whitespace-nowrap">
+                            {loc}
+                          </th>
+                        ))}
+                      </>
+                    )}
+                    <th className="py-2 px-2 text-right">Precio Lista</th>
+                    <th className="py-2 px-2.5 text-right">Última Venta</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {deadStockStats.items.map((item) => (
+                    <tr key={item.key} className="hover:bg-white/5">
+                      <td className="py-1.5 px-2.5 font-mono text-neutral-300 whitespace-nowrap">
+                        {item.code}
+                      </td>
+                      <td className="py-1.5 px-2.5 font-semibold text-white max-w-[230px] truncate" title={item.name}>
+                        {item.name}
+                      </td>
+                      <td className="py-1.5 px-2 text-neutral-400 whitespace-nowrap">{item.sector}</td>
+                      <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                        {item.status === 'zero' ? (
+                          <span className="px-1.5 py-0.5 rounded-xs bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-black uppercase">
+                            Sin venta
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded-xs bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase">
+                            Muy poca ({item.units} u.)
+                          </span>
+                        )}
+                      </td>
+                      {deadStockStats.isSpecificLocal ? (
+                        <>
+                          <td
+                            className={`py-1.5 px-2 text-right font-mono font-black tabular-nums ${
+                              item.units === 0 ? 'text-rose-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {item.units}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums text-neutral-300">
+                            {item.revenue > 0 ? formatARSCompact(item.revenue) : '—'}
+                          </td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                            {item.otherLocalsUnits > 0 ? (
+                              <span
+                                className="px-1.5 py-0.5 rounded-xs bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold"
+                                title="Se vendió en otros locales: oportunidad de transferencia de stock"
+                              >
+                                {item.otherLocalsUnits} u.
+                              </span>
+                            ) : (
+                              <span className="text-neutral-500">0 u.</span>
+                            )}
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td
+                            className={`py-1.5 px-2 text-right font-mono font-black tabular-nums ${
+                              item.units === 0 ? 'text-rose-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {item.units}
+                          </td>
+                          {deadStockStats.availableLocals.map((loc) => {
+                            const lu = item.unitsByLocal[loc] || 0;
+                            return (
+                              <td
+                                key={loc}
+                                className={`py-1.5 px-2 text-right font-mono tabular-nums ${
+                                  lu === 0
+                                    ? 'text-rose-400/80 font-bold'
+                                    : lu <= lowSalesThreshold
+                                      ? 'text-amber-300 font-bold'
+                                      : 'text-emerald-400 font-bold'
+                                }`}
+                              >
+                                {lu}
+                              </td>
+                            );
+                          })}
+                        </>
+                      )}
+                      <td className="py-1.5 px-2 text-right font-mono tabular-nums text-[#FDB813]">
+                        {item.lista > 0 ? formatARS(item.lista) : '—'}
+                      </td>
+                      <td className="py-1.5 px-2.5 text-right font-mono tabular-nums text-neutral-400 whitespace-nowrap">
+                        {item.lastSaleDate
+                          ? `Hace ${item.daysSinceSale}d (${item.lastSaleDate})`
+                          : 'Sin registro'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {deadStockStats.allFilteredRows.length > deadStockStats.items.length && (
+              <div className="flex items-center justify-between text-[11px] text-neutral-400 pt-1">
+                <span>
+                  Mostrando {deadStockStats.items.length} de {deadStockStats.allFilteredRows.length} productos
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDeadStockVisibleCount((prev) => prev + 100)}
+                  className="px-3 py-1 rounded-xs bg-[#252525] hover:bg-white/15 border border-white/15 text-[#FDB813] font-black uppercase text-[10px] tracking-wider cursor-pointer"
+                >
+                  Mostrar más (+100)
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

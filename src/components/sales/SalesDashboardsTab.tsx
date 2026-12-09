@@ -2027,6 +2027,8 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           historialCobros={historialCobros}
           liqProfiles={liqProfiles}
           priceListItems={priceListItems}
+          branchNames={localOptions}
+          selectedGlobalBranch={branchFilter}
           appearanceConfig={app}
         />
       )}

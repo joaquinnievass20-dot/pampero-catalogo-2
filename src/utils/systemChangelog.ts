@@ -31,9 +31,9 @@ export const SYSTEM_CHANGELOG: SystemReleaseNote[] = [
       },
       {
         area: 'Dashboard Ventas',
-        title: 'Nueva Plantilla 4 (Conversión, Cartera y Rotación)',
+        title: 'Nueva Plantilla 4 (Conversión, Cartera y Baja Rotación por Local)',
         detail:
-          'Suma tasa de conversión real y monto perdido por No Ventas, ticket promedio y prendas por operación, mix Salón vs Empresas, antigüedad de Cuenta Corriente (Aging/DSO), artículos sin movimiento y evolución de Liq_Colaborador.',
+          'Suma tasa de conversión real y monto perdido por No Ventas, ticket promedio y prendas por operación, mix Salón vs Empresas, antigüedad de Cuenta Corriente (Aging/DSO), gráfico y lista exportable de productos sin venta o con muy poca venta por local, y evolución de Liq_Colaborador.',
       },
       {
         area: 'RRHH & Sucursales',
