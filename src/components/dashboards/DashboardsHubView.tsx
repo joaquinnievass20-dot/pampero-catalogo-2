@@ -1026,13 +1026,13 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           Ventas del Mes
                         </span>
                       )}
-                      <TrendingUp className="w-4 h-4 text-emerald-700" />
+                      <TrendingUp className="w-4 h-4 text-emerald-700 shrink-0" />
                     </div>
-                    <p className="text-2xl font-black text-[#18231C] tabular-nums mt-2">
+                    <p className="text-xl xl:text-2xl font-black text-[#18231C] tabular-nums mt-2 break-words leading-tight">
                       {formatARS(costsMetrics.totalSales)}
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between text-[11px]">
-                      <span className="text-[#6F6860]">
+                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="text-[#6F6860] min-w-0 break-words">
                         Resultado Op.:{' '}
                         <strong
                           className={
@@ -1048,7 +1048,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setActiveSection('ventas')}
-                          className="text-[#B9522F] font-bold hover:underline cursor-pointer"
+                          className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
                         >
                           Ver tablero
                         </button>
@@ -1058,7 +1058,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 )}
 
                 {allowedSet.has('costos') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between">
+                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       {canJumpCosts && onOpenCosts ? (
                         <button
@@ -1075,17 +1075,17 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           Liquidez Neta Proyectada
                         </span>
                       )}
-                      <Landmark className="w-4 h-4 text-[#18231C]" />
+                      <Landmark className="w-4 h-4 text-[#18231C] shrink-0" />
                     </div>
                     <p
-                      className={`text-2xl font-black tabular-nums mt-2 ${
+                      className={`text-xl xl:text-2xl font-black tabular-nums mt-2 break-words leading-tight ${
                         costsMetrics.netLiquidity >= 0 ? 'text-[#18231C]' : 'text-red-700'
                       }`}
                     >
                       {formatARS(costsMetrics.netLiquidity)}
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between text-[11px]">
-                      <span className="text-[#6F6860]">
+                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="text-[#6F6860] min-w-0 break-words">
                         Facturas pend.:{' '}
                         <strong
                           className={
@@ -1104,7 +1104,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           setCostsSubMode('situacion');
                           setActiveSection('costos');
                         }}
-                        className="text-[#B9522F] font-bold hover:underline cursor-pointer"
+                        className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
                       >
                         Detalle
                       </button>
@@ -1113,7 +1113,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 )}
 
                 {allowedSet.has('costos') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between">
+                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       {canJumpPricing && onOpenPricing ? (
                         <button
@@ -1130,12 +1130,12 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           Margen Promedio Lista
                         </span>
                       )}
-                      <Percent className="w-4 h-4 text-teal-700" />
+                      <Percent className="w-4 h-4 text-teal-700 shrink-0" />
                     </div>
-                    <p className="text-2xl font-black text-[#18231C] tabular-nums mt-2">
+                    <p className="text-xl xl:text-2xl font-black text-[#18231C] tabular-nums mt-2">
                       {marginSnapshot.avgMarginPct}%
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between text-[11px]">
+                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                       <span className="text-[#6F6860]">
                         {marginSnapshot.lowMarginCount > 0 ? (
                           <strong className="text-amber-700">
@@ -1151,7 +1151,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           setCostsSubMode('margenes');
                           setActiveSection('costos');
                         }}
-                        className="text-[#B9522F] font-bold hover:underline cursor-pointer"
+                        className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
                       >
                         Ver márgenes
                       </button>
@@ -1160,7 +1160,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 )}
 
                 {allowedSet.has('crm') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between">
+                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       {canJumpCRM && onOpenCRM ? (
                         <button
@@ -1177,14 +1177,14 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           Pipeline CRM Activo
                         </span>
                       )}
-                      <Building2 className="w-4 h-4 text-[#B9522F]" />
+                      <Building2 className="w-4 h-4 text-[#B9522F] shrink-0" />
                     </div>
-                    <p className="text-2xl font-black text-[#18231C] tabular-nums mt-2">
+                    <p className="text-xl xl:text-2xl font-black text-[#18231C] tabular-nums mt-2">
                       {crmScopeData.activeOrdersCount}{' '}
                       <span className="text-sm font-bold text-[#6F6860]">pedidos</span>
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between text-[11px]">
-                      <span className="text-[#6F6860]">
+                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="text-[#6F6860] min-w-0 break-words">
                         Est.:{' '}
                         <strong className="text-[#18231C]">
                           {formatARS(crmScopeData.activeOrdersTotal)}
@@ -1193,7 +1193,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('crm')}
-                        className="text-[#B9522F] font-bold hover:underline cursor-pointer"
+                        className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
                       >
                         Ver CRM
                       </button>

@@ -6,24 +6,95 @@ import {
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, getFirebaseDb, recordAuditLog } from './firebase';
+import { db, getFirebaseDb, recordAuditLog, saveSalesBaseProducto } from './firebase';
 import {
   PriceListItem,
   PriceQuoteRecord,
   PricingModuleConfig,
   PricingSupplier,
+  SalesBaseProductoItem,
 } from '../types';
 import {
   DEFAULT_PRICING_APPEARANCE,
   DEFAULT_PRICING_MODULE_CONFIG,
   DEFAULT_SECTOR_RULES,
 } from '../utils/pricingEngine';
+import { priceListItemToSalesBaseItem } from '../utils/salesHelpers';
 import { sanitizeObjectEncoding } from '../utils/encodingUtils';
 
 const PRICE_LIST_ITEMS_LS_KEY = 'pampero_price_list_items_v1';
+const SALES_PRODUCT_BASE_LS_KEY = 'pampero_sales_product_base_v1';
 const PRICE_SUPPLIERS_LS_KEY = 'pampero_price_suppliers_v1';
 const PRICE_QUOTES_LS_KEY = 'pampero_price_quotes_v1';
 const PRICING_CONFIG_LS_KEY = 'pampero_pricing_module_config_v1';
+
+async function syncPriceListItemsToSalesBase(changedItems: PriceListItem[]): Promise<void> {
+  if (!Array.isArray(changedItems) || changedItems.length === 0) return;
+  try {
+    let existing: SalesBaseProductoItem[] = [];
+    try {
+      const raw = localStorage.getItem(SALES_PRODUCT_BASE_LS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) existing = parsed;
+      }
+    } catch {}
+
+    const mergedMap = new Map<string, SalesBaseProductoItem>();
+    existing.forEach((bp) => {
+      const code = String(bp.code || '').trim();
+      if (code) mergedMap.set(code.toUpperCase(), bp);
+    });
+
+    changedItems.forEach((item) => {
+      const mapped = priceListItemToSalesBaseItem(item);
+      if (!mapped.code) return;
+      const key = mapped.code.toUpperCase();
+      const prev = mergedMap.get(key);
+      mergedMap.set(key, {
+        ...prev,
+        ...mapped,
+      });
+    });
+
+    await saveSalesBaseProducto(Array.from(mergedMap.values()));
+  } catch (err) {
+    console.warn('[SYNC PRECIOS -> BASE_PRODUCTO] Aviso:', err);
+  }
+}
+
+export async function syncFullPriceListToSalesBase(
+  priceListItems: PriceListItem[],
+  currentBaseProducto: SalesBaseProductoItem[] = []
+): Promise<{ success: boolean; syncedCount: number; totalCount: number; error?: string }> {
+  const mergedMap = new Map<string, SalesBaseProductoItem>();
+  (currentBaseProducto || []).forEach((bp) => {
+    const code = String(bp.code || '').trim();
+    if (code) mergedMap.set(code.toUpperCase(), bp);
+  });
+
+  let syncedCount = 0;
+  (priceListItems || []).forEach((item) => {
+    const mapped = priceListItemToSalesBaseItem(item);
+    if (!mapped.code) return;
+    const key = mapped.code.toUpperCase();
+    const prev = mergedMap.get(key);
+    mergedMap.set(key, {
+      ...prev,
+      ...mapped,
+    });
+    syncedCount++;
+  });
+
+  const mergedList = Array.from(mergedMap.values());
+  const res = await saveSalesBaseProducto(mergedList);
+  return {
+    success: res.success,
+    syncedCount,
+    totalCount: mergedList.length,
+    error: res.error,
+  };
+}
 
 // ==========================================
 // 1. ARTÍCULOS DE LISTA DE PRECIOS (price_list_items)
@@ -90,13 +161,18 @@ export async function savePriceListItem(
   } catch {}
 
   const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return { success: true, id: docId };
+  if (!firestoreDb) {
+    syncPriceListItemsToSalesBase([payload]).catch(() => {});
+    return { success: true, id: docId };
+  }
 
   try {
     const cleaned = JSON.parse(
       JSON.stringify(payload, (_k, v) => (v === undefined ? null : v))
     );
     await setDoc(doc(firestoreDb, 'price_list_items', docId), cleaned, { merge: true });
+    // Sincronización automática hacia Ventas > Base_Producto
+    syncPriceListItemsToSalesBase([payload]).catch(() => {});
     return { success: true, id: docId };
   } catch (err: any) {
     console.warn('[FIREBASE PRECIOS] Error guardando artículo:', err?.message || err);
@@ -133,7 +209,10 @@ export async function savePriceListItemsBatch(
   } catch {}
 
   const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return { success: true, count: normalized.length };
+  if (!firestoreDb) {
+    syncPriceListItemsToSalesBase(normalized).catch(() => {});
+    return { success: true, count: normalized.length };
+  }
 
   try {
     const BATCH_SIZE = 400;
@@ -150,6 +229,9 @@ export async function savePriceListItemsBatch(
       commits.push(wb.commit());
     }
     await Promise.all(commits);
+
+    // Sincronización automática en lote hacia Ventas > Base_Producto
+    syncPriceListItemsToSalesBase(normalized).catch(() => {});
 
     if (auditDetail) {
       recordAuditLog({
@@ -367,10 +449,18 @@ export async function savePriceQuote(
       JSON.stringify(payload, (_k, v) => (v === undefined ? null : v))
     );
     await setDoc(doc(firestoreDb, 'price_quotes', docId), cleaned, { merge: true });
+    const auditAction =
+      payload.status === 'pendiente_aprobacion'
+        ? 'Solicitar Aprobación Presupuesto'
+        : payload.status === 'aprobada'
+          ? 'Aprobar Presupuesto'
+          : payload.status === 'observada'
+            ? 'Observar Presupuesto'
+            : 'Guardar Presupuesto';
     recordAuditLog({
       module: 'Cotizador Empresarial',
-      action: 'Guardar Presupuesto',
-      details: `Presupuesto #${payload.quoteNumber} para ${payload.companyName || 'Cliente'} (${payload.totalUnits} u. · $${Math.round(payload.total).toLocaleString('es-AR')}).`,
+      action: auditAction,
+      details: `Presupuesto #${payload.quoteNumber} para ${payload.companyName || 'Cliente'} (${payload.totalUnits} u. · $${Math.round(payload.total).toLocaleString('es-AR')})${payload.approvalNotes ? ` · Control: ${payload.approvalNotes}` : ''}.`,
       targetId: docId,
     }).catch(() => {});
     return { success: true, id: docId };

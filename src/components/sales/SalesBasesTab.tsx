@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  PriceListItem,
   SalesBaseProductoItem,
   SalesBatchRecord,
   SalesGeneralRow,
@@ -14,6 +15,14 @@ import {
   saveSalesNoVentasBulk,
 } from '../../services/firebase';
 import {
+  savePriceListItem,
+  syncFullPriceListToSalesBase,
+} from '../../services/pricingFirebase';
+import {
+  DEFAULT_PRICING_MODULE_CONFIG,
+  recalculatePriceListItem,
+} from '../../utils/pricingEngine';
+import {
   extractHoraGraf,
   findDuplicateInvoiceBatchIds,
   formatARS,
@@ -21,17 +30,27 @@ import {
   formatSalesMesAnio,
   formatSalesMesAnioPago,
   getTodayIsoLocal,
+  mapCategoryToSector,
+  mapSalesSectorToPriceSectorKey,
   normalizeSalesLocal,
   parseArgentineNumber,
   parseFlexDateToIso,
+  SALES_SECTORS,
   toSalesDisplayDate,
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
 import {
   AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   Download,
   FileSpreadsheet,
+  Link2,
+  Plus,
+  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -43,6 +62,7 @@ interface SalesBasesTabProps {
   allRows: SalesGeneralRow[];
   noVentas: SalesNoVentaRecord[];
   baseProducto: SalesBaseProductoItem[];
+  priceListItems?: PriceListItem[];
   productDict: UnifiedProductDictionary;
   userSession: UserSession;
   ignoreCreditNotesInDuplicateCheck?: boolean;
@@ -54,6 +74,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   allRows,
   noVentas,
   baseProducto,
+  priceListItems = [],
   productDict,
   userSession,
   ignoreCreditNotesInDuplicateCheck = true,
@@ -67,6 +88,21 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [pasteProdText, setPasteProdText] = useState('');
   const [pageLimit, setPageLimit] = useState(150);
+
+  // Estados específicos de sincronización Base_Producto <-> Lista de Precios
+  const [prodSectorFilter, setProdSectorFilter] = useState('TODOS');
+  const [prodSourceFilter, setProdSourceFilter] = useState<'TODOS' | 'price_list' | 'manual' | 'catalog'>('TODOS');
+  const [prodPageLimit, setProdPageLimit] = useState(200);
+  const [isSyncingPriceList, setIsSyncingPriceList] = useState(false);
+  const [showExternalImport, setShowExternalImport] = useState(false);
+  const [promotingCode, setPromotingCode] = useState<string | null>(null);
+  const [quickCode, setQuickCode] = useState('');
+  const [quickName, setQuickName] = useState('');
+  const [quickSector, setQuickSector] = useState<string>('INDUSTRIA');
+  const [quickPrice, setQuickPrice] = useState('');
+  const [quickCost, setQuickCost] = useState('');
+  const [syncNewToPriceList, setSyncNewToPriceList] = useState(true);
+  const [isSavingQuickProduct, setIsSavingQuickProduct] = useState(false);
 
   const baseGenFileRef = useRef<HTMLInputElement | null>(null);
   const baseProdFileRef = useRef<HTMLInputElement | null>(null);
@@ -126,16 +162,197 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     });
   }, [noVentas, search, branchFilter]);
 
+  const priceListCodeSet = useMemo(() => {
+    const s = new Set<string>();
+    priceListItems.forEach((it) => {
+      const c = String(it.code || '').trim().toUpperCase();
+      if (c) s.add(c);
+    });
+    return s;
+  }, [priceListItems]);
+
+  const persistedBaseCodeSet = useMemo(() => {
+    const s = new Set<string>();
+    baseProducto.forEach((bp) => {
+      const c = String(bp.code || '').trim().toUpperCase();
+      if (c) s.add(c);
+    });
+    return s;
+  }, [baseProducto]);
+
+  const productSyncStats = useMemo(() => {
+    let fromPriceList = 0;
+    let manualOnly = 0;
+    let catalogOnly = 0;
+    productDict.list.forEach((p) => {
+      const codeKey = p.code.toUpperCase();
+      if (p.source === 'price_list' || priceListCodeSet.has(codeKey)) fromPriceList++;
+      else if (p.source === 'catalog') catalogOnly++;
+      else manualOnly++;
+    });
+    let pendingPersistCount = 0;
+    priceListCodeSet.forEach((code) => {
+      if (!persistedBaseCodeSet.has(code)) pendingPersistCount++;
+    });
+    return {
+      total: productDict.list.length,
+      fromPriceList,
+      manualOnly,
+      catalogOnly,
+      pendingPersistCount,
+    };
+  }, [productDict.list, priceListCodeSet, persistedBaseCodeSet]);
+
+  const productSectorOptions = useMemo(() => {
+    const set = new Set<string>(SALES_SECTORS as readonly string[]);
+    productDict.list.forEach((p) => {
+      if (p.sector) set.add(p.sector);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [productDict.list]);
+
   const filteredProducts = useMemo(() => {
     const q = search.toLowerCase().trim();
-    if (!q) return productDict.list;
-    return productDict.list.filter(
-      (p) =>
-        p.code.toLowerCase().includes(q) ||
-        p.name.toLowerCase().includes(q) ||
-        p.sector.toLowerCase().includes(q)
-    );
-  }, [productDict.list, search]);
+    return productDict.list.filter((p) => {
+      const resolvedSource: 'price_list' | 'manual' | 'catalog' =
+        p.source === 'price_list' || priceListCodeSet.has(p.code.toUpperCase())
+          ? 'price_list'
+          : p.source === 'catalog'
+            ? 'catalog'
+            : 'manual';
+
+      if (prodSectorFilter !== 'TODOS' && p.sector !== prodSectorFilter) return false;
+      if (prodSourceFilter !== 'TODOS' && resolvedSource !== prodSourceFilter) return false;
+      if (
+        q &&
+        !p.code.toLowerCase().includes(q) &&
+        !p.name.toLowerCase().includes(q) &&
+        !p.sector.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [productDict.list, search, prodSectorFilter, prodSourceFilter, priceListCodeSet]);
+
+  const handleSyncAllFromPriceList = async () => {
+    if (priceListItems.length === 0) {
+      setImportNotice('No hay artículos cargados en Lista de Precios todavía para sincronizar.');
+      return;
+    }
+    setIsSyncingPriceList(true);
+    setImportNotice(null);
+    try {
+      const res = await syncFullPriceListToSalesBase(priceListItems, baseProducto);
+      if (res.success) {
+        setImportNotice(
+          `✅ Sincronización completa: ${res.syncedCount} artículos de Lista de Precios guardados en Base_Producto (${res.totalCount} códigos unificados).`
+        );
+      } else {
+        setImportNotice(`❌ No se pudo sincronizar: ${res.error || 'Error desconocido'}`);
+      }
+    } finally {
+      setIsSyncingPriceList(false);
+    }
+  };
+
+  const handleQuickAddProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = quickCode.trim();
+    const cleanName = quickName.trim();
+    if (!cleanCode || !cleanName) return;
+
+    setIsSavingQuickProduct(true);
+    setImportNotice(null);
+    try {
+      const parsedLista = quickPrice ? parseArgentineNumber(quickPrice) : 0;
+      const parsedCosto = quickCost ? parseArgentineNumber(quickCost) : 0;
+      const normalizedSector = mapCategoryToSector(quickSector);
+      const nowIso = new Date().toISOString();
+
+      if (syncNewToPriceList) {
+        const priceSector = mapSalesSectorToPriceSectorKey(normalizedSector);
+        const rawPriceItem: PriceListItem = {
+          id: `PLI-${priceSector}-${cleanCode.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}`,
+          sector: priceSector,
+          sectorCode: DEFAULT_PRICING_MODULE_CONFIG.sectorRules[priceSector]?.sectorCode || 1,
+          code: cleanCode,
+          name: cleanName,
+          costo: parsedCosto,
+          empSinIva: 0,
+          mayorSinIva: 0,
+          empresa: 0,
+          publico: parsedLista > 0 ? Math.round(parsedLista / 1.21) : 0,
+          lista: parsedLista,
+          lista1: parsedLista > 0 ? Math.round(parsedLista * 1.08) : 0,
+          useAutoFormula: parsedCosto > 0 && parsedLista === 0,
+          updatedAt: nowIso,
+        };
+        const calculated = recalculatePriceListItem(rawPriceItem, DEFAULT_PRICING_MODULE_CONFIG);
+        await savePriceListItem(calculated);
+        setImportNotice(
+          `✅ Producto "${cleanCode} - ${cleanName}" guardado en Lista de Precios (${priceSector}) y sincronizado automáticamente en Base_Producto.`
+        );
+      } else {
+        const mergedMap = new Map<string, SalesBaseProductoItem>();
+        baseProducto.forEach((bp) => mergedMap.set(bp.code.toUpperCase(), bp));
+        mergedMap.set(cleanCode.toUpperCase(), {
+          code: cleanCode,
+          name: cleanName,
+          sector: normalizedSector,
+          price: parsedLista > 0 ? parsedLista : undefined,
+          source: 'manual',
+          updatedAt: nowIso,
+        });
+        await saveSalesBaseProducto(Array.from(mergedMap.values()));
+        setImportNotice(`✅ Producto "${cleanCode} - ${cleanName}" agregado a Base_Producto.`);
+      }
+
+      setQuickCode('');
+      setQuickName('');
+      setQuickPrice('');
+      setQuickCost('');
+    } catch (err: any) {
+      setImportNotice(`❌ Error guardando producto: ${err?.message || String(err)}`);
+    } finally {
+      setIsSavingQuickProduct(false);
+    }
+  };
+
+  const handlePromoteProductToPriceList = async (p: SalesBaseProductoItem) => {
+    setPromotingCode(p.code);
+    setImportNotice(null);
+    try {
+      const priceSector = mapSalesSectorToPriceSectorKey(p.sector);
+      const lista = Number(p.price || 0);
+      const empSinIva = Number(p.corpPrice || 0);
+      const rawPriceItem: PriceListItem = {
+        id: `PLI-${priceSector}-${p.code.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}`,
+        sector: priceSector,
+        sectorCode: DEFAULT_PRICING_MODULE_CONFIG.sectorRules[priceSector]?.sectorCode || 1,
+        code: p.code,
+        name: p.name || p.code,
+        costo: 0,
+        empSinIva,
+        mayorSinIva: empSinIva,
+        empresa: empSinIva > 0 ? Math.round(empSinIva * 1.21) : 0,
+        publico: lista > 0 ? Math.round(lista / 1.21) : 0,
+        lista,
+        lista1: lista > 0 ? Math.round(lista * 1.08) : 0,
+        useAutoFormula: false,
+        updatedAt: new Date().toISOString(),
+      };
+      const calculated = recalculatePriceListItem(rawPriceItem, DEFAULT_PRICING_MODULE_CONFIG);
+      await savePriceListItem(calculated);
+      setImportNotice(
+        `✅ "${p.code} - ${p.name}" subido a Lista de Precios (${priceSector}) y vinculado automáticamente.`
+      );
+    } catch (err: any) {
+      setImportNotice(`❌ Error subiendo a Lista de Precios: ${err?.message || String(err)}`);
+    } finally {
+      setPromotingCode(null);
+    }
+  };
 
   const handleCheckDuplicates = () => {
     if (duplicateCompositeKeys.size > 0) {
@@ -703,85 +920,349 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         </div>
       )}
 
-      {/* SUBTAB 3: BASE_PRODUCTO + VÍNCULO CON CARGA DE PRECIOS */}
+      {/* SUBTAB 3: BASE_PRODUCTO SINCRONIZADA EN VIVO CON LISTA DE PRECIOS */}
       {subTab === 'base_producto' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-3">
-              <h4 className="font-black text-xs uppercase text-[#18231C]">
-                Subir Planilla Base_Producto (Código | Descripción | Sector)
-              </h4>
+          {/* Banner de Sincronización Automática con Lista de Precios */}
+          <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xs text-[10px] font-black uppercase">
+                  <Link2 className="w-3.5 h-3.5 text-emerald-700" />
+                  Sincronizado en vivo con Lista de Precios
+                </span>
+                <span className="text-[11px] font-bold text-[#18231C] tabular-nums">
+                  {productSyncStats.total} códigos unificados
+                </span>
+                <span className="text-[11px] text-emerald-800 font-semibold tabular-nums">
+                  · {productSyncStats.fromPriceList} desde Lista de Precios
+                </span>
+                {(productSyncStats.manualOnly > 0 || productSyncStats.catalogOnly > 0) && (
+                  <span className="text-[11px] text-[#6F6860] tabular-nums">
+                    · {productSyncStats.manualOnly} manuales · {productSyncStats.catalogOnly} catálogo
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-[#6F6860]">
-                Subí tu hoja de Excel <strong>Base_Producto</strong> una sola vez (columnas A: Código, B: Nombre Oficial,
-                C: Sector) y el sistema la combina automáticamente con los precios actualizados del Catálogo / Carga de Precios.
+                Cada producto que agregues o edites en <strong>Precios &amp; Cotizador → Listas de Precios</strong> se agrega y actualiza automáticamente acá y en el lector de <strong>Carga_Público / Dragonfish</strong>.
               </p>
-              <input
-                ref={baseProdFileRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleImportBaseProductoExcel}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => baseProdFileRef.current?.click()}
-                className="px-4 py-2 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border border-[#18231C] text-xs font-black uppercase rounded-xs flex items-center gap-2 cursor-pointer"
-              >
-                <Upload className="w-4 h-4" />
-                <span>Subir Excel Base_Producto</span>
-              </button>
             </div>
 
-            <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-2.5">
-              <h4 className="font-black text-xs uppercase text-[#18231C]">
-                O Pegar Filas Desde Google Sheets (Código · Nombre · Sector)
-              </h4>
-              <textarea
-                value={pasteProdText}
-                onChange={(e) => setPasteProdText(e.target.value)}
-                rows={3}
-                placeholder={'412541013\tPANTALON ALVARO HOMBRE DENIM\tAVENTURA\n312131101\tPANTALON CARGO REFORZADO\tINDUSTRIA'}
-                className="w-full p-2 font-mono text-[11px] border border-[#DCD4C9] rounded-xs bg-[#FAF8F5] outline-none"
-              />
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
               <button
                 type="button"
-                onClick={handleSavePastedBaseProducto}
-                className="px-4 py-1.5 bg-[#18231C] text-[#FDB813] text-xs font-bold uppercase rounded-xs cursor-pointer"
+                disabled={isSyncingPriceList}
+                onClick={handleSyncAllFromPriceList}
+                className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                Guardar Códigos Pegados
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPriceList ? 'animate-spin' : ''}`} />
+                <span>
+                  {isSyncingPriceList
+                    ? 'Sincronizando...'
+                    : productSyncStats.pendingPersistCount > 0
+                      ? `Sincronizar Ahora (${productSyncStats.pendingPersistCount} nuevos)`
+                      : 'Sincronizar Todo Desde Lista'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowExternalImport((prev) => !prev)}
+                className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Importar Planilla</span>
+                {showExternalImport ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
               </button>
             </div>
           </div>
 
+          {/* Alta Rápida Bidireccional (Base_Producto + Lista de Precios) */}
+          <form
+            onSubmit={handleQuickAddProduct}
+            className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-black text-xs uppercase text-[#18231C] flex items-center gap-1.5">
+                <Plus className="w-4 h-4 text-[#B9522F]" />
+                <span>Agregar Producto Rápido</span>
+              </h4>
+              <label className="inline-flex items-center gap-2 text-[11px] font-bold text-[#18231C] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={syncNewToPriceList}
+                  onChange={(e) => setSyncNewToPriceList(e.target.checked)}
+                  className="accent-[#18231C] cursor-pointer"
+                />
+                <span>También agregar a Lista de Precios (recomendado)</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+              <div className="lg:col-span-2">
+                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                  Código *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickCode}
+                  onChange={(e) => setQuickCode(e.target.value)}
+                  placeholder="Ej: 312131101"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                />
+              </div>
+
+              <div className="lg:col-span-4">
+                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                  Nombre Oficial *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickName}
+                  onChange={(e) => setQuickName(e.target.value)}
+                  placeholder="Ej: PANTALON CARGO REFORZADO"
+                  className="w-full px-2.5 py-1.5 text-xs bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                  Sector
+                </label>
+                <select
+                  value={quickSector}
+                  onChange={(e) => setQuickSector(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs font-bold bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none cursor-pointer"
+                >
+                  {productSectorOptions.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-1">
+                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                  Costo $
+                </label>
+                <input
+                  type="text"
+                  value={quickCost}
+                  onChange={(e) => setQuickCost(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full px-2 py-1.5 text-xs font-mono bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none"
+                />
+              </div>
+
+              <div className="lg:col-span-1">
+                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                  Lista $
+                </label>
+                <input
+                  type="text"
+                  value={quickPrice}
+                  onChange={(e) => setQuickPrice(e.target.value)}
+                  placeholder="Opcional"
+                  className="w-full px-2 py-1.5 text-xs font-mono bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <button
+                  type="submit"
+                  disabled={isSavingQuickProduct}
+                  className="w-full py-1.5 px-3 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border border-[#18231C] text-xs font-black uppercase rounded-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isSavingQuickProduct ? 'Guardando...' : 'Agregar'}</span>
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Importación Externa Colapsable (Excel / Google Sheets) */}
+          {showExternalImport && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-3">
+                <h4 className="font-black text-xs uppercase text-[#18231C]">
+                  Subir Planilla Base_Producto (Código | Descripción | Sector)
+                </h4>
+                <p className="text-[11px] text-[#6F6860]">
+                  Subí una hoja de Excel (columnas A: Código, B: Nombre Oficial, C: Sector). Los artículos que ya existen en <strong>Lista de Precios</strong> mantendrán siempre su nombre y precios oficiales actualizados.
+                </p>
+                <input
+                  ref={baseProdFileRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleImportBaseProductoExcel}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => baseProdFileRef.current?.click()}
+                  className="px-4 py-2 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border border-[#18231C] text-xs font-black uppercase rounded-xs flex items-center gap-2 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Subir Excel Base_Producto</span>
+                </button>
+              </div>
+
+              <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-2.5">
+                <h4 className="font-black text-xs uppercase text-[#18231C]">
+                  O Pegar Filas Desde Google Sheets (Código · Nombre · Sector)
+                </h4>
+                <textarea
+                  value={pasteProdText}
+                  onChange={(e) => setPasteProdText(e.target.value)}
+                  rows={3}
+                  placeholder={'412541013\tPANTALON ALVARO HOMBRE DENIM\tAVENTURA\n312131101\tPANTALON CARGO REFORZADO\tINDUSTRIA'}
+                  className="w-full p-2 font-mono text-[11px] border border-[#DCD4C9] rounded-xs bg-[#FAF8F5] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSavePastedBaseProducto}
+                  className="px-4 py-1.5 bg-[#18231C] text-[#FDB813] text-xs font-bold uppercase rounded-xs cursor-pointer"
+                >
+                  Guardar Códigos Pegados
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Filtros de Tabla de Productos + Grilla */}
           <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
-            <div className="overflow-x-auto max-h-[500px]">
+            <div className="p-3 bg-[#FAF8F5] border-b border-[#DCD4C9] flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={prodSectorFilter}
+                  onChange={(e) => setProdSectorFilter(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs font-bold bg-white border border-[#DCD4C9] rounded-xs outline-none cursor-pointer"
+                >
+                  <option value="TODOS">Sector: Todos</option>
+                  {productSectorOptions.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={prodSourceFilter}
+                  onChange={(e) =>
+                    setProdSourceFilter(
+                      e.target.value as 'TODOS' | 'price_list' | 'manual' | 'catalog'
+                    )
+                  }
+                  className="px-2.5 py-1.5 text-xs font-bold bg-white border border-[#DCD4C9] rounded-xs outline-none cursor-pointer"
+                >
+                  <option value="TODOS">Origen: Todos</option>
+                  <option value="price_list">Solo Lista de Precios</option>
+                  <option value="manual">Solo Base Manual</option>
+                  <option value="catalog">Solo Catálogo</option>
+                </select>
+              </div>
+
+              <span className="text-[11px] font-bold text-[#6F6860] tabular-nums">
+                Mostrando {Math.min(prodPageLimit, filteredProducts.length)} de {filteredProducts.length} artículos
+              </span>
+            </div>
+
+            <div className="overflow-auto max-h-[540px]">
               <table className="w-full text-left text-[11px]">
-                <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0">
+                <thead className="bg-[#FAF8F5] border-b-2 border-[#18231C] text-[10px] font-black uppercase text-[#18231C] sticky top-0 z-10 whitespace-nowrap">
                   <tr>
-                    <th className="py-2 px-3">CÓDIGO</th>
-                    <th className="py-2 px-3">NOMBRE OFICIAL</th>
-                    <th className="py-2 px-3">SECTOR</th>
-                    <th className="py-2 px-3 text-right">PRECIO CATÁLOGO</th>
-                    <th className="py-2 px-3 text-right">PRECIO EMPRESA</th>
+                    <th className="py-2.5 px-3">CÓDIGO</th>
+                    <th className="py-2.5 px-3">NOMBRE OFICIAL</th>
+                    <th className="py-2.5 px-3">SECTOR</th>
+                    <th className="py-2.5 px-3">ORIGEN</th>
+                    <th className="py-2.5 px-3 text-right">PRECIO LISTA</th>
+                    <th className="py-2.5 px-3 text-right">PRECIO EMPRESA</th>
+                    <th className="py-2.5 px-3 text-right">SINCRONIZACIÓN</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECE5DC]">
-                  {filteredProducts.slice(0, 300).map((p) => (
-                    <tr key={p.code} className="hover:bg-amber-50/40">
-                      <td className="py-1.5 px-3 font-mono font-bold">{p.code}</td>
-                      <td className="py-1.5 px-3">{p.name}</td>
-                      <td className="py-1.5 px-3 font-bold text-[#B9522F]">{p.sector}</td>
-                      <td className="py-1.5 px-3 text-right font-semibold tabular-nums">
-                        {p.price ? formatARS(p.price) : '-'}
-                      </td>
-                      <td className="py-1.5 px-3 text-right font-semibold tabular-nums">
-                        {p.corpPrice ? formatARS(p.corpPrice) : '-'}
+                  {filteredProducts.slice(0, prodPageLimit).map((p) => {
+                    const isFromPriceList =
+                      p.source === 'price_list' || priceListCodeSet.has(p.code.toUpperCase());
+                    const isFromCatalog = !isFromPriceList && p.source === 'catalog';
+                    return (
+                      <tr key={p.code} className="hover:bg-amber-50/40">
+                        <td className="py-2 px-3 font-mono font-bold whitespace-nowrap">{p.code}</td>
+                        <td className="py-2 px-3">{p.name}</td>
+                        <td className="py-2 px-3 font-bold text-[#B9522F] whitespace-nowrap">{p.sector}</td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          {isFromPriceList ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-emerald-50 border border-emerald-300 text-emerald-900 text-[10px] font-black uppercase">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+                              Lista Precios
+                            </span>
+                          ) : isFromCatalog ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-bold uppercase">
+                              Catálogo
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-neutral-100 border border-[#DCD4C9] text-neutral-700 text-[10px] font-bold uppercase">
+                              Base Manual
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                          {p.price ? formatARS(p.price) : '-'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                          {p.corpPrice ? formatARS(p.corpPrice) : '-'}
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap">
+                          {isFromPriceList ? (
+                            <span className="text-[10px] font-bold text-emerald-700">Conectado</span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={promotingCode === p.code}
+                              onClick={() => handlePromoteProductToPriceList(p)}
+                              className="px-2 py-1 bg-[#FAF8F5] hover:bg-emerald-50 border border-[#DCD4C9] hover:border-emerald-400 text-[#18231C] hover:text-emerald-900 rounded-xs text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              title="Agregar este código a la Lista de Precios oficial"
+                            >
+                              <ArrowUpRight className="w-3 h-3" />
+                              <span>{promotingCode === p.code ? 'Subiendo...' : 'Subir a Lista'}</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredProducts.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-xs text-[#6F6860]">
+                        No se encontraron artículos con los filtros actuales.
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
+
+            {filteredProducts.length > prodPageLimit && (
+              <div className="p-2.5 bg-[#FAF8F5] border-t border-[#DCD4C9] flex items-center justify-between text-xs">
+                <span className="text-[#6F6860]">
+                  Mostrando {prodPageLimit} de {filteredProducts.length} artículos
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setProdPageLimit((p) => p + 300)}
+                  className="px-3 py-1 bg-[#18231C] text-[#FDB813] font-bold uppercase text-[10px] rounded-xs cursor-pointer"
+                >
+                  Cargar 300 artículos más
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

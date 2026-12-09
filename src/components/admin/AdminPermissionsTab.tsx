@@ -30,6 +30,9 @@ import {
   Wallet,
   TrendingUp,
   Calculator,
+  Search,
+  Filter,
+  RotateCcw,
 } from 'lucide-react';
 
 interface AdminPermissionsTabProps {
@@ -89,6 +92,12 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   const [expandedSalesEmpId, setExpandedSalesEmpId] = useState<string | null>(null);
   const [expandedPricingEmpId, setExpandedPricingEmpId] = useState<string | null>(null);
 
+  // Filtros de matriz de permisos
+  const [searchQuery, setSearchQuery] = useState('');
+  const [branchFilter, setBranchFilter] = useState('TODOS');
+  const [roleFilter, setRoleFilter] = useState<'TODOS' | 'vendedor' | 'local' | 'encargado' | 'branch_account'>('TODOS');
+  const [columnGroup, setColumnGroup] = useState<'all' | 'crm' | 'rrhh' | 'finanzas' | 'panel'>('all');
+
   useEffect(() => {
     const unsub = subscribeToFirestoreEmployees((remote) => {
       if (Array.isArray(remote)) {
@@ -110,6 +119,66 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     });
     return groups;
   }, []);
+
+  const branchOptions = useMemo(() => {
+    const set = new Set<string>();
+    employees.forEach((emp) => {
+      const b = String(emp.branch || '').trim();
+      if (b && b.toLowerCase() !== 'todas') set.add(b);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [employees]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return employees.filter((emp) => {
+      const resolvedRole: 'vendedor' | 'local' | 'encargado' =
+        emp.sellerRole === 'encargado'
+          ? 'encargado'
+          : emp.sellerRole === 'local'
+            ? 'local'
+            : 'vendedor';
+
+      if (roleFilter === 'branch_account' && !emp.isBranchAccount) return false;
+      if (roleFilter !== 'TODOS' && roleFilter !== 'branch_account' && resolvedRole !== roleFilter) {
+        return false;
+      }
+
+      if (branchFilter !== 'TODOS') {
+        const empBranch = resolvedRole === 'encargado' ? 'Todas' : emp.branch || 'Todas';
+        if (branchFilter === 'TODAS_SUCURSALES') {
+          if (empBranch !== 'Todas') return false;
+        } else if (empBranch.toLowerCase() !== branchFilter.toLowerCase()) {
+          return false;
+        }
+      }
+
+      if (q) {
+        const hay = `${emp.name || ''} ${emp.email || ''} ${emp.branch || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+  }, [employees, searchQuery, branchFilter, roleFilter]);
+
+  const showCrmCols = columnGroup === 'all' || columnGroup === 'crm';
+  const showRrhhCols = columnGroup === 'all' || columnGroup === 'rrhh';
+  const showFinanzasCols = columnGroup === 'all' || columnGroup === 'finanzas';
+  const showPanelCols = columnGroup === 'all' || columnGroup === 'panel';
+
+  const visibleColSpan =
+    4 +
+    (showCrmCols ? CRM_TAB_DEFINITIONS.length + 1 : 0) +
+    (showRrhhCols ? 2 : 0) +
+    (showFinanzasCols ? 3 : 0) +
+    (showPanelCols ? 1 : 0);
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    branchFilter !== 'TODOS' ||
+    roleFilter !== 'TODOS' ||
+    columnGroup !== 'all';
 
   const getResolvedTabs = (target: EmployeeAccount): CRMTabPermissionKey[] => {
     if (!target.crmTabs) return ['visits', 'board', 'tasks', 'calendar', 'suppliers'];
@@ -592,75 +661,202 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
         )}
       </div>
 
+      {/* Barra de Filtros y Vista de Columnas */}
+      <div className="bg-white p-3.5 rounded-xs border border-[#DCD4C9] space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[210px] max-w-sm">
+            <Search className="w-3.5 h-3.5 text-[#6F6860] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar colaborador, email o sucursal..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+            />
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Filter className="w-3.5 h-3.5 text-[#6F6860]" />
+            <select
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs font-bold bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#18231C] outline-none cursor-pointer"
+            >
+              <option value="TODOS">Sucursal: Todas</option>
+              <option value="TODAS_SUCURSALES">Alcance Global (Todas)</option>
+              {branchOptions.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <select
+            value={roleFilter}
+            onChange={(e) =>
+              setRoleFilter(
+                e.target.value as 'TODOS' | 'vendedor' | 'local' | 'encargado' | 'branch_account'
+              )
+            }
+            className="px-2.5 py-1.5 text-xs font-bold bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#18231C] outline-none cursor-pointer"
+          >
+            <option value="TODOS">Rol: Todos</option>
+            <option value="vendedor">Vendedor (Su Local)</option>
+            <option value="local">Encargado de Local</option>
+            <option value="encargado">Encargado General</option>
+            <option value="branch_account">Solo Cuentas Sucursal</option>
+          </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setBranchFilter('TODOS');
+                setRoleFilter('TODOS');
+                setColumnGroup('all');
+              }}
+              className="px-2.5 py-1.5 text-[11px] font-bold uppercase bg-neutral-100 hover:bg-neutral-200 border border-[#DCD4C9] text-[#18231C] rounded-xs inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Limpiar</span>
+            </button>
+          )}
+
+          <span className="ml-auto text-[11px] font-bold text-[#6F6860] tabular-nums">
+            Mostrando <strong className="text-[#18231C]">{filteredEmployees.length}</strong> de{' '}
+            {employees.length} colaboradores
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#ECE5DC]">
+          <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] mr-1">
+            Columnas visibles:
+          </span>
+          {(
+            [
+              { id: 'all', label: 'Todas las columnas' },
+              { id: 'crm', label: 'CRM & Tareas' },
+              { id: 'rrhh', label: 'RRHH' },
+              { id: 'finanzas', label: 'Costos, Ventas & Precios' },
+              { id: 'panel', label: 'Panel de Control' },
+            ] as const
+          ).map((grp) => (
+            <button
+              key={grp.id}
+              type="button"
+              onClick={() => setColumnGroup(grp.id)}
+              className={`px-2.5 py-1 rounded-xs text-[11px] font-bold border transition-colors cursor-pointer ${
+                columnGroup === grp.id
+                  ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                  : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+              }`}
+            >
+              {grp.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Permissions Matrix */}
       <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[#18231C] font-bold uppercase tracking-wider text-[11px]">
+        <div className="overflow-auto max-h-[68vh] relative">
+          <table className="w-full text-left text-xs border-separate border-spacing-0">
+            <thead className="text-[#18231C] font-bold uppercase tracking-wider text-[11px]">
               <tr>
-                <th className="py-3.5 px-4">Colaborador / Sucursal</th>
-                <th className="py-3.5 px-3">Rol / Alcance</th>
-                <th className="py-3.5 px-2.5 text-center">
+                <th className="py-3.5 px-4 sticky left-0 top-0 z-30 bg-[#FAF8F5] min-w-[230px] shadow-[inset_-1px_0_0_#DCD4C9,inset_0_-2px_0_#DCD4C9]">
+                  Colaborador / Sucursal
+                </th>
+                <th className="py-3.5 px-3 sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                  Rol / Alcance
+                </th>
+                <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
                   <div className="text-teal-800">Cuenta Suc.</div>
                   <span className="text-[9px] font-normal text-[#6F6860] lowercase">
                     clave x mov.
                   </span>
                 </th>
-                {CRM_TAB_DEFINITIONS.map((tab) => (
-                  <th key={tab.key} className="py-3.5 px-2.5 text-center">
-                    <div>{tab.label}</div>
+                {showCrmCols &&
+                  CRM_TAB_DEFINITIONS.map((tab) => (
+                    <th
+                      key={tab.key}
+                      className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]"
+                    >
+                      <div>{tab.label}</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        {tab.badge}
+                      </span>
+                    </th>
+                  ))}
+                {showCrmCols && (
+                  <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                    <div className="text-[#B9522F]">Control Tareas</div>
                     <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                      {tab.badge}
+                      fotos/control
                     </span>
                   </th>
-                ))}
-                <th className="py-3.5 px-2.5 text-center">
-                  <div className="text-[#B9522F]">Control Tareas</div>
-                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                    fotos/control
-                  </span>
+                )}
+                {showRrhhCols && (
+                  <>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-[#18231C]">Módulo RRHH</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        fichaje/legajo
+                      </span>
+                    </th>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-[#18231C]">Gestión RRHH</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        horarios/vac.
+                      </span>
+                    </th>
+                  </>
+                )}
+                {showFinanzasCols && (
+                  <>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-[#18231C]">Módulo Costos</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        finanzas/caja
+                      </span>
+                    </th>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-[#18231C]">Módulo Venta</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        cierres/tableros
+                      </span>
+                    </th>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-teal-800">Precios & Cotiz.</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        listas/proveed.
+                      </span>
+                    </th>
+                  </>
+                )}
+                {showPanelCols && (
+                  <th className="py-3.5 px-3 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                    <div className="text-[#18231C]">Panel de Control</div>
+                    <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                      ventanas permitidas
+                    </span>
+                  </th>
+                )}
+                <th className="py-3.5 px-4 text-right sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                  Acciones
                 </th>
-                <th className="py-3.5 px-2.5 text-center">
-                  <div className="text-[#18231C]">Módulo RRHH</div>
-                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                    fichaje/legajo
-                  </span>
-                </th>
-                <th className="py-3.5 px-2.5 text-center">
-                  <div className="text-[#18231C]">Gestión RRHH</div>
-                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                    horarios/vac.
-                  </span>
-                </th>
-                <th className="py-3.5 px-2.5 text-center">
-                  <div className="text-[#18231C]">Módulo Costos</div>
-                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                    finanzas/caja
-                  </span>
-                </th>
-                <th className="py-3.5 px-2.5 text-center">
-                  <div className="text-[#18231C]">Módulo Venta</div>
-                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                    cierres/tableros
-                  </span>
-                </th>
-                <th className="py-3.5 px-2.5 text-center">
-                  <div className="text-teal-800">Precios & Cotiz.</div>
-                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                    listas/proveed.
-                  </span>
-                </th>
-                <th className="py-3.5 px-3 text-center">
-                  <div className="text-[#18231C]">Panel de Control</div>
-                  <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                    ventanas permitidas
-                  </span>
-                </th>
-                <th className="py-3.5 px-4 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#DCD4C9]">
-              {employees.map((emp) => {
+              {filteredEmployees.length === 0 && (
+                <tr>
+                  <td colSpan={visibleColSpan} className="py-10 text-center text-xs text-[#6F6860]">
+                    No se encontraron colaboradores con los filtros seleccionados.
+                  </td>
+                </tr>
+              )}
+              {filteredEmployees.map((emp) => {
                 const assignedTabs = getResolvedTabs(emp);
                 const resolvedPanelTabs = getResolvedPanelTabs(emp);
                 const resolvedSalesTabs = getResolvedSalesTabs(emp);
@@ -685,14 +881,14 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
 
                 return (
                   <React.Fragment key={emp.id}>
-                    <tr className="hover:bg-neutral-50/60 transition-colors">
-                      {/* User Info */}
-                      <td className="py-3.5 px-4">
+                    <tr className="group hover:bg-[#FAF8F5]/70 transition-colors">
+                      {/* User Info (Sticky Left Column) */}
+                      <td className="py-3.5 px-4 sticky left-0 z-10 bg-white group-hover:bg-[#FAF8F5] border-b border-[#ECE5DC] shadow-[inset_-1px_0_0_#DCD4C9] min-w-[230px]">
                         <div className="flex items-center gap-3">
                           <div className="size-8 rounded-full bg-[#18231C] text-[#FDB813] font-bold text-xs grid place-items-center uppercase shrink-0">
                             {emp.name.charAt(0)}
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <div className="font-bold text-[#18231C] text-xs flex items-center gap-1.5 flex-wrap">
                               <span>{emp.name}</span>
                               <span
@@ -705,13 +901,15 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                                 {resolvedSellerRole === 'encargado' ? 'Todos los locales' : emp.branch || 'Todas'}
                               </span>
                             </div>
-                            <div className="text-[11px] text-[#6F6860] font-mono">{emp.email}</div>
+                            <div className="text-[11px] text-[#6F6860] font-mono truncate max-w-[200px]">
+                              {emp.email}
+                            </div>
                           </div>
                         </div>
                       </td>
 
                       {/* Rol / Alcance Selector */}
-                      <td className="py-3.5 px-3">
+                      <td className="py-3.5 px-3 border-b border-[#ECE5DC]">
                         <select
                           value={resolvedSellerRole}
                           disabled={isSaving}
@@ -736,7 +934,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                       </td>
 
                       {/* Cuenta Sucursal (Suc.) Toggle */}
-                      <td className="py-3.5 px-2.5 text-center">
+                      <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
                         <button
                           type="button"
                           disabled={isSaving}
@@ -757,187 +955,197 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                       </td>
 
                       {/* Checkboxes for CRM Tabs */}
-                      {CRM_TAB_DEFINITIONS.map((tab) => {
-                        const isGranted = assignedTabs.includes(tab.key);
-                        return (
-                          <td key={tab.key} className="py-3.5 px-2.5 text-center">
+                      {showCrmCols &&
+                        CRM_TAB_DEFINITIONS.map((tab) => {
+                          const isGranted = assignedTabs.includes(tab.key);
+                          return (
+                            <td key={tab.key} className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => handleToggleTab(emp.id, tab.key)}
+                                className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
+                                  isGranted
+                                    ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
+                                    : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
+                                }`}
+                                title={isGranted ? `Habilitado: ${tab.label}` : `Deshabilitado: ${tab.label}`}
+                              >
+                                {isGranted ? <Check className="w-4 h-4 stroke-[3]" /> : <X className="w-4 h-4" />}
+                              </button>
+                            </td>
+                          );
+                        })}
+
+                      {/* Task Controller Toggle */}
+                      {showCrmCols && (
+                        <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                          <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => handleToggleTaskControl(emp.id)}
+                            className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
+                              isController
+                                ? 'bg-[#B9522F] border-[#9E3E1E] text-white hover:bg-[#9E3E1E]'
+                                : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
+                            }`}
+                            title={
+                              isController
+                                ? 'Puede controlar tareas y subir fotos de respaldo'
+                                : 'Sin permiso de controlador'
+                            }
+                          >
+                            <Camera className="w-4 h-4" />
+                          </button>
+                        </td>
+                      )}
+
+                      {/* RRHH Access & Manager Toggles */}
+                      {showRrhhCols && (
+                        <>
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
                             <button
                               type="button"
                               disabled={isSaving}
-                              onClick={() => handleToggleTab(emp.id, tab.key)}
+                              onClick={() => handleToggleRRHH(emp.id)}
                               className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
-                                isGranted
+                                hasRRHH
                                   ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
                                   : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
                               }`}
-                              title={isGranted ? `Habilitado: ${tab.label}` : `Deshabilitado: ${tab.label}`}
+                              title={hasRRHH ? 'Módulo RRHH habilitado (Fichaje y Legajo)' : 'Sin acceso a RRHH'}
                             >
-                              {isGranted ? <Check className="w-4 h-4 stroke-[3]" /> : <X className="w-4 h-4" />}
+                              <Clock className="w-4 h-4" />
                             </button>
                           </td>
-                        );
-                      })}
 
-                      {/* Task Controller Toggle */}
-                      <td className="py-3.5 px-2.5 text-center">
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => handleToggleTaskControl(emp.id)}
-                          className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
-                            isController
-                              ? 'bg-[#B9522F] border-[#9E3E1E] text-white hover:bg-[#9E3E1E]'
-                              : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
-                          }`}
-                          title={
-                            isController
-                              ? 'Puede controlar tareas y subir fotos de respaldo'
-                              : 'Sin permiso de controlador'
-                          }
-                        >
-                          <Camera className="w-4 h-4" />
-                        </button>
-                      </td>
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => handleToggleManageRRHH(emp.id)}
+                              className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
+                                managesRRHH
+                                  ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
+                                  : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
+                              }`}
+                              title={
+                                managesRRHH
+                                  ? 'Puede gestionar legajos, horarios y vacaciones del equipo'
+                                  : 'Solo registra su fichaje de llegada'
+                              }
+                            >
+                              <Users className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </>
+                      )}
 
-                      {/* RRHH Access Toggle */}
-                      <td className="py-3.5 px-2.5 text-center">
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => handleToggleRRHH(emp.id)}
-                          className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
-                            hasRRHH
-                              ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
-                              : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
-                          }`}
-                          title={hasRRHH ? 'Módulo RRHH habilitado (Fichaje y Legajo)' : 'Sin acceso a RRHH'}
-                        >
-                          <Clock className="w-4 h-4" />
-                        </button>
-                      </td>
+                      {/* Costos, Venta & Precios */}
+                      {showFinanzasCols && (
+                        <>
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => handleToggleCosts(emp.id)}
+                              className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
+                                hasCosts
+                                  ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
+                                  : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
+                              }`}
+                              title={
+                                hasCosts
+                                  ? 'Acceso autorizado al Módulo Costos & Finanzas (Liquidez, Cheques, Caja Chica)'
+                                  : 'Sin acceso al Módulo Costos & Finanzas'
+                              }
+                            >
+                              <Wallet className="w-4 h-4" />
+                            </button>
+                          </td>
 
-                      {/* RRHH Manager Toggle */}
-                      <td className="py-3.5 px-2.5 text-center">
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => handleToggleManageRRHH(emp.id)}
-                          className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
-                            managesRRHH
-                              ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
-                              : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
-                          }`}
-                          title={
-                            managesRRHH
-                              ? 'Puede gestionar legajos, horarios y vacaciones del equipo'
-                              : 'Solo registra su fichaje de llegada'
-                          }
-                        >
-                          <Users className="w-4 h-4" />
-                        </button>
-                      </td>
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedSalesEmpId(isSalesExpanded ? null : emp.id)}
+                              className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                                resolvedSalesTabs.length > 0
+                                  ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
+                                  : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                              }`}
+                              title="Elegir pestañas del Módulo Venta permitidas"
+                            >
+                              <TrendingUp className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">
+                                {resolvedSalesTabs.length > 0
+                                  ? `Venta (${resolvedSalesTabs.length}/${ALL_SALES_TAB_KEYS.length})`
+                                  : 'Sin Venta'}
+                              </span>
+                              {isSalesExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </td>
 
-                      {/* Restricted Costos & Finanzas Toggle */}
-                      <td className="py-3.5 px-2.5 text-center">
-                        <button
-                          type="button"
-                          disabled={isSaving}
-                          onClick={() => handleToggleCosts(emp.id)}
-                          className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
-                            hasCosts
-                              ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
-                              : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
-                          }`}
-                          title={
-                            hasCosts
-                              ? 'Acceso autorizado al Módulo Costos & Finanzas (Liquidez, Cheques, Caja Chica)'
-                              : 'Sin acceso al Módulo Costos & Finanzas'
-                          }
-                        >
-                          <Wallet className="w-4 h-4" />
-                        </button>
-                      </td>
-
-                      {/* Módulo Venta Dropdown Checklist Trigger */}
-                      <td className="py-3.5 px-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedSalesEmpId(isSalesExpanded ? null : emp.id)}
-                          className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                            resolvedSalesTabs.length > 0
-                              ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
-                              : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
-                          }`}
-                          title="Elegir pestañas del Módulo Venta permitidas"
-                        >
-                          <TrendingUp className="w-3.5 h-3.5" />
-                          <span className="tabular-nums">
-                            {resolvedSalesTabs.length > 0
-                              ? `Venta (${resolvedSalesTabs.length}/${ALL_SALES_TAB_KEYS.length})`
-                              : 'Sin Venta'}
-                          </span>
-                          {isSalesExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </td>
-
-                      {/* Precios & Cotizador Dropdown Checklist Trigger */}
-                      <td className="py-3.5 px-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedPricingEmpId(isPricingExpanded ? null : emp.id)}
-                          className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                            resolvedPricingTabs.length > 0
-                              ? 'bg-teal-800 border-teal-900 text-white hover:bg-teal-900'
-                              : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
-                          }`}
-                          title="Elegir pestañas del Módulo Precios, Proveedores & Cotizador permitidas"
-                        >
-                          <Calculator className="w-3.5 h-3.5" />
-                          <span className="tabular-nums">
-                            {resolvedPricingTabs.length > 0
-                              ? `Precios (${resolvedPricingTabs.length}/${ALL_PRICING_TAB_KEYS.length})`
-                              : 'Sin Precios'}
-                          </span>
-                          {isPricingExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </td>
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedPricingEmpId(isPricingExpanded ? null : emp.id)}
+                              className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                                resolvedPricingTabs.length > 0
+                                  ? 'bg-teal-800 border-teal-900 text-white hover:bg-teal-900'
+                                  : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                              }`}
+                              title="Elegir pestañas del Módulo Precios, Proveedores & Cotizador permitidas"
+                            >
+                              <Calculator className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">
+                                {resolvedPricingTabs.length > 0
+                                  ? `Precios (${resolvedPricingTabs.length}/${ALL_PRICING_TAB_KEYS.length})`
+                                  : 'Sin Precios'}
+                              </span>
+                              {isPricingExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </td>
+                        </>
+                      )}
 
                       {/* Panel de Control Dropdown Checklist Trigger */}
-                      <td className="py-3.5 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedPanelEmpId(isPanelExpanded ? null : emp.id)}
-                          className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                            resolvedPanelTabs.length > 0
-                              ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
-                              : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
-                          }`}
-                          title="Elegir ventanas del Panel de Control"
-                        >
-                          <Sliders className="w-3.5 h-3.5" />
-                          <span className="tabular-nums">
-                            {resolvedPanelTabs.length > 0
-                              ? `Panel (${resolvedPanelTabs.length})`
-                              : 'Sin Panel'}
-                          </span>
-                          {isPanelExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </td>
+                      {showPanelCols && (
+                        <td className="py-3.5 px-3 text-center border-b border-[#ECE5DC]">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedPanelEmpId(isPanelExpanded ? null : emp.id)}
+                            className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                              resolvedPanelTabs.length > 0
+                                ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
+                                : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                            }`}
+                            title="Elegir ventanas del Panel de Control"
+                          >
+                            <Sliders className="w-3.5 h-3.5" />
+                            <span className="tabular-nums">
+                              {resolvedPanelTabs.length > 0
+                                ? `Panel (${resolvedPanelTabs.length})`
+                                : 'Sin Panel'}
+                            </span>
+                            {isPanelExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </td>
+                      )}
 
                       {/* Quick bulk actions */}
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-3.5 px-4 text-right border-b border-[#ECE5DC]">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
@@ -964,7 +1172,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {/* Expandable Checklist Dropdown for Panel de Control Windows */}
                     {isPanelExpanded && (
                       <tr className="bg-[#FAF8F5]">
-                        <td colSpan={16} className="p-4 border-b border-[#DCD4C9]">
+                        <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
                           <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
@@ -1056,7 +1264,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {/* Expandable Checklist Dropdown for Módulo Venta Sub-Tabs */}
                     {isSalesExpanded && (
                       <tr className="bg-[#FAF8F5]">
-                        <td colSpan={16} className="p-4 border-b border-[#DCD4C9]">
+                        <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
                           <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
                             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
@@ -1167,7 +1375,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {/* Expandable Checklist Dropdown for Precios, Proveedores & Cotizador */}
                     {isPricingExpanded && (
                       <tr className="bg-[#FAF8F5]">
-                        <td colSpan={16} className="p-4 border-b border-[#DCD4C9]">
+                        <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
                           <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
                             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>

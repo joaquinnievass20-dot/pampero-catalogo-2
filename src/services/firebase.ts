@@ -1378,20 +1378,16 @@ export const deleteLeadVisit = async (visitId: string): Promise<{ success: boole
 export const subscribeToLeadVisits = (onUpdate: (visits: any[]) => void): () => void => {
   try {
     const local = localStorage.getItem('pampero_lead_visits');
-    if (local) {
+    if (local !== null) {
       const parsed = JSON.parse(local);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         const healed = parsed.map((v, i) => normalizeLeadVisit(v, i));
         localStorage.setItem('pampero_lead_visits', JSON.stringify(healed));
         onUpdate(healed);
-      } else {
-        onUpdate(INITIAL_LEAD_VISITS.map((v, i) => normalizeLeadVisit(v, i)));
       }
-    } else {
-      onUpdate(INITIAL_LEAD_VISITS.map((v, i) => normalizeLeadVisit(v, i)));
     }
   } catch {
-    onUpdate(INITIAL_LEAD_VISITS.map((v, i) => normalizeLeadVisit(v, i)));
+    onUpdate([]);
   }
 
   const firestoreDb = db || getFirebaseDb();
@@ -1400,11 +1396,11 @@ export const subscribeToLeadVisits = (onUpdate: (visits: any[]) => void): () => 
   try {
     const colRef = collection(firestoreDb, 'crm_leads_visitas');
     return onSnapshot(colRef, (snapshot) => {
-      if (!snapshot.empty) {
-        const visits = snapshot.docs.map((d, i) => normalizeLeadVisit({ id: d.id, ...d.data() }, i));
+      const visits = snapshot.docs.map((d, i) => normalizeLeadVisit({ id: d.id, ...d.data() }, i));
+      try {
         localStorage.setItem('pampero_lead_visits', JSON.stringify(visits));
-        onUpdate(visits);
-      }
+      } catch {}
+      onUpdate(visits);
     }, (error) => {
       console.warn('Lead visits listener warning (offline/local fallback):', error.message);
     });
@@ -7851,6 +7847,8 @@ export async function saveSalesBaseProducto(
       sector: String(it.sector || 'GENERAL').trim() || 'GENERAL',
       price: typeof it.price === 'number' && !isNaN(it.price) ? it.price : undefined,
       corpPrice: typeof it.corpPrice === 'number' && !isNaN(it.corpPrice) ? it.corpPrice : undefined,
+      source: it.source || undefined,
+      priceListSector: it.priceListSector || undefined,
       updatedAt: it.updatedAt || new Date().toISOString(),
     }));
   });

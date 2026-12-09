@@ -294,14 +294,14 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
   const activeSlice = hoveredSliceIdx !== null ? pieData.slices[hoveredSliceIdx] : null;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
       {/* 1. GRÁFICO DE TORTA / DONUT: DISTRIBUCIÓN DE GASTOS */}
-      <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 flex flex-col justify-between space-y-3">
-        <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
-          <div className="flex items-center gap-2">
-            <PieChartIcon className="w-4 h-4 text-[#18231C]" />
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
+      <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 sm:p-5 flex flex-col justify-between space-y-3 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <PieChartIcon className="w-4 h-4 text-[#18231C] shrink-0" />
+            <div className="min-w-0">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C] truncate">
                 Distribución de Costos
               </h4>
               <span className="text-[10px] text-[#6F6860] block">
@@ -310,7 +310,7 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-0.5 text-[10px] font-bold">
+          <div className="flex items-center bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-0.5 text-[10px] font-bold shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -343,8 +343,8 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
             Sin gastos ni facturas registradas para graficar en este filtro.
           </div>
         ) : (
-          <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-4">
-            <div className="relative w-40 h-40 shrink-0">
+          <div className="flex flex-col sm:flex-row items-center gap-5">
+            <div className="relative w-44 h-44 shrink-0">
               <svg viewBox="0 0 180 180" className="w-full h-full">
                 {pieData.slices.map((slice, idx) => {
                   const isHovered = hoveredSliceIdx === idx;
@@ -370,10 +370,10 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
                 })}
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-4 text-center">
-                <span className="text-[9px] font-bold uppercase tracking-wider text-[#6F6860] truncate max-w-[82px]">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-[#6F6860] truncate max-w-[90px]">
                   {activeSlice ? activeSlice.label : 'Total Costos'}
                 </span>
-                <span className="text-xs font-bold font-mono tabular-nums text-[#18231C]">
+                <span className="text-xs font-bold font-mono tabular-nums text-[#18231C] whitespace-nowrap">
                   {formatCompactARS(activeSlice ? activeSlice.value : pieData.total)}
                 </span>
                 {activeSlice && (
@@ -384,13 +384,14 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 w-full space-y-1.5 min-w-0">
+            <div className="flex-1 w-full space-y-1.5 min-w-0 max-h-56 overflow-y-auto pr-1">
               {pieData.slices.map((slice, idx) => (
                 <div
                   key={slice.label}
                   onMouseEnter={() => setHoveredSliceIdx(idx)}
                   onMouseLeave={() => setHoveredSliceIdx(null)}
-                  className={`flex items-center justify-between gap-2 px-2 py-1 rounded-xs text-[11px] cursor-pointer transition-colors ${
+                  title={`${slice.label}: ${formatARS(slice.value)} (${slice.pct}%)`}
+                  className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-xs text-[11px] cursor-pointer transition-colors ${
                     hoveredSliceIdx === idx ? 'bg-[#FAF8F5]' : ''
                   }`}
                 >
@@ -401,7 +402,7 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
                     />
                     <span className="truncate font-semibold text-[#18231C]">{slice.label}</span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
+                  <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums whitespace-nowrap">
                     <span className="text-[#6F6860]">{slice.pct}%</span>
                     <span className="font-bold text-[#18231C]">{formatCompactARS(slice.value)}</span>
                   </div>
@@ -413,12 +414,12 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
       </div>
 
       {/* 2. GRÁFICO DE BARRAS: VENTAS VS COSTOS (ÚLTIMOS 6 MESES) */}
-      <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 flex flex-col justify-between space-y-3">
-        <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="w-4 h-4 text-[#18231C]" />
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
+      <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 sm:p-5 flex flex-col justify-between space-y-3 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <TrendingUp className="w-4 h-4 text-[#18231C] shrink-0" />
+            <div className="min-w-0">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C] truncate">
                 Evolución Mensual (6 Meses)
               </h4>
               <span className="text-[10px] text-[#6F6860] block">
@@ -427,7 +428,7 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 text-[10px] font-bold">
+          <div className="flex items-center gap-3 text-[10px] font-bold shrink-0">
             <span className="flex items-center gap-1 text-[#18231C]">
               <span className="w-2.5 h-2.5 rounded-xs bg-[#059669] inline-block" /> Ventas
             </span>
@@ -437,18 +438,18 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
           </div>
         </div>
 
-        <div className="relative pt-2">
-          {/* Hover Summary Line */}
-          <div className="h-5 mb-2 flex items-center justify-between text-[11px] font-mono tabular-nums bg-[#FAF8F5] border border-[#ECE5DC] px-2.5 rounded-xs">
+        <div className="relative pt-1">
+          {/* Hover Summary Line (auto-wrap, never clips) */}
+          <div className="min-h-[28px] py-1 mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums bg-[#FAF8F5] border border-[#ECE5DC] px-2.5 rounded-xs">
             {hoveredMonthIdx !== null ? (
               <>
-                <span className="font-bold text-[#18231C]">
+                <span className="font-bold text-[#18231C] whitespace-nowrap">
                   {monthlySeries.months[hoveredMonthIdx].label}
                 </span>
-                <span className="text-emerald-700 font-bold">
+                <span className="text-emerald-700 font-bold whitespace-nowrap">
                   V: {formatARS(monthlySeries.months[hoveredMonthIdx].sales)}
                 </span>
-                <span className="text-[#B9522F] font-bold">
+                <span className="text-[#B9522F] font-bold whitespace-nowrap">
                   C: {formatARS(monthlySeries.months[hoveredMonthIdx].costs)}
                 </span>
               </>
@@ -459,79 +460,94 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
             )}
           </div>
 
-          {/* Paired Bar Chart */}
-          <div className="h-40 flex items-end justify-between gap-2 border-b border-[#DCD4C9] pb-1 pt-3 px-1 relative">
-            {/* Horizontal grid lines */}
-            <div className="absolute inset-x-0 top-3 bottom-1 flex flex-col justify-between pointer-events-none">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="border-t border-dashed border-[#ECE5DC] w-full" />
+          {/* Paired Bar Chart with Y-axis ticks & horizontal scroll fallback */}
+          <div className="flex items-stretch gap-2">
+            {/* Y-Axis Compact Scale */}
+            <div className="w-14 shrink-0 h-48 flex flex-col justify-between text-right pr-1 pt-2 pb-1 text-[9.5px] font-mono font-bold text-[#6F6860] tabular-nums select-none">
+              {[1, 0.67, 0.33, 0].map((f, idx) => (
+                <span key={idx} className="leading-none whitespace-nowrap">
+                  {formatCompactARS(monthlySeries.maxValue * f)}
+                </span>
               ))}
             </div>
 
-            {monthlySeries.months.map((m, idx) => {
-              const sHeight = Math.round((m.sales / monthlySeries.maxValue) * 100);
-              const cHeight = Math.round((m.costs / monthlySeries.maxValue) * 100);
-              return (
-                <div
-                  key={m.ym}
-                  onMouseEnter={() => setHoveredMonthIdx(idx)}
-                  onMouseLeave={() => setHoveredMonthIdx(null)}
-                  className={`flex-1 h-full flex flex-col items-center justify-end gap-1 z-10 cursor-pointer rounded-xs px-0.5 transition-colors ${
-                    hoveredMonthIdx === idx ? 'bg-[#FAF8F5]/90' : ''
-                  }`}
-                >
-                  <div className="w-full flex-1 flex items-end justify-center gap-1">
-                    <div
-                      className="w-3 sm:w-3.5 bg-[#059669] rounded-t-xs transition-all duration-300"
-                      style={{ height: `${m.sales > 0 ? Math.max(4, sHeight) : 2}%`, opacity: m.sales > 0 ? 1 : 0.25 }}
-                      title={`Ventas ${m.label}: ${formatARS(m.sales)}`}
-                    />
-                    <div
-                      className="w-3 sm:w-3.5 bg-[#B9522F] rounded-t-xs transition-all duration-300"
-                      style={{ height: `${m.costs > 0 ? Math.max(4, cHeight) : 2}%`, opacity: m.costs > 0 ? 1 : 0.25 }}
-                      title={`Costos ${m.label}: ${formatARS(m.costs)}`}
-                    />
+            <div className="flex-1 min-w-0 overflow-x-auto pb-1">
+              <div className="min-w-[360px]">
+                <div className="h-48 flex items-end justify-between gap-2 border-b border-[#DCD4C9] pb-1 pt-2 px-1 relative">
+                  {/* Horizontal grid lines */}
+                  <div className="absolute inset-x-0 top-2 bottom-1 flex flex-col justify-between pointer-events-none">
+                    {[0, 1, 2, 3].map((i) => (
+                      <div key={i} className="border-t border-dashed border-[#ECE5DC] w-full" />
+                    ))}
                   </div>
-                </div>
-              );
-            })}
-          </div>
 
-          <div className="flex items-center justify-between gap-2 px-1 pt-1.5">
-            {monthlySeries.months.map((m) => (
-              <span
-                key={m.ym}
-                className="flex-1 text-center text-[10px] font-mono font-bold text-[#6F6860]"
-              >
-                {m.label}
-              </span>
-            ))}
+                  {monthlySeries.months.map((m, idx) => {
+                    const sHeight = Math.round((m.sales / monthlySeries.maxValue) * 100);
+                    const cHeight = Math.round((m.costs / monthlySeries.maxValue) * 100);
+                    return (
+                      <div
+                        key={m.ym}
+                        onMouseEnter={() => setHoveredMonthIdx(idx)}
+                        onMouseLeave={() => setHoveredMonthIdx(null)}
+                        className={`flex-1 min-w-[54px] h-full flex flex-col items-center justify-end gap-1 z-10 cursor-pointer rounded-xs px-1 transition-colors ${
+                          hoveredMonthIdx === idx ? 'bg-[#FAF8F5]/90' : ''
+                        }`}
+                      >
+                        <div className="w-full flex-1 flex items-end justify-center gap-1.5">
+                          <div
+                            className="w-4 sm:w-5 bg-[#059669] rounded-t-xs transition-all duration-300"
+                            style={{ height: `${m.sales > 0 ? Math.max(4, sHeight) : 2}%`, opacity: m.sales > 0 ? 1 : 0.25 }}
+                            title={`Ventas ${m.label}: ${formatARS(m.sales)}`}
+                          />
+                          <div
+                            className="w-4 sm:w-5 bg-[#B9522F] rounded-t-xs transition-all duration-300"
+                            style={{ height: `${m.costs > 0 ? Math.max(4, cHeight) : 2}%`, opacity: m.costs > 0 ? 1 : 0.25 }}
+                            title={`Costos ${m.label}: ${formatARS(m.costs)}`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 px-1 pt-1.5">
+                  {monthlySeries.months.map((m) => (
+                    <span
+                      key={m.ym}
+                      className="flex-1 min-w-[54px] text-center text-[10px] font-mono font-bold text-[#6F6860] whitespace-nowrap"
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* 3. GRÁFICO DE BARRAS: POR SUCURSAL O PROYECCIÓN VENCIMIENTOS 30D */}
-      <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 flex flex-col justify-between space-y-3">
-        <div className="flex items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-[#18231C]" />
-            <div>
+      {/* 3. GRÁFICO DE BARRAS: POR SUCURSAL O PROYECCIÓN VENCIMIENTOS 30D (ANCHO COMPLETO) */}
+      <div className="xl:col-span-2 bg-white border border-[#DCD4C9] rounded-xs p-4 sm:p-5 flex flex-col justify-between space-y-3 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <BarChart3 className="w-4 h-4 text-[#18231C] shrink-0" />
+            <div className="min-w-0">
               <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
                 {rightBarMode === 'branches' ? 'Comparativa por Local' : 'Flujo Próximos 30 Días'}
               </h4>
               <span className="text-[10px] text-[#6F6860] block">
                 {rightBarMode === 'branches'
-                  ? 'Ventas, Costos y Caja Chica'
-                  : 'Cheques a cobrar vs Facturas y Emitidos'}
+                  ? 'Ventas, Costos y Caja Chica por sucursal'
+                  : 'Cheques a cobrar vs Facturas y Cheques Emitidos'}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-0.5 text-[10px] font-bold">
+          <div className="flex items-center bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-0.5 text-[10px] font-bold shrink-0">
             <button
               type="button"
               onClick={() => setRightBarMode('branches')}
-              className={`px-2 py-1 rounded-xs cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-xs cursor-pointer transition-colors ${
                 rightBarMode === 'branches' ? 'bg-[#18231C] text-white' : 'text-[#6F6860] hover:text-[#18231C]'
               }`}
             >
@@ -540,7 +556,7 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
             <button
               type="button"
               onClick={() => setRightBarMode('cashflow30')}
-              className={`px-2 py-1 rounded-xs cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-xs cursor-pointer transition-colors ${
                 rightBarMode === 'cashflow30' ? 'bg-[#18231C] text-white' : 'text-[#6F6860] hover:text-[#18231C]'
               }`}
             >
@@ -550,19 +566,19 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
         </div>
 
         {rightBarMode === 'branches' ? (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {branchBars.rows.map((row) => (
-              <div key={row.branch} className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-[#18231C]">{row.branch}</span>
-                  <span className="font-mono tabular-nums text-[10px] text-[#6F6860]">
+              <div key={row.branch} className="space-y-1.5 p-3 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] min-w-0">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-bold text-[#18231C] truncate" title={row.branch}>{row.branch}</span>
+                  <span className="font-mono tabular-nums text-[10px] text-[#6F6860] shrink-0 whitespace-nowrap" title={`Caja Chica: ${formatARS(row.pettyCash)}`}>
                     Caja: <strong className="text-[#18231C]">{formatCompactARS(row.pettyCash)}</strong>
                   </span>
                 </div>
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="w-11 text-[10px] font-semibold text-[#6F6860]">Ventas</span>
-                    <div className="flex-1 h-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs overflow-hidden">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2" title={`Ventas: ${formatARS(row.sales)}`}>
+                    <span className="w-11 shrink-0 text-[10px] font-semibold text-[#6F6860]">Ventas</span>
+                    <div className="flex-1 min-w-0 h-3 bg-white border border-[#ECE5DC] rounded-xs overflow-hidden">
                       <div
                         className="h-full bg-[#059669] transition-all duration-300"
                         style={{
@@ -570,13 +586,13 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
                         }}
                       />
                     </div>
-                    <span className="w-16 text-right font-mono tabular-nums text-[10px] font-bold text-emerald-700">
+                    <span className="min-w-[72px] shrink-0 text-right font-mono tabular-nums text-[10.5px] font-bold text-emerald-700 whitespace-nowrap">
                       {formatCompactARS(row.sales)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="w-11 text-[10px] font-semibold text-[#6F6860]">Costos</span>
-                    <div className="flex-1 h-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs overflow-hidden">
+                  <div className="flex items-center gap-2" title={`Costos: ${formatARS(row.costs)}`}>
+                    <span className="w-11 shrink-0 text-[10px] font-semibold text-[#6F6860]">Costos</span>
+                    <div className="flex-1 min-w-0 h-3 bg-white border border-[#ECE5DC] rounded-xs overflow-hidden">
                       <div
                         className="h-full bg-[#B9522F] transition-all duration-300"
                         style={{
@@ -584,7 +600,7 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
                         }}
                       />
                     </div>
-                    <span className="w-16 text-right font-mono tabular-nums text-[10px] font-bold text-[#B9522F]">
+                    <span className="min-w-[72px] shrink-0 text-right font-mono tabular-nums text-[10.5px] font-bold text-[#B9522F] whitespace-nowrap">
                       {formatCompactARS(row.costs)}
                     </span>
                   </div>
@@ -593,8 +609,8 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
             ))}
           </div>
         ) : (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-end gap-3 text-[10px] font-bold">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-end gap-3 text-[10px] font-bold">
               <span className="flex items-center gap-1 text-[#18231C]">
                 <span className="w-2.5 h-2.5 rounded-xs bg-[#059669] inline-block" /> Por Cobrar
               </span>
@@ -603,48 +619,53 @@ export const CostsChartsSection: React.FC<CostsChartsSectionProps> = ({
               </span>
             </div>
 
-            {cashflow30Buckets.buckets.map((b) => (
-              <div key={b.key} className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className={`font-bold ${b.key === 'overdue' && b.outflows > 0 ? 'text-rose-700' : 'text-[#18231C]'}`}>
-                    {b.label}
-                  </span>
-                  <span className="font-mono tabular-nums text-[10px] text-[#6F6860]">
-                    Neto: <strong className={b.inflows - b.outflows >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
-                      {formatCompactARS(b.inflows - b.outflows)}
-                    </strong>
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <div className="flex-1 h-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs overflow-hidden">
-                      <div
-                        className="h-full bg-[#059669]"
-                        style={{
-                          width: `${b.inflows > 0 ? Math.max(4, (b.inflows / cashflow30Buckets.maxValue) * 100) : 0}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="font-mono tabular-nums text-[10px] font-bold text-emerald-700 w-12 text-right">
-                      {formatCompactARS(b.inflows)}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {cashflow30Buckets.buckets.map((b) => (
+                <div key={b.key} className="space-y-1.5 p-3 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className={`font-bold ${b.key === 'overdue' && b.outflows > 0 ? 'text-rose-700' : 'text-[#18231C]'}`}>
+                      {b.label}
+                    </span>
+                    <span className="font-mono tabular-nums text-[10px] text-[#6F6860] whitespace-nowrap" title={`Neto: ${formatARS(b.inflows - b.outflows)}`}>
+                      Neto:{' '}
+                      <strong className={b.inflows - b.outflows >= 0 ? 'text-emerald-700' : 'text-rose-700'}>
+                        {formatCompactARS(b.inflows - b.outflows)}
+                      </strong>
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="flex-1 h-2.5 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs overflow-hidden">
-                      <div
-                        className="h-full bg-rose-600"
-                        style={{
-                          width: `${b.outflows > 0 ? Math.max(4, (b.outflows / cashflow30Buckets.maxValue) * 100) : 0}%`,
-                        }}
-                      />
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2" title={`Por cobrar: ${formatARS(b.inflows)}`}>
+                      <span className="w-12 shrink-0 text-[10px] font-semibold text-[#6F6860]">Cobrar</span>
+                      <div className="flex-1 min-w-0 h-2.5 bg-white border border-[#ECE5DC] rounded-xs overflow-hidden">
+                        <div
+                          className="h-full bg-[#059669]"
+                          style={{
+                            width: `${b.inflows > 0 ? Math.max(4, (b.inflows / cashflow30Buckets.maxValue) * 100) : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="font-mono tabular-nums text-[10.5px] font-bold text-emerald-700 min-w-[74px] shrink-0 text-right whitespace-nowrap">
+                        {formatCompactARS(b.inflows)}
+                      </span>
                     </div>
-                    <span className="font-mono tabular-nums text-[10px] font-bold text-rose-700 w-12 text-right">
-                      {formatCompactARS(b.outflows)}
-                    </span>
+                    <div className="flex items-center gap-2" title={`Por pagar: ${formatARS(b.outflows)}`}>
+                      <span className="w-12 shrink-0 text-[10px] font-semibold text-[#6F6860]">Pagar</span>
+                      <div className="flex-1 min-w-0 h-2.5 bg-white border border-[#ECE5DC] rounded-xs overflow-hidden">
+                        <div
+                          className="h-full bg-rose-600"
+                          style={{
+                            width: `${b.outflows > 0 ? Math.max(4, (b.outflows / cashflow30Buckets.maxValue) * 100) : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="font-mono tabular-nums text-[10.5px] font-bold text-rose-700 min-w-[74px] shrink-0 text-right whitespace-nowrap">
+                        {formatCompactARS(b.outflows)}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
       </div>

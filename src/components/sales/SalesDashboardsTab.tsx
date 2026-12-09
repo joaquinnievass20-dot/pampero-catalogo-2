@@ -188,8 +188,8 @@ const SvgDonutChart: React.FC<{
       {total <= 0 ? (
         <div className="py-10 text-center text-xs text-neutral-400">Sin datos en el período</div>
       ) : (
-        <div className="flex flex-col sm:flex-row items-center gap-4">
-          <svg viewBox="0 0 148 148" className="w-36 h-36 shrink-0">
+        <div className="flex flex-col items-center gap-3.5">
+          <svg viewBox="0 0 148 148" className="w-32 h-32 sm:w-36 sm:h-36 shrink-0">
             {positiveSlices.length === 1 ? (
               <circle
                 cx={cx}
@@ -259,7 +259,7 @@ const SvgDonutChart: React.FC<{
               </text>
             )}
           </svg>
-          <div className="space-y-1.5 flex-1 min-w-0 w-full">
+          <div className="space-y-1 flex-1 min-w-0 w-full max-h-44 overflow-y-auto pr-1">
             {positiveSlices.map((s) => {
               const pct = total > 0 ? (s.value / total) * 100 : 0;
               const isSelected = activeLabel === s.label;
@@ -268,19 +268,20 @@ const SvgDonutChart: React.FC<{
                   key={s.label}
                   type="button"
                   onClick={() => onSelectSlice && onSelectSlice(s.label)}
-                  className={`w-full flex items-center justify-between gap-2 text-[11px] px-1.5 py-1 rounded-xs transition-colors text-left ${
+                  title={`${s.label}: ${formatARS(s.value)} (${pct.toFixed(1)}%)`}
+                  className={`w-full flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded-xs transition-colors text-left ${
                     onSelectSlice ? 'cursor-pointer hover:bg-white/10' : ''
                   } ${isSelected ? 'bg-[#FDB813]/20 ring-1 ring-[#FDB813]' : ''}`}
                 >
-                  <span className="flex items-center gap-1.5 text-neutral-200 truncate">
+                  <span className="flex items-center gap-1.5 text-neutral-200 min-w-0 truncate">
                     <span
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: s.color }}
                     />
                     <span className="truncate font-semibold">{s.label}</span>
                   </span>
-                  <span className="text-[#FDB813] font-black tabular-nums shrink-0">
-                    {pct.toFixed(1)}%
+                  <span className="text-[#FDB813] font-black tabular-nums shrink-0 whitespace-nowrap">
+                    {pct.toFixed(1)}% · {formatARSCompact(s.value)}
                   </span>
                 </button>
               );
@@ -809,21 +810,21 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       1,
       ...seriesList.flatMap((s) => s.points.map((p) => p.value))
     );
-    const width = 540;
-    const height = 230;
-    const padL = 46;
-    const padR = 16;
-    const padT = 18;
-    const padB = 30;
+    const padL = 72;
+    const padR = 24;
+    const padT = 22;
+    const padB = 34;
+    const width = Math.max(580, hourlyHours.length * 46 + padL + padR);
+    const height = 250;
     const innerW = width - padL - padR;
     const innerH = height - padT - padB;
 
     const gridSteps = 4;
 
     return (
-      <div className="bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3">
+      <div className="bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h4 className="text-xs font-black uppercase tracking-wider text-white">{title}</h4>
             <p className="text-[11px] text-neutral-400">{subtitle}</p>
           </div>
@@ -848,103 +849,109 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           </div>
         </div>
 
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
-          {Array.from({ length: gridSteps + 1 }).map((_, idx) => {
-            const frac = idx / gridSteps;
-            const y = padT + innerH - frac * innerH;
-            const tickVal = Math.round(maxVal * frac);
-            return (
-              <g key={idx}>
-                <line
-                  x1={padL}
-                  y1={y}
-                  x2={width - padR}
-                  y2={y}
-                  stroke="rgba(255,255,255,0.1)"
-                  strokeWidth="1"
-                />
-                <text
-                  x={padL - 6}
-                  y={y + 3}
-                  textAnchor="end"
-                  fill="#9CA3AF"
-                  fontSize="9"
-                  fontWeight="700"
-                >
-                  {isCurrency ? formatARSCompact(tickVal) : tickVal}
-                </text>
-              </g>
-            );
-          })}
+        <div className="overflow-x-auto pb-1">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ width: hourlyHours.length > 12 ? `${width}px` : '100%', minWidth: `${Math.min(width, 540)}px` }}
+            className="h-auto block"
+          >
+            {Array.from({ length: gridSteps + 1 }).map((_, idx) => {
+              const frac = idx / gridSteps;
+              const y = padT + innerH - frac * innerH;
+              const tickVal = Math.round(maxVal * frac);
+              return (
+                <g key={idx}>
+                  <line
+                    x1={padL}
+                    y1={y}
+                    x2={width - padR}
+                    y2={y}
+                    stroke="rgba(255,255,255,0.1)"
+                    strokeWidth="1"
+                  />
+                  <text
+                    x={padL - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fill="#9CA3AF"
+                    fontSize="10"
+                    fontWeight="700"
+                  >
+                    {isCurrency ? formatARSCompact(tickVal) : formatDisplayNumber(tickVal, 0)}
+                  </text>
+                </g>
+              );
+            })}
 
-          {hourlyHours.map((h, i) => {
-            const x =
-              hourlyHours.length > 1
-                ? padL + (i / (hourlyHours.length - 1)) * innerW
-                : padL + innerW / 2;
-            const isActiveHour = subFilters.horaGraf === h;
-            return (
-              <g
-                key={h}
-                className="cursor-pointer"
-                onClick={() => toggleSubFilter('horaGraf', h)}
-              >
-                <text
-                  x={x}
-                  y={height - 10}
-                  textAnchor="middle"
-                  fill={isActiveHour ? '#FDB813' : '#9CA3AF'}
-                  fontSize="9"
-                  fontWeight={isActiveHour ? '900' : '700'}
-                >
-                  {h}
-                </text>
-                <title>Clic para filtrar por las {h}hs</title>
-              </g>
-            );
-          })}
-
-          {seriesList.map((s) => {
-            const pts = s.points.map((p, i) => {
+            {hourlyHours.map((h, i) => {
               const x =
                 hourlyHours.length > 1
                   ? padL + (i / (hourlyHours.length - 1)) * innerW
                   : padL + innerW / 2;
-              const y = padT + innerH - (p.value / maxVal) * innerH;
-              return { x, y, value: p.value, hour: p.hour };
-            });
-            const d = pts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
-            return (
-              <g key={s.branch}>
-                <path d={d} fill="none" stroke={s.color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-                {pts.map((pt) => (
-                  <g
-                    key={`${s.branch}-${pt.hour}`}
-                    className="cursor-pointer"
-                    onClick={() => toggleSubFilter('horaGraf', pt.hour)}
+              const isActiveHour = subFilters.horaGraf === h;
+              return (
+                <g
+                  key={h}
+                  className="cursor-pointer"
+                  onClick={() => toggleSubFilter('horaGraf', h)}
+                >
+                  <text
+                    x={x}
+                    y={height - 10}
+                    textAnchor="middle"
+                    fill={isActiveHour ? '#FDB813' : '#9CA3AF'}
+                    fontSize="10"
+                    fontWeight={isActiveHour ? '900' : '700'}
                   >
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={subFilters.horaGraf === pt.hour ? '5' : '3'}
-                      fill={s.color}
-                      stroke={subFilters.horaGraf === pt.hour ? '#FFFFFF' : '#1B1B1B'}
-                      strokeWidth="1.2"
-                    />
-                    <title>
-                      {s.branch} · {pt.hour}hs: {isCurrency ? formatARS(pt.value) : pt.value} (clic para filtrar por hora)
-                    </title>
-                  </g>
-                ))}
-              </g>
-            );
-          })}
-        </svg>
+                    {h}h
+                  </text>
+                  <title>Clic para filtrar por las {h}hs</title>
+                </g>
+              );
+            })}
+
+            {seriesList.map((s) => {
+              const pts = s.points.map((p, i) => {
+                const x =
+                  hourlyHours.length > 1
+                    ? padL + (i / (hourlyHours.length - 1)) * innerW
+                    : padL + innerW / 2;
+                const y = padT + innerH - (p.value / maxVal) * innerH;
+                return { x, y, value: p.value, hour: p.hour };
+              });
+              const d = pts.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
+              return (
+                <g key={s.branch}>
+                  <path d={d} fill="none" stroke={s.color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                  {pts.map((pt) => (
+                    <g
+                      key={`${s.branch}-${pt.hour}`}
+                      className="cursor-pointer"
+                      onClick={() => toggleSubFilter('horaGraf', pt.hour)}
+                    >
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={subFilters.horaGraf === pt.hour ? '5.5' : '3.5'}
+                        fill={s.color}
+                        stroke={subFilters.horaGraf === pt.hour ? '#FFFFFF' : '#1B1B1B'}
+                        strokeWidth="1.2"
+                      />
+                      <title>
+                        {s.branch} · {pt.hour}hs: {isCurrency ? formatARS(pt.value) : pt.value} (clic para filtrar por hora)
+                      </title>
+                    </g>
+                  ))}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       </div>
     );
   };
 
-  // Evolución mensual SVG chart
+  // Evolución mensual SVG chart (auto-expande horizontalmente si hay muchos meses)
   const renderMonthlyEvolutionChart = () => {
     if (monthlySeries.length === 0) {
       return (
@@ -955,12 +962,13 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
     }
 
     const maxVal = Math.max(1, ...monthlySeries.map((m) => m.total));
-    const width = 580;
-    const height = 220;
-    const padL = 52;
-    const padR = 20;
-    const padT = 18;
-    const padB = 34;
+    const padL = 76;
+    const padR = 32;
+    const padT = 28;
+    const padB = 40;
+    const minPointSpacing = 74;
+    const width = Math.max(820, monthlySeries.length * minPointSpacing + padL + padR);
+    const height = 260;
     const innerW = width - padL - padR;
     const innerH = height - padT - padB;
 
@@ -977,72 +985,98 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
     const areaPath = `${linePath} L ${pts[pts.length - 1].x} ${padT + innerH} L ${pts[0].x} ${padT + innerH} Z`;
 
     return (
-      <div className="bg-[#252525] border border-white/10 rounded-xs p-4 space-y-2">
-        <div className="flex items-center justify-between">
-          <h4 className="text-xs font-black uppercase tracking-wider text-white">
-            EVOLUCIÓN MENSUAL
-          </h4>
+      <div className="bg-[#252525] border border-white/10 rounded-xs p-4 space-y-2.5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-black uppercase tracking-wider text-white">
+              EVOLUCIÓN MENSUAL ({monthlySeries.length} {monthlySeries.length === 1 ? 'mes' : 'meses'})
+            </h4>
+            {monthlySeries.length > 10 && (
+              <p className="text-[10px] text-neutral-400">
+                Deslizá horizontalmente para recorrer todos los meses sin compresión.
+              </p>
+            )}
+          </div>
           <span className="inline-flex items-center gap-1.5 text-[10px] font-bold text-[#FDB813]">
-            <span className="w-3 h-1 bg-[#FDB813] inline-block" /> TOTAL
+            <span className="w-3 h-1 bg-[#FDB813] inline-block" /> TOTAL FACTURADO
           </span>
         </div>
 
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
-          {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
-            const y = padT + innerH - frac * innerH;
-            return (
-              <g key={idx}>
-                <line
-                  x1={padL}
-                  y1={y}
-                  x2={width - padR}
-                  y2={y}
-                  stroke="rgba(255,255,255,0.1)"
-                  strokeWidth="1"
-                />
-                <text x={padL - 6} y={y + 3} textAnchor="end" fill="#9CA3AF" fontSize="9" fontWeight="700">
-                  {formatARSCompact(maxVal * frac)}
-                </text>
-              </g>
-            );
-          })}
+        <div className="overflow-x-auto pb-1">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            style={{
+              width: monthlySeries.length > 10 ? `${width}px` : '100%',
+              minWidth: `${Math.min(width, 640)}px`,
+            }}
+            className="h-auto max-h-[290px] block"
+          >
+            {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
+              const y = padT + innerH - frac * innerH;
+              return (
+                <g key={idx}>
+                  <line
+                    x1={padL}
+                    y1={y}
+                    x2={width - padR}
+                    y2={y}
+                    stroke="rgba(255,255,255,0.1)"
+                    strokeWidth="1"
+                  />
+                  <text x={padL - 8} y={y + 3.5} textAnchor="end" fill="#9CA3AF" fontSize="10" fontWeight="700">
+                    {formatARSCompact(maxVal * frac)}
+                  </text>
+                </g>
+              );
+            })}
 
-          {pts.length > 1 && <path d={areaPath} fill="rgba(253, 184, 19, 0.16)" />}
-          <path d={linePath} fill="none" stroke="#FDB813" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            {pts.length > 1 && <path d={areaPath} fill="rgba(253, 184, 19, 0.16)" />}
+            <path d={linePath} fill="none" stroke="#FDB813" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
 
-          {pts.map((p) => {
-            const isSelected = subFilters.mesYm === p.ym;
-            return (
-              <g
-                key={p.ym}
-                className="cursor-pointer"
-                onClick={() => toggleSubFilter('mesYm', p.ym)}
-              >
-                <circle
-                  cx={p.x}
-                  cy={p.y}
-                  r={isSelected ? '5.5' : '3.8'}
-                  fill="#FDB813"
-                  stroke={isSelected ? '#FFFFFF' : '#18231C'}
-                  strokeWidth="1.4"
-                />
-                <text
-                  x={p.x}
-                  y={height - 10}
-                  textAnchor="middle"
-                  fill={isSelected ? '#FDB813' : '#D1D5DB'}
-                  fontSize="8.5"
-                  fontWeight={isSelected ? '900' : '700'}
+            {pts.map((p) => {
+              const isSelected = subFilters.mesYm === p.ym;
+              return (
+                <g
+                  key={p.ym}
+                  className="cursor-pointer"
+                  onClick={() => toggleSubFilter('mesYm', p.ym)}
                 >
-                  {formatMonthShort(p.ym)}
-                </text>
-                <title>
-                  {p.label}: {formatARS(p.total)} — Clic para filtrar por este mes
-                </title>
-              </g>
-            );
-          })}
-        </svg>
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={isSelected ? '6' : '4.2'}
+                    fill="#FDB813"
+                    stroke={isSelected ? '#FFFFFF' : '#18231C'}
+                    strokeWidth="1.5"
+                  />
+                  <text
+                    x={p.x}
+                    y={Math.max(13, p.y - 9)}
+                    textAnchor="middle"
+                    fill="#FFE066"
+                    fontSize="9"
+                    fontWeight="800"
+                  >
+                    {formatARSCompact(p.total)}
+                  </text>
+                  <text
+                    x={p.x}
+                    y={height - 12}
+                    textAnchor="middle"
+                    fill={isSelected ? '#FDB813' : '#D1D5DB'}
+                    fontSize="9.5"
+                    fontWeight={isSelected ? '900' : '700'}
+                  >
+                    {formatMonthShort(p.ym)}
+                  </text>
+                  <title>
+                    {p.label}: {formatARS(p.total)} — Clic para filtrar por este mes
+                  </title>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       </div>
     );
   };
@@ -1204,36 +1238,42 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
 
         {/* 3 Scorecards */}
         <div className="xl:col-span-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 flex flex-col justify-center">
+          <div
+            className="bg-[#252525] border border-white/15 rounded-xs p-3.5 flex flex-col justify-center min-w-0"
+            title={formatARS(kpis.totalVentas)}
+          >
             <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-              <TrendingUp className="w-3.5 h-3.5 text-[#FDB813]" />
-              {template === 'plantilla1' ? 'TOTAL VENTAS' : 'TOTAL FACTURADO'}
+              <TrendingUp className="w-3.5 h-3.5 text-[#FDB813] shrink-0" />
+              <span className="truncate">{template === 'plantilla1' ? 'TOTAL VENTAS' : 'TOTAL FACTURADO'}</span>
             </span>
-            <span className="text-xl font-black text-white tabular-nums mt-1">
-              {formatDisplayNumber(kpis.totalVentas, 2)}
+            <span className="text-base sm:text-lg font-black text-white tabular-nums mt-1 break-words leading-tight">
+              $ {formatDisplayNumber(kpis.totalVentas, 0)}
             </span>
           </div>
 
-          <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 flex flex-col justify-center">
+          <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 flex flex-col justify-center min-w-0">
             <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-              <ShoppingBag className="w-3.5 h-3.5 text-[#FDB813]" />
-              {template === 'plantilla1' ? 'PRENDAS VENDIDAS' : 'TICKETS CERRADOS'}
+              <ShoppingBag className="w-3.5 h-3.5 text-[#FDB813] shrink-0" />
+              <span className="truncate">{template === 'plantilla1' ? 'PRENDAS VENDIDAS' : 'TICKETS CERRADOS'}</span>
             </span>
-            <span className="text-xl font-black text-white tabular-nums mt-1">
+            <span className="text-base sm:text-lg font-black text-white tabular-nums mt-1 break-words leading-tight">
               {template === 'plantilla1'
                 ? formatDisplayNumber(kpis.prendasVendidas, 0)
                 : formatDisplayNumber(kpis.ticketsCerrados, 0)}
             </span>
           </div>
 
-          <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 flex flex-col justify-center">
+          <div
+            className="bg-[#252525] border border-white/15 rounded-xs p-3.5 flex flex-col justify-center min-w-0"
+            title={template === 'plantilla1' ? formatARS(kpis.ticketPromedio) : undefined}
+          >
             <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-              <Tag className="w-3.5 h-3.5 text-[#FDB813]" />
-              {template === 'plantilla1' ? 'TICKET PROMEDIO' : 'OPORTUNIDADES (NO VENTA)'}
+              <Tag className="w-3.5 h-3.5 text-[#FDB813] shrink-0" />
+              <span className="truncate">{template === 'plantilla1' ? 'TICKET PROMEDIO' : 'OPORTUNIDADES (NO VENTA)'}</span>
             </span>
-            <span className="text-xl font-black text-[#FDB813] tabular-nums mt-1">
+            <span className="text-base sm:text-lg font-black text-[#FDB813] tabular-nums mt-1 break-words leading-tight">
               {template === 'plantilla1'
-                ? formatDisplayNumber(kpis.ticketPromedio, 2)
+                ? `$ ${formatDisplayNumber(kpis.ticketPromedio, 0)}`
                 : formatDisplayNumber(filteredNoVentas.length, 0)}
             </span>
           </div>
@@ -1313,18 +1353,18 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                 }
               />
             </div>
-            <div className="lg:col-span-6 bg-[#252525] border border-white/10 rounded-xs p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
+            <div className="lg:col-span-6 bg-[#252525] border border-white/10 rounded-xs p-4 space-y-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
                 <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-[#FDB813]" />
                   RANKING VENDEDORES
                 </h4>
-                <span className="text-[10px] text-[#FDB813] font-bold">TOTAL ($)</span>
+                <span className="text-[10px] text-[#FDB813] font-bold shrink-0">TOTAL ($)</span>
               </div>
               {sellerRanking.length === 0 ? (
                 <div className="py-8 text-center text-xs text-neutral-400">Sin vendedores registrados</div>
               ) : (
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
                   {sellerRanking.map((s) => {
                     const max = Math.max(1, sellerRanking[0].total);
                     const pct = Math.max(2, (Math.max(0, s.total) / max) * 100);
@@ -1339,11 +1379,13 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                           isSelected ? 'ring-1 ring-[#FDB813] bg-[#FDB813]/10' : ''
                         }`}
                         style={{ opacity: isDimmed ? 0.4 : 1 }}
-                        title={`Clic para filtrar tablero por ${s.name}`}
+                        title={`Clic para filtrar tablero por ${s.name} (${formatARS(s.total)})`}
                       >
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="font-bold text-neutral-200 truncate">{s.name}</span>
-                          <span className="font-mono text-[#FDB813] font-bold">{formatARS(s.total)}</span>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-bold text-neutral-200 truncate min-w-0">{s.name}</span>
+                          <span className="font-mono text-[#FDB813] font-bold shrink-0 whitespace-nowrap">
+                            {formatARS(s.total)}
+                          </span>
                         </div>
                         <div className="w-full h-3.5 bg-[#1B1B1B] rounded-xs overflow-hidden">
                           <div
@@ -1359,14 +1401,14 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
             </div>
           </div>
 
-          {/* Fila 2: Medios de Pago por Local + Venta por Día + Evolución Mensual */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Medios de Pago por Local (100% Stacked Columns) */}
-            <div className="lg:col-span-4 bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3">
+          {/* Fila 2A: Medios de Pago por Local + Venta por Día (amplios, sin amontonamiento) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Medios de Pago por Local (100% Stacked Columns con scroll si hay muchos locales) */}
+            <div className="bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
               <h4 className="text-xs font-black uppercase tracking-wider text-white">
                 MEDIOS DE PAGO POR LOCAL
               </h4>
-              <div className="flex flex-wrap gap-1.5 text-[9px] font-bold">
+              <div className="flex flex-wrap gap-1.5 text-[9.5px] font-bold">
                 {PAYMENT_KEYS.map((p) => {
                   const isSel = subFilters.medioPagoKey === p.key;
                   return (
@@ -1388,13 +1430,13 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
               {paymentByBranch.length === 0 ? (
                 <div className="py-8 text-center text-xs text-neutral-400">Sin datos de medios de pago</div>
               ) : (
-                <div className="grid grid-cols-3 gap-3 pt-2 items-end min-h-[190px]">
+                <div className="flex items-end gap-4 pt-2 overflow-x-auto pb-2 min-h-[215px]">
                   {paymentByBranch.map((item) => {
                     const denom = item.totalAbs > 0 ? item.totalAbs : 1;
                     const isLocalSel = subFilters.local === item.branch;
                     return (
-                      <div key={item.branch} className="flex flex-col items-center gap-1.5 h-full justify-end">
-                        <div className="w-full max-w-[66px] h-40 bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden flex flex-col">
+                      <div key={item.branch} className="flex-1 min-w-[88px] flex flex-col items-center gap-1.5 h-full justify-end">
+                        <div className="w-full max-w-[74px] h-44 bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden flex flex-col">
                           {PAYMENT_KEYS.map((p) => {
                             const val = Math.abs(item.sums[p.key as string] || 0);
                             const pct = (val / denom) * 100;
@@ -1410,10 +1452,10 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                                   backgroundColor: p.color,
                                   opacity: subFilters.medioPagoKey && !isPaySel ? 0.35 : 1,
                                 }}
-                                className="w-full flex items-center justify-center text-[9px] font-black text-[#18231C] overflow-hidden border-b border-black/15 cursor-pointer hover:brightness-105"
+                                className="w-full flex items-center justify-center text-[9.5px] font-black text-[#18231C] overflow-hidden border-b border-black/15 cursor-pointer hover:brightness-105"
                                 title={`${p.label}: ${formatARS(item.sums[p.key as string] || 0)} (${pct.toFixed(1)}%) — Clic para filtrar`}
                               >
-                                {pct >= 12 ? `${pct.toFixed(0)}%` : ''}
+                                {pct >= 11 ? `${pct.toFixed(0)}%` : ''}
                               </button>
                             );
                           })}
@@ -1421,7 +1463,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                         <button
                           type="button"
                           onClick={() => toggleSubFilter('local', item.branch)}
-                          className={`text-[10px] font-black text-center leading-tight px-1.5 py-0.5 rounded-xs cursor-pointer ${
+                          className={`text-[10px] font-black text-center leading-tight px-1.5 py-0.5 rounded-xs cursor-pointer whitespace-nowrap ${
                             isLocalSel ? 'bg-[#FDB813] text-[#18231C]' : 'text-neutral-200 hover:text-[#FDB813]'
                           }`}
                         >
@@ -1435,14 +1477,14 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
             </div>
 
             {/* Venta por Día */}
-            <div className="lg:col-span-3 bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3">
+            <div className="bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
               <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                VENTA POR DÍA
+                VENTA POR DÍA DE LA SEMANA
               </h4>
               {(() => {
                 const maxDay = Math.max(1, ...salesByWeekday.map((d) => d.total));
                 return (
-                  <div className="h-48 flex items-end justify-between gap-2 pt-4">
+                  <div className="h-56 flex items-end gap-2 pt-4 overflow-x-auto pb-1">
                     {salesByWeekday.map((d) => {
                       const hPct = Math.max(3, (Math.max(0, d.total) / maxDay) * 100);
                       const isSel = subFilters.dia === d.day;
@@ -1452,15 +1494,15 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                           key={d.day}
                           type="button"
                           onClick={() => toggleSubFilter('dia', d.day)}
-                          className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end cursor-pointer group"
+                          className="flex-1 min-w-[60px] flex flex-col items-center gap-1.5 h-full justify-end cursor-pointer group"
                           style={{ opacity: isDimmed ? 0.4 : 1 }}
                           title={`${d.short}: ${formatARS(d.total)} — Clic para filtrar por ${d.short}`}
                         >
-                          <span className="text-[8.5px] font-bold text-neutral-400 tabular-nums">
-                            {d.total > 0 ? formatARSCompact(d.total) : ''}
+                          <span className="text-[9.5px] font-bold text-neutral-300 tabular-nums whitespace-nowrap">
+                            {d.total > 0 ? formatARSCompact(d.total) : '-'}
                           </span>
                           <div
-                            className={`w-full bg-[#1B1B1B] rounded-t-xs h-32 flex items-end overflow-hidden ${
+                            className={`w-full max-w-[44px] bg-[#1B1B1B] rounded-t-xs h-36 flex items-end overflow-hidden ${
                               isSel ? 'ring-1 ring-white' : ''
                             }`}
                           >
@@ -1470,7 +1512,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                             />
                           </div>
                           <span
-                            className={`text-[9px] font-bold capitalize truncate max-w-full ${
+                            className={`text-[10px] font-bold capitalize whitespace-nowrap ${
                               isSel ? 'text-[#FDB813] font-black' : 'text-neutral-300'
                             }`}
                           >
@@ -1483,26 +1525,26 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                 );
               })()}
             </div>
-
-            {/* Evolución Mensual */}
-            <div className="lg:col-span-5">{renderMonthlyEvolutionChart()}</div>
           </div>
 
+          {/* Fila 2B: Evolución Mensual a ancho completo */}
+          <div>{renderMonthlyEvolutionChart()}</div>
+
           {/* Fila 3: Tabla Cruzada MES/AÑO x LOCAL + Venta Total por Local */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
             {/* Crosstab MES / AÑO x LOCAL */}
-            <div className="lg:col-span-7 bg-[#252525] border border-white/10 rounded-xs overflow-hidden">
-              <div className="bg-[#FDB813] text-[#18231C] px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex justify-between">
+            <div className="xl:col-span-6 bg-[#252525] border border-white/10 rounded-xs overflow-hidden min-w-0">
+              <div className="bg-[#FDB813] text-[#18231C] px-3 py-1.5 text-[10px] font-black uppercase tracking-wider flex justify-between gap-2">
                 <span>LOCAL / TOTAL POR MES</span>
                 <span>CLIC EN MES PARA FILTRAR</span>
               </div>
-              <div className="overflow-x-auto max-h-[270px]">
+              <div className="overflow-x-auto max-h-[300px]">
                 <table className="w-full text-xs">
-                  <thead className="bg-[#1B1B1B] text-[10px] font-black uppercase text-neutral-300 sticky top-0">
+                  <thead className="bg-[#1B1B1B] text-[10px] font-black uppercase text-neutral-300 sticky top-0 z-10">
                     <tr>
-                      <th className="py-2 px-3 text-left">MES / AÑO</th>
+                      <th className="py-2 px-3 text-left whitespace-nowrap">MES / AÑO</th>
                       {localOptions.map((loc) => (
-                        <th key={loc} className="py-2 px-3 text-right">
+                        <th key={loc} className="py-2 px-3 text-right whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => toggleSubFilter('local', loc)}
@@ -1535,11 +1577,11 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                             }`}
                             title={`Clic para filtrar por ${m.label}`}
                           >
-                            <td className="py-2 px-3 font-bold text-white capitalize">{m.label}</td>
+                            <td className="py-2 px-3 font-bold text-white capitalize whitespace-nowrap">{m.label}</td>
                             {localOptions.map((loc) => {
                               const val = m.byBranch[loc] || 0;
                               return (
-                                <td key={loc} className="py-2 px-3 text-right font-mono tabular-nums text-neutral-200">
+                                <td key={loc} className="py-2 px-3 text-right font-mono tabular-nums text-neutral-200 whitespace-nowrap">
                                   {val !== 0 ? formatDisplayNumber(val, 2) : '-'}
                                 </td>
                               );
@@ -1553,13 +1595,13 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
               </div>
             </div>
 
-            {/* Venta Total por Local (Stacked Bar por Mes) */}
-            <div className="lg:col-span-5 bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3">
+            {/* Venta Total por Local (Stacked Bar por Mes con scroll horizontal automático) */}
+            <div className="xl:col-span-6 bg-[#252525] border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                  VENTA TOTAL POR LOCAL
+                  VENTA TOTAL POR LOCAL ({monthlySeries.length} {monthlySeries.length === 1 ? 'mes' : 'meses'})
                 </h4>
-                <div className="flex flex-wrap gap-2 text-[9px] font-bold text-neutral-300">
+                <div className="flex flex-wrap gap-2 text-[9.5px] font-bold text-neutral-300">
                   {localOptions.map((loc, idx) => (
                     <button
                       key={loc}
@@ -1582,11 +1624,10 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                 <div className="py-10 text-center text-xs text-neutral-400">Sin datos</div>
               ) : (
                 (() => {
-                  const recent = monthlySeries.slice(-10);
-                  const maxMonthTotal = Math.max(1, ...recent.map((m) => Math.max(0, m.total)));
+                  const maxMonthTotal = Math.max(1, ...monthlySeries.map((m) => Math.max(0, m.total)));
                   return (
-                    <div className="h-48 flex items-end justify-between gap-2 pt-3">
-                      {recent.map((m) => {
+                    <div className="h-56 flex items-end gap-2.5 pt-3 overflow-x-auto pb-2">
+                      {monthlySeries.map((m) => {
                         const totalH = (Math.max(0, m.total) / maxMonthTotal) * 100;
                         const isSel = subFilters.mesYm === m.ym;
                         return (
@@ -1594,14 +1635,14 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                             key={m.ym}
                             type="button"
                             onClick={() => toggleSubFilter('mesYm', m.ym)}
-                            className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end cursor-pointer"
+                            className="flex-1 min-w-[66px] shrink-0 flex flex-col items-center gap-1.5 h-full justify-end cursor-pointer"
                             title={`${m.label}: ${formatARS(m.total)} — Clic para filtrar mes`}
                           >
-                            <span className="text-[8px] text-neutral-400 font-bold">
+                            <span className="text-[9px] text-neutral-300 font-bold tabular-nums whitespace-nowrap">
                               {formatARSCompact(m.total)}
                             </span>
                             <div
-                              className={`w-full max-w-[34px] h-32 bg-[#1B1B1B] rounded-t-xs flex flex-col-reverse overflow-hidden ${
+                              className={`w-full max-w-[38px] h-36 bg-[#1B1B1B] rounded-t-xs flex flex-col-reverse overflow-hidden ${
                                 isSel ? 'ring-1 ring-white' : ''
                               }`}
                             >
@@ -1622,7 +1663,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                               })}
                             </div>
                             <span
-                              className={`text-[8.5px] font-bold truncate max-w-full ${
+                              className={`text-[9.5px] font-bold whitespace-nowrap ${
                                 isSel ? 'text-[#FDB813] font-black' : 'text-neutral-300'
                               }`}
                             >

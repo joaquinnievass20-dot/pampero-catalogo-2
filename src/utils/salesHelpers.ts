@@ -1,6 +1,7 @@
 import {
   DragonfishParserConfig,
   PriceListItem,
+  PriceSectorKey,
   Product,
   SalesBaseProductoItem,
   SalesBatchRecord,
@@ -316,15 +317,60 @@ export const extractHoraGraf = (hora?: string): string => {
 };
 
 export const mapCategoryToSector = (category?: string): string => {
-  const raw = String(category || '').toUpperCase();
+  const raw = String(category || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!raw) return 'GENERAL';
   if (raw.includes('CALZADO') || raw.includes('BOTA') || raw.includes('ZAPAT')) return 'CALZADOS';
-  if (raw.includes('INFANTIL') || raw.includes('NINO') || raw.includes('NIÑO')) return 'INFANTIL';
+  if (raw.includes('INFANTIL') || raw.includes('NINO')) return 'INFANTIL';
   if (raw.includes('EPP') || raw.includes('SEGURIDAD') || raw.includes('CASCO') || raw.includes('GUANTE')) return 'EPP';
   if (raw.includes('RURAL') || raw.includes('CAMPO') || raw.includes('BOMBACH')) return 'RURAL';
   if (raw.includes('INDUSTRIA') || raw.includes('TRABAJO') || raw.includes('CARGO')) return 'INDUSTRIA';
+  if (raw.includes('VTV')) return 'VTV';
   if (raw.includes('AVENTURA') || raw.includes('URBANO') || raw.includes('OUTDOOR')) return 'AVENTURA';
   if (raw.includes('ACCESORIO') || raw.includes('CINTO') || raw.includes('BOINA') || raw.includes('GORR')) return 'ACCESORIOS';
-  return 'GENERAL';
+  if (raw.includes('MAIPU') || raw.includes('TALLER')) return 'MAIPU';
+  if (raw.includes('TRANSNET') || raw.includes('QUIMIC')) return 'TRANSNET';
+  if (raw.includes('LIQ')) return 'LIQUIDACION';
+  const stripped = raw.replace(/^\d+[\s._-]+/, '').trim();
+  return stripped || 'GENERAL';
+};
+
+export const mapSalesSectorToPriceSectorKey = (sector?: string): PriceSectorKey => {
+  const raw = String(sector || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (!raw) return '1-INDUSTRIA';
+  if (raw.includes('INDUSTRIA')) return '1-INDUSTRIA';
+  if (raw.includes('RURAL') || raw.includes('CAMPO')) return '2-RURAL';
+  if (raw.includes('VTV') || raw.includes('AVENTURA') || raw.includes('URBANO')) return '3-VTV';
+  if (raw.includes('INFANTIL') || raw.includes('NINO')) return '4-NIÑOS';
+  if (raw.includes('CALZADO')) return '5-CALZADO';
+  if (raw.includes('EPP') || raw.includes('SEGURIDAD')) return '6-EPP';
+  if (raw.includes('ACCESORIO')) return '7-ACCESORIOS';
+  if (raw.includes('MAIPU') || raw.includes('TALLER')) return 'MAIPU';
+  if (raw.includes('TRANSNET')) return 'TRANSNET';
+  return '1-INDUSTRIA';
+};
+
+export const priceListItemToSalesBaseItem = (item: PriceListItem): SalesBaseProductoItem => {
+  const code = String(item.code || '').trim();
+  const pricePublic = Number(item.lista) || Number(item.publico) || undefined;
+  const priceCorp = Number(item.empSinIva) || Number(item.empresa) || undefined;
+  return {
+    code,
+    name: String(item.name || '').trim() || code,
+    sector: mapCategoryToSector(item.sector),
+    price: pricePublic,
+    corpPrice: priceCorp,
+    source: 'price_list',
+    priceListSector: item.sector,
+    updatedAt: item.updatedAt || new Date().toISOString(),
+  };
 };
 
 export interface UnifiedProductDictionary {
@@ -339,7 +385,7 @@ export const buildProductDictionary = (
 ): UnifiedProductDictionary => {
   const byCode = new Map<string, SalesBaseProductoItem>();
 
-  // 1. Catálogo Público primero
+  // 1. Catálogo Público primero (base de respaldo)
   (catalogProducts || []).forEach((p) => {
     const code = String(p.code || p.id || '').trim();
     if (!code) return;
@@ -349,26 +395,11 @@ export const buildProductDictionary = (
       sector: mapCategoryToSector(p.category || p.section),
       price: Number(p.price) || undefined,
       corpPrice: Number(p.corporatePrice || p.price) || undefined,
+      source: 'catalog',
     });
   });
 
-  // 2. Lista de Precios Maestra (price_list_items) — sincroniza artículos y precios oficiales
-  (priceListItems || []).forEach((item) => {
-    const code = String(item.code || '').trim();
-    if (!code) return;
-    const key = code.toUpperCase();
-    const existing = byCode.get(key);
-    byCode.set(key, {
-      code,
-      name: String(item.name || '').trim() || existing?.name || '',
-      sector: mapCategoryToSector(item.sector) || existing?.sector || 'GENERAL',
-      price: Number(item.lista) || existing?.price,
-      corpPrice: Number(item.empSinIva) || existing?.corpPrice,
-      updatedAt: item.updatedAt || existing?.updatedAt,
-    });
-  });
-
-  // 3. Base_Producto (planilla subida) mantiene prioridad en Nombre Oficial si existe
+  // 2. Base_Producto (planilla subida / carga manual en Ventas)
   (baseProducto || []).forEach((bp) => {
     const code = String(bp.code || '').trim();
     if (!code) return;
@@ -376,17 +407,40 @@ export const buildProductDictionary = (
     const existing = byCode.get(key);
     byCode.set(key, {
       code,
-      name: bp.name || existing?.name || '',
-      sector: bp.sector || existing?.sector || 'GENERAL',
+      name: String(bp.name || '').trim() || existing?.name || '',
+      sector: bp.sector ? mapCategoryToSector(bp.sector) : existing?.sector || 'GENERAL',
       price: bp.price ?? existing?.price,
       corpPrice: bp.corpPrice ?? existing?.corpPrice,
-      updatedAt: bp.updatedAt,
+      source: bp.source || 'manual',
+      priceListSector: bp.priceListSector || existing?.priceListSector,
+      updatedAt: bp.updatedAt || existing?.updatedAt,
+    });
+  });
+
+  // 3. Lista de Precios Maestra (price_list_items) — MÁXIMA PRIORIDAD y sincronización automática en vivo
+  (priceListItems || []).forEach((item) => {
+    const code = String(item.code || '').trim();
+    if (!code) return;
+    const key = code.toUpperCase();
+    const existing = byCode.get(key);
+    const mapped = priceListItemToSalesBaseItem(item);
+    byCode.set(key, {
+      code,
+      name: mapped.name || existing?.name || '',
+      sector: mapped.sector || existing?.sector || 'GENERAL',
+      price: mapped.price ?? existing?.price,
+      corpPrice: mapped.corpPrice ?? existing?.corpPrice,
+      source: 'price_list',
+      priceListSector: item.sector,
+      updatedAt: item.updatedAt || existing?.updatedAt,
     });
   });
 
   return {
     byCode,
-    list: Array.from(byCode.values()).sort((a, b) => a.code.localeCompare(b.code)),
+    list: Array.from(byCode.values()).sort((a, b) =>
+      a.code.localeCompare(b.code, 'es', { numeric: true })
+    ),
   };
 };
 

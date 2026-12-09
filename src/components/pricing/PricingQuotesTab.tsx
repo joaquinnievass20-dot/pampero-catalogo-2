@@ -24,7 +24,9 @@ import {
   mapQuoteLineSizesTo17Cols,
   QUOTE_SIZE_MATRICES,
   recalculateQuoteTotals,
+  resolveQuoteUnitPrice,
 } from '../../utils/pricingEngine';
+import { canApprovePriceQuotes } from '../../utils/permissions';
 import { savePriceQuote, deletePriceQuote, savePricingModuleConfig } from '../../services/pricingFirebase';
 import { saveCRMOrder, subscribeToCRMOrders } from '../../services/firebase';
 import {
@@ -35,27 +37,37 @@ import {
 import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
 import { generateQuoteExcelPdfDataUrl } from '../../utils/pdfGenerators';
 import {
+  AlertTriangle,
   Building2,
   Calculator,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Download,
   FilePlus2,
   FileText,
   History,
   Layers,
+  Lock,
   Palette,
+  Percent,
   Plus,
   Printer,
   Save,
   Search,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   UploadCloud,
   X,
+  XCircle,
 } from 'lucide-react';
+
+export type QuoteSubViewKey = 'builder' | 'approvals' | 'history';
 
 interface PricingQuotesTabProps {
   priceItems: PriceListItem[];
@@ -64,6 +76,8 @@ interface PricingQuotesTabProps {
   contacts: CRMContactRecord[];
   config: PricingModuleConfig;
   userSession: UserSession;
+  initialSubView?: QuoteSubViewKey;
+  subViewTrigger?: number;
 }
 
 const PRICE_MODE_OPTIONS: Array<{ value: PriceQuotePriceMode; label: string; hint: string }> = [
@@ -84,11 +98,255 @@ const PRICE_MODE_OPTIONS: Array<{ value: PriceQuotePriceMode; label: string; hin
 
 const STATUS_LABEL_MAP: Record<PriceQuoteStatus, { label: string; cls: string }> = {
   borrador: { label: 'Borrador', cls: 'bg-neutral-100 text-neutral-700 border-neutral-300' },
-  enviada: { label: 'Enviada', cls: 'bg-blue-50 text-blue-800 border-blue-300' },
+  pendiente_aprobacion: {
+    label: 'Pendiente Control',
+    cls: 'bg-amber-100 text-amber-950 border-amber-400',
+  },
+  observada: {
+    label: 'Observada / Corregir',
+    cls: 'bg-red-50 text-red-800 border-red-300',
+  },
   aprobada: { label: 'Aprobada', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
-  crm_enviada: { label: 'En CRM Pedidos', cls: 'bg-amber-50 text-amber-900 border-amber-300' },
-  vencida: { label: 'Vencida', cls: 'bg-red-50 text-red-700 border-red-300' },
+  enviada: { label: 'Enviada', cls: 'bg-blue-50 text-blue-800 border-blue-300' },
+  crm_enviada: { label: 'En CRM Pedidos', cls: 'bg-indigo-50 text-indigo-900 border-indigo-300' },
+  vencida: { label: 'Vencida', cls: 'bg-neutral-200 text-neutral-700 border-neutral-400' },
 };
+
+const isQuoteStatusApproved = (status?: PriceQuoteStatus): boolean =>
+  status === 'aprobada' || status === 'enviada' || status === 'crm_enviada';
+
+const formatShortDateTime = (iso?: string): string => {
+  if (!iso) return '';
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString('es-AR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+};
+
+interface QuoteControlLineAudit {
+  line: PriceQuoteLineItem;
+  expectedScaleUnit: number;
+  diffVsScaleAmt: number;
+  diffVsScalePct: number;
+  diffVsEmpBasePct: number | null;
+  realCost: number | null;
+  grossMarginPct: number | null;
+  markupOverCostPct: number | null;
+  isBelowScale: boolean;
+  isBelowCost: boolean;
+}
+
+interface QuoteControlAudit {
+  calc: PriceQuoteRecord;
+  modeLabel: string;
+  expectedScaleLabel: string;
+  lines: QuoteControlLineAudit[];
+  totalQuotedGoods: number;
+  totalExpectedScaleGoods: number;
+  totalLogoCost: number;
+  overallDiffVsScaleAmt: number;
+  overallDiffVsScalePct: number;
+  totalRealCost: number;
+  coveredGoodsForCost: number;
+  itemsWithCostCount: number;
+  overallGrossMarginPct: number | null;
+  overallMarkupPct: number | null;
+  estimatedGrossProfit: number | null;
+  belowScaleCount: number;
+  belowCostCount: number;
+  alerts: Array<{ severity: 'high' | 'warn'; text: string }>;
+}
+
+function analyzeQuoteForControl(
+  q: PriceQuoteRecord,
+  priceItems: PriceListItem[],
+  sectorRules: PricingModuleConfig['sectorRules']
+): QuoteControlAudit {
+  const calc = recalculateQuoteTotals(q, sectorRules);
+  const modeMeta = PRICE_MODE_OPTIONS.find((m) => m.value === calc.priceMode);
+  const modeLabel =
+    calc.priceMode === 'empresa_mas_pct'
+      ? `Empresa ${Number(calc.customPricePct ?? 0) >= 0 ? '+' : ''}${Number(calc.customPricePct ?? 0)}% (s/IVA)`
+      : modeMeta?.label || calc.priceMode;
+
+  const u = calc.totalUnits;
+  const expectedScaleLabel =
+    u < 10
+      ? `<10 u. · Minorista s/IVA`
+      : u <= 20
+        ? `10–20 u. · Emp+10% (VTV/Niños/Acc: +36%)`
+        : u <= 50
+          ? `21–50 u. · Emp+10% (VTV/Niños/Acc: +15%)`
+          : u <= 119
+            ? `51–119 u. · Emp+5% (VTV/Niños/Acc: +15%)`
+            : `≥120 u. · Empresa Base (VTV/Niños/Acc: +15%)`;
+
+  const byId = new Map<string, PriceListItem>();
+  const byCode = new Map<string, PriceListItem>();
+  priceItems.forEach((pi) => {
+    byId.set(pi.id, pi);
+    const normCode = String(pi.code || '').trim().toUpperCase();
+    if (normCode && !byCode.has(normCode)) byCode.set(normCode, pi);
+  });
+
+  let totalQuotedGoods = 0;
+  let totalExpectedScaleGoods = 0;
+  let totalLogoCost = 0;
+  let totalRealCost = 0;
+  let coveredGoodsForCost = 0;
+  let itemsWithCostCount = 0;
+  let belowScaleCount = 0;
+  let belowCostCount = 0;
+
+  const lines: QuoteControlLineAudit[] = calc.items.map((line) => {
+    const expectedScaleUnit = resolveQuoteUnitPrice(
+      line,
+      calc.totalUnits,
+      'auto_escala',
+      0,
+      sectorRules
+    );
+    const quotedUnit = Number(line.unitPrice || 0);
+    const diffVsScaleAmt = quotedUnit - expectedScaleUnit;
+    const diffVsScalePct =
+      expectedScaleUnit > 0 ? ((quotedUnit - expectedScaleUnit) / expectedScaleUnit) * 100 : 0;
+    const diffVsEmpBasePct =
+      line.baseEmpSinIva > 0
+        ? ((quotedUnit - line.baseEmpSinIva) / line.baseEmpSinIva) * 100
+        : null;
+
+    const matchedPi =
+      (line.priceItemId ? byId.get(line.priceItemId) : undefined) ||
+      byCode.get(String(line.code || '').trim().toUpperCase());
+    const realCost = matchedPi && Number(matchedPi.costo || 0) > 0 ? Number(matchedPi.costo) : null;
+
+    const grossMarginPct =
+      realCost !== null && quotedUnit > 0 ? ((quotedUnit - realCost) / quotedUnit) * 100 : null;
+    const markupOverCostPct =
+      realCost !== null && realCost > 0 ? ((quotedUnit - realCost) / realCost) * 100 : null;
+
+    const isBelowScale = expectedScaleUnit > 0 && quotedUnit < expectedScaleUnit * 0.995;
+    const isBelowCost = realCost !== null && quotedUnit < realCost;
+
+    if (isBelowScale) belowScaleCount += 1;
+    if (isBelowCost) belowCostCount += 1;
+
+    totalQuotedGoods += line.quantity * quotedUnit;
+    totalExpectedScaleGoods += line.quantity * expectedScaleUnit;
+    totalLogoCost += line.quantity * Number(line.logoUnitCost || 0);
+
+    if (realCost !== null) {
+      totalRealCost += line.quantity * realCost;
+      coveredGoodsForCost += line.quantity * quotedUnit;
+      itemsWithCostCount += 1;
+    }
+
+    return {
+      line,
+      expectedScaleUnit,
+      diffVsScaleAmt,
+      diffVsScalePct,
+      diffVsEmpBasePct,
+      realCost,
+      grossMarginPct,
+      markupOverCostPct,
+      isBelowScale,
+      isBelowCost,
+    };
+  });
+
+  const overallDiffVsScaleAmt = Math.round(totalQuotedGoods - totalExpectedScaleGoods);
+  const overallDiffVsScalePct =
+    totalExpectedScaleGoods > 0
+      ? ((totalQuotedGoods - totalExpectedScaleGoods) / totalExpectedScaleGoods) * 100
+      : 0;
+
+  const overallGrossMarginPct =
+    totalRealCost > 0 && coveredGoodsForCost > 0
+      ? ((coveredGoodsForCost - totalRealCost) / coveredGoodsForCost) * 100
+      : null;
+  const overallMarkupPct =
+    totalRealCost > 0 ? ((coveredGoodsForCost - totalRealCost) / totalRealCost) * 100 : null;
+  const estimatedGrossProfit =
+    totalRealCost > 0 ? Math.round(coveredGoodsForCost - totalRealCost) : null;
+
+  const alerts: Array<{ severity: 'high' | 'warn'; text: string }> = [];
+
+  if (belowCostCount > 0) {
+    alerts.push({
+      severity: 'high',
+      text: `${belowCostCount} artículo(s) cotizados POR DEBAJO DEL COSTO real de compra/confección.`,
+    });
+  }
+  if (calc.priceMode === 'manual') {
+    alerts.push({
+      severity: 'warn',
+      text: 'Modo de tarifa MANUAL: el vendedor editó precios unitarios manualmente.',
+    });
+  } else if (calc.priceMode !== 'auto_escala') {
+    alerts.push({
+      severity: 'warn',
+      text: `Tarifa especial aplicada (${modeLabel}) en lugar de Escala Automática (${expectedScaleLabel}).`,
+    });
+  }
+  if (belowScaleCount > 0) {
+    alerts.push({
+      severity: overallDiffVsScalePct <= -10 ? 'high' : 'warn',
+      text: `${belowScaleCount} artículo(s) por debajo de la escala automática (${overallDiffVsScalePct.toFixed(1)}% · ${formatArs(overallDiffVsScaleAmt)}).`,
+    });
+  }
+  if (!calc.applyIva) {
+    alerts.push({
+      severity: 'warn',
+      text: 'IVA NO discriminado (la casilla de IVA está desmarcada).',
+    });
+  }
+  if (Number(calc.advancePct ?? 0.5) < 0.5) {
+    alerts.push({
+      severity: 'warn',
+      text: `Adelanto menor al 50% estándar (${Math.round(Number(calc.advancePct ?? 0) * 100)}%).`,
+    });
+  }
+  if (
+    !(calc.commercialAgreement || '').trim() &&
+    (calc.priceMode !== 'auto_escala' || belowScaleCount > 0 || Number(calc.advancePct ?? 0.5) < 0.5 || !calc.applyIva)
+  ) {
+    alerts.push({
+      severity: 'warn',
+      text: 'El vendedor no completó el campo "Acuerdo Comercial" explicando las condiciones especiales.',
+    });
+  }
+
+  return {
+    calc,
+    modeLabel,
+    expectedScaleLabel,
+    lines,
+    totalQuotedGoods: Math.round(totalQuotedGoods),
+    totalExpectedScaleGoods: Math.round(totalExpectedScaleGoods),
+    totalLogoCost: Math.round(totalLogoCost),
+    overallDiffVsScaleAmt,
+    overallDiffVsScalePct,
+    totalRealCost: Math.round(totalRealCost),
+    coveredGoodsForCost: Math.round(coveredGoodsForCost),
+    itemsWithCostCount,
+    overallGrossMarginPct,
+    overallMarkupPct,
+    estimatedGrossProfit,
+    belowScaleCount,
+    belowCostCount,
+    alerts,
+  };
+}
 
 function createBlankQuote(
   config: PricingModuleConfig,
@@ -138,9 +396,45 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   contacts,
   config,
   userSession,
+  initialSubView,
+  subViewTrigger,
 }) => {
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
   const { clients: directoryClients } = useUnifiedDirectory();
+
+  const isApprover = useMemo(
+    () => canApprovePriceQuotes(userSession, activeOperator, employees),
+    [userSession, activeOperator, employees]
+  );
+
+  const pendingApprovalQuotes = useMemo(
+    () =>
+      quotes
+        .filter((q) => q.status === 'pendiente_aprobacion')
+        .sort((a, b) =>
+          (b.approvalRequestedAt || b.updatedAt || '').localeCompare(
+            a.approvalRequestedAt || a.updatedAt || ''
+          )
+        ),
+    [quotes]
+  );
+
+  const observedQuotes = useMemo(
+    () =>
+      quotes
+        .filter((q) => q.status === 'observada')
+        .sort((a, b) => (b.rejectedAt || b.updatedAt || '').localeCompare(a.rejectedAt || a.updatedAt || '')),
+    [quotes]
+  );
+
+  const recentlyApprovedQuotes = useMemo(
+    () =>
+      quotes
+        .filter((q) => isQuoteStatusApproved(q.status))
+        .sort((a, b) => (b.approvedAt || b.updatedAt || '').localeCompare(a.approvedAt || a.updatedAt || ''))
+        .slice(0, 25),
+    [quotes]
+  );
 
   const nextSeq = useMemo(() => {
     const maxExisting = quotes.reduce((mx, q) => {
@@ -150,7 +444,21 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     return Math.max(Number(config.nextQuoteSeq || 1), maxExisting + 1);
   }, [quotes, config.nextQuoteSeq]);
 
-  const [subView, setSubView] = useState<'builder' | 'history'>('builder');
+  const [subView, setSubView] = useState<QuoteSubViewKey>(initialSubView || 'builder');
+  const [approvalsFilter, setApprovalsFilter] = useState<'pending' | 'observed' | 'approved'>('pending');
+  const [selectedControlQuoteId, setSelectedControlQuoteId] = useState<string | null>(null);
+  const [reviewerNotesDraft, setReviewerNotesDraft] = useState('');
+  const [processingApproval, setProcessingApproval] = useState(false);
+
+  useEffect(() => {
+    if (initialSubView) {
+      setSubView(initialSubView);
+      if (initialSubView === 'approvals') {
+        setApprovalsFilter('pending');
+      }
+    }
+  }, [initialSubView, subViewTrigger]);
+
   const [quote, setQuote] = useState<PriceQuoteRecord>(() =>
     createBlankQuote(config, userSession, nextSeq)
   );
@@ -183,13 +491,51 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   const notify = (msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3500);
+    setTimeout(() => setToastMsg(null), 4200);
   };
 
   const calculatedQuote = useMemo(
     () => recalculateQuoteTotals(quote, config.sectorRules),
     [quote, config.sectorRules]
   );
+
+  const isQuoteApproved = isQuoteStatusApproved(calculatedQuote.status);
+
+  const builderAudit = useMemo(
+    () => analyzeQuoteForControl(calculatedQuote, priceItems, config.sectorRules),
+    [calculatedQuote, priceItems, config.sectorRules]
+  );
+
+  const approvalsList = useMemo(() => {
+    if (approvalsFilter === 'pending') return pendingApprovalQuotes;
+    if (approvalsFilter === 'observed') return observedQuotes;
+    return recentlyApprovedQuotes;
+  }, [approvalsFilter, pendingApprovalQuotes, observedQuotes, recentlyApprovedQuotes]);
+
+  const selectedControlQuote = useMemo(() => {
+    if (approvalsList.length === 0) return null;
+    if (selectedControlQuoteId) {
+      const found = approvalsList.find((q) => q.id === selectedControlQuoteId);
+      if (found) return found;
+    }
+    return approvalsList[0];
+  }, [approvalsList, selectedControlQuoteId]);
+
+  const selectedControlAudit = useMemo(
+    () =>
+      selectedControlQuote
+        ? analyzeQuoteForControl(selectedControlQuote, priceItems, config.sectorRules)
+        : null,
+    [selectedControlQuote, priceItems, config.sectorRules]
+  );
+
+  useEffect(() => {
+    if (selectedControlQuote) {
+      setReviewerNotesDraft(selectedControlQuote.approvalNotes || '');
+    } else {
+      setReviewerNotesDraft('');
+    }
+  }, [selectedControlQuote?.id]);
 
   // Unified searchable catalog combining PriceListItem + Catalog Product fallback
   const unifiedSearchResults = useMemo(() => {
@@ -381,6 +727,30 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     setSelectedTargetCrmOrderId('NEW');
   }, [showPrintModal, quote.linkedCrmOrderId, quote.companyName, crmOrders]);
 
+  // Si un vendedor modifica condiciones comerciales o ítems de una cotización ya aprobada,
+  // se revoca la aprobación automáticamente para que vuelva a pasar por Control.
+  const updateQuoteCommercial = (updater: (prev: PriceQuoteRecord) => PriceQuoteRecord) => {
+    let invalidated = false;
+    setQuote((prev) => {
+      const next = updater(prev);
+      if (!isApprover && isQuoteStatusApproved(prev.status)) {
+        invalidated = true;
+        return {
+          ...next,
+          status: 'borrador',
+          approvedAt: undefined,
+          approvedBy: undefined,
+        };
+      }
+      return next;
+    });
+    if (invalidated) {
+      notify(
+        'Modificaste una cotización aprobada. Debés volver a enviarla a Control (Admin/Encargado) antes de enviarla al cliente.'
+      );
+    }
+  };
+
   const handleAddLineFromSearch = (entry: (typeof unifiedSearchResults)[number]) => {
     const matrixType = inferSizeMatrixForSector(entry.sector, entry.name);
     const newLine: PriceQuoteLineItem = {
@@ -400,7 +770,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       basePublico: entry.basePublico,
       baseLista: entry.baseLista,
     };
-    setQuote((prev) => ({ ...prev, items: [...prev.items, newLine] }));
+    updateQuoteCommercial((prev) => ({ ...prev, items: [...prev.items, newLine] }));
     setExpandedMatrixLineId(newLine.id);
     setItemSearch('');
   };
@@ -423,21 +793,21 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       baseLista: 0,
       manualUnitPrice: 0,
     };
-    setQuote((prev) => ({
+    updateQuoteCommercial((prev) => ({
       ...prev,
       items: [...prev.items, newLine],
     }));
   };
 
   const patchLine = (lineId: string, patch: Partial<PriceQuoteLineItem>) => {
-    setQuote((prev) => ({
+    updateQuoteCommercial((prev) => ({
       ...prev,
       items: prev.items.map((it) => (it.id === lineId ? { ...it, ...patch } : it)),
     }));
   };
 
   const patchLineSize = (lineId: string, sizeKey: string, val: number) => {
-    setQuote((prev) => ({
+    updateQuoteCommercial((prev) => ({
       ...prev,
       items: prev.items.map((it) => {
         if (it.id !== lineId) return it;
@@ -450,7 +820,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   };
 
   const removeLine = (lineId: string) => {
-    setQuote((prev) => ({
+    updateQuoteCommercial((prev) => ({
       ...prev,
       items: prev.items.filter((it) => it.id !== lineId),
     }));
@@ -471,6 +841,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     setClientSearch('');
   };
 
+  const persistQuoteWithSeq = async (toSave: PriceQuoteRecord): Promise<{ success: boolean; error?: string }> => {
+    const isNew = !quotes.some((q) => q.id === toSave.id);
+    const res = await savePriceQuote(toSave);
+    if (res.success && isNew) {
+      const parsedNum = parseInt(String(toSave.quoteNumber).replace(/\D/g, ''), 10);
+      const nextNum = Number.isFinite(parsedNum) ? parsedNum + 1 : nextSeq + 1;
+      savePricingModuleConfig({ ...config, nextQuoteSeq: nextNum }).catch(() => {});
+    }
+    return res;
+  };
+
   const handleSaveQuote = async (overrideStatus?: PriceQuoteStatus) => {
     if (!calculatedQuote.companyName.trim() && calculatedQuote.items.length === 0) {
       notify('Ingresá al menos una empresa o artículo antes de guardar.');
@@ -484,28 +865,169 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     if (!auth.ok) return;
     const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
 
+    // Sellers cannot force an approved status directly on save
+    let nextStatus: PriceQuoteStatus = overrideStatus || calculatedQuote.status || 'borrador';
+    if (!isApprover && isQuoteStatusApproved(nextStatus) && !isQuoteStatusApproved(calculatedQuote.status)) {
+      nextStatus = 'borrador';
+    }
+
     setSaving(true);
     try {
-      const isNew = !quotes.some((q) => q.id === calculatedQuote.id);
       const toSave: PriceQuoteRecord = {
         ...calculatedQuote,
-        status: overrideStatus || calculatedQuote.status || 'borrador',
-        createdBy: actorName,
+        status: nextStatus,
+        createdBy: calculatedQuote.createdBy || actorName,
       };
-      const res = await savePriceQuote(toSave);
+      const res = await persistQuoteWithSeq(toSave);
       if (res.success) {
         setQuote(toSave);
-        if (isNew) {
-          const parsedNum = parseInt(String(toSave.quoteNumber).replace(/\D/g, ''), 10);
-          const nextNum = Number.isFinite(parsedNum) ? parsedNum + 1 : nextSeq + 1;
-          savePricingModuleConfig({ ...config, nextQuoteSeq: nextNum }).catch(() => {});
-        }
         notify(`Presupuesto #${toSave.quoteNumber} guardado correctamente.`);
       } else {
         notify(`Error al guardar: ${res.error || 'Desconocido'}`);
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRequestApproval = async () => {
+    if (!calculatedQuote.companyName.trim()) {
+      notify('Completá el nombre de la Empresa antes de enviar a Control.');
+      return;
+    }
+    if (calculatedQuote.items.length === 0) {
+      notify('Agregá al menos un artículo antes de enviar la cotización a Control.');
+      return;
+    }
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para enviar esta cotización a Control.'
+    );
+    if (!auth.ok) return;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+    const nowIso = new Date().toISOString();
+
+    setSaving(true);
+    try {
+      const toSave: PriceQuoteRecord = {
+        ...calculatedQuote,
+        status: 'pendiente_aprobacion',
+        createdBy: calculatedQuote.createdBy || actorName,
+        approvalRequestedAt: nowIso,
+        approvalRequestedBy: actorName,
+        rejectedAt: undefined,
+        rejectedBy: undefined,
+      };
+      const res = await persistQuoteWithSeq(toSave);
+      if (res.success) {
+        setQuote(toSave);
+        notify(
+          `Presupuesto #${toSave.quoteNumber} enviado a Control. Un Administrador o Encargado debe aprobarlo antes de emitirlo.`
+        );
+      } else {
+        notify(`Error al enviar a Control: ${res.error || 'Desconocido'}`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleApproveQuote = async (targetQuote: PriceQuoteRecord, notesOverride?: string) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de Administrador o Encargado para aprobar esta cotización.'
+    );
+    if (!auth.ok) return;
+    const resolvedApprover = canApprovePriceQuotes(
+      userSession,
+      auth.operatorName || activeOperator,
+      employees
+    );
+    if (!resolvedApprover) {
+      notify('Solo Administradores y Encargados pueden aprobar cotizaciones.');
+      return;
+    }
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+    const nowIso = new Date().toISOString();
+    const freshCalc = recalculateQuoteTotals(targetQuote, config.sectorRules);
+    const finalNotes = (notesOverride !== undefined ? notesOverride : reviewerNotesDraft).trim();
+
+    setProcessingApproval(true);
+    try {
+      const toSave: PriceQuoteRecord = {
+        ...freshCalc,
+        status: 'aprobada',
+        approvedAt: nowIso,
+        approvedBy: actorName,
+        approvalNotes: finalNotes || undefined,
+        rejectedAt: undefined,
+        rejectedBy: undefined,
+      };
+      const res = await persistQuoteWithSeq(toSave);
+      if (res.success) {
+        if (toSave.id === quote.id) {
+          setQuote(toSave);
+        }
+        notify(
+          `Cotización #${toSave.quoteNumber} APROBADA por ${actorName}. Ya se puede imprimir, enviar por WhatsApp o subir a CRM.`
+        );
+      } else {
+        notify(`Error al aprobar: ${res.error || 'Desconocido'}`);
+      }
+    } finally {
+      setProcessingApproval(false);
+    }
+  };
+
+  const handleRejectQuote = async (targetQuote: PriceQuoteRecord, notesText: string) => {
+    const trimmed = notesText.trim();
+    if (!trimmed) {
+      notify('Escribí el motivo u observación para que el vendedor sepa qué corregir.');
+      return;
+    }
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de Administrador o Encargado para observar esta cotización.'
+    );
+    if (!auth.ok) return;
+    const resolvedApprover = canApprovePriceQuotes(
+      userSession,
+      auth.operatorName || activeOperator,
+      employees
+    );
+    if (!resolvedApprover) {
+      notify('Solo Administradores y Encargados pueden observar o devolver cotizaciones.');
+      return;
+    }
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+    const nowIso = new Date().toISOString();
+    const freshCalc = recalculateQuoteTotals(targetQuote, config.sectorRules);
+
+    setProcessingApproval(true);
+    try {
+      const toSave: PriceQuoteRecord = {
+        ...freshCalc,
+        status: 'observada',
+        rejectedAt: nowIso,
+        rejectedBy: actorName,
+        approvalNotes: trimmed,
+        approvedAt: undefined,
+        approvedBy: undefined,
+      };
+      const res = await persistQuoteWithSeq(toSave);
+      if (res.success) {
+        if (toSave.id === quote.id) {
+          setQuote(toSave);
+        }
+        notify(`Cotización #${toSave.quoteNumber} devuelta al vendedor para corregir.`);
+      } else {
+        notify(`Error al devolver: ${res.error || 'Desconocido'}`);
+      }
+    } finally {
+      setProcessingApproval(false);
     }
   };
 
@@ -523,14 +1045,30 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       dateIso: new Date().toISOString().slice(0, 10),
       status: 'borrador',
       linkedCrmOrderId: undefined,
+      approvalRequestedAt: undefined,
+      approvalRequestedBy: undefined,
+      approvedAt: undefined,
+      approvedBy: undefined,
+      approvalNotes: undefined,
+      rejectedAt: undefined,
+      rejectedBy: undefined,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
     setSubView('builder');
-    notify(`Presupuesto clonado con nuevo N° ${String(nextSeq).padStart(6, '0')}.`);
+    notify(`Presupuesto clonado con nuevo N° ${String(nextSeq).padStart(6, '0')} (requiere Control antes de emitir).`);
+  };
+
+  const guardApprovedBeforeOutbound = (): boolean => {
+    if (isQuoteApproved) return true;
+    notify(
+      'Acción bloqueada: primero debés enviar la cotización a Control y esperar la aprobación de un Administrador o Encargado.'
+    );
+    return false;
   };
 
   const handleCopyWhatsApp = () => {
+    if (!guardApprovedBeforeOutbound()) return;
     const q = calculatedQuote;
     const lines = q.items.map((it) => {
       const sizesStr = Object.entries(it.sizes || {})
@@ -564,6 +1102,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   };
 
   const uploadQuotePdfToCRM = async (targetOrderId: string, triggerPrintAfter = false) => {
+    if (!guardApprovedBeforeOutbound()) return;
     if (!calculatedQuote.companyName.trim()) {
       notify('Completá el nombre de la Empresa antes de subir el presupuesto a CRM.');
       return;
@@ -596,6 +1135,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         calculatedQuote.companyCuit ? `CUIT: ${calculatedQuote.companyCuit}` : '',
         calculatedQuote.buyerName ? `Comprador: ${calculatedQuote.buyerName}` : '',
         `Adelanto ${Math.round(calculatedQuote.advancePct * 100)}%: ${formatArs(calculatedQuote.advanceAmount)}`,
+        calculatedQuote.approvedBy ? `Aprobado por: ${calculatedQuote.approvedBy}` : '',
       ]
         .filter(Boolean)
         .join(' · ');
@@ -673,10 +1213,12 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   };
 
   const handleSendToCRM = async () => {
+    if (!guardApprovedBeforeOutbound()) return;
     await uploadQuotePdfToCRM(quote.linkedCrmOrderId || 'NEW', false);
   };
 
   const handleDownloadExcelPdf = () => {
+    if (!guardApprovedBeforeOutbound()) return;
     const dataUrl = generateQuoteExcelPdfDataUrl(calculatedQuote);
     const link = document.createElement('a');
     link.href = dataUrl;
@@ -719,7 +1261,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
         className="p-3.5 rounded-xs border flex flex-wrap items-center justify-between gap-3"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setSubView('builder')}
@@ -732,6 +1274,31 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             <Calculator className="w-3.5 h-3.5" />
             Cotizador Activo (#{calculatedQuote.quoteNumber})
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSubView('approvals');
+              if (pendingApprovalQuotes.length > 0) setApprovalsFilter('pending');
+              else if (observedQuotes.length > 0) setApprovalsFilter('observed');
+            }}
+            className={`px-3.5 py-2 rounded-xs text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer border transition-colors ${
+              subView === 'approvals'
+                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                : pendingApprovalQuotes.length > 0
+                  ? 'bg-amber-50 text-amber-950 border-amber-400 hover:bg-amber-100'
+                  : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Control / Aprobaciones</span>
+            {pendingApprovalQuotes.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-xs bg-red-600 text-white text-[10px] font-black tabular-nums leading-none">
+                {pendingApprovalQuotes.length}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setSubView('history')}
@@ -742,7 +1309,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             }`}
           >
             <History className="w-3.5 h-3.5" />
-            Historial Guardado ({quotes.length})
+            Historial ({quotes.length})
           </button>
         </div>
 
@@ -755,31 +1322,99 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             <FilePlus2 className="w-3.5 h-3.5" />
             Nuevo
           </button>
+
+          {/* Paso 1 Obligatorio: Enviar a Control / Aprobar */}
+          {!isQuoteApproved && (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRequestApproval}
+                className="px-3.5 py-2 rounded-xs border border-amber-600 bg-[#FDB813] hover:brightness-105 text-[#18231C] text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
+                title="Paso 1 obligatorio: enviar a Administradores y Encargados para revisión y aprobación"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                {calculatedQuote.status === 'pendiente_aprobacion'
+                  ? 'Reenviar a Control'
+                  : 'Enviar a Control'}
+              </button>
+
+              {isApprover && (
+                <button
+                  type="button"
+                  disabled={processingApproval || calculatedQuote.items.length === 0 || !calculatedQuote.companyName.trim()}
+                  onClick={() => handleApproveQuote(calculatedQuote, 'Aprobación directa desde Cotizador')}
+                  className="px-3.5 py-2 rounded-xs border border-emerald-700 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  title="Aprobar inmediatamente (solo Admin / Encargado)"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Aprobar Ahora
+                </button>
+              )}
+            </>
+          )}
+
+          {/* Acciones de emisión: estrictamente bloqueadas hasta aprobación */}
           <button
             type="button"
             onClick={handleCopyWhatsApp}
-            className="px-3 py-2 rounded-xs border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+            disabled={!isQuoteApproved}
+            title={
+              isQuoteApproved
+                ? 'Copiar resumen para WhatsApp'
+                : 'Bloqueado hasta aprobación de Admin o Encargado'
+            }
+            className={`px-3 py-2 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
+              isQuoteApproved
+                ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 cursor-pointer'
+                : 'border-[#DCD4C9] bg-neutral-100 text-neutral-400 cursor-not-allowed'
+            }`}
           >
-            <Copy className="w-3.5 h-3.5" />
+            {isQuoteApproved ? <Copy className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
             WhatsApp
           </button>
+
           <button
             type="button"
-            onClick={() => setShowPrintModal(true)}
-            className="px-3 py-2 rounded-xs border border-[#DCD4C9] bg-white hover:bg-neutral-50 text-[#18231C] text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+            onClick={() => {
+              if (!guardApprovedBeforeOutbound()) return;
+              setShowPrintModal(true);
+            }}
+            disabled={!isQuoteApproved}
+            title={
+              isQuoteApproved
+                ? 'Abrir planilla oficial Excel para imprimir o descargar PDF'
+                : 'Bloqueado hasta aprobación de Admin o Encargado'
+            }
+            className={`px-3 py-2 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
+              isQuoteApproved
+                ? 'border-[#DCD4C9] bg-white hover:bg-neutral-50 text-[#18231C] cursor-pointer'
+                : 'border-[#DCD4C9] bg-neutral-100 text-neutral-400 cursor-not-allowed'
+            }`}
           >
-            <Printer className="w-3.5 h-3.5" />
+            {isQuoteApproved ? <Printer className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
             PDF / Imprimir
           </button>
+
           <button
             type="button"
-            disabled={sendingToCrm}
+            disabled={sendingToCrm || !isQuoteApproved}
             onClick={handleSendToCRM}
-            className="px-3 py-2 rounded-xs border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title={
+              isQuoteApproved
+                ? 'Subir cotización aprobada a Gestión Empresas (CRM)'
+                : 'Bloqueado hasta aprobación de Admin o Encargado'
+            }
+            className={`px-3 py-2 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
+              isQuoteApproved
+                ? 'border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 cursor-pointer disabled:opacity-50'
+                : 'border-[#DCD4C9] bg-neutral-100 text-neutral-400 cursor-not-allowed'
+            }`}
           >
-            <Send className="w-3.5 h-3.5" />
+            {isQuoteApproved ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
             {sendingToCrm ? 'Enviando...' : 'Enviar a CRM'}
           </button>
+
           <button
             type="button"
             disabled={saving}
@@ -793,7 +1428,506 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         </div>
       </div>
 
-      {subView === 'history' ? (
+      {subView === 'approvals' ? (
+        <div className="space-y-4">
+          {/* Sub-filter bar for Control Inbox */}
+          <div
+            style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
+            className="p-3.5 rounded-xs border flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setApprovalsFilter('pending')}
+                className={`px-3 py-1.5 rounded-xs border text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer ${
+                  approvalsFilter === 'pending'
+                    ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                    : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                Pendientes de Control ({pendingApprovalQuotes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setApprovalsFilter('observed')}
+                className={`px-3 py-1.5 rounded-xs border text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer ${
+                  approvalsFilter === 'observed'
+                    ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                    : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
+                }`}
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                Observadas / A Corregir ({observedQuotes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setApprovalsFilter('approved')}
+                className={`px-3 py-1.5 rounded-xs border text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer ${
+                  approvalsFilter === 'approved'
+                    ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                    : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Aprobadas Recientes ({recentlyApprovedQuotes.length})
+              </button>
+            </div>
+            <div className="text-[11px] font-bold text-[#6F6860] flex items-center gap-1.5">
+              {isApprover ? (
+                <>
+                  <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                  <span>Perfil habilitado para controlar y aprobar cotizaciones</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-4 h-4 text-[#B9522F]" />
+                  <span>Vista de seguimiento · Solo Admin y Encargados pueden aprobar</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {approvalsList.length === 0 ? (
+            <div
+              style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
+              className="p-10 rounded-xs border text-center space-y-2"
+            >
+              <ShieldCheck className="w-9 h-9 text-emerald-700 mx-auto" />
+              <p className="text-sm font-black uppercase text-[#18231C]">
+                {approvalsFilter === 'pending'
+                  ? 'No hay cotizaciones pendientes de control'
+                  : approvalsFilter === 'observed'
+                    ? 'No hay cotizaciones observadas pendientes de corrección'
+                    : 'Todavía no hay cotizaciones aprobadas'}
+              </p>
+              <p className="text-xs text-[#6F6860]">
+                Cuando un vendedor envíe una cotización a Control aparecerá acá con el detalle completo de tarifas, porcentajes y acuerdo comercial.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* Left Queue List */}
+              <div
+                style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
+                className="lg:col-span-4 rounded-xs border overflow-hidden divide-y divide-[#DCD4C9]"
+              >
+                {approvalsList.map((item) => {
+                  const quickAudit = analyzeQuoteForControl(item, priceItems, config.sectorRules);
+                  const isSelected = selectedControlQuote?.id === item.id;
+                  const stMeta = STATUS_LABEL_MAP[item.status] || STATUS_LABEL_MAP.borrador;
+                  const hasHighAlert = quickAudit.alerts.some((a) => a.severity === 'high');
+                  const hasWarnAlert = quickAudit.alerts.length > 0;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSelectedControlQuoteId(item.id)}
+                      className={`w-full text-left p-3.5 transition-colors cursor-pointer space-y-1.5 ${
+                        isSelected ? 'bg-amber-50/90 border-l-4 border-l-[#18231C]' : 'hover:bg-[#FAF8F5]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-black text-xs text-[#18231C]">
+                          #{item.quoteNumber}
+                        </span>
+                        <span className={`px-1.5 py-0.5 border rounded-xs text-[10px] font-bold uppercase ${stMeta.cls}`}>
+                          {stMeta.label}
+                        </span>
+                      </div>
+                      <div className="font-bold text-xs text-[#18231C] truncate">
+                        {item.companyName || 'Sin empresa'}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[#6F6860]">
+                        <span className="truncate">
+                          Vendedor: <strong className="text-[#18231C]">{item.createdBySeller}</strong>
+                        </span>
+                        <span className="font-mono font-black text-[#18231C] tabular-nums shrink-0">
+                          {formatArs(quickAudit.calc.total)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5 text-[10px]">
+                        <span className="font-mono text-[#6F6860]">
+                          {quickAudit.calc.totalUnits} u. · {quickAudit.modeLabel}
+                        </span>
+                        {hasHighAlert ? (
+                          <span className="px-1.5 py-0.5 bg-red-600 text-white font-black uppercase rounded-xs">
+                            Alerta Crítica
+                          </span>
+                        ) : hasWarnAlert ? (
+                          <span className="px-1.5 py-0.5 bg-amber-200 text-amber-950 font-black uppercase rounded-xs">
+                            {quickAudit.alerts.length} desvío(s)
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-900 font-black uppercase rounded-xs">
+                            Escala OK
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right Detailed Commercial Audit Panel */}
+              {selectedControlQuote && selectedControlAudit && (
+                <div
+                  style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
+                  className="lg:col-span-8 rounded-xs border p-4 sm:p-5 space-y-4"
+                >
+                  {/* Header */}
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DCD4C9] pb-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-black text-base text-[#18231C]">
+                          Presupuesto #{selectedControlQuote.quoteNumber}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 border rounded-xs text-[10px] font-black uppercase ${
+                            (STATUS_LABEL_MAP[selectedControlQuote.status] || STATUS_LABEL_MAP.borrador).cls
+                          }`}
+                        >
+                          {(STATUS_LABEL_MAP[selectedControlQuote.status] || STATUS_LABEL_MAP.borrador).label}
+                        </span>
+                      </div>
+                      <h3 className="text-lg font-black text-[#18231C] mt-0.5">
+                        {selectedControlQuote.companyName || 'Sin empresa'}
+                        {selectedControlQuote.companyCuit ? (
+                          <span className="ml-2 text-xs font-mono font-normal text-[#6F6860]">
+                            CUIT {selectedControlQuote.companyCuit}
+                          </span>
+                        ) : null}
+                      </h3>
+                      <p className="text-[11px] text-[#6F6860] mt-0.5">
+                        Vendedor: <strong className="text-[#18231C]">{selectedControlQuote.createdBySeller}</strong>
+                        {selectedControlQuote.approvalRequestedBy && (
+                          <>
+                            {' · '}Enviado a control por{' '}
+                            <strong className="text-[#18231C]">{selectedControlQuote.approvalRequestedBy}</strong>
+                            {selectedControlQuote.approvalRequestedAt
+                              ? ` (${formatShortDateTime(selectedControlQuote.approvalRequestedAt)})`
+                              : ''}
+                          </>
+                        )}
+                        {' · '}Vigencia: <strong className="text-[#18231C]">{selectedControlQuote.validityText}</strong>
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuote(selectedControlQuote);
+                        setSubView('builder');
+                      }}
+                      className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-neutral-200 border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider cursor-pointer"
+                    >
+                      Abrir en Cotizador
+                    </button>
+                  </div>
+
+                  {/* Automatic Audit Alerts */}
+                  {selectedControlAudit.alerts.length > 0 ? (
+                    <div className="p-3 bg-amber-50 border-2 border-amber-400 rounded-xs space-y-1.5">
+                      <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-amber-950">
+                        <AlertTriangle className="w-4 h-4 text-[#B9522F] shrink-0" />
+                        <span>Alertas Detectadas para Revisión ({selectedControlAudit.alerts.length})</span>
+                      </div>
+                      <ul className="space-y-1 text-xs">
+                        {selectedControlAudit.alerts.map((al, idx) => (
+                          <li
+                            key={idx}
+                            className={`font-semibold flex items-start gap-1.5 ${
+                              al.severity === 'high' ? 'text-red-700 font-black' : 'text-amber-950'
+                            }`}
+                          >
+                            <span>•</span>
+                            <span>{al.text}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xs flex items-center gap-2 text-xs font-bold text-emerald-900">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span>
+                        Sin desvíos detectados: respeta la Escala Automática ({selectedControlAudit.expectedScaleLabel}), discrimina IVA y cumple adelanto ≥50%.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* KPI Summary Cards: Tarifa, Desvío, Condiciones y Rentabilidad (solo approvers) */}
+                  <div className={`grid grid-cols-1 sm:grid-cols-2 ${isApprover ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-2.5`}>
+                    <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+                        Tarifa Aplicada
+                      </span>
+                      <span className="text-xs font-black text-[#18231C] block mt-0.5">
+                        {selectedControlAudit.modeLabel}
+                      </span>
+                      <span className="text-[10px] text-[#6F6860] block mt-0.5">
+                        Escala esperada: {selectedControlAudit.expectedScaleLabel}
+                      </span>
+                    </div>
+
+                    <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+                        Desvío vs Escala Auto
+                      </span>
+                      <span
+                        className={`text-base font-mono font-black tabular-nums block mt-0.5 ${
+                          selectedControlAudit.overallDiffVsScalePct < -0.5
+                            ? 'text-red-700'
+                            : selectedControlAudit.overallDiffVsScalePct > 0.5
+                              ? 'text-emerald-700'
+                              : 'text-[#18231C]'
+                        }`}
+                      >
+                        {selectedControlAudit.overallDiffVsScalePct >= 0 ? '+' : ''}
+                        {selectedControlAudit.overallDiffVsScalePct.toFixed(1)}%
+                      </span>
+                      <span className="text-[10px] font-mono text-[#6F6860] tabular-nums block">
+                        {selectedControlAudit.overallDiffVsScaleAmt >= 0 ? '+' : ''}
+                        {formatArs(selectedControlAudit.overallDiffVsScaleAmt)} en prendas
+                      </span>
+                    </div>
+
+                    <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+                        Total · Pago · IVA
+                      </span>
+                      <span className="text-base font-mono font-black text-[#18231C] tabular-nums block mt-0.5">
+                        {formatArs(selectedControlAudit.calc.total)}
+                      </span>
+                      <span className="text-[10px] text-[#6F6860] block">
+                        Adelanto {Math.round(selectedControlAudit.calc.advancePct * 100)}% ({formatArs(selectedControlAudit.calc.advanceAmount)}) ·{' '}
+                        {selectedControlAudit.calc.applyIva
+                          ? `IVA ${Math.round(selectedControlAudit.calc.ivaRate * 100)}%`
+                          : 'SIN IVA'}
+                      </span>
+                    </div>
+
+                    {isApprover && (
+                      <div className="p-3 bg-[#18231C] text-[#F5F2EC] border border-[#18231C] rounded-xs">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#FDB813] flex items-center gap-1">
+                          <Percent className="w-3 h-3" />
+                          Rentabilidad Real (Confidencial)
+                        </span>
+                        {selectedControlAudit.overallGrossMarginPct !== null ? (
+                          <>
+                            <span className="text-base font-mono font-black text-white tabular-nums block mt-0.5">
+                              Margen {selectedControlAudit.overallGrossMarginPct.toFixed(1)}%
+                              {selectedControlAudit.overallMarkupPct !== null && (
+                                <span className="text-[11px] font-bold text-[#FDB813] ml-1.5">
+                                  (+{selectedControlAudit.overallMarkupPct.toFixed(0)}% s/costo)
+                                </span>
+                              )}
+                            </span>
+                            <span className="text-[10px] font-mono text-[#DCD4C9] tabular-nums block">
+                              Costo: {formatArs(selectedControlAudit.totalRealCost)} · Gan.:{' '}
+                              {formatArs(selectedControlAudit.estimatedGrossProfit || 0)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-[11px] text-[#DCD4C9] block mt-1">
+                            Sin costos vinculados en Lista de Precios
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Acuerdo Comercial & Condiciones */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="p-3 bg-amber-50/50 border border-amber-300 rounded-xs space-y-1">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-[#B9522F] block">
+                        Acuerdo Comercial Declarado por el Vendedor
+                      </span>
+                      <p className="text-xs text-[#18231C] whitespace-pre-line leading-relaxed font-medium">
+                        {(selectedControlQuote.commercialAgreement || '').trim() ||
+                          'Sin acuerdo comercial especial declarado.'}
+                      </p>
+                    </div>
+                    <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-1">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+                        Condiciones Impresas en Presupuesto
+                      </span>
+                      <p className="text-[11px] text-[#4A453F] whitespace-pre-line leading-relaxed max-h-28 overflow-y-auto">
+                        {selectedControlQuote.conditionsText || DEFAULT_QUOTE_CONDITIONS}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Per-item comparison table */}
+                  <div className="overflow-x-auto border border-[#DCD4C9] rounded-xs">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#18231C] text-[#F5F2EC] uppercase tracking-wider text-[10px]">
+                        <tr>
+                          <th className="py-2 px-2.5">Artículo</th>
+                          <th className="py-2 px-2 text-right">Cant.</th>
+                          <th className="py-2 px-2 text-right">Cotizado</th>
+                          <th className="py-2 px-2 text-right">Escala Auto</th>
+                          <th className="py-2 px-2 text-right">vs Escala</th>
+                          {isApprover && <th className="py-2 px-2 text-right">Costo / Margen</th>}
+                          <th className="py-2 px-2 text-right">Logo</th>
+                          <th className="py-2 px-2.5 text-right">Subtotal</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#DCD4C9]">
+                        {selectedControlAudit.lines.map((row) => (
+                          <tr
+                            key={row.line.id}
+                            className={
+                              row.isBelowCost
+                                ? 'bg-red-50'
+                                : row.isBelowScale
+                                  ? 'bg-amber-50/70'
+                                  : 'bg-white'
+                            }
+                          >
+                            <td className="py-2 px-2.5">
+                              <div className="font-bold text-[#18231C]">
+                                <span className="font-mono text-[#B9522F] mr-1.5">{row.line.code}</span>
+                                {row.line.name}
+                              </div>
+                              <div className="text-[10px] text-[#6F6860]">{row.line.sector}</div>
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono font-bold tabular-nums">
+                              {row.line.quantity}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono font-black text-[#18231C] tabular-nums">
+                              {formatArs(row.line.unitPrice)}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono text-[#6F6860] tabular-nums">
+                              {formatArs(row.expectedScaleUnit)}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono font-bold tabular-nums">
+                              <span
+                                className={
+                                  row.isBelowScale
+                                    ? 'text-red-700'
+                                    : row.diffVsScalePct > 0.5
+                                      ? 'text-emerald-700'
+                                      : 'text-[#6F6860]'
+                                }
+                              >
+                                {row.diffVsScalePct >= 0 ? '+' : ''}
+                                {row.diffVsScalePct.toFixed(1)}%
+                              </span>
+                            </td>
+                            {isApprover && (
+                              <td className="py-2 px-2 text-right font-mono tabular-nums">
+                                {row.realCost !== null ? (
+                                  <div>
+                                    <div className="text-[11px] font-bold text-[#18231C]">
+                                      {formatArs(row.realCost)}
+                                    </div>
+                                    <div
+                                      className={`text-[10px] font-black ${
+                                        row.isBelowCost
+                                          ? 'text-red-700'
+                                          : (row.grossMarginPct ?? 0) < 20
+                                            ? 'text-amber-700'
+                                            : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      {row.grossMarginPct !== null
+                                        ? `${row.grossMarginPct.toFixed(1)}% mg`
+                                        : '—'}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-[10px] text-[#6F6860]">Sin costo</span>
+                                )}
+                              </td>
+                            )}
+                            <td className="py-2 px-2 text-right font-mono text-[#6F6860] tabular-nums">
+                              {row.line.logoUnitCost > 0 ? formatArs(row.line.logoUnitCost) : '—'}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-mono font-black text-[#18231C] tabular-nums">
+                              {formatArs(row.line.totalLine)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Decision Box */}
+                  {isApprover ? (
+                    <div className="p-3.5 bg-[#FAF8F5] border-2 border-[#18231C] rounded-xs space-y-3">
+                      <div>
+                        <label className="block text-[10px] font-black uppercase tracking-wider text-[#18231C] mb-1">
+                          Observaciones de Control (opcional para aprobar · obligatorio si devolvés para corregir)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={reviewerNotesDraft}
+                          onChange={(e) => setReviewerNotesDraft(e.target.value)}
+                          placeholder="Ej: Aprobado con descuento del 5% por pago de contado / Corregir tarifa en calzados..."
+                          className="w-full p-2.5 bg-white border border-[#DCD4C9] rounded-xs text-xs text-[#18231C]"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] text-[#6F6860]">
+                          {selectedControlQuote.approvedBy && (
+                            <span className="text-emerald-800 font-bold">
+                              Aprobada por {selectedControlQuote.approvedBy} ({formatShortDateTime(selectedControlQuote.approvedAt)})
+                            </span>
+                          )}
+                          {selectedControlQuote.rejectedBy && (
+                            <span className="text-red-700 font-bold">
+                              Observada por {selectedControlQuote.rejectedBy} ({formatShortDateTime(selectedControlQuote.rejectedAt)})
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={processingApproval}
+                            onClick={() => handleRejectQuote(selectedControlQuote, reviewerNotesDraft)}
+                            className="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            Devolver para Corregir
+                          </button>
+                          <button
+                            type="button"
+                            disabled={processingApproval}
+                            onClick={() => handleApproveQuote(selectedControlQuote, reviewerNotesDraft)}
+                            className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            {processingApproval ? 'Procesando...' : 'Aprobar Cotización'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-[#4A453F] font-semibold">
+                        {selectedControlQuote.status === 'observada'
+                          ? `Observación de ${selectedControlQuote.rejectedBy || 'Control'}: "${selectedControlQuote.approvalNotes || 'Revisar condiciones'}"`
+                          : 'Esta cotización está esperando confirmación de un Administrador o Encargado.'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuote(selectedControlQuote);
+                          setSubView('builder');
+                        }}
+                        className="px-3 py-1.5 bg-[#18231C] text-[#FDB813] rounded-xs text-[11px] font-black uppercase tracking-wider cursor-pointer"
+                      >
+                        Abrir para Revisar / Editar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : subView === 'history' ? (
         <div
           style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
           className="rounded-xs border overflow-hidden"
@@ -816,8 +1950,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             >
               <option value="ALL">Todos los estados</option>
               <option value="borrador">Borradores</option>
-              <option value="enviada">Enviadas</option>
+              <option value="pendiente_aprobacion">Pendientes de Control</option>
+              <option value="observada">Observadas / Corregir</option>
               <option value="aprobada">Aprobadas</option>
+              <option value="enviada">Enviadas</option>
               <option value="crm_enviada">Enviadas a CRM</option>
               <option value="vencida">Vencidas</option>
             </select>
@@ -872,9 +2008,27 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           <span className={`inline-block px-2 py-0.5 border rounded-xs text-[10px] font-bold uppercase ${stMeta.cls}`}>
                             {stMeta.label}
                           </span>
+                          {item.approvedBy && (
+                            <span className="block text-[10px] text-emerald-700 mt-0.5">
+                              OK: {item.approvedBy}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           <div className="inline-flex items-center gap-1.5">
+                            {item.status === 'pendiente_aprobacion' && isApprover && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedControlQuoteId(item.id);
+                                  setApprovalsFilter('pending');
+                                  setSubView('approvals');
+                                }}
+                                className="px-2.5 py-1 bg-[#FDB813] text-[#18231C] rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                              >
+                                Controlar
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -934,6 +2088,107 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
+          {/* Mandatory Approval Workflow Status Banner */}
+          {calculatedQuote.status === 'observada' ? (
+            <div className="p-3.5 bg-red-50 border-2 border-red-400 rounded-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-0.5">
+                  <div className="font-black uppercase tracking-wider text-red-900">
+                    Cotización Observada por {calculatedQuote.rejectedBy || 'Control'} — Corregir y Reenviar
+                  </div>
+                  <p className="text-red-900 font-semibold">
+                    Motivo: "{calculatedQuote.approvalNotes || 'Revisar precios y condiciones comerciales.'}"
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRequestApproval}
+                className="px-3.5 py-2 bg-[#18231C] text-[#FDB813] rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                Corregida · Reenviar a Control
+              </button>
+            </div>
+          ) : calculatedQuote.status === 'pendiente_aprobacion' ? (
+            <div className="p-3.5 bg-amber-50 border-2 border-amber-400 rounded-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Clock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <div className="text-xs space-y-0.5">
+                  <div className="font-black uppercase tracking-wider text-amber-950">
+                    Pendiente de Control por Administrador / Encargado
+                  </div>
+                  <p className="text-amber-900">
+                    Enviada por <strong>{calculatedQuote.approvalRequestedBy || calculatedQuote.createdBySeller}</strong>
+                    {calculatedQuote.approvalRequestedAt
+                      ? ` el ${formatShortDateTime(calculatedQuote.approvalRequestedAt)}`
+                      : ''}
+                    . PDF, WhatsApp y envío a CRM permanecen bloqueados hasta recibir aprobación.
+                  </p>
+                </div>
+              </div>
+              {isApprover && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedControlQuoteId(calculatedQuote.id);
+                      setApprovalsFilter('pending');
+                      setSubView('approvals');
+                    }}
+                    className="px-3 py-1.5 bg-white border border-amber-500 text-amber-950 rounded-xs text-xs font-bold uppercase cursor-pointer"
+                  >
+                    Ver Auditoría Completa
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processingApproval}
+                    onClick={() => handleApproveQuote(calculatedQuote, 'Aprobada desde Cotizador')}
+                    className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Aprobar Ahora
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : isQuoteApproved ? (
+            <div className="p-3 bg-emerald-50 border border-emerald-400 rounded-xs flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-emerald-950">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  <strong className="uppercase">Cotización Aprobada</strong>
+                  {calculatedQuote.approvedBy ? ` por ${calculatedQuote.approvedBy}` : ''}
+                  {calculatedQuote.approvedAt ? ` (${formatShortDateTime(calculatedQuote.approvedAt)})` : ''}.
+                  {' '}Ya podés imprimir, descargar PDF, copiar para WhatsApp o subir a Gestión Empresas (CRM).
+                  {calculatedQuote.approvalNotes ? ` · Nota: "${calculatedQuote.approvalNotes}"` : ''}
+                </span>
+              </div>
+              {!isApprover && (
+                <span className="text-[10px] font-bold text-emerald-800 uppercase">
+                  Si editás precios o ítems vuelve a requerir control
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-[#18231C]">
+                <Lock className="w-4 h-4 text-[#B9522F] shrink-0" />
+                <span>
+                  <strong className="uppercase">Paso 1 Obligatorio:</strong> completá los artículos y el{' '}
+                  <strong>Acuerdo Comercial</strong> y hacé clic en <strong>"Enviar a Control"</strong>. Hasta que un Administrador o Encargado la confirme no se puede emitir al cliente ni subir a CRM.
+                </span>
+              </div>
+              {builderAudit.alerts.length > 0 && (
+                <span className="px-2 py-0.5 bg-amber-100 border border-amber-400 text-amber-950 rounded-xs text-[10px] font-black uppercase">
+                  {builderAudit.alerts.length} alerta(s) comercial(es)
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Header & Client Info */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Datos de Cabecera del Presupuesto */}
@@ -941,21 +2196,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
               className="lg:col-span-5 p-4 rounded-xs border space-y-3"
             >
-              <div className="flex items-center justify-between border-b border-[#DCD4C9] pb-2">
+              <div className="flex items-center justify-between border-b border-[#DCD4C9] pb-2 gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-[#18231C]">
                   Datos del Presupuesto
                 </span>
-                <select
-                  value={quote.status}
-                  onChange={(e) => setQuote((p) => ({ ...p, status: e.target.value as PriceQuoteStatus }))}
-                  className="px-2 py-1 border border-[#DCD4C9] rounded-xs text-[11px] font-bold bg-[#FAF8F5]"
+                <span
+                  className={`px-2 py-0.5 border rounded-xs text-[10px] font-black uppercase ${
+                    (STATUS_LABEL_MAP[quote.status] || STATUS_LABEL_MAP.borrador).cls
+                  }`}
                 >
-                  <option value="borrador">Borrador</option>
-                  <option value="enviada">Enviada al Cliente</option>
-                  <option value="aprobada">Aprobada</option>
-                  <option value="crm_enviada">En CRM Pedidos</option>
-                  <option value="vencida">Vencida</option>
-                </select>
+                  {(STATUS_LABEL_MAP[quote.status] || STATUS_LABEL_MAP.borrador).label}
+                </span>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -1008,7 +2259,12 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Modo de Tarifa / Escala</label>
                   <select
                     value={quote.priceMode}
-                    onChange={(e) => setQuote((p) => ({ ...p, priceMode: e.target.value as PriceQuotePriceMode }))}
+                    onChange={(e) =>
+                      updateQuoteCommercial((p) => ({
+                        ...p,
+                        priceMode: e.target.value as PriceQuotePriceMode,
+                      }))
+                    }
                     className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
                   >
                     {PRICE_MODE_OPTIONS.map((m) => (
@@ -1028,7 +2284,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   <input
                     type="number"
                     value={quote.customPricePct ?? 10}
-                    onChange={(e) => setQuote((p) => ({ ...p, customPricePct: Number(e.target.value) }))}
+                    onChange={(e) =>
+                      updateQuoteCommercial((p) => ({ ...p, customPricePct: Number(e.target.value) }))
+                    }
                     className="w-32 px-2.5 py-1.5 bg-white border border-[#DCD4C9] rounded-xs text-xs font-mono font-bold"
                   />
                 </div>
@@ -1470,21 +2728,46 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             )}
           </div>
 
-          {/* Totals & Conditions */}
+          {/* Totals, Commercial Agreement (Internal Control) & Conditions */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div
               style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
-              className="lg:col-span-7 p-4 rounded-xs border space-y-2"
+              className="lg:col-span-7 p-4 rounded-xs border space-y-3"
             >
-              <label className="block text-xs font-black uppercase tracking-wider text-[#18231C]">
-                Observaciones y Condiciones del Presupuesto
-              </label>
-              <textarea
-                rows={5}
-                value={quote.conditionsText}
-                onChange={(e) => setQuote((p) => ({ ...p, conditionsText: e.target.value }))}
-                className="w-full p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] leading-relaxed"
-              />
+              <div className="p-3 bg-amber-50/60 border border-amber-300 rounded-xs space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-black uppercase tracking-wider text-[#B9522F] flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Acuerdo Comercial / Notas para Control (Admin y Encargados)
+                  </label>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860]">
+                    Uso interno · NO se imprime en la hoja del cliente
+                  </span>
+                </div>
+                <textarea
+                  rows={2}
+                  value={quote.commercialAgreement || ''}
+                  onChange={(e) =>
+                    updateQuoteCommercial((p) => ({ ...p, commercialAgreement: e.target.value }))
+                  }
+                  placeholder="Detallá el acuerdo pactado con el cliente: descuentos especiales, forma de pago (cheques, plazo, contado), cuenta corriente, entrega parcial, bordado bonificado, etc."
+                  className="w-full p-2.5 bg-white border border-amber-300 rounded-xs text-xs text-[#18231C] leading-relaxed"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-black uppercase tracking-wider text-[#18231C]">
+                  Observaciones y Condiciones del Presupuesto (se imprimen para el cliente)
+                </label>
+                <textarea
+                  rows={4}
+                  value={quote.conditionsText}
+                  onChange={(e) =>
+                    updateQuoteCommercial((p) => ({ ...p, conditionsText: e.target.value }))
+                  }
+                  className="w-full p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] leading-relaxed"
+                />
+              </div>
             </div>
 
             <div
@@ -1511,7 +2794,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     <input
                       type="checkbox"
                       checked={quote.applyIva}
-                      onChange={(e) => setQuote((p) => ({ ...p, applyIva: e.target.checked }))}
+                      onChange={(e) =>
+                        updateQuoteCommercial((p) => ({ ...p, applyIva: e.target.checked }))
+                      }
                       className="accent-[#18231C]"
                     />
                     <span>Discriminar IVA ({Math.round((quote.ivaRate || 0.21) * 100)}%)</span>
@@ -1538,7 +2823,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         max={100}
                         value={Math.round((quote.advancePct ?? 0.5) * 100)}
                         onChange={(e) =>
-                          setQuote((p) => ({ ...p, advancePct: Math.max(0, Math.min(100, Number(e.target.value))) / 100 }))
+                          updateQuoteCommercial((p) => ({
+                            ...p,
+                            advancePct: Math.max(0, Math.min(100, Number(e.target.value))) / 100,
+                          }))
                         }
                         className="w-12 px-1 py-0.5 bg-white border border-[#DCD4C9] rounded-xs text-right font-mono text-[10px]"
                       />
@@ -1563,7 +2851,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       )}
 
       {/* Printable Official Quotation Modal — Exact Excel Landscape Sheet + Direct CRM Upload */}
-      {showPrintModal && (
+      {showPrintModal && isQuoteApproved && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-start justify-center p-3 sm:p-5 overflow-y-auto">
           <style>{`
             @media print {
@@ -1594,7 +2882,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     Planilla Oficial de Presupuesto #{calculatedQuote.quoteNumber} (Formato Excel A4 Apaisado)
                   </span>
                   <span className="text-[11px] text-[#DCD4C9]">
-                    Al imprimir podés subir el PDF directamente a la ficha de Gestión Empresas (CRM).
+                    Aprobada{calculatedQuote.approvedBy ? ` por ${calculatedQuote.approvedBy}` : ''}. Al imprimir podés subir el PDF directamente a la ficha de Gestión Empresas (CRM).
                   </span>
                 </div>
                 <button

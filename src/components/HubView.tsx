@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { UserSession, ThemeConfig, InternalChatThread } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink } from 'lucide-react';
+import { UserSession, ThemeConfig, InternalChatThread, PriceQuoteRecord } from '../types';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink } from 'lucide-react';
 import { subscribeToFirestoreEmployees } from '../services/firebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess } from '../utils/permissions';
+import { subscribeToPriceQuotes } from '../services/pricingFirebase';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
 import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock, resolveActorDisplayName } from '../utils/staffHelpers';
@@ -18,6 +19,7 @@ interface HubViewProps {
   onOpenCosts?: () => void;
   onOpenSales?: () => void;
   onOpenPricing?: () => void;
+  onOpenPricingApprovals?: () => void;
   onOpenContacts?: () => void;
   onOpenDashboards?: () => void;
   onOpenAdmin: () => void;
@@ -62,6 +64,7 @@ export const HubView: React.FC<HubViewProps> = ({
   onOpenCosts,
   onOpenSales,
   onOpenPricing,
+  onOpenPricingApprovals,
   onOpenContacts,
   onOpenDashboards,
   onOpenAdmin,
@@ -80,6 +83,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const hubText = theme?.hubTextColor || (isHubDark ? '#F5F2EC' : '#18231C');
 
   const [livePermTick, setLivePermTick] = useState(0);
+  const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
   const { collaborators, employees, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators();
 
   useEffect(() => {
@@ -99,6 +103,22 @@ export const HubView: React.FC<HubViewProps> = ({
   const canSeeDashboards = hasDashboardsAccess(userSession) && Boolean(onOpenDashboards);
   const canSeeAdminPanel = hasAdminPanelAccess(userSession);
   const canSeeContacts = Boolean(onOpenContacts);
+
+  const isQuoteApprover = useMemo(
+    () => canApprovePriceQuotes(userSession, activeOperator, employees),
+    [userSession, activeOperator, employees]
+  );
+
+  useEffect(() => {
+    if (!canSeePricing) return;
+    const unsubQuotes = subscribeToPriceQuotes(setPriceQuotes);
+    return () => unsubQuotes();
+  }, [canSeePricing]);
+
+  const pendingApprovalQuotes = useMemo(
+    () => priceQuotes.filter((q) => q.status === 'pendiente_aprobacion'),
+    [priceQuotes]
+  );
 
   const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
 
@@ -191,6 +211,7 @@ export const HubView: React.FC<HubViewProps> = ({
         defaultBtnBg: HUB_CARD_DEFAULTS_MAP.pricing.defaultBtnBg,
         defaultBtnText: HUB_CARD_DEFAULTS_MAP.pricing.defaultBtnTextColor,
         defaultArrowColor: HUB_CARD_DEFAULTS_MAP.pricing.defaultArrowColor,
+        badgeCount: isQuoteApprover ? pendingApprovalQuotes.length : undefined,
       });
     }
 
@@ -355,6 +376,8 @@ export const HubView: React.FC<HubViewProps> = ({
     onOpenAdmin,
     onOpenCatalog,
     unreadChatCount,
+    isQuoteApprover,
+    pendingApprovalQuotes.length,
     accent,
     st,
     theme?.hubHiddenCards,
@@ -599,6 +622,41 @@ export const HubView: React.FC<HubViewProps> = ({
             </div>
           )}
         </div>
+
+        {/* Notificación Banner de Cotizaciones Pendientes de Control (Solo Admin / Encargados) */}
+        {canSeePricing && isQuoteApprover && pendingApprovalQuotes.length > 0 && (
+          <div className="mb-6 p-4 bg-amber-50 border-2 border-amber-500 rounded-xs shadow-md flex flex-col sm:flex-row items-center justify-between gap-4 animate-fadeIn">
+            <div className="flex items-center gap-3 text-center sm:text-left">
+              <div className="w-10 h-10 rounded-full bg-[#18231C] text-[#FDB813] flex items-center justify-center shrink-0 font-black shadow-xs">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-sm sm:text-base text-[#18231C] uppercase tracking-wider flex items-center gap-2 justify-center sm:justify-start flex-wrap">
+                  <span>Cotizaciones esperando Control y Aprobación</span>
+                  <span className="px-2 py-0.5 bg-red-600 text-white text-[10px] rounded-xs font-black shadow-xs tabular-nums">
+                    {pendingApprovalQuotes.length}{' '}
+                    {pendingApprovalQuotes.length === 1 ? 'pendiente' : 'pendientes'}
+                  </span>
+                </h3>
+                <p className="text-xs text-[#6F6860] mt-0.5">
+                  {pendingApprovalQuotes
+                    .slice(0, 2)
+                    .map((q) => `#${q.quoteNumber} ${q.companyName || 'Sin empresa'} (${q.createdBySeller})`)
+                    .join(' · ')}
+                  {pendingApprovalQuotes.length > 2 ? ` y ${pendingApprovalQuotes.length - 2} más` : ''}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => (onOpenPricingApprovals ? onOpenPricingApprovals() : onOpenPricing?.())}
+              className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-xs font-black uppercase tracking-wider whitespace-nowrap cursor-pointer transition-all shadow-xs flex items-center gap-1.5 shrink-0"
+            >
+              <span>Controlar y Aprobar</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* Notificación Banner de Mensajes Nuevos en Chat Interno */}
         {onOpenChat && unreadChatCount > 0 && (

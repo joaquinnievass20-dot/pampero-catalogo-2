@@ -669,6 +669,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 allRows={allRows}
                 noVentas={noVentas}
                 baseProducto={baseProducto}
+                priceListItems={priceListItems}
                 productDict={productDict}
                 userSession={userSession}
                 ignoreCreditNotesInDuplicateCheck={parserConfig.ignoreCreditNotesInDuplicateCheck}

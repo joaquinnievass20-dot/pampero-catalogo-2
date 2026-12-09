@@ -731,16 +731,19 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
           ].map((kpi) => (
             <div
               key={kpi.title}
-              className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1"
+              className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1 min-w-0"
+              title={`${kpi.title}: ${kpi.curr} (Base: ${kpi.base})`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">
+                <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 truncate">
                   {kpi.title}
                 </span>
                 {renderPctChip(kpi.pct)}
               </div>
-              <div className="text-lg font-black text-white tabular-nums">{kpi.curr}</div>
-              <div className="text-[11px] text-neutral-400 font-mono">
+              <div className="text-base xl:text-lg font-black text-white tabular-nums break-words leading-tight">
+                {kpi.curr}
+              </div>
+              <div className="text-[10.5px] text-neutral-400 font-mono break-words">
                 Base: {kpi.base} · Dif.: {kpi.diff >= 0 ? '+' : ''}
                 {kpi.isCurrency ? formatARSCompact(kpi.diff) : formatChartNumber(kpi.diff, 0)}
               </div>
@@ -915,12 +918,12 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Barras de % variación */}
-            <div className="lg:col-span-7 bg-[#1B1B1B] border border-white/10 rounded-xs p-4">
+            <div className="lg:col-span-7 bg-[#1B1B1B] border border-white/10 rounded-xs p-4 min-w-0">
               {(() => {
                 const maxAbsPct = Math.max(15, ...momTimeline.map((m) => Math.abs(m.pct || 0)));
                 return (
-                  <div className="h-52 flex items-end gap-2 overflow-x-auto pt-4 pb-1">
-                    {momTimeline.slice(-14).map((m) => {
+                  <div className="h-60 flex items-end gap-2.5 overflow-x-auto pt-4 pb-2">
+                    {momTimeline.map((m) => {
                       const pct = m.pct;
                       const isPos = (pct ?? 0) >= 0;
                       const hPct =
@@ -931,7 +934,7 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                           key={m.ym}
                           type="button"
                           onClick={() => onToggleSubFilter('mesYm', m.ym)}
-                          className={`flex-1 min-w-[44px] flex flex-col items-center gap-1 h-full justify-end p-1 rounded-xs cursor-pointer ${
+                          className={`flex-1 min-w-[68px] shrink-0 flex flex-col items-center gap-1.5 h-full justify-end p-1 rounded-xs cursor-pointer ${
                             isSel ? 'bg-white/10 ring-1 ring-[#FDB813]' : 'hover:bg-white/5'
                           }`}
                           title={`${m.label}: ${
@@ -941,12 +944,12 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                           }${pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs ${m.prevLabel})` : ''}`}
                         >
                           <span
-                            className="text-[9.5px] font-black tabular-nums"
+                            className="text-[10px] font-black tabular-nums whitespace-nowrap"
                             style={{ color: pct === null ? '#9CA3AF' : isPos ? posColor : negColor }}
                           >
                             {pct === null ? 'Base' : `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`}
                           </span>
-                          <div className="w-full max-w-[30px] h-32 bg-[#252525] rounded-t-xs flex items-end overflow-hidden">
+                          <div className="w-full max-w-[36px] h-36 bg-[#252525] rounded-t-xs flex items-end overflow-hidden">
                             <div
                               className="w-full rounded-t-xs transition-all"
                               style={{
@@ -956,7 +959,7 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                               }}
                             />
                           </div>
-                          <span className="text-[9px] font-bold text-neutral-300 truncate max-w-full">
+                          <span className="text-[9.5px] font-bold text-neutral-300 whitespace-nowrap">
                             {m.label}
                           </span>
                         </button>
@@ -1120,53 +1123,53 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
 
         {/* 4 Scorecards Comparativos y de Proyección */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1 min-w-0">
+            <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block truncate">
               Facturado {targetYear} vs {baseYear}
             </span>
-            <div className="text-lg font-black text-white tabular-nums">
+            <div className="text-base xl:text-lg font-black text-white tabular-nums break-words leading-tight">
               {formatARS(yearComparison.targetTotal)}
             </div>
-            <div className="text-[11px] text-neutral-400 font-mono">
+            <div className="text-[10.5px] text-neutral-400 font-mono break-words">
               {baseYear}: {formatARS(yearComparison.baseTotal)}
             </div>
             <div>{renderPctChip(yearComparison.totalDeltaPct, `vs ${baseYear}`)}</div>
           </div>
 
-          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3.5 space-y-1 min-w-0">
+            <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 block truncate">
               Prendas {targetYear} vs {baseYear}
             </span>
-            <div className="text-lg font-black text-white tabular-nums">
+            <div className="text-base xl:text-lg font-black text-white tabular-nums break-words leading-tight">
               {formatChartNumber(yearComparison.targetUnits, 0)} u.
             </div>
-            <div className="text-[11px] text-neutral-400 font-mono">
+            <div className="text-[10.5px] text-neutral-400 font-mono break-words">
               {baseYear}: {formatChartNumber(yearComparison.baseUnits, 0)} u. · {yearComparison.targetTicketsCount} tickets
             </div>
             <div>{renderPctChip(yearComparison.unitsDeltaPct, `vs ${baseYear}`)}</div>
           </div>
 
-          <div className="bg-[#1B1B1B] border border-amber-400/30 rounded-xs p-3.5 space-y-1">
-            <span style={{ color: primaryColor }} className="text-[10px] font-black uppercase tracking-wider">
+          <div className="bg-[#1B1B1B] border border-amber-400/30 rounded-xs p-3.5 space-y-1 min-w-0">
+            <span style={{ color: primaryColor }} className="text-[10px] font-black uppercase tracking-wider block truncate">
               Proyección Cierre Mes Actual
             </span>
-            <div style={{ color: primaryColor }} className="text-lg font-black tabular-nums">
+            <div style={{ color: primaryColor }} className="text-base xl:text-lg font-black tabular-nums break-words leading-tight">
               {formatARS(yearComparison.currentMonthProjected)}
             </div>
-            <div className="text-[11px] text-neutral-400">
+            <div className="text-[10.5px] text-neutral-400">
               Ritmo diario + escenario ({growthAdjPct >= 0 ? '+' : ''}
               {growthAdjPct}%)
             </div>
           </div>
 
-          <div className="bg-[#1B1B1B] border border-emerald-400/30 rounded-xs p-3.5 space-y-1">
-            <span style={{ color: posColor }} className="text-[10px] font-black uppercase tracking-wider">
+          <div className="bg-[#1B1B1B] border border-emerald-400/30 rounded-xs p-3.5 space-y-1 min-w-0">
+            <span style={{ color: posColor }} className="text-[10px] font-black uppercase tracking-wider block truncate">
               Proyección Anual {targetYear}
             </span>
-            <div style={{ color: posColor }} className="text-lg font-black tabular-nums">
+            <div style={{ color: posColor }} className="text-base xl:text-lg font-black tabular-nums break-words leading-tight">
               {formatARS(yearComparison.annualProjected)}
             </div>
-            <div className="text-[11px] text-neutral-400">
+            <div className="text-[10.5px] text-neutral-400">
               Real acumulado + meses restantes ({growthAdjPct >= 0 ? '+' : ''}
               {growthAdjPct}%)
             </div>
@@ -1207,48 +1210,54 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
               ...yearComparison.monthlyCombined.flatMap((m) => [m.base, m.target, m.projected])
             );
             return (
-              <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 items-end pt-3">
-                {yearComparison.monthlyCombined.map((m) => {
-                  const hBase = m.base > 0 ? Math.max(4, (m.base / maxBar) * 100) : 0;
-                  const hTarget = m.target > 0 ? Math.max(4, (m.target / maxBar) * 100) : 0;
-                  const hProj = m.projected > 0 ? Math.max(4, (m.projected / maxBar) * 100) : 0;
-                  const isSel = subFilters.mesYm === m.ymTarget;
-                  return (
-                    <button
-                      key={m.monthPad}
-                      type="button"
-                      onClick={() => onToggleSubFilter('mesYm', m.ymTarget)}
-                      className={`flex flex-col items-center gap-1.5 cursor-pointer p-1 rounded-xs transition-colors ${
-                        isSel ? 'bg-[#FDB813]/15 ring-1 ring-[#FDB813]' : 'hover:bg-white/5'
-                      }`}
-                      title={`${m.label} · ${baseYear}: ${formatARS(m.base)} | ${targetYear} Real: ${formatARS(m.target)} | Proy.: ${formatARS(m.projected)}`}
-                    >
-                      <div className="w-full h-36 flex items-end justify-center gap-1">
-                        <div
-                          className="w-2.5 bg-slate-400/80 rounded-t-xs transition-all"
-                          style={{ height: `${hBase}%` }}
-                        />
-                        {m.target > 0 ? (
-                          <div
-                            className="w-2.5 rounded-t-xs transition-all"
-                            style={{ height: `${hTarget}%`, backgroundColor: primaryColor }}
-                          />
-                        ) : (
-                          <div
-                            className="w-2.5 border border-dashed border-emerald-400 bg-emerald-500/35 rounded-t-xs transition-all"
-                            style={{ height: `${hProj}%` }}
-                          />
-                        )}
-                      </div>
-                      <span
-                        className="text-[10px] font-bold"
-                        style={isSel ? { color: primaryColor, fontWeight: 900 } : undefined}
+              <div className="overflow-x-auto pb-2">
+                <div className="flex items-end gap-2 min-w-[780px] pt-3">
+                  {yearComparison.monthlyCombined.map((m) => {
+                    const hBase = m.base > 0 ? Math.max(4, (m.base / maxBar) * 100) : 0;
+                    const hTarget = m.target > 0 ? Math.max(4, (m.target / maxBar) * 100) : 0;
+                    const hProj = m.projected > 0 ? Math.max(4, (m.projected / maxBar) * 100) : 0;
+                    const isSel = subFilters.mesYm === m.ymTarget;
+                    const highlightVal = m.target > 0 ? m.target : m.projected;
+                    return (
+                      <button
+                        key={m.monthPad}
+                        type="button"
+                        onClick={() => onToggleSubFilter('mesYm', m.ymTarget)}
+                        className={`flex-1 min-w-[60px] flex flex-col items-center gap-1.5 cursor-pointer p-1 rounded-xs transition-colors ${
+                          isSel ? 'bg-[#FDB813]/15 ring-1 ring-[#FDB813]' : 'hover:bg-white/5'
+                        }`}
+                        title={`${m.label} · ${baseYear}: ${formatARS(m.base)} | ${targetYear} Real: ${formatARS(m.target)} | Proy.: ${formatARS(m.projected)}`}
                       >
-                        {m.label}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span className="text-[8.5px] font-bold text-neutral-400 tabular-nums whitespace-nowrap">
+                          {highlightVal > 0 ? formatARSCompact(highlightVal) : '-'}
+                        </span>
+                        <div className="w-full h-44 flex items-end justify-center gap-1.5">
+                          <div
+                            className="w-3 bg-slate-400/80 rounded-t-xs transition-all"
+                            style={{ height: `${hBase}%` }}
+                          />
+                          {m.target > 0 ? (
+                            <div
+                              className="w-3 rounded-t-xs transition-all"
+                              style={{ height: `${hTarget}%`, backgroundColor: primaryColor }}
+                            />
+                          ) : (
+                            <div
+                              className="w-3 border border-dashed border-emerald-400 bg-emerald-500/35 rounded-t-xs transition-all"
+                              style={{ height: `${hProj}%` }}
+                            />
+                          )}
+                        </div>
+                        <span
+                          className="text-[10px] font-bold whitespace-nowrap"
+                          style={isSel ? { color: primaryColor, fontWeight: 900 } : undefined}
+                        >
+                          {m.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             );
           })()}
@@ -1256,92 +1265,38 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
 
         {/* Tablas Comparativas por Local y Vendedor */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden">
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden min-w-0">
             <div
               style={{ color: primaryColor }}
               className="px-3.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-black uppercase tracking-wider"
             >
               Comparativa por Sucursal ({baseYear} vs {targetYear})
             </div>
-            <table className="w-full text-xs">
-              <thead className="text-[10px] uppercase text-neutral-400 border-b border-white/10">
-                <tr>
-                  <th className="py-2 px-3 text-left">Local</th>
-                  <th className="py-2 px-3 text-right">{baseYear}</th>
-                  <th className="py-2 px-3 text-right">{targetYear}</th>
-                  <th className="py-2 px-3 text-right">Var. %</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {yearComparison.branchRows.map((row) => (
-                  <tr
-                    key={row.branch}
-                    onClick={() => onToggleSubFilter('local', row.branch)}
-                    className="hover:bg-white/5 cursor-pointer"
-                  >
-                    <td className="py-2 px-3 font-bold text-white">{row.branch}</td>
-                    <td className="py-2 px-3 text-right font-mono text-neutral-300">
-                      {row.base > 0 ? formatARSCompact(row.base) : '-'}
-                    </td>
-                    <td style={{ color: primaryColor }} className="py-2 px-3 text-right font-mono font-bold">
-                      {row.target > 0 ? formatARSCompact(row.target) : '-'}
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono font-bold">
-                      {row.pct === null ? (
-                        <span className="text-neutral-500">-</span>
-                      ) : (
-                        <span style={{ color: row.pct >= 0 ? posColor : negColor }}>
-                          {row.pct >= 0 ? '+' : ''}
-                          {row.pct.toFixed(1)}%
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden">
-            <div
-              style={{ color: primaryColor }}
-              className="px-3.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-black uppercase tracking-wider"
-            >
-              Comparativa por Vendedor ({baseYear} vs {targetYear})
-            </div>
-            <table className="w-full text-xs">
-              <thead className="text-[10px] uppercase text-neutral-400 border-b border-white/10">
-                <tr>
-                  <th className="py-2 px-3 text-left">Vendedor</th>
-                  <th className="py-2 px-3 text-right">{baseYear}</th>
-                  <th className="py-2 px-3 text-right">{targetYear}</th>
-                  <th className="py-2 px-3 text-right">Var. %</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {yearComparison.sellerRows.length === 0 ? (
+            <div className="overflow-x-auto max-h-72 overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 border-b border-white/10 sticky top-0 z-10">
                   <tr>
-                    <td colSpan={4} className="py-6 text-center text-neutral-400">
-                      Sin vendedores registrados.
-                    </td>
+                    <th className="py-2 px-3 text-left whitespace-nowrap">Local</th>
+                    <th className="py-2 px-3 text-right whitespace-nowrap">{baseYear}</th>
+                    <th className="py-2 px-3 text-right whitespace-nowrap">{targetYear}</th>
+                    <th className="py-2 px-3 text-right whitespace-nowrap">Var. %</th>
                   </tr>
-                ) : (
-                  yearComparison.sellerRows.map((row) => (
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {yearComparison.branchRows.map((row) => (
                     <tr
-                      key={row.seller}
-                      onClick={() => onToggleSubFilter('vendedor', row.seller)}
+                      key={row.branch}
+                      onClick={() => onToggleSubFilter('local', row.branch)}
                       className="hover:bg-white/5 cursor-pointer"
                     >
-                      <td className="py-2 px-3 font-bold text-white truncate max-w-[140px]">
-                        {row.seller}
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono text-neutral-300">
+                      <td className="py-2 px-3 font-bold text-white whitespace-nowrap">{row.branch}</td>
+                      <td className="py-2 px-3 text-right font-mono text-neutral-300 whitespace-nowrap">
                         {row.base > 0 ? formatARSCompact(row.base) : '-'}
                       </td>
-                      <td style={{ color: primaryColor }} className="py-2 px-3 text-right font-mono font-bold">
+                      <td style={{ color: primaryColor }} className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">
                         {row.target > 0 ? formatARSCompact(row.target) : '-'}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono font-bold">
+                      <td className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">
                         {row.pct === null ? (
                           <span className="text-neutral-500">-</span>
                         ) : (
@@ -1352,10 +1307,68 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                         )}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="bg-[#1B1B1B] border border-white/10 rounded-xs overflow-hidden min-w-0">
+            <div
+              style={{ color: primaryColor }}
+              className="px-3.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-black uppercase tracking-wider"
+            >
+              Comparativa por Vendedor ({baseYear} vs {targetYear})
+            </div>
+            <div className="overflow-x-auto max-h-72 overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 border-b border-white/10 sticky top-0 z-10">
+                  <tr>
+                    <th className="py-2 px-3 text-left whitespace-nowrap">Vendedor</th>
+                    <th className="py-2 px-3 text-right whitespace-nowrap">{baseYear}</th>
+                    <th className="py-2 px-3 text-right whitespace-nowrap">{targetYear}</th>
+                    <th className="py-2 px-3 text-right whitespace-nowrap">Var. %</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/10">
+                  {yearComparison.sellerRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-neutral-400">
+                        Sin vendedores registrados.
+                      </td>
+                    </tr>
+                  ) : (
+                    yearComparison.sellerRows.map((row) => (
+                      <tr
+                        key={row.seller}
+                        onClick={() => onToggleSubFilter('vendedor', row.seller)}
+                        className="hover:bg-white/5 cursor-pointer"
+                      >
+                        <td className="py-2 px-3 font-bold text-white truncate max-w-[160px]" title={row.seller}>
+                          {row.seller}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-neutral-300 whitespace-nowrap">
+                          {row.base > 0 ? formatARSCompact(row.base) : '-'}
+                        </td>
+                        <td style={{ color: primaryColor }} className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">
+                          {row.target > 0 ? formatARSCompact(row.target) : '-'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">
+                          {row.pct === null ? (
+                            <span className="text-neutral-500">-</span>
+                          ) : (
+                            <span style={{ color: row.pct >= 0 ? posColor : negColor }}>
+                              {row.pct >= 0 ? '+' : ''}
+                              {row.pct.toFixed(1)}%
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>

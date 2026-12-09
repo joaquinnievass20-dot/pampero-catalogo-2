@@ -9,6 +9,7 @@ import {
   CustomSalesChartType,
   DragonfishParserConfig,
   DragonfishPaymentRules,
+  PriceListItem,
   SalesBaseProductoItem,
   SalesBatchRecord,
   SalesModuleAppearanceConfig,
@@ -25,7 +26,9 @@ import {
   subscribeToSalesNoVentas,
   subscribeToSalesParserConfig,
 } from '../../services/firebase';
+import { subscribeToPriceListItems } from '../../services/pricingFirebase';
 import {
+  buildProductDictionary,
   DEFAULT_DRAGONFISH_PARSER_CONFIG,
   DEFAULT_SALES_APPEARANCE_CONFIG,
   formatARS,
@@ -139,6 +142,7 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
   const [batches, setBatches] = useState<SalesBatchRecord[]>([]);
   const [noVentas, setNoVentas] = useState<SalesNoVentaRecord[]>([]);
   const [baseProducto, setBaseProducto] = useState<SalesBaseProductoItem[]>([]);
+  const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
 
   // Configs
   const [customCharts, setCustomCharts] = useState<CustomSalesChartConfig[]>([]);
@@ -163,6 +167,7 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
     const unsubB = subscribeToSalesBatches(setBatches);
     const unsubNV = subscribeToSalesNoVentas(setNoVentas);
     const unsubBP = subscribeToSalesBaseProducto(setBaseProducto);
+    const unsubPL = subscribeToPriceListItems(setPriceListItems);
     const unsubCharts = subscribeToCustomSalesCharts(setCustomCharts);
     const unsubApp = subscribeToSalesAppearanceConfig((cfg) => {
       if (cfg) {
@@ -197,6 +202,7 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
       unsubB();
       unsubNV();
       unsubBP();
+      unsubPL();
       unsubCharts();
       unsubApp();
       unsubParser();
@@ -228,14 +234,10 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
     return Array.from(set).sort();
   }, [allSalesRows]);
 
-  const productMap = useMemo(() => {
-    const m = new Map<string, SalesBaseProductoItem>();
-    baseProducto.forEach((p) => {
-      const code = String(p.code || '').trim().toUpperCase();
-      if (code) m.set(code, p);
-    });
-    return m;
-  }, [baseProducto]);
+  const productMap = useMemo(
+    () => buildProductDictionary(baseProducto, [], priceListItems).byCode,
+    [baseProducto, priceListItems]
+  );
 
   // =============================================
   // HANDLERS: GRÁFICOS PERSONALIZADOS

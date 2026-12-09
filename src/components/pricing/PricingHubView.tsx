@@ -18,7 +18,7 @@ import {
 } from '../../services/pricingFirebase';
 import { subscribeToCRMContacts } from '../../services/firebase';
 import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
-import { getPricingAllowedTabs, hasAdminPanelAccess } from '../../utils/permissions';
+import { getPricingAllowedTabs, hasAdminPanelAccess, canApprovePriceQuotes } from '../../utils/permissions';
 import {
   resolveActorDisplayName,
   useIndividualCollaborators,
@@ -27,7 +27,7 @@ import { isColorDark } from '../../context/ThemeContext';
 import { PamperoLogo } from '../PamperoLogo';
 import { applyOrderedFilter } from '../../utils/customOrderHelpers';
 import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
-import { PricingQuotesTab } from './PricingQuotesTab';
+import { PricingQuotesTab, QuoteSubViewKey } from './PricingQuotesTab';
 import { PricingListsTab } from './PricingListsTab';
 import {
   ArrowLeft,
@@ -39,6 +39,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 
@@ -50,6 +51,7 @@ interface PricingHubViewProps {
   products: Product[];
   onUpdateProducts: (updatedProducts: Product[]) => void;
   initialTab?: PricingMainTabKey;
+  initialQuoteSubView?: QuoteSubViewKey;
   onOpenAdminPricing?: () => void;
   onClose: () => void;
 }
@@ -60,6 +62,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
   products,
   onUpdateProducts,
   initialTab,
+  initialQuoteSubView,
   onOpenAdminPricing,
   onClose,
 }) => {
@@ -78,6 +81,20 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
+  const [quoteSubViewTarget, setQuoteSubViewTarget] = useState<QuoteSubViewKey | undefined>(
+    initialQuoteSubView
+  );
+  const [quoteSubViewTrigger, setQuoteSubViewTrigger] = useState(0);
+
+  useEffect(() => {
+    if (initialQuoteSubView) {
+      setQuoteSubViewTarget(initialQuoteSubView);
+      setQuoteSubViewTrigger((n) => n + 1);
+      if (allowedSet.has('cotizador')) {
+        setActiveTab('cotizador');
+      }
+    }
+  }, [initialQuoteSubView, allowedSet]);
 
   const [priceItems, setPriceItems] = useState<PriceListItem[]>([]);
   const [suppliers, setSuppliers] = useState<PricingSupplier[]>([]);
@@ -107,6 +124,30 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
     [priceItems]
   );
 
+  const { employees, activeOperator } = useIndividualCollaborators();
+  const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
+  const canJumpToAdminPanel = hasAdminPanelAccess(userSession) && Boolean(onOpenAdminPricing);
+  const isQuoteApprover = useMemo(
+    () => canApprovePriceQuotes(userSession, activeOperator, employees),
+    [userSession, activeOperator, employees]
+  );
+
+  const pendingApprovalQuotes = useMemo(
+    () => quotes.filter((q) => q.status === 'pendiente_aprobacion'),
+    [quotes]
+  );
+  const observedQuotes = useMemo(
+    () => quotes.filter((q) => q.status === 'observada'),
+    [quotes]
+  );
+
+  const openApprovalsInbox = () => {
+    setActiveTab('cotizador');
+    setQuoteSubViewTarget('approvals');
+    setQuoteSubViewTrigger((n) => n + 1);
+    setIsMobileSidebarOpen(false);
+  };
+
   const tabs = useMemo(() => {
     const lbls = appearance.tabLabels || {};
     const all: Array<{
@@ -115,6 +156,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
       category: string;
       icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
       count?: number;
+      alertCount?: number;
     }> = [
       {
         key: 'cotizador',
@@ -122,6 +164,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
         category: 'Presupuestos Empresas',
         icon: Calculator,
         count: quotes.length,
+        alertCount: pendingApprovalQuotes.length,
       },
       {
         key: 'listas',
@@ -136,7 +179,14 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
       (t) => t.key,
       theme?.pricingTabOrder
     );
-  }, [allowedSet, appearance.tabLabels, quotes.length, activePriceItemsCount, theme?.pricingTabOrder]);
+  }, [
+    allowedSet,
+    appearance.tabLabels,
+    quotes.length,
+    pendingApprovalQuotes.length,
+    activePriceItemsCount,
+    theme?.pricingTabOrder,
+  ]);
 
   useEffect(() => {
     if (tabs.length > 0 && !tabs.some((t) => t.key === activeTab)) {
@@ -153,10 +203,6 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
       icon: Calculator,
     };
   const ActiveTabIcon = activeTabMeta.icon;
-
-  const { employees, activeOperator } = useIndividualCollaborators();
-  const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
-  const canJumpToAdminPanel = hasAdminPanelAccess(userSession) && Boolean(onOpenAdminPricing);
 
   // Unified Sidebar & Header palette identical to CRM, Costos, Ventas, Contactos & Tableros
   const sidebarBg = appearance.headerBgColor || theme?.sidebarBgColor || '#18231C';
@@ -265,6 +311,14 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
                     <span className="truncate">{tab.label}</span>
                   </span>
                   <span className="flex items-center gap-1.5 shrink-0">
+                    {typeof tab.alertCount === 'number' && tab.alertCount > 0 && (
+                      <span
+                        title="Cotizaciones pendientes de control y aprobación"
+                        className="px-1.5 py-0.5 rounded-xs bg-red-600 text-white text-[10px] font-black tabular-nums leading-none"
+                      >
+                        {tab.alertCount}
+                      </span>
+                    )}
                     {typeof tab.count === 'number' && tab.count > 0 && (
                       <span className="px-1.5 py-0.5 rounded-xs bg-white/10 text-[10px] font-mono font-bold tabular-nums leading-none">
                         {tab.count}
@@ -401,6 +455,51 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
         {/* Scrollable Content Viewport */}
         <div className="flex-1 overflow-y-scroll min-w-0">
           <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 space-y-4">
+            {isQuoteApprover && pendingApprovalQuotes.length > 0 && (
+              <div className="px-4 py-3 bg-amber-50 border-2 border-amber-500 rounded-xs flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-2.5 text-xs text-amber-950">
+                  <ShieldAlert className="w-5 h-5 text-[#B9522F] shrink-0" />
+                  <div>
+                    <span className="font-black uppercase tracking-wider block">
+                      {pendingApprovalQuotes.length}{' '}
+                      {pendingApprovalQuotes.length === 1
+                        ? 'cotización esperando control y aprobación'
+                        : 'cotizaciones esperando control y aprobación'}
+                    </span>
+                    <span className="text-[11px] text-amber-900">
+                      {pendingApprovalQuotes
+                        .slice(0, 3)
+                        .map((q) => `#${q.quoteNumber} ${q.companyName || 'Sin empresa'} (${q.createdBySeller})`)
+                        .join(' · ')}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={openApprovalsInbox}
+                  className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-xs font-black uppercase tracking-wider cursor-pointer whitespace-nowrap"
+                >
+                  Controlar Ahora
+                </button>
+              </div>
+            )}
+
+            {!isQuoteApprover && observedQuotes.length > 0 && (
+              <div className="px-4 py-2.5 bg-red-50 border border-red-300 rounded-xs flex flex-wrap items-center justify-between gap-2 text-xs text-red-900">
+                <span className="font-bold flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+                  Hay {observedQuotes.length} cotización(es) devuelta(s) por Control para corregir antes de enviar al cliente.
+                </span>
+                <button
+                  type="button"
+                  onClick={openApprovalsInbox}
+                  className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xs text-[11px] font-black uppercase tracking-wider cursor-pointer whitespace-nowrap"
+                >
+                  Ver Observadas
+                </button>
+              </div>
+            )}
+
             {activeTab === 'cotizador' && (
               <PricingQuotesTab
                 priceItems={priceItems}
@@ -409,6 +508,8 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
                 contacts={contacts}
                 config={config}
                 userSession={userSession}
+                initialSubView={quoteSubViewTarget}
+                subViewTrigger={quoteSubViewTrigger}
               />
             )}
 

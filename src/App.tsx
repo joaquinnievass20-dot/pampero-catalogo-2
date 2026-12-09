@@ -698,6 +698,9 @@ export default function App() {
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTabKey | undefined>(undefined);
   const [dashboardsInitialSection, setDashboardsInitialSection] = useState<DashboardHubSectionKey>('resumen');
   const [costsInitialTab, setCostsInitialTab] = useState<CostsSubTab | undefined>(undefined);
+  const [pricingInitialQuoteSubView, setPricingInitialQuoteSubView] = useState<
+    'builder' | 'approvals' | 'history' | undefined
+  >(undefined);
 
   const openDashboards = (section: DashboardHubSectionKey = 'resumen') => {
     setDashboardsInitialSection(section);
@@ -707,6 +710,11 @@ export default function App() {
   const openCostsModule = (tab?: CostsSubTab) => {
     setCostsInitialTab(tab);
     setViewMode('costs');
+  };
+
+  const openPricingModule = (quoteSubView?: 'builder' | 'approvals' | 'history') => {
+    setPricingInitialQuoteSubView(quoteSubView);
+    setViewMode('pricing');
   };
 
   const openCRMModule = (tab: CRMTabKey = 'overview') => {
@@ -1664,6 +1672,7 @@ export default function App() {
               theme={theme}
               products={products}
               onUpdateProducts={handleUpdateProducts}
+              initialQuoteSubView={pricingInitialQuoteSubView}
               onOpenAdminPricing={() => openAdminModule('prices')}
               onClose={() => setViewMode('hub')}
             />
@@ -1690,7 +1699,7 @@ export default function App() {
               onOpenSales={() => setViewMode('sales')}
               onOpenCosts={openCostsModule}
               onOpenCRM={openCRMModule}
-              onOpenPricing={() => setViewMode('pricing')}
+              onOpenPricing={() => openPricingModule('builder')}
               onOpenAdminTab={openAdminModule}
               onClose={() => setViewMode('hub')}
             />
@@ -1705,7 +1714,8 @@ export default function App() {
               onOpenRRHH={() => setViewMode('rrhh')}
               onOpenCosts={() => openCostsModule('costs')}
               onOpenSales={() => setViewMode('sales')}
-              onOpenPricing={() => setViewMode('pricing')}
+              onOpenPricing={() => openPricingModule('builder')}
+              onOpenPricingApprovals={() => openPricingModule('approvals')}
               onOpenContacts={() => setViewMode('contacts')}
               onOpenDashboards={() => openDashboards('resumen')}
               onOpenAdmin={() => openAdminModule(undefined)}

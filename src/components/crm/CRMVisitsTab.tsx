@@ -225,6 +225,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [showModal, setShowModal] = useState(false);
   const [editingVisit, setEditingVisit] = useState<LeadVisit | null>(null);
   const [viewingVisit, setViewingVisit] = useState<LeadVisit | null>(null);
+  const [confirmDeleteVisitId, setConfirmDeleteVisitId] = useState<string | null>(null);
   const [showVisitObsModal, setShowVisitObsModal] = useState(false);
   const [colSortDir, setColSortDir] = useState<Record<string, 'desc' | 'asc'>>({});
   const [draggedVisitId, setDraggedVisitId] = useState<string | null>(null);
@@ -627,25 +628,33 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
 
   const handleDelete = async (id: string) => {
     const target = localVisits.find((v) => v.id === id);
-    if (target && (getVisitStep(target) === 'convertida' || Boolean(target.promotedOrderId))) {
-      await handleArchiveToHistory(target);
-      return;
-    }
-    if (confirm('¿Eliminar esta visita comercial?')) {
-      const auth = await ensureBranchOperatorSession(
-        userSession,
-        employees,
-        'Validá tu contraseña de colaborador para eliminar esta visita comercial.'
-      );
-      if (!auth.ok) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para eliminar definitivamente esta visita comercial.'
+    );
+    if (!auth.ok) return;
 
-      // Force immediate local update to unblock UI
-      commitVisitsUpdate((prev) => prev.filter((v) => v.id !== id));
-      try {
-        await deleteLeadVisit(id);
-      } catch (err) {
-        console.error('Error al eliminar visita comercial:', err);
+    setConfirmDeleteVisitId(null);
+    if (viewingVisit?.id === id) {
+      setViewingVisit(null);
+    }
+
+    // Immediate local + parent state update
+    commitVisitsUpdate((prev) => prev.filter((v) => v.id !== id));
+    try {
+      const res = await deleteLeadVisit(id);
+      if (res.success) {
+        setExcelNotice(
+          `Visita de ${fixUtf8Encoding(target?.companyName || 'empresa')} eliminada definitivamente.`
+        );
+        setTimeout(() => setExcelNotice(null), 4000);
+      } else {
+        setExcelError(`No se pudo eliminar la visita de la nube: ${res.error || 'Error desconocido'}`);
       }
+    } catch (err) {
+      console.error('Error al eliminar visita comercial:', err);
+      setExcelError('Error al eliminar la visita comercial.');
     }
   };
 
@@ -858,7 +867,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           </button>
         </div>
         <span className="text-[11px] text-[#6F6860]">
-          Las visitas en Paso 4 que pasan a Seguimiento nunca se borran: se ocultan automáticamente en Historial Visitas.
+          Las visitas en Paso 4 que pasan a Seguimiento se archivan en Historial Visitas, donde podés reactivarlas o eliminarlas si hubo un error.
         </span>
       </div>
 
@@ -1034,8 +1043,37 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                               title="Volver a mostrar esta empresa en el tablero de Visitas Comerciales"
                             >
                               <RotateCcw className="w-3 h-3" />
-                              <span>Reactivar en Visitas</span>
+                              <span>Reactivar</span>
                             </button>
+                            {confirmDeleteVisitId === v.id ? (
+                              <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-300 rounded-xs px-1.5 py-0.5">
+                                <span className="text-[10px] font-bold text-rose-900">¿Borrar?</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(v.id)}
+                                  className="px-1.5 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                                >
+                                  Sí
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteVisitId(null)}
+                                  className="px-1.5 py-0.5 bg-white border border-[#DCD4C9] text-[#4A453F] rounded-xs text-[10px] font-bold cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteVisitId(v.id)}
+                                className="px-2 py-1 bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 rounded-xs text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                title="Eliminar definitivamente esta visita del historial"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Eliminar</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1302,22 +1340,40 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                                 <Eye className="w-3 h-3" />
                                 <span>Ficha</span>
                               </button>
-                              {currentStep === 'convertida' || Boolean(visit.promotedOrderId) ? (
+                              {(currentStep === 'convertida' || Boolean(visit.promotedOrderId)) && (
                                 <button
                                   type="button"
                                   onClick={() => handleArchiveToHistory(visit)}
                                   className="px-2 py-1 bg-[#FAF8F5] hover:bg-emerald-50 rounded-xs text-emerald-800 border border-emerald-200 cursor-pointer flex items-center gap-1 text-[10px] font-bold transition-colors"
-                                  title="Ocultar en Historial Visitas (sin borrar)"
+                                  title="Archivar en Historial Visitas"
                                 >
                                   <Archive className="w-3 h-3" />
                                   <span>Historial</span>
                                 </button>
+                              )}
+                              {confirmDeleteVisitId === visit.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(visit.id)}
+                                    className="px-1.5 py-1 bg-rose-600 text-white rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                                  >
+                                    Borrar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteVisitId(null)}
+                                    className="px-1.5 py-1 bg-white border border-[#DCD4C9] text-[#4A453F] rounded-xs text-[10px] font-bold cursor-pointer"
+                                  >
+                                    No
+                                  </button>
+                                </div>
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => handleDelete(visit.id)}
+                                  onClick={() => setConfirmDeleteVisitId(visit.id)}
                                   className="p-1 bg-[#FAF8F5] hover:bg-red-50 rounded-xs text-[#6F6860] hover:text-red-600 border border-[#DCD4C9] cursor-pointer transition-colors"
-                                  title="Eliminar"
+                                  title="Eliminar visita definitivamente"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -1571,13 +1627,47 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setViewingVisit(null)}
-                className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase rounded-xs cursor-pointer transition-colors"
-              >
-                Cerrar
-              </button>
+              <div className="flex items-center gap-2">
+                {confirmDeleteVisitId === viewingVisit.id ? (
+                  <div className="inline-flex items-center gap-1.5 bg-rose-50 border border-rose-300 rounded-xs px-2 py-1">
+                    <span className="text-[10px] font-bold text-rose-900">¿Eliminar definitiva?</span>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(viewingVisit.id)}
+                      className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-black uppercase rounded-xs cursor-pointer"
+                    >
+                      Sí, borrar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteVisitId(null)}
+                      className="px-2 py-1 bg-white border border-[#DCD4C9] text-[#4A453F] text-[10px] font-bold rounded-xs cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteVisitId(viewingVisit.id)}
+                    className="px-3 py-2 bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+                    title="Eliminar visita definitivamente"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Eliminar</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteVisitId(null);
+                    setViewingVisit(null);
+                  }}
+                  className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase rounded-xs cursor-pointer transition-colors"
+                >
+                  Cerrar
+                </button>
+              </div>
             </div>
           </div>
         </div>

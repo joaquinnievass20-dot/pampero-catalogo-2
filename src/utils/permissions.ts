@@ -306,6 +306,64 @@ export function hasPricingAccess(userSession: UserSession | null | undefined): b
   return getPricingAllowedTabs(userSession).length > 0;
 }
 
+/**
+ * Determina si el usuario actual puede controlar y aprobar cotizaciones
+ * antes de que puedan enviarse a clientes o a Gestión / CRM.
+ * Habilitado exclusivamente para Administradores y Encargados (General o de Local).
+ */
+export function canApprovePriceQuotes(
+  userSession: UserSession | null | undefined,
+  activePcOperator?: string,
+  employees?: EmployeeAccount[]
+): boolean {
+  if (!userSession) return false;
+  const cleanEmail = String(userSession.email || '').toLowerCase().trim();
+  if (userSession.role === 'admin' || cleanEmail === 'joaquinnievass20@gmail.com') {
+    return true;
+  }
+  if (userSession.role !== 'employee') return false;
+
+  const staffList: EmployeeAccount[] = Array.isArray(employees) && employees.length > 0
+    ? employees
+    : (() => {
+        try {
+          const raw = localStorage.getItem('pampero_employees');
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      })();
+
+  const emp =
+    staffList.find(
+      (e) =>
+        (userSession.id && e.id === userSession.id) ||
+        (cleanEmail && String(e.email || '').toLowerCase().trim() === cleanEmail)
+    ) || resolveEmployeeRecord(userSession);
+
+  // En cuentas compartidas de sucursal, valida el rol del colaborador actualmente desbloqueado
+  if (emp?.isBranchAccount || userSession.isBranchAccount) {
+    const cleanActive = String(activePcOperator || '').trim().toLowerCase();
+    if (!cleanActive) return false;
+    if (cleanActive.includes('joaquin') || cleanActive.includes('administrador')) return true;
+    const matchedOp = staffList.find((e) => {
+      const n1 = String(e.name || '').trim().toLowerCase();
+      const n2 = String(e.sellerName || '').trim().toLowerCase();
+      return (n1 && n1 === cleanActive) || (n2 && n2 === cleanActive);
+    });
+    if (!matchedOp) return false;
+    return (
+      matchedOp.sellerRole === 'admin' ||
+      matchedOp.sellerRole === 'encargado' ||
+      matchedOp.sellerRole === 'local'
+    );
+  }
+
+  const sellerRole = emp?.sellerRole || userSession.sellerRole;
+  return sellerRole === 'admin' || sellerRole === 'encargado' || sellerRole === 'local';
+}
+
 export type DashboardHubSectionKey = 'resumen' | 'ventas' | 'costos' | 'crm' | 'catalogo';
 
 export function getDashboardsAllowedSections(

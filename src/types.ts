@@ -1724,6 +1724,8 @@ export interface SalesBaseProductoItem {
   sector: string;
   price?: number;
   corpPrice?: number;
+  source?: 'price_list' | 'manual' | 'catalog';
+  priceListSector?: string;
   updatedAt?: string;
 }
 
@@ -1999,7 +2001,14 @@ export interface PriceQuoteLineItem {
   notes?: string;
 }
 
-export type PriceQuoteStatus = 'borrador' | 'enviada' | 'aprobada' | 'crm_enviada' | 'vencida';
+export type PriceQuoteStatus =
+  | 'borrador'
+  | 'pendiente_aprobacion'
+  | 'observada'
+  | 'aprobada'
+  | 'enviada'
+  | 'crm_enviada'
+  | 'vencida';
 
 export interface PriceQuoteRecord {
   id: string;
@@ -2028,7 +2037,15 @@ export interface PriceQuoteRecord {
   balanceAmount: number;
   items: PriceQuoteLineItem[];
   conditionsText: string;
+  commercialAgreement?: string;
   status: PriceQuoteStatus;
+  approvalRequestedAt?: string;
+  approvalRequestedBy?: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  approvalNotes?: string;
+  rejectedAt?: string;
+  rejectedBy?: string;
   linkedCrmOrderId?: string;
   createdBy?: string;
   createdAt: string;

@@ -761,7 +761,7 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
             })
           )}
         </svg>
-        <div className="flex-1 min-w-0 w-full space-y-1 max-h-52 overflow-y-auto pr-1">
+        <div className="flex-1 min-w-0 w-full space-y-1 max-h-60 overflow-y-auto pr-1">
           {positive.map((s, idx) => {
             const pct = total > 0 ? (s.value / total) * 100 : 0;
             return (
@@ -769,18 +769,19 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
                 key={s.key}
                 type="button"
                 onClick={() => onCrossFilter?.(cfg.groupBy, s.key)}
+                title={`${s.label}: ${formatMetricValue(cfg.metric, s.value)} (${pct.toFixed(1)}%)`}
                 className={`w-full flex items-center justify-between gap-2 text-[11px] px-1.5 py-1 rounded-xs text-left ${
                   onCrossFilter ? 'hover:bg-white/10 cursor-pointer' : ''
                 }`}
               >
-                <span className="flex items-center gap-1.5 text-neutral-200 truncate">
+                <span className="flex items-center gap-1.5 text-neutral-200 min-w-0 truncate">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: palette[idx % palette.length] }}
                   />
                   <span className="truncate font-semibold">{s.label}</span>
                 </span>
-                <span className="font-black tabular-nums shrink-0" style={{ color: primaryColor }}>
+                <span className="font-black tabular-nums shrink-0 whitespace-nowrap" style={{ color: primaryColor }}>
                   {pct.toFixed(1)}% · {isCurrency ? formatARSCompact(s.value) : formatChartNumber(s.value, 0)}
                 </span>
               </button>
@@ -791,16 +792,16 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
     );
   }
 
-  // Línea / Evolución
+  // Línea / Evolución (se expande horizontalmente cuando hay muchos puntos)
   if (cfg.chartType === 'line') {
     const allVals = items.flatMap((i) => [Math.max(0, i.value), Math.max(0, i.baseValue || 0)]);
     const maxVal = Math.max(1, ...allVals);
-    const width = 560;
-    const height = 215;
-    const padL = 54;
-    const padR = 18;
-    const padT = 18;
-    const padB = 34;
+    const padL = 74;
+    const padR = 28;
+    const padT = 26;
+    const padB = 40;
+    const width = Math.max(580, items.length * 66 + padL + padR);
+    const height = 248;
     const innerW = width - padL - padR;
     const innerH = height - padT - padB;
 
@@ -820,7 +821,7 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
         : '';
 
     return (
-      <div className="space-y-1.5">
+      <div className="space-y-1.5 min-w-0">
         {comparison && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
             <span className="text-neutral-400">
@@ -837,84 +838,98 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
             )}
           </div>
         )}
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
-          {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
-            const y = padT + innerH - frac * innerH;
-            return (
-              <g key={idx}>
-                <line
-                  x1={padL}
-                  y1={y}
-                  x2={width - padR}
-                  y2={y}
-                  stroke="rgba(255,255,255,0.1)"
-                  strokeWidth="1"
-                />
-                <text x={padL - 6} y={y + 3} textAnchor="end" fill="#9CA3AF" fontSize="9" fontWeight="700">
-                  {isCurrency ? formatARSCompact(maxVal * frac) : Math.round(maxVal * frac)}
-                </text>
-              </g>
-            );
-          })}
-          {baseLinePath && (
-            <path
-              d={baseLinePath}
-              fill="none"
-              stroke="#94A3B8"
-              strokeDasharray="4 3"
-              strokeWidth="1.8"
-            />
-          )}
-          <path d={linePath} fill="none" stroke={primaryColor} strokeWidth="2.5" strokeLinecap="round" />
-          {pts.map((p, idx) => (
-            <g
-              key={p.key}
-              className={onCrossFilter ? 'cursor-pointer' : ''}
-              onClick={() => onCrossFilter?.(cfg.groupBy, p.key)}
-            >
-              <circle cx={p.x} cy={p.y} r="4" fill={primaryColor} stroke="#1B1B1B" strokeWidth="1.5" />
-              {(pts.length <= 12 || idx % Math.ceil(pts.length / 8) === 0) && (
+        <div className="overflow-x-auto pb-1">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ width: items.length > 8 ? `${width}px` : '100%', minWidth: `${Math.min(width, 540)}px` }}
+            className="h-auto block"
+          >
+            {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
+              const y = padT + innerH - frac * innerH;
+              return (
+                <g key={idx}>
+                  <line
+                    x1={padL}
+                    y1={y}
+                    x2={width - padR}
+                    y2={y}
+                    stroke="rgba(255,255,255,0.1)"
+                    strokeWidth="1"
+                  />
+                  <text x={padL - 8} y={y + 3.5} textAnchor="end" fill="#9CA3AF" fontSize="10" fontWeight="700">
+                    {isCurrency ? formatARSCompact(maxVal * frac) : formatChartNumber(Math.round(maxVal * frac), 0)}
+                  </text>
+                </g>
+              );
+            })}
+            {baseLinePath && (
+              <path
+                d={baseLinePath}
+                fill="none"
+                stroke="#94A3B8"
+                strokeDasharray="4 3"
+                strokeWidth="1.8"
+              />
+            )}
+            <path d={linePath} fill="none" stroke={primaryColor} strokeWidth="2.5" strokeLinecap="round" />
+            {pts.map((p) => (
+              <g
+                key={p.key}
+                className={onCrossFilter ? 'cursor-pointer' : ''}
+                onClick={() => onCrossFilter?.(cfg.groupBy, p.key)}
+              >
+                <circle cx={p.x} cy={p.y} r="4.2" fill={primaryColor} stroke="#1B1B1B" strokeWidth="1.5" />
                 <text
                   x={p.x}
-                  y={height - 10}
+                  y={Math.max(12, p.y - 8)}
                   textAnchor="middle"
-                  fill="#D1D5DB"
+                  fill="#E5E7EB"
                   fontSize="8.5"
                   fontWeight="700"
                 >
-                  {p.label.slice(0, 10)}
+                  {isCurrency ? formatARSCompact(p.value) : formatChartNumber(p.value, 0)}
                 </text>
-              )}
-              <title>
-                {p.label}: {formatMetricValue(cfg.metric, p.value)}
-                {p.pctChange !== undefined && p.pctChange !== null
-                  ? ` (${p.pctChange >= 0 ? '+' : ''}${p.pctChange.toFixed(1)}%)`
-                  : ''}
-              </title>
-            </g>
-          ))}
-        </svg>
+                <text
+                  x={p.x}
+                  y={height - 12}
+                  textAnchor="middle"
+                  fill="#D1D5DB"
+                  fontSize="9"
+                  fontWeight="700"
+                >
+                  {p.label.length > 10 ? `${p.label.slice(0, 9)}…` : p.label}
+                </text>
+                <title>
+                  {p.label}: {formatMetricValue(cfg.metric, p.value)}
+                  {p.pctChange !== undefined && p.pctChange !== null
+                    ? ` (${p.pctChange >= 0 ? '+' : ''}${p.pctChange.toFixed(1)}%)`
+                    : ''}
+                </title>
+              </g>
+            ))}
+          </svg>
+        </div>
       </div>
     );
   }
 
-  // Barras Verticales (soporta columnas comparativas y barras de variación %)
+  // Barras Verticales (soporta columnas comparativas y barras de variación %, con scroll horizontal automático)
   if (cfg.chartType === 'vertical_bars') {
-    const visible = items.slice(0, 14);
+    const visible = items;
     const isMomPctTimeline = comparison?.mode === 'mom_pct' && cfg.groupBy === 'mesYm';
 
     if (isMomPctTimeline) {
       const maxAbsPct = Math.max(10, ...visible.map((v) => Math.abs(v.pctChange || 0)));
       return (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-[10px] text-neutral-400">
+        <div className="space-y-2 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-400">
             <span>Variación % mes contra mes anterior</span>
             <span className="flex items-center gap-3 font-bold">
               <span style={{ color: posColor }}>Aumento +%</span>
               <span style={{ color: negColor }}>Disminución -%</span>
             </span>
           </div>
-          <div className="h-44 flex items-end gap-1.5 pt-4 overflow-x-auto pb-1">
+          <div className="h-56 flex items-end gap-2 pt-4 overflow-x-auto pb-2">
             {visible.map((it) => {
               const pct = it.pctChange;
               const isPos = (pct ?? 0) >= 0;
@@ -924,22 +939,22 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
                   key={it.key}
                   type="button"
                   onClick={() => onCrossFilter?.(cfg.groupBy, it.key)}
-                  className={`flex-1 min-w-[40px] flex flex-col items-center gap-1 h-full justify-end ${
+                  className={`flex-1 min-w-[70px] shrink-0 flex flex-col items-center gap-1.5 h-full justify-end ${
                     onCrossFilter ? 'cursor-pointer hover:bg-white/5' : ''
-                  } p-0.5 rounded-xs`}
+                  } p-1 rounded-xs`}
                   title={`${it.label}: ${formatMetricValue(cfg.metric, it.value)}${
                     pct !== null && pct !== undefined ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)` : ''
                   }`}
                 >
                   <span
-                    className="text-[9px] font-black tabular-nums"
+                    className="text-[9.5px] font-black tabular-nums whitespace-nowrap"
                     style={{
                       color: pct === null || pct === undefined ? '#9CA3AF' : isPos ? posColor : negColor,
                     }}
                   >
                     {pct === null || pct === undefined ? 'Base' : `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`}
                   </span>
-                  <div className="w-full max-w-[30px] h-28 bg-[#252525] rounded-t-xs flex items-end overflow-hidden">
+                  <div className="w-full max-w-[34px] h-36 bg-[#252525] rounded-t-xs flex items-end overflow-hidden">
                     <div
                       className="w-full rounded-t-xs transition-all"
                       style={{
@@ -949,8 +964,8 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
                       }}
                     />
                   </div>
-                  <span className="text-[8.5px] font-bold text-neutral-300 truncate max-w-full">
-                    {it.label.slice(0, 8)}
+                  <span className="text-[9px] font-bold text-neutral-300 truncate max-w-[66px]">
+                    {it.label}
                   </span>
                 </button>
               );
@@ -962,10 +977,10 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
 
     const maxBar = Math.max(1, ...visible.flatMap((i) => [Math.max(0, i.value), Math.max(0, i.baseValue || 0)]));
     return (
-      <div className="space-y-2">
+      <div className="space-y-2 min-w-0">
         {comparison && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-            <span className="flex items-center gap-3">
+            <span className="flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-1 text-neutral-300">
                 <span className="w-2.5 h-2.5 bg-slate-400 inline-block rounded-xs" />
                 {comparison.baseLabel}
@@ -977,7 +992,7 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
             </span>
           </div>
         )}
-        <div className="h-44 flex items-end gap-2 pt-4 overflow-x-auto pb-1">
+        <div className="h-56 flex items-end gap-2.5 pt-4 overflow-x-auto pb-2">
           {visible.map((it) => {
             const hVal = Math.max(4, (Math.max(0, it.value) / maxBar) * 100);
             const hBase = comparison ? Math.max(4, (Math.max(0, it.baseValue || 0) / maxBar) * 100) : 0;
@@ -987,35 +1002,35 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
                 key={it.key}
                 type="button"
                 onClick={() => onCrossFilter?.(cfg.groupBy, it.key)}
-                className={`flex-1 min-w-[46px] flex flex-col items-center gap-1 h-full justify-end ${
+                className={`flex-1 min-w-[74px] shrink-0 flex flex-col items-center gap-1.5 h-full justify-end ${
                   onCrossFilter ? 'cursor-pointer hover:bg-white/5' : ''
-                } p-0.5 rounded-xs`}
+                } p-1 rounded-xs`}
                 title={`${it.label}: ${formatMetricValue(cfg.metric, it.value)}`}
               >
-                <span className="text-[8.5px] font-black tabular-nums" style={{ color: primaryColor }}>
+                <span className="text-[9.5px] font-black tabular-nums whitespace-nowrap" style={{ color: primaryColor }}>
                   {comparison && pct !== null && pct !== undefined
                     ? `${pct >= 0 ? '+' : ''}${pct.toFixed(0)}%`
                     : isCurrency
                       ? formatARSCompact(it.value)
                       : formatChartNumber(it.value, 0)}
                 </span>
-                <div className="w-full h-28 flex items-end justify-center gap-0.5">
+                <div className="w-full h-36 flex items-end justify-center gap-1">
                   {comparison && (
                     <div
-                      className="w-2.5 bg-slate-400/80 rounded-t-xs"
+                      className="w-3 bg-slate-400/80 rounded-t-xs"
                       style={{ height: `${(it.baseValue || 0) > 0 ? hBase : 0}%` }}
                     />
                   )}
                   <div
-                    className={`${comparison ? 'w-2.5' : 'w-5'} rounded-t-xs`}
+                    className={`${comparison ? 'w-3' : 'w-6'} rounded-t-xs`}
                     style={{
                       height: `${it.value > 0 ? hVal : 0}%`,
                       backgroundColor: primaryColor,
                     }}
                   />
                 </div>
-                <span className="text-[8.5px] font-bold text-neutral-300 truncate max-w-full">
-                  {it.label.slice(0, 10)}
+                <span className="text-[9px] font-bold text-neutral-300 truncate max-w-[70px]">
+                  {it.label}
                 </span>
               </button>
             );
@@ -1029,19 +1044,19 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
   if (cfg.chartType === 'table') {
     const totalAll = items.reduce((acc, i) => acc + i.value, 0);
     return (
-      <div className="overflow-x-auto max-h-64">
+      <div className="overflow-x-auto max-h-80">
         <table className="w-full text-xs">
-          <thead className="bg-[#1B1B1B] text-[10px] font-black uppercase text-neutral-300 sticky top-0">
+          <thead className="bg-[#1B1B1B] text-[10px] font-black uppercase text-neutral-300 sticky top-0 z-10">
             <tr>
-              <th className="py-2 px-3 text-left">#</th>
-              <th className="py-2 px-3 text-left">Concepto</th>
+              <th className="py-2 px-3 text-left whitespace-nowrap">#</th>
+              <th className="py-2 px-3 text-left whitespace-nowrap">Concepto</th>
               {comparison && (
-                <th className="py-2 px-3 text-right text-neutral-400">{comparison.baseLabel}</th>
+                <th className="py-2 px-3 text-right text-neutral-400 whitespace-nowrap">{comparison.baseLabel}</th>
               )}
-              <th className="py-2 px-3 text-right">
+              <th className="py-2 px-3 text-right whitespace-nowrap">
                 {comparison ? comparison.currentLabel : 'Valor'}
               </th>
-              <th className="py-2 px-3 text-right">
+              <th className="py-2 px-3 text-right whitespace-nowrap">
                 {comparison ? 'Var. %' : '% Part.'}
               </th>
             </tr>
@@ -1056,17 +1071,17 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
                   onClick={() => onCrossFilter?.(cfg.groupBy, it.key)}
                   className={onCrossFilter ? 'hover:bg-white/5 cursor-pointer' : ''}
                 >
-                  <td className="py-1.5 px-3 text-neutral-400 font-mono">{idx + 1}</td>
+                  <td className="py-1.5 px-3 text-neutral-400 font-mono whitespace-nowrap">{idx + 1}</td>
                   <td className="py-1.5 px-3 font-bold text-white">{it.label}</td>
                   {comparison && (
-                    <td className="py-1.5 px-3 text-right font-mono text-neutral-400">
+                    <td className="py-1.5 px-3 text-right font-mono text-neutral-400 whitespace-nowrap">
                       {formatMetricValue(cfg.metric, it.baseValue || 0)}
                     </td>
                   )}
-                  <td className="py-1.5 px-3 text-right font-mono font-bold" style={{ color: primaryColor }}>
+                  <td className="py-1.5 px-3 text-right font-mono font-bold whitespace-nowrap" style={{ color: primaryColor }}>
                     {formatMetricValue(cfg.metric, it.value)}
                   </td>
-                  <td className="py-1.5 px-3 text-right font-mono font-bold">
+                  <td className="py-1.5 px-3 text-right font-mono font-bold whitespace-nowrap">
                     {comparison ? (
                       pct === null || pct === undefined ? (
                         <span className="text-neutral-500">-</span>
@@ -1095,7 +1110,7 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
     ...items.flatMap((i) => [Math.max(0, i.value), Math.max(0, i.baseValue || 0)])
   );
   return (
-    <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+    <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
       {comparison && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] pb-1 border-b border-white/10">
           <span className="text-neutral-400">
@@ -1129,8 +1144,8 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
             title={onCrossFilter ? `Clic para filtrar por ${it.label}` : it.label}
           >
             <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-bold text-neutral-200 truncate">{it.label}</span>
-              <span className="flex items-center gap-2 shrink-0 font-mono">
+              <span className="font-bold text-neutral-200 truncate min-w-0">{it.label}</span>
+              <span className="flex items-center gap-2 shrink-0 font-mono whitespace-nowrap">
                 <span className="font-black" style={{ color: primaryColor }}>
                   {formatMetricValue(cfg.metric, it.value)}
                 </span>
