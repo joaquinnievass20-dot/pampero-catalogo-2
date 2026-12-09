@@ -235,29 +235,31 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [rrhhCheckIns, setRrhhCheckIns] = useState<RRHHCheckInRecord[]>([]);
 
   const needsSalesData =
-    allowedSet.has('ventas') ||
-    allowedSet.has('costos') ||
-    allowedSet.has('rrhh') ||
-    allowedSet.has('resumen');
+    (activeSection === 'ventas' && allowedSet.has('ventas')) ||
+    (activeSection === 'costos' && allowedSet.has('costos')) ||
+    (activeSection === 'rrhh' && allowedSet.has('rrhh')) ||
+    (activeSection === 'resumen' && allowedSet.has('resumen'));
   const needsPricingData =
-    allowedSet.has('cotizaciones') ||
-    allowedSet.has('costos') ||
-    allowedSet.has('ventas') ||
-    allowedSet.has('resumen');
-  const needsCostsData = allowedSet.has('costos') || allowedSet.has('resumen');
-  const needsCrmData = allowedSet.has('crm') || allowedSet.has('resumen');
-  const needsRrhhData = allowedSet.has('rrhh') || allowedSet.has('resumen');
+    (activeSection === 'cotizaciones' && allowedSet.has('cotizaciones')) ||
+    (activeSection === 'costos' && allowedSet.has('costos')) ||
+    (activeSection === 'ventas' && allowedSet.has('ventas')) ||
+    (activeSection === 'resumen' && allowedSet.has('resumen'));
+  const needsCostsData =
+    (activeSection === 'costos' && allowedSet.has('costos')) ||
+    (activeSection === 'resumen' && allowedSet.has('resumen'));
+  const needsCrmData =
+    (activeSection === 'crm' && allowedSet.has('crm')) ||
+    (activeSection === 'resumen' && allowedSet.has('resumen'));
+  const needsRrhhData =
+    (activeSection === 'rrhh' && allowedSet.has('rrhh')) ||
+    (activeSection === 'resumen' && allowedSet.has('resumen'));
 
+  // Base config listeners (branches + sales appearance)
   useEffect(() => {
-    const unsubs: Array<() => void> = [];
-
-    unsubs.push(
+    const unsubs: Array<() => void> = [
       subscribeToFirestoreBranches((list) => {
         if (Array.isArray(list) && list.length > 0) setLiveBranches(list);
-      })
-    );
-
-    unsubs.push(
+      }),
       subscribeToSalesAppearanceConfig((cfg) => {
         if (cfg) {
           setSalesAppearance({
@@ -273,66 +275,8 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
             },
           });
         }
-      })
-    );
-
-    if (needsSalesData) {
-      unsubs.push(subscribeToSalesBatches(setSalesBatches));
-      unsubs.push(subscribeToSalesNoVentas(setSalesNoVentas));
-      unsubs.push(subscribeToSalesCashWithdrawals(setCashWithdrawals));
-      unsubs.push(subscribeToSalesCuentaCorriente(setCuentaCorriente));
-      unsubs.push(subscribeToSalesHistorialCobros(setHistorialCobros));
-      unsubs.push(subscribeToSalesLiqColaborador(setLiqProfiles));
-    }
-
-    if (needsPricingData) {
-      unsubs.push(subscribeToPriceListItems(setPriceListItems));
-      unsubs.push(subscribeToPriceQuotes(setPriceQuotes));
-      unsubs.push(subscribeToPriceSuppliers(setPriceSuppliers));
-    }
-
-    if (needsCostsData) {
-      unsubs.push(subscribeToCRMExpenses(setExpenses));
-      unsubs.push(subscribeToCRMSales(setCrmSales));
-      unsubs.push(subscribeToFinancialChecks(setChecks));
-      unsubs.push(subscribeToPettyCashMovements(setPettyCash));
-      unsubs.push(subscribeToExpenseInvoices(setInvoices));
-    }
-
-    if (needsCrmData) {
-      unsubs.push(
-        subscribeToCRMOrders((list) => setOrders(list.map(normalizeCRMOrder)))
-      );
-      unsubs.push(
-        subscribeToLeadVisits((list) => setVisits(list.map(normalizeLeadVisit)))
-      );
-      unsubs.push(subscribeToCRMTasks(setTasks));
-      unsubs.push(subscribeToCRMOrderShortages(setShortages));
-      unsubs.push(
-        subscribeToSupplierOrders((list) =>
-          setSupplierOrders(list.map(normalizeSupplierOrder))
-        )
-      );
-      unsubs.push(
-        subscribeToKanbanColumns((data) => {
-          if (Array.isArray(data.visits) && data.visits.length > 0) {
-            setVisitColumns(data.visits.map(sanitizeObjectEncoding));
-          }
-          if (Array.isArray(data.companies) && data.companies.length > 0) {
-            setCompanyColumns(data.companies.map(sanitizeObjectEncoding));
-          }
-          if (Array.isArray(data.tasks) && data.tasks.length > 0) {
-            setTaskColumns(data.tasks.map(sanitizeObjectEncoding));
-          }
-        })
-      );
-    }
-
-    if (needsRrhhData) {
-      unsubs.push(subscribeToRRHHLegajos(setRrhhLegajos));
-      unsubs.push(subscribeToRRHHCheckIns(setRrhhCheckIns));
-    }
-
+      }),
+    ];
     return () => {
       unsubs.forEach((u) => {
         try {
@@ -340,7 +284,111 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
         } catch {}
       });
     };
-  }, [needsSalesData, needsPricingData, needsCostsData, needsCrmData, needsRrhhData]);
+  }, []);
+
+  // On-demand Sales listeners
+  useEffect(() => {
+    if (!needsSalesData) return;
+    const unsubs: Array<() => void> = [
+      subscribeToSalesBatches(setSalesBatches),
+      subscribeToSalesNoVentas(setSalesNoVentas),
+      subscribeToSalesCashWithdrawals(setCashWithdrawals),
+      subscribeToSalesCuentaCorriente(setCuentaCorriente),
+      subscribeToSalesHistorialCobros(setHistorialCobros),
+      subscribeToSalesLiqColaborador(setLiqProfiles),
+    ];
+    return () => {
+      unsubs.forEach((u) => {
+        try {
+          u();
+        } catch {}
+      });
+    };
+  }, [needsSalesData]);
+
+  // On-demand Pricing listeners
+  useEffect(() => {
+    if (!needsPricingData) return;
+    const unsubs: Array<() => void> = [
+      subscribeToPriceListItems(setPriceListItems),
+      subscribeToPriceQuotes(setPriceQuotes),
+      subscribeToPriceSuppliers(setPriceSuppliers),
+    ];
+    return () => {
+      unsubs.forEach((u) => {
+        try {
+          u();
+        } catch {}
+      });
+    };
+  }, [needsPricingData]);
+
+  // On-demand Costs listeners
+  useEffect(() => {
+    if (!needsCostsData) return;
+    const unsubs: Array<() => void> = [
+      subscribeToCRMExpenses(setExpenses),
+      subscribeToCRMSales(setCrmSales),
+      subscribeToFinancialChecks(setChecks),
+      subscribeToPettyCashMovements(setPettyCash),
+      subscribeToExpenseInvoices(setInvoices),
+    ];
+    return () => {
+      unsubs.forEach((u) => {
+        try {
+          u();
+        } catch {}
+      });
+    };
+  }, [needsCostsData]);
+
+  // On-demand CRM listeners
+  useEffect(() => {
+    if (!needsCrmData) return;
+    const unsubs: Array<() => void> = [
+      subscribeToCRMOrders((list) => setOrders(list.map(normalizeCRMOrder))),
+      subscribeToLeadVisits((list) => setVisits(list.map(normalizeLeadVisit))),
+      subscribeToCRMTasks(setTasks),
+      subscribeToCRMOrderShortages(setShortages),
+      subscribeToSupplierOrders((list) =>
+        setSupplierOrders(list.map(normalizeSupplierOrder))
+      ),
+      subscribeToKanbanColumns((data) => {
+        if (Array.isArray(data.visits) && data.visits.length > 0) {
+          setVisitColumns(data.visits.map(sanitizeObjectEncoding));
+        }
+        if (Array.isArray(data.companies) && data.companies.length > 0) {
+          setCompanyColumns(data.companies.map(sanitizeObjectEncoding));
+        }
+        if (Array.isArray(data.tasks) && data.tasks.length > 0) {
+          setTaskColumns(data.tasks.map(sanitizeObjectEncoding));
+        }
+      }),
+    ];
+    return () => {
+      unsubs.forEach((u) => {
+        try {
+          u();
+        } catch {}
+      });
+    };
+  }, [needsCrmData]);
+
+  // On-demand RRHH listeners
+  useEffect(() => {
+    if (!needsRrhhData) return;
+    const unsubs: Array<() => void> = [
+      subscribeToRRHHLegajos(setRrhhLegajos),
+      subscribeToRRHHCheckIns(setRrhhCheckIns),
+    ];
+    return () => {
+      unsubs.forEach((u) => {
+        try {
+          u();
+        } catch {}
+      });
+    };
+  }, [needsRrhhData]);
 
   // Derived branch names
   const branchOptions = useMemo(() => {

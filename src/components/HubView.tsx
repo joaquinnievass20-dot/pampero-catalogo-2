@@ -98,7 +98,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() => hasUnseenSystemUpdate());
-  const { collaborators, employees, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators();
+  const { collaborators, employees, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators({ trackCountdown: true });
 
   useEffect(() => {
     const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);

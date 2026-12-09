@@ -1,13 +1,15 @@
 import { Product } from '../types';
 import { sanitizeCategory } from '../data/categories';
 import { saveFirestoreProducts } from '../services/firebase';
+import { scheduleSafeLocalStorageWrite } from './realtimeCache';
 
 export const PAMPERO_PRODUCTS_KEY = 'pampero_catalog_products';
 export const PAMPERO_BACKUP_KEY = 'pampero_products_backup';
 export const PAMPERO_BACKUP_META_KEY = 'pampero_products_backup_meta';
 
 /**
- * Guarda una copia de respaldo indestructible de todo el catálogo en localStorage.
+ * Guarda una única copia ligera de respaldo del catálogo en localStorage de forma diferida
+ * para evitar congelamientos del navegador y evitar superar la cuota de 5 MB.
  */
 export function saveCatalogBackup(products: Product[]): void {
   if (!Array.isArray(products)) return;
@@ -20,15 +22,20 @@ export function saveCatalogBackup(products: Product[]): void {
       subCategory: p.subCategory || '',
     }));
 
-    const serialized = JSON.stringify(sanitized);
-    localStorage.setItem(PAMPERO_PRODUCTS_KEY, serialized);
-    localStorage.setItem(PAMPERO_BACKUP_KEY, serialized);
-    localStorage.setItem(
+    // Eliminar la copia duplicada legacy para liberar hasta 50% de espacio en el navegador
+    try {
+      localStorage.removeItem(PAMPERO_BACKUP_KEY);
+    } catch {}
+
+    scheduleSafeLocalStorageWrite(PAMPERO_PRODUCTS_KEY, sanitized, 900_000, 800);
+    scheduleSafeLocalStorageWrite(
       PAMPERO_BACKUP_META_KEY,
-      JSON.stringify({
+      {
         count: sanitized.length,
         timestamp: new Date().toISOString(),
-      })
+      },
+      10_000,
+      800
     );
   } catch (err) {
     console.warn('[PAMPERO BACKUP] Error guardando respaldo en localStorage:', err);
@@ -40,7 +47,7 @@ export function saveCatalogBackup(products: Product[]): void {
  */
 export function loadCatalogBackup(): Product[] | null {
   try {
-    const backupRaw = localStorage.getItem(PAMPERO_BACKUP_KEY) || localStorage.getItem(PAMPERO_PRODUCTS_KEY);
+    const backupRaw = localStorage.getItem(PAMPERO_PRODUCTS_KEY) || localStorage.getItem(PAMPERO_BACKUP_KEY);
     if (!backupRaw) return null;
 
     const parsed: Product[] = JSON.parse(backupRaw);

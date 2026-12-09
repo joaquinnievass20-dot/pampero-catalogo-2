@@ -93,6 +93,13 @@ import {
   normalizeLeadVisit,
   normalizeSupplierOrder,
 } from '../utils/crmNormalizers';
+import {
+  cleanupOversizedLocalStorageCaches,
+  scheduleSafeLocalStorageWrite,
+  subscribeShared,
+} from '../utils/realtimeCache';
+
+cleanupOversizedLocalStorageCaches();
 
 /**
  * Firebase Client Configuration
@@ -824,40 +831,46 @@ export async function deleteFirestoreBranch(branchId: string): Promise<boolean> 
 export function subscribeToFirestoreBranches(
   onUpdate: (branches: BranchLocation[]) => void
 ): () => void {
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) {
-    fetchFirestoreBranches().then(onUpdate);
-    return () => {};
-  }
-
-  try {
-    // Escuchar cambios en la colección de sucursales en Firestore
-    const unsubCol = onSnapshot(
-      collection(firestoreDb, 'branches'),
-      (snap) => {
-        if (!snap.empty) {
-          const list: BranchLocation[] = [];
-          snap.forEach((d) => {
-            const data = d.data() as BranchLocation;
-            list.push({ ...data, id: d.id || data.id });
-          });
-          onUpdate(list.map(sanitizeObjectEncoding));
-        } else {
-          fetchFirestoreBranches().then(onUpdate);
-        }
-      },
-      (err) => {
-        console.warn('[FIREBASE BRANCHES] Listener de colección branches aviso:', err);
-        fetchFirestoreBranches().then(onUpdate);
+  return subscribeShared<BranchLocation[]>(
+    'firestore:branches',
+    (emit) => {
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) {
+        fetchFirestoreBranches().then(emit);
+        return () => {};
       }
-    );
 
-    return () => unsubCol();
-  } catch (err) {
-    console.warn('[FIREBASE BRANCHES] Error inicializando listener de sucursales:', err);
-    fetchFirestoreBranches().then(onUpdate);
-    return () => {};
-  }
+      try {
+        // Escuchar cambios en la colección de sucursales en Firestore
+        const unsubCol = onSnapshot(
+          collection(firestoreDb, 'branches'),
+          (snap) => {
+            if (!snap.empty) {
+              const list: BranchLocation[] = [];
+              snap.forEach((d) => {
+                const data = d.data() as BranchLocation;
+                list.push({ ...data, id: d.id || data.id });
+              });
+              emit(list.map(sanitizeObjectEncoding));
+            } else {
+              fetchFirestoreBranches().then(emit);
+            }
+          },
+          (err) => {
+            console.warn('[FIREBASE BRANCHES] Listener de colección branches aviso:', err);
+            fetchFirestoreBranches().then(emit);
+          }
+        );
+
+        return () => unsubCol();
+      } catch (err) {
+        console.warn('[FIREBASE BRANCHES] Error inicializando listener de sucursales:', err);
+        fetchFirestoreBranches().then(emit);
+        return () => {};
+      }
+    },
+    onUpdate
+  );
 }
 
 // ==========================================
@@ -2452,156 +2465,160 @@ export const deleteFirestoreUser = async (
 export const subscribeToFirestoreUsers = (
   onUpdate: (users: RegisteredUser[]) => void
 ): () => void => {
-  const filterRevoked = (items: RegisteredUser[], extraRevoked?: Set<string>): RegisteredUser[] => {
-    const localRevoked = getLocalRevokedSet();
-    return items.filter((u) => {
-      const email = (u.email || '').toLowerCase().trim();
-      const id = (u.id || '').toLowerCase().trim();
-      if (isMasterProtectedIdentifier(email) || isMasterProtectedIdentifier(id)) return true;
-      const eKey = email ? toRevokedDocKey(email) : '';
-      const iKey = id ? toRevokedDocKey(id) : '';
-      if (localRevoked.has(email) || localRevoked.has(id) || (eKey && localRevoked.has(eKey)) || (iKey && localRevoked.has(iKey))) {
-        return false;
-      }
-      if (extraRevoked && (extraRevoked.has(email) || extraRevoked.has(id) || (eKey && extraRevoked.has(eKey)) || (iKey && extraRevoked.has(iKey)))) {
-        return false;
-      }
-      return true;
-    });
-  };
-
-  // 1. Emisión inicial inmediata desde localStorage (filtrando revocados)
-  try {
-    const localRaw = localStorage.getItem('pampero_registered_users');
-    if (localRaw) {
-      const parsed = JSON.parse(localRaw);
-      if (Array.isArray(parsed)) {
-        onUpdate(filterRevoked(parsed));
-      }
-    }
-  } catch {}
-
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-
-  try {
-    const colRefUsuarios = collection(firestoreDb, 'usuarios');
-    const colRefUsers = collection(firestoreDb, 'users');
-    const colRefRevoked = collection(firestoreDb, 'revoked_users');
-
-    // Mapas independientes para cada colección
-    const usuariosMap = new Map<string, RegisteredUser>();
-    const usersMap = new Map<string, RegisteredUser>();
-    const revokedSet = new Set<string>();
-
-    const emitMerged = () => {
-      const combined = new Map<string, RegisteredUser>();
-      // 1. Agregar users
-      usersMap.forEach((u, key) => combined.set(key, u));
-      // 2. Sobrescribir / complementar con usuarios
-      usuariosMap.forEach((u, key) => combined.set(key, u));
-
-      const list = filterRevoked(Array.from(combined.values()), revokedSet);
-      // BLINDAJE DE ADMIN: Asegurar presencia intocable del administrador maestro
-      const hasMaster = list.some((u) => (u.email || '').toLowerCase().trim() === 'joaquinnievass20@gmail.com');
-      const masterAdminEntry: RegisteredUser = {
-        id: 'admin-master',
-        type: 'admin',
-        role: 'admin',
-        name: 'Joaquín Nievas',
-        email: 'joaquinnievass20@gmail.com',
-        phone: '2614980000',
-        status: 'active',
-        pricingTier: 'Corporativo / Mayorista',
-        notes: 'Cuenta administradora del sistema Pampero Gran Mendoza.',
-        createdAt: '2026-01-01',
+  return subscribeShared<RegisteredUser[]>(
+    'firestore:users_merged',
+    (emit) => {
+      const filterRevoked = (items: RegisteredUser[], extraRevoked?: Set<string>): RegisteredUser[] => {
+        const localRevoked = getLocalRevokedSet();
+        return items.filter((u) => {
+          const email = (u.email || '').toLowerCase().trim();
+          const id = (u.id || '').toLowerCase().trim();
+          if (isMasterProtectedIdentifier(email) || isMasterProtectedIdentifier(id)) return true;
+          const eKey = email ? toRevokedDocKey(email) : '';
+          const iKey = id ? toRevokedDocKey(id) : '';
+          if (localRevoked.has(email) || localRevoked.has(id) || (eKey && localRevoked.has(eKey)) || (iKey && localRevoked.has(iKey))) {
+            return false;
+          }
+          if (extraRevoked && (extraRevoked.has(email) || extraRevoked.has(id) || (eKey && extraRevoked.has(eKey)) || (iKey && extraRevoked.has(iKey)))) {
+            return false;
+          }
+          return true;
+        });
       };
-      const normalizedList = list.map((u) =>
-        (u.email || '').toLowerCase().trim() === 'joaquinnievass20@gmail.com'
-          ? { ...u, name: 'Joaquín Nievas' }
-          : u
-      );
-      const finalList: RegisteredUser[] = hasMaster ? normalizedList : [
-        masterAdminEntry,
-        ...normalizedList,
-      ];
+
+      // 1. Emisión inicial inmediata desde localStorage (filtrando revocados)
       try {
-        localStorage.setItem('pampero_registered_users', JSON.stringify(finalList));
+        const localRaw = localStorage.getItem('pampero_registered_users');
+        if (localRaw) {
+          const parsed = JSON.parse(localRaw);
+          if (Array.isArray(parsed)) {
+            emit(filterRevoked(parsed));
+          }
+        }
       } catch {}
-      onUpdate(finalList);
-    };
 
-    const unsubUsuarios = onSnapshot(
-      colRefUsuarios,
-      (snapshot) => {
-        usuariosMap.clear(); // Limpieza obligatoria para procesar eliminaciones
-        snapshot.docs.forEach((d) => {
-          const data = d.data() as RegisteredUser;
-          const uId = d.id || data.id;
-          const emailKey = (data.email || '').toLowerCase().trim();
-          const key = emailKey || uId;
-          usuariosMap.set(key, { ...data, id: uId });
-        });
-        emitMerged();
-      },
-      (err) => {
-        console.warn('[FIREBASE] usuarios listener aviso:', err?.message || err);
-      }
-    );
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-    const unsubUsers = onSnapshot(
-      colRefUsers,
-      (snapshot) => {
-        usersMap.clear(); // Limpieza obligatoria para procesar eliminaciones
-        snapshot.docs.forEach((d) => {
-          const data = d.data() as RegisteredUser;
-          const uId = d.id || data.id;
-          const emailKey = (data.email || '').toLowerCase().trim();
-          const key = emailKey || uId;
-          usersMap.set(key, { ...data, id: uId });
-        });
-        emitMerged();
-      },
-      (err) => {
-        console.warn('[FIREBASE] users listener aviso:', err?.message || err);
-      }
-    );
+      try {
+        const colRefUsuarios = collection(firestoreDb, 'usuarios');
+        const colRefUsers = collection(firestoreDb, 'users');
+        const colRefRevoked = collection(firestoreDb, 'revoked_users');
 
-    const unsubRevoked = onSnapshot(
-      colRefRevoked,
-      (snapshot) => {
-        revokedSet.clear();
-        const toCache: string[] = [];
-        snapshot.docs.forEach((d) => {
-          const data = d.data() as any;
-          revokedSet.add(d.id.toLowerCase());
-          toCache.push(d.id);
-          if (data?.email) {
-            const em = String(data.email).toLowerCase().trim();
-            revokedSet.add(em);
-            toCache.push(em);
+        // Mapas independientes para cada colección
+        const usuariosMap = new Map<string, RegisteredUser>();
+        const usersMap = new Map<string, RegisteredUser>();
+        const revokedSet = new Set<string>();
+
+        const emitMerged = () => {
+          const combined = new Map<string, RegisteredUser>();
+          // 1. Agregar users
+          usersMap.forEach((u, key) => combined.set(key, u));
+          // 2. Sobrescribir / complementar con usuarios
+          usuariosMap.forEach((u, key) => combined.set(key, u));
+
+          const list = filterRevoked(Array.from(combined.values()), revokedSet);
+          // BLINDAJE DE ADMIN: Asegurar presencia intocable del administrador maestro
+          const hasMaster = list.some((u) => (u.email || '').toLowerCase().trim() === 'joaquinnievass20@gmail.com');
+          const masterAdminEntry: RegisteredUser = {
+            id: 'admin-master',
+            type: 'admin',
+            role: 'admin',
+            name: 'Joaquín Nievas',
+            email: 'joaquinnievass20@gmail.com',
+            phone: '2614980000',
+            status: 'active',
+            pricingTier: 'Corporativo / Mayorista',
+            notes: 'Cuenta administradora del sistema Pampero Gran Mendoza.',
+            createdAt: '2026-01-01',
+          };
+          const normalizedList = list.map((u) =>
+            (u.email || '').toLowerCase().trim() === 'joaquinnievass20@gmail.com'
+              ? { ...u, name: 'Joaquín Nievas' }
+              : u
+          );
+          const finalList: RegisteredUser[] = hasMaster ? normalizedList : [
+            masterAdminEntry,
+            ...normalizedList,
+          ];
+          scheduleSafeLocalStorageWrite('pampero_registered_users', finalList, 350_000, 800);
+          emit(finalList);
+        };
+
+        const unsubUsuarios = onSnapshot(
+          colRefUsuarios,
+          (snapshot) => {
+            usuariosMap.clear(); // Limpieza obligatoria para procesar eliminaciones
+            snapshot.docs.forEach((d) => {
+              const data = d.data() as RegisteredUser;
+              const uId = d.id || data.id;
+              const emailKey = (data.email || '').toLowerCase().trim();
+              const key = emailKey || uId;
+              usuariosMap.set(key, { ...data, id: uId });
+            });
+            emitMerged();
+          },
+          (err) => {
+            console.warn('[FIREBASE] usuarios listener aviso:', err?.message || err);
           }
-          if (data?.uid) {
-            const uidStr = String(data.uid).toLowerCase().trim();
-            revokedSet.add(uidStr);
-            toCache.push(uidStr);
-          }
-        });
-        addLocalRevoked(toCache);
-        emitMerged();
-      },
-      () => {}
-    );
+        );
 
-    return () => {
-      unsubUsuarios();
-      unsubUsers();
-      unsubRevoked();
-    };
-  } catch (err: any) {
-    console.warn('[FIREBASE] subscribeToFirestoreUsers error:', err);
-    return () => {};
-  }
+        const unsubUsers = onSnapshot(
+          colRefUsers,
+          (snapshot) => {
+            usersMap.clear(); // Limpieza obligatoria para procesar eliminaciones
+            snapshot.docs.forEach((d) => {
+              const data = d.data() as RegisteredUser;
+              const uId = d.id || data.id;
+              const emailKey = (data.email || '').toLowerCase().trim();
+              const key = emailKey || uId;
+              usersMap.set(key, { ...data, id: uId });
+            });
+            emitMerged();
+          },
+          (err) => {
+            console.warn('[FIREBASE] users listener aviso:', err?.message || err);
+          }
+        );
+
+        const unsubRevoked = onSnapshot(
+          colRefRevoked,
+          (snapshot) => {
+            revokedSet.clear();
+            const toCache: string[] = [];
+            snapshot.docs.forEach((d) => {
+              const data = d.data() as any;
+              revokedSet.add(d.id.toLowerCase());
+              toCache.push(d.id);
+              if (data?.email) {
+                const em = String(data.email).toLowerCase().trim();
+                revokedSet.add(em);
+                toCache.push(em);
+              }
+              if (data?.uid) {
+                const uidStr = String(data.uid).toLowerCase().trim();
+                revokedSet.add(uidStr);
+                toCache.push(uidStr);
+              }
+            });
+            addLocalRevoked(toCache);
+            emitMerged();
+          },
+          () => {}
+        );
+
+        return () => {
+          unsubUsuarios();
+          unsubUsers();
+          unsubRevoked();
+        };
+      } catch (err: any) {
+        console.warn('[FIREBASE] subscribeToFirestoreUsers error:', err);
+        return () => {};
+      }
+    },
+    onUpdate
+  );
 };
 
 /**
@@ -3828,53 +3845,57 @@ export const deleteFirestoreEmployee = async (
 export const subscribeToFirestoreEmployees = (
   onUpdate: (employees: EmployeeAccount[]) => void
 ): () => void => {
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
+  return subscribeShared<EmployeeAccount[]>(
+    'firestore:empleados',
+    (emit) => {
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-  try {
-    const colRef = collection(firestoreDb, 'empleados');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        const localRevoked = getLocalRevokedSet();
-        const list: EmployeeAccount[] = [];
-        const seen = new Set<string>();
-        snapshot.docs.forEach((d) => {
-          const data = d.data() as EmployeeAccount;
-          const empId = d.id || data.id;
-          const empEmail = String(data.email || '').toLowerCase().trim();
-          const eKey = empEmail ? toRevokedDocKey(empEmail) : '';
-          const iKey = empId ? toRevokedDocKey(empId) : '';
-          if (
-            localRevoked.has(empEmail) ||
-            localRevoked.has(empId.toLowerCase()) ||
-            (eKey && localRevoked.has(eKey)) ||
-            (iKey && localRevoked.has(iKey))
-          ) {
-            return;
-          }
-          if (!seen.has(empId)) {
-            seen.add(empId);
-            list.push({
-              ...data,
-              id: empId,
+      try {
+        const colRef = collection(firestoreDb, 'empleados');
+        const unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            const localRevoked = getLocalRevokedSet();
+            const list: EmployeeAccount[] = [];
+            const seen = new Set<string>();
+            snapshot.docs.forEach((d) => {
+              const data = d.data() as EmployeeAccount;
+              const empId = d.id || data.id;
+              const empEmail = String(data.email || '').toLowerCase().trim();
+              const eKey = empEmail ? toRevokedDocKey(empEmail) : '';
+              const iKey = empId ? toRevokedDocKey(empId) : '';
+              if (
+                localRevoked.has(empEmail) ||
+                localRevoked.has(empId.toLowerCase()) ||
+                (eKey && localRevoked.has(eKey)) ||
+                (iKey && localRevoked.has(iKey))
+              ) {
+                return;
+              }
+              if (!seen.has(empId)) {
+                seen.add(empId);
+                list.push({
+                  ...data,
+                  id: empId,
+                });
+              }
             });
+            scheduleSafeLocalStorageWrite('pampero_employees', list, 250_000, 800);
+            emit(list);
+          },
+          (error) => {
+            console.warn('[FIREBASE] Real-time employees listener offline notice:', error.message);
           }
-        });
-        try {
-          localStorage.setItem('pampero_employees', JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (error) => {
-        console.warn('[FIREBASE] Real-time employees listener offline notice:', error.message);
+        );
+        return unsubscribe;
+      } catch (err: any) {
+        console.warn('[FIREBASE] Error subscribing to empleados:', err?.message || err);
+        return () => {};
       }
-    );
-    return unsubscribe;
-  } catch (err: any) {
-    console.warn('[FIREBASE] Error subscribing to empleados:', err?.message || err);
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 };
 
 export const seedInitialFirestoreEmployeesIfEmpty = async (_initialEmployees: EmployeeAccount[]): Promise<void> => {
@@ -6046,36 +6067,40 @@ const RRHH_LEGAJOS_LS_KEY = 'pampero_rrhh_legajos';
 const RRHH_FICHAJES_LS_KEY = 'pampero_rrhh_fichajes';
 
 export function subscribeToRRHHLegajos(onUpdate: (records: RRHHEmployeeRecord[]) => void): () => void {
-  try {
-    const localRaw = localStorage.getItem(RRHH_LEGAJOS_LS_KEY);
-    if (localRaw) {
-      const parsed = JSON.parse(localRaw);
-      if (Array.isArray(parsed)) onUpdate(parsed);
-    }
-  } catch {}
+  return subscribeShared<RRHHEmployeeRecord[]>(
+    'firestore:rrhh_legajos',
+    (emit) => {
+      try {
+        const localRaw = localStorage.getItem(RRHH_LEGAJOS_LS_KEY);
+        if (localRaw) {
+          const parsed = JSON.parse(localRaw);
+          if (Array.isArray(parsed)) emit(parsed);
+        }
+      } catch {}
 
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-  try {
-    const colRef = collection(firestoreDb, 'rrhh_legajos');
-    return onSnapshot(
-      colRef,
-      (snapshot) => {
-        const list: RRHHEmployeeRecord[] = snapshot.docs.map((d) => ({
-          ...(d.data() as RRHHEmployeeRecord),
-          id: d.id,
-        }));
-        try {
-          localStorage.setItem(RRHH_LEGAJOS_LS_KEY, JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (err) => console.warn('[FIREBASE RRHH] Legajos listener notice:', err?.message || err)
-    );
-  } catch {
-    return () => {};
-  }
+      try {
+        const colRef = collection(firestoreDb, 'rrhh_legajos');
+        return onSnapshot(
+          colRef,
+          (snapshot) => {
+            const list: RRHHEmployeeRecord[] = snapshot.docs.map((d) => ({
+              ...(d.data() as RRHHEmployeeRecord),
+              id: d.id,
+            }));
+            scheduleSafeLocalStorageWrite(RRHH_LEGAJOS_LS_KEY, list, 250_000, 800);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE RRHH] Legajos listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
+      }
+    },
+    onUpdate
+  );
 }
 
 export async function saveRRHHLegajo(record: RRHHEmployeeRecord): Promise<{ success: boolean; error?: string }> {
@@ -7380,37 +7405,41 @@ const SALES_PRODUCT_BASE_LS_KEY = 'pampero_sales_product_base_v1';
 export function subscribeToSalesBatches(
   onUpdate: (batches: SalesBatchRecord[]) => void
 ): () => void {
-  try {
-    const raw = localStorage.getItem(SALES_BATCHES_LS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) onUpdate(parsed);
-    }
-  } catch {}
+  return subscribeShared<SalesBatchRecord[]>(
+    'firestore:sales_batches',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(SALES_BATCHES_LS_KEY);
+        if (raw && raw.length <= 400_000) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) emit(parsed);
+        }
+      } catch {}
 
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-  try {
-    return onSnapshot(
-      collection(firestoreDb, 'sales_batches'),
-      (snap) => {
-        const list: SalesBatchRecord[] = snap.docs
-          .map((d) => ({
-            ...(d.data() as SalesBatchRecord),
-            id: d.id,
-          }))
-          .sort((a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
-        try {
-          localStorage.setItem(SALES_BATCHES_LS_KEY, JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (err) => console.warn('[FIREBASE VENTA] Batches listener notice:', err?.message || err)
-    );
-  } catch {
-    return () => {};
-  }
+      try {
+        return onSnapshot(
+          collection(firestoreDb, 'sales_batches'),
+          (snap) => {
+            const list: SalesBatchRecord[] = snap.docs
+              .map((d) => ({
+                ...(d.data() as SalesBatchRecord),
+                id: d.id,
+              }))
+              .sort((a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+            scheduleSafeLocalStorageWrite(SALES_BATCHES_LS_KEY, list, 350_000, 1200);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE VENTA] Batches listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
+      }
+    },
+    onUpdate
+  );
 }
 
 export async function saveSalesBatch(batch: SalesBatchRecord): Promise<{ success: boolean; error?: string }> {
@@ -7805,42 +7834,46 @@ export async function saveSalesHistorialCobrosBulk(
 export function subscribeToSalesBaseProducto(
   onUpdate: (items: SalesBaseProductoItem[]) => void
 ): () => void {
-  try {
-    const raw = localStorage.getItem(SALES_PRODUCT_BASE_LS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) onUpdate(parsed);
-    }
-  } catch {}
-
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-
-  try {
-    return onSnapshot(
-      collection(firestoreDb, 'sales_product_base'),
-      (snap) => {
-        const allItems: SalesBaseProductoItem[] = [];
-        snap.docs.forEach((d) => {
-          const data = d.data() as any;
-          if (Array.isArray(data?.items)) {
-            data.items.forEach((it: SalesBaseProductoItem) => {
-              if (it?.code) allItems.push(it);
-            });
-          }
-        });
-        if (allItems.length > 0) {
-          try {
-            localStorage.setItem(SALES_PRODUCT_BASE_LS_KEY, JSON.stringify(allItems));
-          } catch {}
+  return subscribeShared<SalesBaseProductoItem[]>(
+    'firestore:sales_product_base',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(SALES_PRODUCT_BASE_LS_KEY);
+        if (raw && raw.length <= 400_000) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) emit(parsed);
         }
-        onUpdate(allItems);
-      },
-      (err) => console.warn('[FIREBASE VENTA] Base_Producto listener notice:', err?.message || err)
-    );
-  } catch {
-    return () => {};
-  }
+      } catch {}
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        return onSnapshot(
+          collection(firestoreDb, 'sales_product_base'),
+          (snap) => {
+            const allItems: SalesBaseProductoItem[] = [];
+            snap.docs.forEach((d) => {
+              const data = d.data() as any;
+              if (Array.isArray(data?.items)) {
+                data.items.forEach((it: SalesBaseProductoItem) => {
+                  if (it?.code) allItems.push(it);
+                });
+              }
+            });
+            if (allItems.length > 0) {
+              scheduleSafeLocalStorageWrite(SALES_PRODUCT_BASE_LS_KEY, allItems, 350_000, 1200);
+            }
+            emit(allItems);
+          },
+          (err) => console.warn('[FIREBASE VENTA] Base_Producto listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
+      }
+    },
+    onUpdate
+  );
 }
 
 export async function saveSalesBaseProducto(
@@ -7899,42 +7932,46 @@ const SALES_WITHDRAWALS_LS_KEY = 'pampero_sales_cash_withdrawals_v1';
 export function subscribeToSalesCashWithdrawals(
   onUpdate: (items: SalesCashWithdrawalRecord[]) => void
 ): () => void {
-  try {
-    const raw = localStorage.getItem(SALES_WITHDRAWALS_LS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) onUpdate(parsed);
-    }
-  } catch {}
+  return subscribeShared<SalesCashWithdrawalRecord[]>(
+    'firestore:sales_cash_withdrawals',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(SALES_WITHDRAWALS_LS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) emit(parsed);
+        }
+      } catch {}
 
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-  try {
-    return onSnapshot(
-      collection(firestoreDb, 'sales_cash_withdrawals'),
-      (snap) => {
-        const list: SalesCashWithdrawalRecord[] = snap.docs
-          .map((d) => ({
-            ...(d.data() as SalesCashWithdrawalRecord),
-            id: d.id,
-          }))
-          .sort(
-            (a, b) =>
-              (b.dateIso || '').localeCompare(a.dateIso || '') ||
-              (b.hora || '').localeCompare(a.hora || '') ||
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-          );
-        try {
-          localStorage.setItem(SALES_WITHDRAWALS_LS_KEY, JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (err) => console.warn('[FIREBASE VENTA] Cash withdrawals listener notice:', err?.message || err)
-    );
-  } catch {
-    return () => {};
-  }
+      try {
+        return onSnapshot(
+          collection(firestoreDb, 'sales_cash_withdrawals'),
+          (snap) => {
+            const list: SalesCashWithdrawalRecord[] = snap.docs
+              .map((d) => ({
+                ...(d.data() as SalesCashWithdrawalRecord),
+                id: d.id,
+              }))
+              .sort(
+                (a, b) =>
+                  (b.dateIso || '').localeCompare(a.dateIso || '') ||
+                  (b.hora || '').localeCompare(a.hora || '') ||
+                  (b.createdAt || '').localeCompare(a.createdAt || '')
+              );
+            scheduleSafeLocalStorageWrite(SALES_WITHDRAWALS_LS_KEY, list, 350_000, 800);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE VENTA] Cash withdrawals listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
+      }
+    },
+    onUpdate
+  );
 }
 
 export async function saveSalesCashWithdrawal(

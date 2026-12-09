@@ -26,7 +26,7 @@ interface BranchOperatorAuthModalProps {
 }
 
 export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = ({ userSession }) => {
-  const { collaborators, employees, legajos, activeOperator, remainingSeconds } = useIndividualCollaborators();
+  const { collaborators, employees, legajos, activeOperator } = useIndividualCollaborators();
   const isBranchAccount = Boolean(userSession && isBranchAccountSession(userSession, employees));
 
   const [branches, setBranches] = useState<BranchLocation[]>([]);
@@ -164,7 +164,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
         setExpiredNotice(true);
         return;
       }
-      if (now - lastTouchRef.current >= 2000) {
+      if (now - lastTouchRef.current >= 5000) {
         lastTouchRef.current = now;
         touchActivePcOperatorActivity();
       }
@@ -182,7 +182,6 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
     };
 
     const activityEvents: (keyof WindowEventMap)[] = [
-      'mousemove',
       'mousedown',
       'keydown',
       'touchstart',
@@ -192,7 +191,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
     window.addEventListener('focus', checkExpiry);
     document.addEventListener('visibilitychange', checkExpiry);
 
-    const interval = window.setInterval(checkExpiry, 2000);
+    const interval = window.setInterval(checkExpiry, 5000);
 
     return () => {
       activityEvents.forEach((ev) => window.removeEventListener(ev, recordActivity));
@@ -204,10 +203,10 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
 
   // Clear expired notice once someone logs in again
   useEffect(() => {
-    if (activeOperator && remainingSeconds > 0) {
+    if (activeOperator) {
       setExpiredNotice(false);
     }
-  }, [activeOperator, remainingSeconds]);
+  }, [activeOperator]);
 
   if (!isBranchAccount) return null;
 

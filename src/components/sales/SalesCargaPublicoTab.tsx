@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   CashWithdrawalStatus,
   DragonfishParserConfig,
+  RegisteredUser,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
   SalesCuentaCorrienteRecord,
@@ -17,6 +18,7 @@ import {
   saveSalesCashWithdrawal,
   saveSalesCashWithdrawalsBulk,
   saveSalesCuentaCorrienteBulk,
+  subscribeToFirestoreUsers,
 } from '../../services/firebase';
 import {
   DEFAULT_DRAGONFISH_PARSER_CONFIG,
@@ -83,6 +85,14 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   cashWithdrawals = [],
 }) => {
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
+
+  useEffect(() => {
+    const unsubUsers = subscribeToFirestoreUsers((list) => {
+      if (Array.isArray(list)) setRegisteredUsers(list);
+    });
+    return () => unsubUsers();
+  }, []);
   const defaultLocal = useMemo(() => {
     if (branchNames.length > 0) return normalizeSalesLocal(branchNames[0]);
     return 'CIUDAD';
@@ -404,7 +414,10 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     [previewDayWithdrawals]
   );
 
-  const approverOptions = useMemo(() => getWithdrawalApprovers(employees), [employees]);
+  const approverOptions = useMemo(
+    () => getWithdrawalApprovers(employees, registeredUsers),
+    [employees, registeredUsers]
+  );
 
   const effectiveRecipientValue = useMemo(() => {
     if (deliverRecipientEmailOrName) return deliverRecipientEmailOrName;

@@ -74,6 +74,23 @@ function parseHHMMToMinutes(hhmm?: string): number | null {
 
 type GeoPermissionState = 'granted' | 'prompt' | 'denied' | 'unsupported' | 'unknown';
 
+const RRHHLiveClock: React.FC = () => {
+  const [timeStr, setTimeStr] = useState<string>(() => {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+  });
+  useEffect(() => {
+    const t = setInterval(() => {
+      const d = new Date();
+      setTimeStr(
+        `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
+      );
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <>{timeStr}</>;
+};
+
 export const RRHHView: React.FC<RRHHViewProps> = ({
   userSession,
   theme,
@@ -95,10 +112,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   const [checkIns, setCheckIns] = useState<RRHHCheckInRecord[]>([]);
   const [rrhhConfig, setRrhhConfig] = useState<RRHHModuleConfig>(DEFAULT_RRHH_CONFIG);
 
-  // Live clock
+  // Date rollover check (once per minute so RRHHView does not re-render every second)
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
   useEffect(() => {
-    const t = setInterval(() => setNowDate(new Date()), 1000);
+    const t = setInterval(() => setNowDate(new Date()), 60000);
     return () => clearInterval(t);
   }, []);
 
@@ -522,10 +539,6 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
     (v) => v.status !== 'finalizada' && v.startDate <= todayStr && v.endDate >= todayStr
   );
 
-  const liveTimeStr = `${String(nowDate.getHours()).padStart(2, '0')}:${String(
-    nowDate.getMinutes()
-  ).padStart(2, '0')}:${String(nowDate.getSeconds()).padStart(2, '0')}`;
-
   const st = theme?.siteTexts;
   const rawRrhhSections: Array<{ key: 'checkin' | 'my_legajo'; label: string; category: string; icon: any }> = [
     { key: 'checkin', label: st?.rrhhFichajeTabText || 'Fichaje Entrada / Salida', category: 'Asistencia & GPS', icon: Navigation },
@@ -816,7 +829,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                   className="text-right px-3 py-1.5 rounded-xs"
                 >
                   <div className="font-mono font-black text-base tabular-nums leading-none">
-                    {liveTimeStr}
+                    <RRHHLiveClock />
                   </div>
                   <div className="font-mono text-[10px] text-[#DCD4C9] mt-1">{todayStr}</div>
                 </div>

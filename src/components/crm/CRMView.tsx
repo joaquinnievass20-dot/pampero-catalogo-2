@@ -399,7 +399,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     activeOperator,
     remainingSeconds,
     lockOperatorNow,
-  } = useIndividualCollaborators();
+  } = useIndividualCollaborators({ trackCountdown: true });
   const activeStaffUser = resolveActorDisplayName(userSession, activeOperator, allStaffEmployees);
   const isCurrentBranchAccount = isBranchAccountSession(userSession, allStaffEmployees);
 

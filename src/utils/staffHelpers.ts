@@ -253,7 +253,8 @@ export function collectIndividualCollaborators(
   );
 }
 
-export function useIndividualCollaborators() {
+export function useIndividualCollaborators(options?: { trackCountdown?: boolean }) {
+  const trackCountdown = Boolean(options?.trackCountdown);
   const [employees, setEmployees] = useState<EmployeeAccount[]>(getStoredEmployeesSnapshot);
   const [legajos, setLegajos] = useState<RRHHEmployeeRecord[]>(getStoredLegajosSnapshot);
   const [sellers] = useState<Seller[]>(() => {
@@ -268,7 +269,9 @@ export function useIndividualCollaborators() {
   const [activeOperator, setOperatorState] = useState<string>(() =>
     isActivePcOperatorValid() ? getActivePcOperator() : ''
   );
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(getRemainingOperatorSeconds);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(() =>
+    trackCountdown ? getRemainingOperatorSeconds() : 0
+  );
 
   useEffect(() => {
     const unsubEmp = subscribeToFirestoreEmployees((list) => {
@@ -284,8 +287,12 @@ export function useIndividualCollaborators() {
 
     const syncOperatorState = () => {
       const valid = isActivePcOperatorValid();
-      setOperatorState(valid ? getActivePcOperator() : '');
-      setRemainingSeconds(valid ? getRemainingOperatorSeconds() : 0);
+      const nextOp = valid ? getActivePcOperator() : '';
+      setOperatorState((prev) => (prev === nextOp ? prev : nextOp));
+      if (trackCountdown) {
+        const nextRem = valid ? getRemainingOperatorSeconds() : 0;
+        setRemainingSeconds((prev) => (prev === nextRem ? prev : nextRem));
+      }
     };
 
     const onStorage = (e: StorageEvent) => {
@@ -298,28 +305,41 @@ export function useIndividualCollaborators() {
     window.addEventListener(OPERATOR_EXPIRED_EVENT, syncOperatorState);
     window.addEventListener('storage', onStorage);
 
-    const ticker = window.setInterval(() => {
-      const current = getActivePcOperator();
-      if (!current) {
-        setRemainingSeconds(0);
-        return;
-      }
-      const rem = getRemainingOperatorSeconds();
-      setRemainingSeconds(rem);
-      if (rem <= 0) {
-        setOperatorState('');
-      }
-    }, 1000);
-
     return () => {
       unsubEmp();
       unsubLeg();
       window.removeEventListener(OPERATOR_CHANGED_EVENT, syncOperatorState);
       window.removeEventListener(OPERATOR_EXPIRED_EVENT, syncOperatorState);
       window.removeEventListener('storage', onStorage);
-      window.clearInterval(ticker);
     };
-  }, []);
+  }, [trackCountdown]);
+
+  // Solo iniciar el intervalo de 1 segundo en los componentes que muestran el reloj regresivo
+  // y únicamente mientras exista un colaborador desbloqueado activo.
+  useEffect(() => {
+    if (!trackCountdown || !activeOperator) {
+      setRemainingSeconds((prev) => (prev === 0 ? prev : 0));
+      return;
+    }
+
+    const updateTick = () => {
+      const current = getActivePcOperator();
+      if (!current) {
+        setRemainingSeconds((prev) => (prev === 0 ? prev : 0));
+        setOperatorState((prev) => (prev === '' ? prev : ''));
+        return;
+      }
+      const rem = getRemainingOperatorSeconds();
+      setRemainingSeconds((prev) => (prev === rem ? prev : rem));
+      if (rem <= 0) {
+        setOperatorState((prev) => (prev === '' ? prev : ''));
+      }
+    };
+
+    updateTick();
+    const ticker = window.setInterval(updateTick, 1000);
+    return () => window.clearInterval(ticker);
+  }, [trackCountdown, activeOperator]);
 
   const collaborators = useMemo(
     () => collectIndividualCollaborators(employees, legajos, sellers),
@@ -330,7 +350,9 @@ export function useIndividualCollaborators() {
     setActivePcOperator(name);
     const clean = fixUtf8Encoding(String(name || '')).trim();
     setOperatorState(clean);
-    setRemainingSeconds(clean ? Math.ceil(OPERATOR_IDLE_TIMEOUT_MS / 1000) : 0);
+    if (trackCountdown) {
+      setRemainingSeconds(clean ? Math.ceil(OPERATOR_IDLE_TIMEOUT_MS / 1000) : 0);
+    }
   };
 
   const lockOperatorNow = () => {
@@ -345,7 +367,9 @@ export function useIndividualCollaborators() {
     legajos,
     activeOperator,
     remainingSeconds,
-    isOperatorActive: Boolean(activeOperator) && remainingSeconds > 0,
+    isOperatorActive: trackCountdown
+      ? Boolean(activeOperator) && remainingSeconds > 0
+      : Boolean(activeOperator),
     setActiveOperator: updateActiveOperator,
     lockOperatorNow,
   };

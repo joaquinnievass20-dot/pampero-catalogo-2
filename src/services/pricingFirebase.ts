@@ -21,6 +21,7 @@ import {
 } from '../utils/pricingEngine';
 import { priceListItemToSalesBaseItem } from '../utils/salesHelpers';
 import { sanitizeObjectEncoding } from '../utils/encodingUtils';
+import { scheduleSafeLocalStorageWrite, subscribeShared } from '../utils/realtimeCache';
 
 const PRICE_LIST_ITEMS_LS_KEY = 'pampero_price_list_items_v1';
 const SALES_PRODUCT_BASE_LS_KEY = 'pampero_sales_product_base_v1';
@@ -103,41 +104,45 @@ export async function syncFullPriceListToSalesBase(
 export function subscribeToPriceListItems(
   onUpdate: (items: PriceListItem[]) => void
 ): () => void {
-  try {
-    const raw = localStorage.getItem(PRICE_LIST_ITEMS_LS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        onUpdate(parsed.map(sanitizeObjectEncoding));
+  return subscribeShared<PriceListItem[]>(
+    'firestore:price_list_items',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(PRICE_LIST_ITEMS_LS_KEY);
+        if (raw && raw.length <= 400_000) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            emit(parsed.map(sanitizeObjectEncoding));
+          }
+        }
+      } catch {}
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        return onSnapshot(
+          collection(firestoreDb, 'price_list_items'),
+          (snap) => {
+            const list: PriceListItem[] = snap.docs
+              .map((d) =>
+                sanitizeObjectEncoding({
+                  ...(d.data() as PriceListItem),
+                  id: d.id,
+                })
+              )
+              .sort((a, b) => (a.code || '').localeCompare(b.code || '', 'es', { numeric: true }));
+            scheduleSafeLocalStorageWrite(PRICE_LIST_ITEMS_LS_KEY, list, 350_000, 1000);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE PRECIOS] PriceList listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
       }
-    }
-  } catch {}
-
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-
-  try {
-    return onSnapshot(
-      collection(firestoreDb, 'price_list_items'),
-      (snap) => {
-        const list: PriceListItem[] = snap.docs
-          .map((d) =>
-            sanitizeObjectEncoding({
-              ...(d.data() as PriceListItem),
-              id: d.id,
-            })
-          )
-          .sort((a, b) => (a.code || '').localeCompare(b.code || '', 'es', { numeric: true }));
-        try {
-          localStorage.setItem(PRICE_LIST_ITEMS_LS_KEY, JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (err) => console.warn('[FIREBASE PRECIOS] PriceList listener notice:', err?.message || err)
-    );
-  } catch {
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 }
 
 export async function savePriceListItem(
@@ -278,41 +283,45 @@ export async function deletePriceListItem(
 export function subscribeToPriceSuppliers(
   onUpdate: (suppliers: PricingSupplier[]) => void
 ): () => void {
-  try {
-    const raw = localStorage.getItem(PRICE_SUPPLIERS_LS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        onUpdate(parsed.map(sanitizeObjectEncoding));
+  return subscribeShared<PricingSupplier[]>(
+    'firestore:price_suppliers',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(PRICE_SUPPLIERS_LS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            emit(parsed.map(sanitizeObjectEncoding));
+          }
+        }
+      } catch {}
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        return onSnapshot(
+          collection(firestoreDb, 'price_suppliers'),
+          (snap) => {
+            const list: PricingSupplier[] = snap.docs
+              .map((d) =>
+                sanitizeObjectEncoding({
+                  ...(d.data() as PricingSupplier),
+                  id: d.id,
+                })
+              )
+              .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es'));
+            scheduleSafeLocalStorageWrite(PRICE_SUPPLIERS_LS_KEY, list, 350_000, 800);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE PRECIOS] Suppliers listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
       }
-    }
-  } catch {}
-
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-
-  try {
-    return onSnapshot(
-      collection(firestoreDb, 'price_suppliers'),
-      (snap) => {
-        const list: PricingSupplier[] = snap.docs
-          .map((d) =>
-            sanitizeObjectEncoding({
-              ...(d.data() as PricingSupplier),
-              id: d.id,
-            })
-          )
-          .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es'));
-        try {
-          localStorage.setItem(PRICE_SUPPLIERS_LS_KEY, JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (err) => console.warn('[FIREBASE PRECIOS] Suppliers listener notice:', err?.message || err)
-    );
-  } catch {
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 }
 
 export async function savePriceSupplier(
@@ -383,41 +392,45 @@ export async function deletePriceSupplier(
 export function subscribeToPriceQuotes(
   onUpdate: (quotes: PriceQuoteRecord[]) => void
 ): () => void {
-  try {
-    const raw = localStorage.getItem(PRICE_QUOTES_LS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        onUpdate(parsed.map(sanitizeObjectEncoding));
+  return subscribeShared<PriceQuoteRecord[]>(
+    'firestore:price_quotes',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(PRICE_QUOTES_LS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            emit(parsed.map(sanitizeObjectEncoding));
+          }
+        }
+      } catch {}
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        return onSnapshot(
+          collection(firestoreDb, 'price_quotes'),
+          (snap) => {
+            const list: PriceQuoteRecord[] = snap.docs
+              .map((d) =>
+                sanitizeObjectEncoding({
+                  ...(d.data() as PriceQuoteRecord),
+                  id: d.id,
+                })
+              )
+              .sort((a, b) => (b.createdAt || b.dateIso || '').localeCompare(a.createdAt || a.dateIso || ''));
+            scheduleSafeLocalStorageWrite(PRICE_QUOTES_LS_KEY, list, 350_000, 800);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE PRECIOS] Quotes listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
       }
-    }
-  } catch {}
-
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-
-  try {
-    return onSnapshot(
-      collection(firestoreDb, 'price_quotes'),
-      (snap) => {
-        const list: PriceQuoteRecord[] = snap.docs
-          .map((d) =>
-            sanitizeObjectEncoding({
-              ...(d.data() as PriceQuoteRecord),
-              id: d.id,
-            })
-          )
-          .sort((a, b) => (b.createdAt || b.dateIso || '').localeCompare(a.createdAt || a.dateIso || ''));
-        try {
-          localStorage.setItem(PRICE_QUOTES_LS_KEY, JSON.stringify(list));
-        } catch {}
-        onUpdate(list);
-      },
-      (err) => console.warn('[FIREBASE PRECIOS] Quotes listener notice:', err?.message || err)
-    );
-  } catch {
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 }
 
 export async function savePriceQuote(

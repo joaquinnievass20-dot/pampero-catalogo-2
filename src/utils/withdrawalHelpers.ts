@@ -1,12 +1,13 @@
 import {
   CashWithdrawalStatus,
   EmployeeAccount,
+  RegisteredUser,
   SalesCashWithdrawalRecord,
   UserSession,
 } from '../types';
 import { MASTER_ADMIN_EMAIL } from './authInit';
 import { fixUtf8Encoding } from './encodingUtils';
-import { resolveActorDisplayName } from './staffHelpers';
+import { isBranchAccountName, resolveActorDisplayName } from './staffHelpers';
 import { toSalesDisplayDate } from './salesHelpers';
 
 export interface WithdrawalApproverOption {
@@ -36,36 +37,123 @@ export function getWithdrawalStatus(w: SalesCashWithdrawalRecord): CashWithdrawa
   return 'pendiente_entrega';
 }
 
-export function getWithdrawalApprovers(employees: EmployeeAccount[]): WithdrawalApproverOption[] {
-  const list: WithdrawalApproverOption[] = [
-    {
-      name: 'Joaquín Nievas',
-      email: MASTER_ADMIN_EMAIL.toLowerCase(),
-      roleLabel: 'Administrador',
-    },
-  ];
-  const seenEmails = new Set<string>([MASTER_ADMIN_EMAIL.toLowerCase()]);
-  const seenNames = new Set<string>([normText('Joaquín Nievas')]);
+export function getWithdrawalApprovers(
+  employees: EmployeeAccount[],
+  registeredUsers: RegisteredUser[] = []
+): WithdrawalApproverOption[] {
+  const byKey = new Map<string, WithdrawalApproverOption>();
+  const nameToKey = new Map<string, string>();
 
-  (employees || []).forEach((emp) => {
-    if (emp.active === false) return;
-    if (emp.sellerRole !== 'admin' && emp.sellerRole !== 'encargado') return;
-    const rawName = fixUtf8Encoding(emp.sellerName || emp.name || '').trim();
-    const cleanName = rawName.replace(/^Administrador Maestro\s+/i, '').trim();
-    const cleanEmail = String(emp.email || '').toLowerCase().trim();
+  const upsertApprover = (candidate: {
+    rawName?: string;
+    rawEmail?: string;
+    isAdmin: boolean;
+    branch?: string;
+  }) => {
+    const cleanEmail = String(candidate.rawEmail || '').toLowerCase().trim();
+    const rawName = fixUtf8Encoding(candidate.rawName || '').trim();
+    const cleanName =
+      cleanEmail === MASTER_ADMIN_EMAIL.toLowerCase()
+        ? 'Joaquín Nievas'
+        : rawName.replace(/^Administrador Maestro\s+/i, '').trim() ||
+          (cleanEmail ? cleanEmail.split('@')[0] : '');
+
     if (!cleanName) return;
-    if ((cleanEmail && seenEmails.has(cleanEmail)) || seenNames.has(normText(cleanName))) return;
-    if (cleanEmail) seenEmails.add(cleanEmail);
-    seenNames.add(normText(cleanName));
-    list.push({
+    if (isBranchAccountName(cleanName, employees)) return;
+
+    const normName = normText(cleanName);
+    const existingKey =
+      (cleanEmail && byKey.has(`email:${cleanEmail}`) ? `email:${cleanEmail}` : '') ||
+      nameToKey.get(normName) ||
+      '';
+
+    if (existingKey) {
+      const prev = byKey.get(existingKey)!;
+      const merged: WithdrawalApproverOption = {
+        name: prev.name || cleanName,
+        email: prev.email || cleanEmail,
+        roleLabel:
+          prev.roleLabel === 'Administrador' || candidate.isAdmin
+            ? 'Administrador'
+            : 'Encargado',
+        branch: prev.branch || (candidate.branch ? fixUtf8Encoding(candidate.branch) : undefined),
+      };
+      byKey.set(existingKey, merged);
+      if (merged.email) {
+        const emailKey = `email:${merged.email}`;
+        if (emailKey !== existingKey) {
+          byKey.delete(existingKey);
+          byKey.set(emailKey, merged);
+          nameToKey.set(normText(merged.name), emailKey);
+        }
+      }
+      return;
+    }
+
+    const key = cleanEmail ? `email:${cleanEmail}` : `name:${normName}`;
+    const entry: WithdrawalApproverOption = {
       name: cleanName,
       email: cleanEmail,
-      roleLabel: emp.sellerRole === 'admin' ? 'Administrador' : 'Encargado',
-      branch: emp.branch ? fixUtf8Encoding(emp.branch) : undefined,
+      roleLabel: candidate.isAdmin ? 'Administrador' : 'Encargado',
+      branch: candidate.branch ? fixUtf8Encoding(candidate.branch) : undefined,
+    };
+    byKey.set(key, entry);
+    nameToKey.set(normName, key);
+  };
+
+  // 1. Administrador Maestro siempre disponible
+  upsertApprover({
+    rawName: 'Joaquín Nievas',
+    rawEmail: MASTER_ADMIN_EMAIL,
+    isAdmin: true,
+  });
+
+  // 2. Todas las cuentas de Administrador o Encargado registradas en usuarios/users
+  (registeredUsers || []).forEach((u) => {
+    if (!u) return;
+    if (u.status === 'suspended' || (u as { active?: boolean }).active === false) return;
+    if (u.isBranchAccount) return;
+    const isAdmin =
+      u.role === 'admin' ||
+      u.type === 'admin' ||
+      u.sellerRole === 'admin';
+    const isEncargado = u.sellerRole === 'encargado';
+    if (!isAdmin && !isEncargado) return;
+    upsertApprover({
+      rawName: u.name || u.repName || u.username || u.email,
+      rawEmail: u.email,
+      isAdmin,
+      branch: u.branch,
     });
   });
 
-  return list;
+  // 3. Cuentas con rol Admin o Encargado en colección empleados
+  (employees || []).forEach((emp) => {
+    if (!emp || emp.active === false) return;
+    if (emp.isBranchAccount) return;
+    const empRole = (emp as { role?: string }).role;
+    const isAdmin = emp.sellerRole === 'admin' || empRole === 'admin';
+    const isEncargado = emp.sellerRole === 'encargado';
+    if (!isAdmin && !isEncargado) return;
+    upsertApprover({
+      rawName: emp.sellerName || emp.name || emp.email,
+      rawEmail: emp.email,
+      isAdmin,
+      branch: emp.branch,
+    });
+  });
+
+  // Ordenar: Joaquín primero, luego Administradores alfabéticamente, luego Encargados alfabéticamente
+  return Array.from(byKey.values()).sort((a, b) => {
+    const aMaster = a.email === MASTER_ADMIN_EMAIL.toLowerCase();
+    const bMaster = b.email === MASTER_ADMIN_EMAIL.toLowerCase();
+    if (aMaster && !bMaster) return -1;
+    if (!aMaster && bMaster) return 1;
+    if (a.roleLabel !== b.roleLabel) {
+      return a.roleLabel === 'Administrador' ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
+  });
 }
 
 export function getCurrentActorEmail(

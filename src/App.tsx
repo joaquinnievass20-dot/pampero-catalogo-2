@@ -454,35 +454,12 @@ export default function App() {
       setIsAuthResolving(false);
     });
 
-    // Revalidate on window focus throttled (prevents flood in preview iframes)
-    let lastFocusSync = Date.now();
-    const handleFocus = () => {
-      const now = Date.now();
-      if (now - lastFocusSync > 30000) {
-        lastFocusSync = now;
-        syncFromServer();
-      }
-    };
-
-    const handleVisibilityChange = () => {
-      const now = Date.now();
-      if (document.visibilityState === 'visible' && now - lastFocusSync > 30000) {
-        lastFocusSync = now;
-        syncFromServer();
-      }
-    };
-
-    window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
     return () => {
       unsubscribeFirestore();
       unsubscribePromotions();
       unsubscribeLookbook();
       unsubscribeProducts();
       unsubscribeAuth();
-      window.removeEventListener('focus', handleFocus);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
