@@ -1,12 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { UserSession, ThemeConfig, InternalChatThread, PriceQuoteRecord } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink } from 'lucide-react';
-import { subscribeToFirestoreEmployees } from '../services/firebase';
+import { UserSession, ThemeConfig, InternalChatThread, PriceQuoteRecord, SalesCashWithdrawalRecord } from '../types';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, Sparkles } from 'lucide-react';
+import { subscribeToFirestoreEmployees, subscribeToSalesCashWithdrawals } from '../services/firebase';
 import { subscribeToPriceQuotes } from '../services/pricingFirebase';
 import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
 import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock, resolveActorDisplayName } from '../utils/staffHelpers';
+import { getPendingWithdrawalsForUser } from '../utils/withdrawalHelpers';
+import { formatARS } from '../utils/salesHelpers';
+import { WithdrawalConfirmNotificationModal } from './sales/WithdrawalConfirmNotificationModal';
+import { SystemUpdatesModal } from './SystemUpdatesModal';
+import {
+  CURRENT_APP_VERSION,
+  CURRENT_RELEASE_DATE,
+  SYSTEM_CHANGELOG,
+  hasUnseenSystemUpdate,
+} from '../utils/systemChangelog';
 import { HUB_CARD_DEFAULTS_MAP } from '../utils/hubDefaults';
 import { CustomActionButtonsBar } from './CustomActionButtonsBar';
 import { buildSafeExternalUrl, buildWhatsAppHref, dispatchInternalModuleNavigate } from '../utils/customOrderHelpers';
@@ -84,7 +94,16 @@ export const HubView: React.FC<HubViewProps> = ({
 
   const [livePermTick, setLivePermTick] = useState(0);
   const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
+  const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
+  const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
+  const [showUpdatesModal, setShowUpdatesModal] = useState(false);
+  const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() => hasUnseenSystemUpdate());
   const { collaborators, employees, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators();
+
+  useEffect(() => {
+    const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
+    return () => unsubWithdrawals();
+  }, []);
 
   useEffect(() => {
     if (userSession.role !== 'employee') return;
@@ -118,6 +137,16 @@ export const HubView: React.FC<HubViewProps> = ({
   const pendingApprovalQuotes = useMemo(
     () => priceQuotes.filter((q) => q.status === 'pendiente_aprobacion'),
     [priceQuotes]
+  );
+
+  const myPendingWithdrawals = useMemo(
+    () => getPendingWithdrawalsForUser(cashWithdrawals, userSession, activeOperator, employees),
+    [cashWithdrawals, userSession, activeOperator, employees]
+  );
+
+  const myPendingWithdrawalsTotal = useMemo(
+    () => myPendingWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0),
+    [myPendingWithdrawals]
   );
 
   const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
@@ -194,6 +223,7 @@ export const HubView: React.FC<HubViewProps> = ({
         defaultBtnBg: HUB_CARD_DEFAULTS_MAP.sales.defaultBtnBg,
         defaultBtnText: HUB_CARD_DEFAULTS_MAP.sales.defaultBtnTextColor,
         defaultArrowColor: HUB_CARD_DEFAULTS_MAP.sales.defaultArrowColor,
+        badgeCount: myPendingWithdrawals.length > 0 ? myPendingWithdrawals.length : undefined,
       });
     }
 
@@ -463,6 +493,20 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             </div>
 
+            <button
+              type="button"
+              onClick={() => setShowUpdatesModal(true)}
+              className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-[#FDB813]/15 hover:bg-[#FDB813]/25 text-[#FDB813] text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border border-[#FDB813]/40"
+              title={`Actualización ${CURRENT_APP_VERSION} (${CURRENT_RELEASE_DATE}) · Ver novedades`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono">{CURRENT_APP_VERSION}</span>
+              <span className="hidden lg:inline text-[10px] opacity-90">· Novedades</span>
+              {hasUnseenUpdate && (
+                <span className="w-2 h-2 rounded-full bg-[#FDB813] animate-pulse shrink-0" />
+              )}
+            </button>
+
             {onOpenChat && (
               <button
                 type="button"
@@ -623,6 +667,42 @@ export const HubView: React.FC<HubViewProps> = ({
           )}
         </div>
 
+        {/* Notificación Banner de Retiros de Efectivo Entregados esperando tu confirmación */}
+        {myPendingWithdrawals.length > 0 && (
+          <div className="mb-6 p-4 bg-emerald-50 border-2 border-emerald-600 rounded-xs shadow-md flex flex-col sm:flex-row items-center justify-between gap-4 animate-fadeIn">
+            <div className="flex items-center gap-3 text-center sm:text-left">
+              <div className="w-10 h-10 rounded-xs bg-[#18231C] text-[#FDB813] flex items-center justify-center shrink-0 font-black shadow-xs">
+                <Banknote className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-sm sm:text-base text-[#18231C] uppercase tracking-wider flex items-center gap-2 justify-center sm:justify-start flex-wrap">
+                  <span>Te entregaron retiros de efectivo para confirmar</span>
+                  <span className="px-2 py-0.5 bg-emerald-700 text-white text-[10px] rounded-xs font-black shadow-xs tabular-nums">
+                    {myPendingWithdrawals.length}{' '}
+                    {myPendingWithdrawals.length === 1 ? 'retiro' : 'retiros'} ·{' '}
+                    {formatARS(myPendingWithdrawalsTotal)}
+                  </span>
+                </h3>
+                <p className="text-xs text-[#4A453F] mt-0.5">
+                  {myPendingWithdrawals
+                    .slice(0, 2)
+                    .map((w) => `${w.local} (${formatARS(w.amount)} · entregó ${w.deliveredBy || 'Local'})`)
+                    .join(' · ')}
+                  {myPendingWithdrawals.length > 2 ? ` y ${myPendingWithdrawals.length - 2} más` : ''}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowWithdrawalConfirmModal(true)}
+              className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase tracking-wider whitespace-nowrap cursor-pointer transition-all shadow-xs flex items-center gap-1.5 shrink-0"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Confirmar Recepción</span>
+            </button>
+          </div>
+        )}
+
         {/* Notificación Banner de Cotizaciones Pendientes de Control (Solo Admin / Encargados) */}
         {canSeePricing && isQuoteApprover && pendingApprovalQuotes.length > 0 && (
           <div className="mb-6 p-4 bg-amber-50 border-2 border-amber-500 rounded-xs shadow-md flex flex-col sm:flex-row items-center justify-between gap-4 animate-fadeIn">
@@ -777,7 +857,53 @@ export const HubView: React.FC<HubViewProps> = ({
             );
           })}
         </div>
+        {/* System Version & Changelog Bar */}
+        <div
+          className={`mt-8 sm:mt-10 px-4 py-3 rounded-xs border flex flex-col sm:flex-row items-center justify-between gap-3 text-xs ${
+            isHubPageDark
+              ? 'bg-white/5 border-white/15 text-[#F5F2EC]'
+              : 'bg-white border-[#DCD4C9] text-[#18231C] shadow-2xs'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-center sm:text-left flex-wrap justify-center sm:justify-start">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] font-mono text-[11px] font-black uppercase tracking-wider shrink-0">
+              <Sparkles className="w-3 h-3" />
+              <span>Actualización {CURRENT_APP_VERSION}</span>
+            </span>
+            <span className={`font-semibold ${isHubPageDark ? 'text-neutral-200' : 'text-[#18231C]'}`}>
+              {SYSTEM_CHANGELOG[0]?.title}
+            </span>
+            <span className={`text-[11px] font-mono tabular-nums ${isHubPageDark ? 'text-neutral-400' : 'text-[#6F6860]'}`}>
+              ({CURRENT_RELEASE_DATE})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowUpdatesModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider cursor-pointer transition-colors shrink-0"
+          >
+            <span>Ver qué trae esta actualización</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </main>
+
+      <WithdrawalConfirmNotificationModal
+        open={showWithdrawalConfirmModal}
+        onClose={() => setShowWithdrawalConfirmModal(false)}
+        pendingWithdrawals={myPendingWithdrawals}
+        userSession={userSession}
+        activeOperator={activeOperator}
+        employees={employees}
+      />
+
+      <SystemUpdatesModal
+        open={showUpdatesModal}
+        onClose={() => {
+          setShowUpdatesModal(false);
+          setHasUnseenUpdate(false);
+        }}
+      />
     </div>
   );
 };

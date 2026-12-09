@@ -522,7 +522,20 @@ export default function App() {
       const adminTabSaved = sessionStorage.getItem('pampero_admin_session');
       if (adminTabSaved) {
         const parsedAdmin: UserSession = JSON.parse(adminTabSaved);
-        if (parsedAdmin) return parsedAdmin;
+        if (parsedAdmin) {
+          const isMaster = parsedAdmin.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com';
+          if (isMaster) {
+            return {
+              ...parsedAdmin,
+              name: 'Joaquín Nievas',
+              clientData: {
+                ...(parsedAdmin.clientData || {}),
+                fullName: 'Joaquín Nievas',
+              },
+            };
+          }
+          return parsedAdmin;
+        }
       }
       const saved = localStorage.getItem('pampero_user_session');
       if (saved) {
@@ -1700,6 +1713,7 @@ export default function App() {
               onOpenCosts={openCostsModule}
               onOpenCRM={openCRMModule}
               onOpenPricing={() => openPricingModule('builder')}
+              onOpenRRHH={() => setViewMode('rrhh')}
               onOpenAdminTab={openAdminModule}
               onClose={() => setViewMode('hub')}
             />

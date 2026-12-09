@@ -7,6 +7,7 @@ import {
   SalesBatchRecord,
   SalesCuentaCorrienteRecord,
   SalesGeneralRow,
+  SalesLiqColaboradorProfile,
   SalesModuleAppearanceConfig,
 } from '../types';
 
@@ -64,6 +65,7 @@ export const DEFAULT_SALES_APPEARANCE_CONFIG: SalesModuleAppearanceConfig = {
     carga_no_venta: 'Carga_No_Venta',
     control_cierres: 'Control_Cierres',
     cuenta_corriente: 'Cuenta_Corriente',
+    liq_colaborador: 'Liq_Colaborador',
     base_general: 'Base_General',
     base_no_ventas: 'Base_No_Ventas',
     base_producto: 'Base_Producto',
@@ -74,6 +76,33 @@ export const DEFAULT_SALES_APPEARANCE_CONFIG: SalesModuleAppearanceConfig = {
   noUsarButtonLabel: 'NO USAR (Horas Históricas)',
   registerInvoiceLabel: 'REGISTRAR FACTURA',
   registerNoVentaLabel: 'REGISTRAR NO VENTA',
+};
+
+export const DEFAULT_LIQ_COLABORADOR_PROFILE: SalesLiqColaboradorProfile = {
+  id: 'LIQ-GUSTAVO-MAIPU',
+  collaboratorName: 'Gustavo Sanchez',
+  branch: 'MAIPU',
+  sellerMatch: 'GUSTAVO',
+  ctaCteClientMatch: 'SANCHEZ, GUSTAVO | GUSTAVO SANCHEZ',
+  periodTitle: 'Octubre 2026 - Octubre 2028',
+  startMonthIso: '2026-09',
+  monthsCount: 26,
+  pisoVentasArs: 16000000,
+  pctSobrePiso: 0.02,
+  pctBajoPiso: 0.005,
+  capitalInicialUsd: 3200,
+  comisionNuevaPct: 0.04,
+  comisionViejaPct: 0.01,
+  ivaDivisor: 1.21,
+  usdRateFallback: 1624.52,
+  monthlyUsdRates: {
+    '2026-09': 1528.86,
+    '2026-10': 1560.34,
+  },
+  monthlyLaborCosts: {},
+  clientPortfolioOverrides: {},
+  advances: [],
+  paymentsHistory: [],
 };
 
 // Listas exactas según capturas de Google Sheets

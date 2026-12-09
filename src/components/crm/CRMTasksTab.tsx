@@ -1469,8 +1469,15 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       {/* Kanban Board */}
       <div className="flex-1 overflow-x-auto pb-4">
         <div
-          className="grid gap-4 min-w-[1100px]"
-          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(275px, 1fr))` }}
+          className={`grid gap-4 w-full ${
+            columns.length <= 4 ? 'min-w-[880px]' : 'min-w-[1150px]'
+          }`}
+          style={{
+            gridTemplateColumns:
+              columns.length <= 4
+                ? `repeat(${columns.length}, minmax(0, 1fr))`
+                : `repeat(${columns.length}, minmax(265px, 1fr))`,
+          }}
         >
           {columns.map((col, colIdx) => {
             const rawColTasks = filteredTasks.filter((t) => getEffectiveColumnId(t) === col.id);
@@ -1487,18 +1494,24 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                 }}
                 onDragLeave={() => setDragOverCol(null)}
                 onDrop={() => handleDropOnColumn(col.id)}
-                className={`bg-[#FAF8F5] rounded-sm border flex flex-col h-full min-h-[520px] transition-all ${
-                  isDragTarget ? 'border-[#18231C] bg-amber-50/40 shadow-sm' : 'border-[#DCD4C9]'
+                className={`rounded-sm border flex flex-col h-full min-h-[520px] transition-all min-w-0 ${
+                  isDragTarget
+                    ? 'border-[#18231C] bg-[#18231C]/5 shadow-sm'
+                    : 'border-[#DCD4C9] bg-[#ECE5DC]/35'
                 }`}
               >
-                <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] bg-white rounded-t-sm space-y-1">
+                {/* Uniform-Height Column Header */}
+                <div className="h-[84px] px-3.5 py-2.5 border-b border-[#DCD4C9] bg-white rounded-t-sm flex flex-col justify-between shrink-0">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2 min-w-0 flex-1">
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
                         style={{ backgroundColor: col.color }}
                       />
-                      <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] leading-snug break-words">
+                      <h4
+                        title={fixUtf8Encoding(col.label)}
+                        className="font-bold text-xs uppercase tracking-wider text-[#18231C] leading-tight line-clamp-2"
+                      >
                         {fixUtf8Encoding(col.label)}
                       </h4>
                     </div>
@@ -1506,11 +1519,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                       {colTasks.length}
                     </span>
                   </div>
-                  {col.description && (
-                    <p className="text-[10px] text-[#6F6860] leading-snug break-words">
-                      {fixUtf8Encoding(col.description)}
-                    </p>
-                  )}
+                  <p
+                    title={col.description ? fixUtf8Encoding(col.description) : undefined}
+                    className="text-[10px] text-[#6F6860] leading-snug line-clamp-2"
+                  >
+                    {col.description ? fixUtf8Encoding(col.description) : '\u00A0'}
+                  </p>
                 </div>
 
                 <div className="p-2.5 flex-1 space-y-2.5 overflow-y-auto">

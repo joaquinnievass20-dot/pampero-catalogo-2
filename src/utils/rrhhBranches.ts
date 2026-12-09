@@ -1,4 +1,4 @@
-import { BranchLocation, RRHHEmployeeRecord, RRHHScheduleEntry } from '../types';
+import { BranchLocation, EmployeeAccount, RRHHEmployeeRecord, RRHHScheduleEntry, UserSession } from '../types';
 
 export const DEFAULT_UNIFIED_BRANCH_NAMES = [
   'Pampero Ciudad de Mendoza',
@@ -91,6 +91,17 @@ export function getConfiguredBranchNames(branches?: BranchLocation[]): string[] 
   return getConfiguredBranchList(branches).map((b) => b.name);
 }
 
+export function isRotativeBranch(raw?: string): boolean {
+  const norm = stripAccents(raw || '');
+  return (
+    !norm ||
+    norm === 'rotativo' ||
+    norm === 'sin local fijo' ||
+    norm === 'sin asignar' ||
+    norm === 'segun horarios rrhh'
+  );
+}
+
 /**
  * Mapea nombres heredados ('Maipú', 'Ciudad', 'Luján', 'PAMPERO MAIPU') al nombre exacto cargado en Sucursales
  * sin duplicar sucursales en listas ni leyendas.
@@ -102,10 +113,13 @@ export function resolveConfiguredBranchName(
 ): string {
   const list = getConfiguredBranchList(branches);
   const trimmed = (rawName || '').trim();
-  if (!trimmed) return list[0]?.name || 'Pampero Maipú';
+  if (!trimmed) return allowTodas ? 'Rotativo' : list[0]?.name || 'Pampero Maipú';
 
   const norm = stripAccents(trimmed);
   if (norm === 'franco' || norm === 'vacaciones') return trimmed;
+  if (norm === 'rotativo' || norm === 'sin local fijo') {
+    return allowTodas ? 'Rotativo' : list[0]?.name || 'Pampero Maipú';
+  }
   if (norm === 'todas' || norm === 'todos') {
     return allowTodas ? 'Todas' : list[0]?.name || 'Pampero Maipú';
   }
@@ -301,4 +315,225 @@ export function normalizeLegajoBranch(
     ...legajo,
     assignedBranch: resolvedBase,
   };
+}
+
+/**
+ * Resuelve la sucursal concreta a la que pertenece una Cuenta Sucursal ("Suc. Maipú", "Suc. Ciudad", etc.).
+ */
+export function resolveBranchSessionLocation(
+  session: UserSession | null | undefined,
+  employees: EmployeeAccount[] = [],
+  branches?: BranchLocation[]
+): string {
+  if (!session) return '';
+  const list = getConfiguredBranchList(branches);
+  const cleanEmail = String(session.email || '').toLowerCase().trim();
+  const matched = employees.find(
+    (e) =>
+      (session.id && e.id === session.id) ||
+      (cleanEmail && String(e.email || '').toLowerCase().trim() === cleanEmail)
+  );
+
+  const candidates = [
+    matched?.branch,
+    session.branch,
+    matched?.name,
+    session.name,
+    session.clientData?.fullName,
+    session.email,
+  ].filter(Boolean) as string[];
+
+  for (const cand of candidates) {
+    if (isRotativeBranch(cand) || stripAccents(cand) === 'todas' || stripAccents(cand) === 'todos') {
+      continue;
+    }
+    const resolved = resolveConfiguredBranchName(cand, list, false);
+    const hit = list.find((b) => stripAccents(b.name) === stripAccents(resolved));
+    if (hit) return hit.name;
+    const normCand = stripAccents(cand);
+    if (normCand.includes('maip')) return normalizeKnownCase('Maipú');
+    if (normCand.includes('luj')) return normalizeKnownCase('Luján');
+    if (normCand.includes('ciudad') || normCand.includes('capital') || normCand.includes('centro')) {
+      return normalizeKnownCase('Ciudad');
+    }
+  }
+
+  return '';
+}
+
+export interface ScheduledBranchCollaboratorOption {
+  name: string;
+  shiftLabel?: string;
+  source: 'override' | 'weekly' | 'default' | 'admin';
+  roleLabel?: string;
+}
+
+const WEEKDAY_KEYS_LOCAL = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
+
+/**
+ * Cruza los colaboradores activos con los horarios de RRHH para una sucursal y fecha dadas.
+ * Devuelve:
+ * - scheduledAtBranch: quienes tienen turno asignado hoy en esa sucursal (excepción por fecha, plantilla semanal o base fija no rotativa).
+ * - adminsAndManagers: administradores y encargados generales (siempre autorizados en cualquier local).
+ * - otherCollaborators: resto del equipo (disponible para reemplazos / cambios de turno).
+ */
+export function getBranchScheduledCollaborators(params: {
+  branchName: string;
+  dateStr: string;
+  employees: EmployeeAccount[];
+  legajos: RRHHEmployeeRecord[];
+  allCollaborators: string[];
+  branches?: BranchLocation[];
+}): {
+  scheduledAtBranch: ScheduledBranchCollaboratorOption[];
+  adminsAndManagers: ScheduledBranchCollaboratorOption[];
+  otherCollaborators: string[];
+} {
+  const { branchName, dateStr, employees, legajos, allCollaborators, branches } = params;
+  const list = getConfiguredBranchList(branches);
+  const dt = new Date(`${dateStr}T12:00:00`);
+  const dayKey = isNaN(dt.getTime()) ? 'Lun' : WEEKDAY_KEYS_LOCAL[dt.getDay()];
+
+  const normPerson = (s?: string) => stripAccents(s || '').replace(/\s+/g, ' ');
+
+  const findEmp = (name: string) => {
+    const n = normPerson(name);
+    return employees.find(
+      (e) =>
+        !e.isBranchAccount &&
+        (normPerson(e.name) === n || normPerson(e.sellerName) === n || normPerson(e.email) === n)
+    );
+  };
+
+  const findLegajo = (name: string, emp?: EmployeeAccount) => {
+    const n = normPerson(name);
+    const empEmail = emp ? normPerson(emp.email) : '';
+    return legajos.find(
+      (l) =>
+        (emp?.id && (l.employeeId === emp.id || l.id === emp.id)) ||
+        (empEmail && normPerson(l.email) === empEmail) ||
+        normPerson(l.fullName) === n ||
+        normPerson(l.name) === n
+    );
+  };
+
+  const scheduledAtBranch: ScheduledBranchCollaboratorOption[] = [];
+  const adminsAndManagers: ScheduledBranchCollaboratorOption[] = [];
+  const otherCollaborators: string[] = [];
+  const used = new Set<string>();
+
+  allCollaborators.forEach((collabName) => {
+    const key = normPerson(collabName);
+    if (!key || used.has(key)) return;
+    used.add(key);
+
+    const emp = findEmp(collabName);
+    const legajo = findLegajo(collabName, emp);
+
+    const isAdminOrGeneralManager = Boolean(
+      key.includes('joaquin nievas') ||
+        emp?.sellerRole === 'admin' ||
+        emp?.sellerRole === 'encargado' ||
+        stripAccents(emp?.email || '') === 'joaquinnievass20@gmail.com'
+    );
+
+    // 1. Verificar vacaciones activas en RRHH
+    const onVacation = Boolean(
+      legajo?.vacations?.some(
+        (v) =>
+          v.status !== 'finalizada' &&
+          v.status !== 'cancelada' &&
+          v.startDate <= dateStr &&
+          v.endDate >= dateStr
+      )
+    );
+
+    if (onVacation) {
+      if (isAdminOrGeneralManager) {
+        adminsAndManagers.push({ name: collabName, source: 'admin', roleLabel: 'Admin / Encargado' });
+      } else {
+        otherCollaborators.push(collabName);
+      }
+      return;
+    }
+
+    // 2. Excepción por fecha exacta en RRHH
+    const dateOverride = legajo?.dateSchedules?.[dateStr];
+    if (dateOverride) {
+      const resolvedB = resolveConfiguredBranchName(dateOverride.branch, list, true);
+      const isOff = Boolean(dateOverride.isOffDay) || stripAccents(resolvedB) === 'franco';
+      if (!isOff && branchName && branchMatches(resolvedB, branchName)) {
+        const shiftLabel =
+          dateOverride.startTime && dateOverride.endTime
+            ? `${dateOverride.startTime}–${dateOverride.endTime}`
+            : undefined;
+        scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'override' });
+        return;
+      }
+      if (isAdminOrGeneralManager) {
+        adminsAndManagers.push({ name: collabName, source: 'admin', roleLabel: 'Admin / Encargado' });
+      } else {
+        otherCollaborators.push(collabName);
+      }
+      return;
+    }
+
+    // 3. Plantilla semanal en RRHH
+    const weeklyEntry = legajo?.weeklySchedule?.[dayKey];
+    if (weeklyEntry) {
+      const resolvedB = resolveConfiguredBranchName(weeklyEntry.branch, list, true);
+      const isOff = Boolean(weeklyEntry.isOffDay) || stripAccents(resolvedB) === 'franco';
+      if (!isOff && branchName && branchMatches(resolvedB, branchName)) {
+        const shiftLabel =
+          weeklyEntry.startTime && weeklyEntry.endTime
+            ? `${weeklyEntry.startTime}–${weeklyEntry.endTime}`
+            : undefined;
+        scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'weekly' });
+        return;
+      }
+      if (isAdminOrGeneralManager) {
+        adminsAndManagers.push({ name: collabName, source: 'admin', roleLabel: 'Admin / Encargado' });
+      } else {
+        otherCollaborators.push(collabName);
+      }
+      return;
+    }
+
+    // 4. Si es Admin o Encargado General, siempre autorizado
+    if (isAdminOrGeneralManager) {
+      adminsAndManagers.push({
+        name: collabName,
+        source: 'admin',
+        roleLabel: emp?.sellerRole === 'encargado' ? 'Encargado General' : 'Administrador',
+      });
+      return;
+    }
+
+    // 5. Fallback: solo si tiene un local fijo (NO Rotativo y NO Todas) y hoy es día laboral
+    const rawAssigned = legajo?.assignedBranch || emp?.branch || '';
+    const isFixedBranch =
+      Boolean(rawAssigned) &&
+      !isRotativeBranch(rawAssigned) &&
+      stripAccents(rawAssigned) !== 'todas' &&
+      stripAccents(rawAssigned) !== 'todos';
+
+    if (isFixedBranch && branchName && branchMatches(rawAssigned, branchName)) {
+      const workDays =
+        legajo?.workDays && legajo.workDays.length > 0
+          ? legajo.workDays
+          : ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+      if (workDays.includes(dayKey)) {
+        const shiftLabel =
+          legajo?.scheduledStart && legajo?.scheduledEnd
+            ? `${legajo.scheduledStart}–${legajo.scheduledEnd}`
+            : undefined;
+        scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'default' });
+        return;
+      }
+    }
+
+    otherCollaborators.push(collabName);
+  });
+
+  return { scheduledAtBranch, adminsAndManagers, otherCollaborators };
 }

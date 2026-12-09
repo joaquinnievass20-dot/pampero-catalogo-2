@@ -81,6 +81,7 @@ import {
   CustomSalesChartConfig,
   DragonfishParserConfig,
   SalesModuleAppearanceConfig,
+  SalesLiqColaboradorProfile,
 } from '../types';
 import {
   DEFAULT_ARGENTINA_MENDOZA_DATES,
@@ -2507,17 +2508,22 @@ export const subscribeToFirestoreUsers = (
         id: 'admin-master',
         type: 'admin',
         role: 'admin',
-        name: 'Administrador Maestro Joaquín Nievas',
+        name: 'Joaquín Nievas',
         email: 'joaquinnievass20@gmail.com',
         phone: '2614980000',
         status: 'active',
         pricingTier: 'Corporativo / Mayorista',
-        notes: 'Cuenta administradora maestra del sistema Pampero Gran Mendoza.',
+        notes: 'Cuenta administradora del sistema Pampero Gran Mendoza.',
         createdAt: '2026-01-01',
       };
-      const finalList: RegisteredUser[] = hasMaster ? list : [
+      const normalizedList = list.map((u) =>
+        (u.email || '').toLowerCase().trim() === 'joaquinnievass20@gmail.com'
+          ? { ...u, name: 'Joaquín Nievas' }
+          : u
+      );
+      const finalList: RegisteredUser[] = hasMaster ? normalizedList : [
         masterAdminEntry,
-        ...list,
+        ...normalizedList,
       ];
       try {
         localStorage.setItem('pampero_registered_users', JSON.stringify(finalList));
@@ -3087,9 +3093,9 @@ export async function authenticateDualUser(
         recordAuditLog({
           module: 'Autenticación',
           action: 'Login Admin',
-          details: `Inicio de sesión exitoso de Administrador Maestro (${idClean}) mediante código TOTP.`,
+          details: `Inicio de sesión exitoso de Joaquín Nievas (${idClean}) mediante código TOTP.`,
           userEmail: 'joaquinnievass20@gmail.com',
-          userName: 'Administrador Maestro Joaquín Nievas',
+          userName: 'Joaquín Nievas',
           userRole: 'admin',
         }).catch(() => {});
         return {
@@ -3100,7 +3106,7 @@ export async function authenticateDualUser(
             role: 'admin',
             clientType: 'empresa',
             clientData: {
-              fullName: 'Administrador Maestro Joaquín Nievas',
+              fullName: 'Joaquín Nievas',
               companyName: 'Pampero Indumentaria Oficial',
             },
             loggedAt: new Date().toISOString(),
@@ -3112,7 +3118,7 @@ export async function authenticateDualUser(
           action: 'Login Fallido',
           details: `Código de autenticador inválido para cuenta administradora: ${idClean}.`,
           userEmail: 'joaquinnievass20@gmail.com',
-          userName: 'Administrador Maestro',
+          userName: 'Joaquín Nievas',
           userRole: 'admin',
         }).catch(() => {});
         return { success: false, error: 'Código de autenticador inválido o expirado para la cuenta administradora.' };
@@ -3136,9 +3142,9 @@ export async function authenticateDualUser(
         recordAuditLog({
           module: 'Autenticación',
           action: 'Login Admin',
-          details: `Inicio de sesión exitoso de Administrador Maestro (${idClean}).`,
+          details: `Inicio de sesión exitoso de Joaquín Nievas (${idClean}).`,
           userEmail: 'joaquinnievass20@gmail.com',
-          userName: 'Administrador Maestro Joaquín Nievas',
+          userName: 'Joaquín Nievas',
           userRole: 'admin',
         }).catch(() => {});
         return {
@@ -3149,7 +3155,7 @@ export async function authenticateDualUser(
             role: 'admin',
             clientType: 'empresa',
             clientData: {
-              fullName: 'Administrador Maestro Joaquín Nievas',
+              fullName: 'Joaquín Nievas',
               companyName: 'Pampero Indumentaria Oficial',
             },
             loggedAt: new Date().toISOString(),
@@ -3161,7 +3167,7 @@ export async function authenticateDualUser(
           action: 'Login Fallido',
           details: `Contraseña incorrecta para cuenta administradora: ${idClean}.`,
           userEmail: 'joaquinnievass20@gmail.com',
-          userName: 'Administrador Maestro',
+          userName: 'Joaquín Nievas',
           userRole: 'admin',
         }).catch(() => {});
         return { success: false, error: 'Contraseña incorrecta para la cuenta administradora.' };
@@ -5664,7 +5670,7 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
       isBranchAccount: false,
       email: MASTER_ADMIN_EMAIL,
       clientData: {
-        fullName: 'Administrador Maestro Joaquín Nievas',
+        fullName: 'Joaquín Nievas',
         email: MASTER_ADMIN_EMAIL,
         phone: '2614980000',
         address: { street: 'Av. San Martín', number: '1234', postalCode: '5500', city: 'Gran Mendoza' },
@@ -6849,12 +6855,15 @@ export function getChatParticipantInfoFromSession(session?: UserSession | null):
       : session.role === 'employee'
       ? 'employee'
       : 'client';
-  const name =
-    session.clientData?.companyName ||
-    session.clientData?.fullName ||
-    session.name ||
-    session.sellerName ||
-    (role === 'admin' ? 'Administrador Maestro Joaquín Nievas' : session.email?.split('@')[0] || 'Usuario');
+  const rawName =
+    session.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase()
+      ? 'Joaquín Nievas'
+      : session.clientData?.companyName ||
+        session.clientData?.fullName ||
+        session.name ||
+        session.sellerName ||
+        (role === 'admin' ? 'Joaquín Nievas' : session.email?.split('@')[0] || 'Usuario');
+  const name = String(rawName).replace(/^Administrador Maestro\s+/i, '').trim() || 'Joaquín Nievas';
   const subLabel =
     role === 'admin'
       ? 'Administrador'
@@ -7251,7 +7260,7 @@ export async function deleteCRMContact(id: string): Promise<{ success: boolean; 
 export async function resolveStaffChatTargetForOrder(order?: Partial<CRMOrder> | null): Promise<ChatParticipantInfo> {
   const fallbackAdmin: ChatParticipantInfo = {
     id: MASTER_ADMIN_EMAIL.toLowerCase(),
-    name: 'Administrador Maestro Joaquín Nievas',
+    name: 'Joaquín Nievas',
     email: MASTER_ADMIN_EMAIL.toLowerCase(),
     role: 'admin',
     subLabel: 'Administración Pampero',
@@ -7971,6 +7980,62 @@ export async function saveSalesCashWithdrawal(
   }
 }
 
+export async function saveSalesCashWithdrawalsBulk(
+  records: SalesCashWithdrawalRecord[],
+  auditSummary?: string
+): Promise<{ success: boolean; error?: string }> {
+  if (!records || records.length === 0) return { success: true };
+  const nowIso = new Date().toISOString();
+  const payloads: SalesCashWithdrawalRecord[] = records.map((record) =>
+    sanitizeObjectEncoding({
+      ...record,
+      id: record.id || `ret-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      amount: Math.max(0, Number(record.amount) || 0),
+      createdAt: record.createdAt || nowIso,
+      updatedAt: nowIso,
+    })
+  );
+
+  try {
+    const local: SalesCashWithdrawalRecord[] = JSON.parse(
+      localStorage.getItem(SALES_WITHDRAWALS_LS_KEY) || '[]'
+    );
+    const byId = new Map<string, SalesCashWithdrawalRecord>();
+    local.forEach((w) => byId.set(w.id, w));
+    payloads.forEach((p) => byId.set(p.id, p));
+    const updated = Array.from(byId.values()).sort(
+      (a, b) =>
+        (b.dateIso || '').localeCompare(a.dateIso || '') ||
+        (b.hora || '').localeCompare(a.hora || '')
+    );
+    localStorage.setItem(SALES_WITHDRAWALS_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const wb = writeBatch(firestoreDb);
+    payloads.forEach((p) => {
+      const cleaned = JSON.parse(JSON.stringify(p, (_k, v) => (v === undefined ? null : v)));
+      wb.set(doc(firestoreDb, 'sales_cash_withdrawals', p.id), cleaned, { merge: true });
+    });
+    await wb.commit();
+    if (auditSummary) {
+      recordAuditLog({
+        module: 'Módulo Venta',
+        action: 'Retiro de Efectivo',
+        details: auditSummary,
+        targetId: payloads[0]?.handoverBatchId || payloads[0]?.id,
+      }).catch(() => {});
+    }
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE VENTA] Error guardando lote de retiros:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
 export async function deleteSalesCashWithdrawal(id: string): Promise<void> {
   try {
     const local: SalesCashWithdrawalRecord[] = JSON.parse(
@@ -8170,6 +8235,96 @@ export async function saveSalesAppearanceConfig(
   }
 }
 
+const SALES_LIQ_COLABORADOR_LS_KEY = 'pampero_sales_liq_colaborador_v1';
+
+export function subscribeToSalesLiqColaborador(
+  onUpdate: (profiles: SalesLiqColaboradorProfile[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SALES_LIQ_COLABORADOR_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'sales_liq_colaborador'),
+      (snap) => {
+        const list: SalesLiqColaboradorProfile[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as SalesLiqColaboradorProfile;
+          list.push({ ...data, id: data.id || docSnap.id });
+        });
+        list.sort((a, b) => (a.collaboratorName || '').localeCompare(b.collaboratorName || '', 'es'));
+        try {
+          localStorage.setItem(SALES_LIQ_COLABORADOR_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE VENTA] Liq_Colaborador listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSalesLiqColaborador(
+  profile: SalesLiqColaboradorProfile
+): Promise<{ success: boolean; error?: string }> {
+  const payload: SalesLiqColaboradorProfile = {
+    ...profile,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    const raw = localStorage.getItem(SALES_LIQ_COLABORADOR_LS_KEY);
+    const list: SalesLiqColaboradorProfile[] = raw ? JSON.parse(raw) : [];
+    const idx = list.findIndex((p) => p.id === payload.id);
+    if (idx >= 0) list[idx] = payload;
+    else list.push(payload);
+    localStorage.setItem(SALES_LIQ_COLABORADOR_LS_KEY, JSON.stringify(list));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'sales_liq_colaborador', payload.id), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteSalesLiqColaborador(
+  profileId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const raw = localStorage.getItem(SALES_LIQ_COLABORADOR_LS_KEY);
+    const list: SalesLiqColaboradorProfile[] = raw ? JSON.parse(raw) : [];
+    localStorage.setItem(
+      SALES_LIQ_COLABORADOR_LS_KEY,
+      JSON.stringify(list.filter((p) => p.id !== profileId))
+    );
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await deleteDoc(doc(firestoreDb, 'sales_liq_colaborador', profileId));
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
 // ==========================================
 // COPIA DE SEGURIDAD COMPLETA & RESTAURACIÓN
 // ==========================================
@@ -8203,6 +8358,7 @@ export const FULL_BACKUP_COLLECTIONS: Array<{
   { key: 'sales_historial_cobros', group: 'Módulo Venta', label: 'Historial_Cobros' },
   { key: 'sales_product_base', group: 'Módulo Venta', label: 'Base_Producto' },
   { key: 'sales_cash_withdrawals', group: 'Módulo Venta', label: 'Retiros de Efectivo (Firmados)' },
+  { key: 'sales_liq_colaborador', group: 'Módulo Venta', label: 'Liquidación de Colaboradores' },
   { key: 'price_list_items', group: 'Precios & Cotizador', label: 'Artículos de Listas de Precios' },
   { key: 'price_suppliers', group: 'Precios & Cotizador', label: 'Proveedores de Listas' },
   { key: 'price_quotes', group: 'Precios & Cotizador', label: 'Presupuestos Guardados' },
@@ -8537,6 +8693,14 @@ export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
         collections: ['sales_product_base'],
         localStorageKeys: ['pampero_sales_product_base_v1'],
         isBaseOrCatalog: true,
+      },
+      {
+        id: 'sales_liq_colaborador',
+        moduleId: 'sales',
+        label: 'Liq_Colaborador (Comisiones y Pagos)',
+        description: 'Perfiles de liquidación, adelantos e historial de pagos a colaboradores.',
+        collections: ['sales_liq_colaborador'],
+        localStorageKeys: ['pampero_sales_liq_colaborador_v1'],
       },
     ],
   },

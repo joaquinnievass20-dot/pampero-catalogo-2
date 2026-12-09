@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  CashWithdrawalStatus,
   DragonfishParserConfig,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
@@ -14,6 +15,7 @@ import {
   saveSalesBatch,
   saveSalesBatchesBulk,
   saveSalesCashWithdrawal,
+  saveSalesCashWithdrawalsBulk,
   saveSalesCuentaCorrienteBulk,
 } from '../../services/firebase';
 import {
@@ -28,7 +30,14 @@ import {
   toSalesDisplayDate,
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
-import { SignaturePad } from './SignaturePad';
+import {
+  buildConfirmedWithdrawals,
+  buildDeliveredWithdrawals,
+  canUserConfirmWithdrawal,
+  getCurrentActorEmail,
+  getWithdrawalApprovers,
+  getWithdrawalStatus,
+} from '../../utils/withdrawalHelpers';
 import {
   ensureBranchOperatorSession,
   resolveActorDisplayName,
@@ -37,6 +46,7 @@ import {
 import {
   AlertTriangle,
   Banknote,
+  Bell,
   CheckCircle2,
   ClipboardCopy,
   Clock,
@@ -44,11 +54,12 @@ import {
   Eye,
   FileSpreadsheet,
   History,
-  PenTool,
   Plus,
   Send,
+  ShieldCheck,
   Trash2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 
@@ -96,17 +107,21 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
 
-  // Retiros de Efectivo (Fecha, Monto y Firma digital)
+  // Retiros de Efectivo (Caja principal -> Tilde estilo Proveedores -> Entrega y Confirmación)
   const [showWithdrawalForm, setShowWithdrawalForm] = useState<boolean>(false);
   const [retDateIso, setRetDateIso] = useState<string>(getTodayIsoLocal());
   const [retLocal, setRetLocal] = useState<string>('');
   const [retAmount, setRetAmount] = useState<string>('');
-  const [retResponsible, setRetResponsible] = useState<string>('');
-  const [retConcept, setRetConcept] = useState<string>('Retiro de efectivo');
-  const [retSignature, setRetSignature] = useState<string>('');
+  const [retConcept, setRetConcept] = useState<string>('Retiro de caja principal');
   const [retError, setRetError] = useState<string | null>(null);
+  const [retNotice, setRetNotice] = useState<string | null>(null);
   const [retSaving, setRetSaving] = useState<boolean>(false);
   const [retListBranchFilter, setRetListBranchFilter] = useState<string>('TODOS');
+  const [retStatusFilter, setRetStatusFilter] = useState<'todos' | CashWithdrawalStatus>('todos');
+  const [selectedRetIds, setSelectedRetIds] = useState<Record<string, boolean>>({});
+  const [deliverRecipientEmailOrName, setDeliverRecipientEmailOrName] = useState<string>('');
+  const [isHandingOver, setIsHandingOver] = useState<boolean>(false);
+  const [confirmingRetId, setConfirmingRetId] = useState<string | null>(null);
   const [previewWithdrawal, setPreviewWithdrawal] = useState<SalesCashWithdrawalRecord | null>(null);
   const [confirmDeleteRetId, setConfirmDeleteRetId] = useState<string | null>(null);
 
@@ -389,14 +404,60 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     [previewDayWithdrawals]
   );
 
+  const approverOptions = useMemo(() => getWithdrawalApprovers(employees), [employees]);
+
+  const effectiveRecipientValue = useMemo(() => {
+    if (deliverRecipientEmailOrName) return deliverRecipientEmailOrName;
+    return approverOptions[0]?.email || approverOptions[0]?.name || '';
+  }, [deliverRecipientEmailOrName, approverOptions]);
+
+  const withdrawalCounts = useMemo(() => {
+    const byBranch = cashWithdrawals.filter(
+      (w) => retListBranchFilter === 'TODOS' || normalizeSalesLocal(w.local) === retListBranchFilter
+    );
+    let pendiente = 0;
+    let entregado = 0;
+    let confirmado = 0;
+    byBranch.forEach((w) => {
+      const st = getWithdrawalStatus(w);
+      if (st === 'pendiente_entrega') pendiente += 1;
+      else if (st === 'entregado') entregado += 1;
+      else confirmado += 1;
+    });
+    return { total: byBranch.length, pendiente, entregado, confirmado };
+  }, [cashWithdrawals, retListBranchFilter]);
+
   const filteredWithdrawals = useMemo(() => {
     return cashWithdrawals.filter((w) => {
       if (retListBranchFilter !== 'TODOS' && normalizeSalesLocal(w.local) !== retListBranchFilter) {
         return false;
       }
+      if (retStatusFilter !== 'todos' && getWithdrawalStatus(w) !== retStatusFilter) {
+        return false;
+      }
       return true;
     });
-  }, [cashWithdrawals, retListBranchFilter]);
+  }, [cashWithdrawals, retListBranchFilter, retStatusFilter]);
+
+  const selectablePendingWithdrawals = useMemo(
+    () => filteredWithdrawals.filter((w) => getWithdrawalStatus(w) === 'pendiente_entrega'),
+    [filteredWithdrawals]
+  );
+
+  const selectedPendingWithdrawals = useMemo(
+    () => selectablePendingWithdrawals.filter((w) => selectedRetIds[w.id]),
+    [selectablePendingWithdrawals, selectedRetIds]
+  );
+
+  const selectedPendingTotal = useMemo(
+    () => selectedPendingWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0),
+    [selectedPendingWithdrawals]
+  );
+
+  const showRetToast = (msg: string) => {
+    setRetNotice(msg);
+    setTimeout(() => setRetNotice(null), 5000);
+  };
 
   const handleOpenWithdrawalForm = () => {
     setRetError(null);
@@ -422,19 +483,11 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       setRetError('Ingresá un monto válido mayor a $0.');
       return;
     }
-    if (!retResponsible.trim()) {
-      setRetError('Escribí quién realiza / autoriza el retiro.');
-      return;
-    }
-    if (!retSignature) {
-      setRetError('La firma digital es obligatoria para registrar el retiro.');
-      return;
-    }
 
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
-      'Validá tu contraseña de colaborador para registrar este retiro de efectivo.'
+      'Validá tu contraseña de colaborador para registrar este retiro de caja.'
     );
     if (!auth.ok) return;
     const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
@@ -452,9 +505,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         hora,
         local: chosenLocal,
         amount: amountNum,
-        responsible: retResponsible.trim(),
-        concept: retConcept.trim() || 'Retiro de efectivo',
-        signatureDataUrl: retSignature,
+        responsible: actorName,
+        concept: retConcept.trim() || 'Retiro de caja principal',
+        status: 'pendiente_entrega',
         syncToPettyCash: false,
         createdBy: actorName,
         createdAt: now.toISOString(),
@@ -468,24 +521,123 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       }
 
       setRetAmount('');
-      setRetResponsible('');
-      setRetSignature('');
+      setRetConcept('Retiro de caja principal');
       setShowWithdrawalForm(false);
+      showRetToast(`Retiro de ${formatARS(amountNum)} guardado en pendientes de entrega. Tildalo abajo cuando se lo entreguen al Admin o Encargado.`);
     } finally {
       setRetSaving(false);
     }
   };
 
+  const handleToggleSelectRet = (id: string) => {
+    setSelectedRetIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleToggleSelectAllPending = () => {
+    const allSelected =
+      selectablePendingWithdrawals.length > 0 &&
+      selectablePendingWithdrawals.every((w) => selectedRetIds[w.id]);
+    if (allSelected) {
+      setSelectedRetIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      selectablePendingWithdrawals.forEach((w) => {
+        next[w.id] = true;
+      });
+      setSelectedRetIds(next);
+    }
+  };
+
+  const handleDeliverSelectedWithdrawals = async () => {
+    if (selectedPendingWithdrawals.length === 0) return;
+    const recipient =
+      approverOptions.find(
+        (opt) => (opt.email && opt.email === effectiveRecipientValue) || opt.name === effectiveRecipientValue
+      ) || approverOptions[0];
+    if (!recipient) {
+      setRetError('Seleccioná a qué Administrador o Encargado le estás entregando el dinero.');
+      return;
+    }
+
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      `Validá tu usuario para entregar ${selectedPendingWithdrawals.length} retiro(s) a ${recipient.name}.`
+    );
+    if (!auth.ok) return;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+
+    setIsHandingOver(true);
+    try {
+      const updatedRecords = buildDeliveredWithdrawals(
+        selectedPendingWithdrawals,
+        recipient,
+        actorName
+      );
+      const res = await saveSalesCashWithdrawalsBulk(
+        updatedRecords,
+        `${actorName} entregó ${updatedRecords.length} retiro(s) por ${formatARS(selectedPendingTotal)} a ${recipient.name} (pendiente de confirmación).`
+      );
+      if (!res.success) {
+        setRetError(`Error al registrar entrega: ${res.error || 'Desconocido'}`);
+        return;
+      }
+      setSelectedRetIds({});
+      showRetToast(
+        `Entrega registrada (${updatedRecords.length} retiro(s) · ${formatARS(selectedPendingTotal)}). Se envió notificación a ${recipient.name} para que lo confirme.`
+      );
+    } finally {
+      setIsHandingOver(false);
+    }
+  };
+
+  const handleConfirmWithdrawalReceipt = async (w: SalesCashWithdrawalRecord) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu usuario para confirmar que recibiste este retiro de efectivo.'
+    );
+    if (!auth.ok) return;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+    const actorEmail = getCurrentActorEmail(userSession, activeOperator, employees);
+
+    setConfirmingRetId(w.id);
+    try {
+      const updated = buildConfirmedWithdrawals([w], actorName, actorEmail);
+      await saveSalesCashWithdrawalsBulk(
+        updated,
+        `${actorName} confirmó la recepción del retiro de ${formatARS(w.amount)} (${w.local} · ${w.fecha}).`
+      );
+      showRetToast(`Recepción confirmada por ${actorName} (${formatARS(w.amount)}).`);
+    } finally {
+      setConfirmingRetId(null);
+    }
+  };
+
   const handleExportWithdrawalsXlsx = () => {
-    const wsRows = filteredWithdrawals.map((w) => ({
-      Fecha: w.fecha,
-      Hora: w.hora,
-      Local: w.local,
-      'Quién se lo llevó': w.responsible,
-      Motivo: w.concept,
-      Monto: Number(w.amount) || 0,
-      'Firmado Digitalmente': w.signatureDataUrl ? 'SÍ' : 'NO',
-    }));
+    const wsRows = filteredWithdrawals.map((w) => {
+      const st = getWithdrawalStatus(w);
+      return {
+        'Fecha Retiro Caja': w.fecha,
+        Hora: w.hora,
+        Local: w.local,
+        'Apartado por': w.createdBy || w.responsible,
+        Motivo: w.concept,
+        Monto: Number(w.amount) || 0,
+        Estado:
+          st === 'confirmado'
+            ? 'Confirmado'
+            : st === 'entregado'
+            ? 'Entregado (Falta confirmar)'
+            : 'Pendiente en local',
+        'Entregado a': w.deliveredTo || '-',
+        'Fecha Entrega': w.deliveredFecha ? `${w.deliveredFecha} ${w.deliveredHora || ''}`.trim() : '-',
+        'Confirmado por': w.confirmedBy || (w.signatureDataUrl ? w.responsible : '-'),
+        'Fecha Confirmación': w.confirmedFecha
+          ? `${w.confirmedFecha} ${w.confirmedHora || ''}`.trim()
+          : '-',
+      };
+    });
     const ws = XLSX.utils.json_to_sheet(wsRows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Planilla_Retiros');
@@ -762,16 +914,16 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         </div>
       )}
 
-      {/* Planilla Dinámica de Retiros de Efectivo (Fecha · Monto · Firma Digital) */}
+      {/* Planilla Dinámica de Retiros de Efectivo (Caja Principal -> Entrega a Admin/Encargado -> Confirmación) */}
       <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#ECE5DC]">
           <div>
             <h4 className="font-bold text-xs sm:text-sm uppercase tracking-wider text-[#18231C] flex items-center gap-2">
               <Banknote className="w-4 h-4 text-[#B9522F]" />
-              <span>Retiros de Efectivo del Cierre Diario (Planilla Firmada)</span>
+              <span>Retiros de Caja Principal y Entregas a Administración</span>
             </h4>
             <p className="text-[11px] text-[#6F6860] mt-0.5">
-              Registrá fecha, monto, quién se lo llevó y su firma digital para armar la planilla diaria (solo registro informativo, no descuenta del cierre).
+              Cargá el efectivo que sacás de la caja principal; después tildá los retiros que entregás juntos al Administrador o Encargado para enviarle notificación y que confirme la recepción.
             </p>
           </div>
 
@@ -806,12 +958,58 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Registrar Retiro con Firma</span>
+              <span>Registrar Retiro de Caja</span>
             </button>
           </div>
         </div>
 
-        {/* Formulario inline dinámico para cargar nuevo retiro */}
+        {/* Filtros de estado estilo Pedidos a Proveedor */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+            {(
+              [
+                { key: 'todos', label: `Todos (${withdrawalCounts.total})` },
+                { key: 'pendiente_entrega', label: `Pendientes en local (${withdrawalCounts.pendiente})` },
+                { key: 'entregado', label: `Esperando confirmación (${withdrawalCounts.entregado})` },
+                { key: 'confirmado', label: `Confirmados (${withdrawalCounts.confirmado})` },
+              ] as const
+            ).map((tab) => {
+              const active = retStatusFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setRetStatusFilter(tab.key)}
+                  className={`px-2.5 py-1 rounded-xs border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                      : 'bg-[#FAF8F5] text-[#4A453F] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {retNotice && (
+          <div className="p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-xs text-xs font-semibold flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              {retNotice}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRetNotice(null)}
+              className="text-emerald-800 hover:text-black cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Formulario inline simplificado (sin firma) */}
         {showWithdrawalForm && (
           <form
             onSubmit={handleSaveWithdrawal}
@@ -819,8 +1017,8 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           >
             <div className="flex items-center justify-between border-b border-[#DCD4C9] pb-2">
               <span className="text-xs font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
-                <PenTool className="w-3.5 h-3.5 text-[#B9522F]" />
-                Nuevo Retiro de Efectivo
+                <Banknote className="w-4 h-4 text-[#B9522F]" />
+                Nuevo Retiro de Caja Principal
               </span>
               <button
                 type="button"
@@ -838,10 +1036,10 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Fecha *
+                  Fecha del Retiro *
                 </label>
                 <input
                   type="date"
@@ -889,61 +1087,37 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   />
                 </div>
               </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Quién se lo llevó *
-                </label>
-                <input
-                  type="text"
-                  list="sales-publico-collaborators"
-                  required
-                  value={retResponsible}
-                  onChange={(e) => setRetResponsible(e.target.value)}
-                  placeholder="Ej: Joaquín / Encargado..."
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold text-[#18231C] outline-none focus:border-[#18231C]"
-                />
-              </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs items-start">
-              <div className="space-y-2">
-                <label className="block text-[10px] font-black uppercase text-[#6F6860]">
-                  Motivo / Observación *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={retConcept}
-                  onChange={(e) => setRetConcept(e.target.value)}
-                  placeholder="Ej: Rendición diaria, Depósito banco, Retiro gerencia..."
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
-                />
-                <div className="flex flex-wrap gap-1.5 pt-0.5">
-                  {[
-                    'Retiro de efectivo',
-                    'Rendición Gerencia',
-                    'Depósito Bancario',
-                    'Pago Cadete / Flete',
-                  ].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setRetConcept(preset)}
-                      className="px-2 py-1 text-[10px] font-bold bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer"
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <SignaturePad
-                value={retSignature}
-                onChange={setRetSignature}
-                height={130}
-                label="Firma de quien se lo llevó *"
+            <div className="space-y-2 text-xs">
+              <label className="block text-[10px] font-black uppercase text-[#6F6860]">
+                Motivo / Observación *
+              </label>
+              <input
+                type="text"
+                required
+                value={retConcept}
+                onChange={(e) => setRetConcept(e.target.value)}
+                placeholder="Ej: Efectivo separado para entregar a administración, Rendición diaria..."
+                className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
               />
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {[
+                  'Retiro de caja principal',
+                  'Rendición diaria',
+                  'Efectivo para gerencia',
+                  'Depósito Bancario',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRetConcept(preset)}
+                    className="px-2 py-1 text-[10px] font-bold bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#DCD4C9]">
@@ -959,23 +1133,86 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 disabled={retSaving}
                 className="px-5 py-2 text-xs font-black uppercase bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] rounded-xs cursor-pointer"
               >
-                {retSaving ? 'Guardando...' : 'Guardar Retiro Firmado'}
+                {retSaving ? 'Guardando...' : 'Guardar en Pendientes'}
               </button>
             </div>
           </form>
         )}
 
-        {/* Tabla dinámica de retiros firmados */}
-        <div className="overflow-x-auto border border-[#DCD4C9] rounded-xs max-h-80">
+        {/* Barra de acción agrupada estilo Pedidos a Proveedor (aparece al tildar retiros pendientes) */}
+        {selectedPendingWithdrawals.length > 0 && (
+          <div className="p-3 bg-[#18231C] text-[#F5F2EC] rounded-xs border-2 border-[#FDB813] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs">
+              <Bell className="w-4 h-4 text-[#FDB813] shrink-0" />
+              <div>
+                <span className="font-black uppercase tracking-wider text-[#FDB813]">
+                  {selectedPendingWithdrawals.length} retiro(s) tildado(s) para entregar
+                </span>
+                <span className="block text-[11px] text-[#DCD4C9]">
+                  Total acumulado a entregar:{' '}
+                  <strong className="font-mono text-white text-xs">
+                    {formatARS(selectedPendingTotal)}
+                  </strong>{' '}
+                  · Se registrará la fecha y hora exacta de entrega.
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#DCD4C9] whitespace-nowrap">
+                  Entregar a:
+                </span>
+                <select
+                  value={effectiveRecipientValue}
+                  onChange={(e) => setDeliverRecipientEmailOrName(e.target.value)}
+                  className="px-2.5 py-1.5 bg-white text-[#18231C] border border-[#FDB813] rounded-xs text-xs font-bold outline-none cursor-pointer"
+                >
+                  {approverOptions.map((opt) => (
+                    <option key={opt.email || opt.name} value={opt.email || opt.name}>
+                      {opt.name} ({opt.roleLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                disabled={isHandingOver}
+                onClick={handleDeliverSelectedWithdrawals}
+                className="px-3.5 py-1.5 bg-[#FDB813] hover:brightness-105 disabled:opacity-50 text-[#18231C] rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{isHandingOver ? 'Enviando...' : 'Entregar y Notificar'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Tabla dinámica de retiros con casillas de tilde, fecha de entrega y cartel de confirmación */}
+        <div className="overflow-x-auto border border-[#DCD4C9] rounded-xs max-h-96">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0">
+            <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0 z-10">
               <tr>
-                <th className="py-2.5 px-3">Fecha / Hora</th>
+                <th className="py-2.5 px-2.5 w-9 text-center">
+                  {selectablePendingWithdrawals.length > 0 && (
+                    <input
+                      type="checkbox"
+                      checked={
+                        selectablePendingWithdrawals.length > 0 &&
+                        selectablePendingWithdrawals.every((w) => selectedRetIds[w.id])
+                      }
+                      onChange={handleToggleSelectAllPending}
+                      title="Tildar todos los retiros pendientes"
+                      className="accent-[#18231C] cursor-pointer w-3.5 h-3.5"
+                    />
+                  )}
+                </th>
+                <th className="py-2.5 px-3">Fecha Retiro</th>
                 <th className="py-2.5 px-3">Local</th>
-                <th className="py-2.5 px-3">Quién se lo llevó</th>
-                <th className="py-2.5 px-3">Motivo</th>
+                <th className="py-2.5 px-3">Motivo / Cargado por</th>
                 <th className="py-2.5 px-3 text-right">Monto</th>
-                <th className="py-2.5 px-3 text-center">Firma</th>
+                <th className="py-2.5 px-3">Entrega y Confirmación</th>
                 <th className="py-2.5 px-3 text-right">Acciones</th>
               </tr>
             </thead>
@@ -983,74 +1220,146 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               {filteredWithdrawals.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-[#6F6860]">
-                    No hay retiros de efectivo registrados todavía. Usá &ldquo;Registrar Retiro con Firma&rdquo; para cargar uno.
+                    No hay retiros de caja registrados en este filtro. Usá &ldquo;Registrar Retiro de Caja&rdquo; para cargar uno.
                   </td>
                 </tr>
               ) : (
-                filteredWithdrawals.slice(0, 30).map((w) => (
-                  <tr key={w.id} className="hover:bg-[#FAF8F5]/70">
-                    <td className="py-2 px-3 font-mono whitespace-nowrap">
-                      <span className="font-bold text-[#18231C]">{w.fecha}</span>
-                      <span className="text-[10px] text-[#6F6860] ml-1.5">{w.hora}</span>
-                    </td>
-                    <td className="py-2 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
-                    <td className="py-2 px-3 font-semibold text-[#18231C]">{w.responsible}</td>
-                    <td className="py-2 px-3 text-[#4A453F] max-w-[220px] truncate" title={w.concept}>
-                      {w.concept}
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
-                      {formatARS(w.amount)}
-                    </td>
-                    <td className="py-2 px-3 text-center">
-                      {w.signatureDataUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewWithdrawal(w)}
-                          className="inline-flex items-center gap-1.5 px-2 py-1 border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] rounded-xs cursor-pointer"
-                          title="Ver firma ampliada"
-                        >
-                          <img
-                            src={w.signatureDataUrl}
-                            alt={`Firma ${w.responsible}`}
-                            className="h-5 w-14 object-contain"
+                filteredWithdrawals.slice(0, 60).map((w) => {
+                  const st = getWithdrawalStatus(w);
+                  const isChecked = Boolean(selectedRetIds[w.id]);
+                  const canConfirm = canUserConfirmWithdrawal(w, userSession, activeOperator, employees);
+                  return (
+                    <tr
+                      key={w.id}
+                      className={`${
+                        isChecked
+                          ? 'bg-amber-50/70'
+                          : st === 'confirmado'
+                          ? 'bg-emerald-50/25 hover:bg-emerald-50/45'
+                          : 'hover:bg-[#FAF8F5]/70'
+                      }`}
+                    >
+                      <td className="py-2 px-2.5 text-center">
+                        {st === 'pendiente_entrega' ? (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleToggleSelectRet(w.id)}
+                            className="accent-[#18231C] cursor-pointer w-3.5 h-3.5"
+                            title="Tildar para entregar al Administrador / Encargado"
                           />
-                          <Eye className="w-3 h-3 text-[#6F6860]" />
-                        </button>
-                      ) : (
-                        <span className="text-[10px] text-[#8C827A]">Sin firma</span>
-                      )}
-                    </td>
-                    <td className="py-2 px-3 text-right whitespace-nowrap">
-                      {confirmDeleteRetId === w.id ? (
+                        ) : st === 'confirmado' ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 mx-auto" />
+                        ) : (
+                          <Clock className="w-3.5 h-3.5 text-amber-600 mx-auto" />
+                        )}
+                      </td>
+                      <td className="py-2 px-3 font-mono whitespace-nowrap">
+                        <span className="font-bold text-[#18231C]">{w.fecha}</span>
+                        <span className="text-[10px] text-[#6F6860] ml-1.5">{w.hora}</span>
+                      </td>
+                      <td className="py-2 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
+                      <td className="py-2 px-3 max-w-[230px]">
+                        <div className="text-[#18231C] font-semibold truncate" title={w.concept}>
+                          {w.concept}
+                        </div>
+                        <div className="text-[10px] text-[#6F6860] truncate">
+                          Apartó: {w.createdBy || w.responsible}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
+                        {formatARS(w.amount)}
+                      </td>
+                      <td className="py-2 px-3">
+                        {st === 'confirmado' ? (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xs text-[11px]">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                            <div className="leading-tight">
+                              <span className="font-black block">
+                                Confirmado por {w.confirmedBy || w.deliveredTo || w.responsible}
+                              </span>
+                              <span className="text-[10px] text-emerald-800/80 font-mono">
+                                {w.confirmedFecha
+                                  ? `${w.confirmedFecha} · ${w.confirmedHora || ''}`
+                                  : w.deliveredFecha
+                                  ? `Entregado ${w.deliveredFecha}`
+                                  : 'Confirmado'}
+                              </span>
+                            </div>
+                          </div>
+                        ) : st === 'entregado' ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex items-center gap-1.5 px-2 py-1 bg-amber-50 border border-amber-300 text-amber-950 rounded-xs text-[11px]">
+                              <UserCheck className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              <div className="leading-tight">
+                                <span className="font-bold block">
+                                  Entregado a {w.deliveredTo || w.responsible}
+                                </span>
+                                <span className="text-[10px] text-amber-800 font-mono">
+                                  {w.deliveredFecha || w.fecha} · {w.deliveredHora || w.hora} · Esperando confirmación
+                                </span>
+                              </div>
+                            </div>
+                            {canConfirm && (
+                              <button
+                                type="button"
+                                disabled={confirmingRetId === w.id}
+                                onClick={() => handleConfirmWithdrawalReceipt(w)}
+                                className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xs text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{confirmingRetId === w.id ? 'Confirmando...' : 'Confirmar Recepción'}</span>
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] text-[#6F6860] rounded-xs text-[10px] font-bold">
+                            En local · Tildá para entregar
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => handleDeleteWithdrawal(w)}
-                            className="px-2 py-1 bg-red-600 text-white text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                            onClick={() => setPreviewWithdrawal(w)}
+                            className="p-1.5 text-[#6F6860] hover:text-[#18231C] hover:bg-[#FAF8F5] rounded-xs cursor-pointer"
+                            title="Ver detalle completo"
                           >
-                            Confirmar
+                            <Eye className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteRetId(null)}
-                            className="px-2 py-1 bg-white border border-[#DCD4C9] text-[10px] font-bold rounded-xs cursor-pointer"
-                          >
-                            No
-                          </button>
+                          {confirmDeleteRetId === w.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteWithdrawal(w)}
+                                className="px-2 py-1 bg-red-600 text-white text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRetId(null)}
+                                className="px-2 py-1 bg-white border border-[#DCD4C9] text-[10px] font-bold rounded-xs cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteRetId(w.id)}
+                              className="p-1.5 text-[#6F6860] hover:text-red-700 hover:bg-red-50 rounded-xs cursor-pointer"
+                              title="Eliminar retiro"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteRetId(w.id)}
-                          className="p-1.5 text-[#6F6860] hover:text-red-700 hover:bg-red-50 rounded-xs cursor-pointer"
-                          title="Eliminar retiro"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -1084,7 +1393,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         </div>
       )}
 
-      {/* Modal Vista Ampliada de Firma de Retiro */}
+      {/* Modal Detalle de Retiro y Confirmación */}
       {previewWithdrawal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xl max-w-md w-full overflow-hidden">
@@ -1103,7 +1412,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
             <div className="p-4 space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-2 p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Fecha y Hora</span>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Fecha Retiro Caja</span>
                   <span className="font-mono font-bold text-[#18231C]">
                     {previewWithdrawal.fecha} · {previewWithdrawal.hora}
                   </span>
@@ -1113,8 +1422,10 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   <span className="font-bold text-[#18231C]">{previewWithdrawal.local}</span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Quién se lo llevó</span>
-                  <span className="font-bold text-[#18231C]">{previewWithdrawal.responsible}</span>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Apartado por</span>
+                  <span className="font-bold text-[#18231C]">
+                    {previewWithdrawal.createdBy || previewWithdrawal.responsible}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Monto</span>
@@ -1126,15 +1437,57 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Motivo</span>
                   <span className="text-[#18231C]">{previewWithdrawal.concept}</span>
                 </div>
+                {previewWithdrawal.deliveredTo && (
+                  <div className="col-span-2 pt-2 border-t border-[#DCD4C9]">
+                    <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Entregado a</span>
+                    <span className="font-bold text-[#18231C]">
+                      {previewWithdrawal.deliveredTo}
+                    </span>
+                    <span className="text-[11px] text-[#6F6860] ml-1.5 font-mono">
+                      ({previewWithdrawal.deliveredFecha} {previewWithdrawal.deliveredHora} · Por {previewWithdrawal.deliveredBy || 'Local'})
+                    </span>
+                  </div>
+                )}
               </div>
-              <div className="border border-[#DCD4C9] rounded-xs p-2 bg-[#FAF8F5]">
-                <img
-                  src={previewWithdrawal.signatureDataUrl}
-                  alt={`Firma de ${previewWithdrawal.responsible}`}
-                  className="w-full h-36 object-contain"
-                />
-              </div>
-              <div className="flex justify-end">
+
+              {getWithdrawalStatus(previewWithdrawal) === 'confirmado' ? (
+                <div className="p-3 bg-emerald-50 border-2 border-emerald-400 rounded-xs flex items-center gap-2.5 text-emerald-950">
+                  <ShieldCheck className="w-6 h-6 text-emerald-700 shrink-0" />
+                  <div>
+                    <span className="font-black uppercase text-xs block">
+                      Confirmado por {previewWithdrawal.confirmedBy || previewWithdrawal.deliveredTo || previewWithdrawal.responsible}
+                    </span>
+                    <span className="text-[11px] text-emerald-800 font-mono">
+                      {previewWithdrawal.confirmedFecha
+                        ? `${previewWithdrawal.confirmedFecha} · ${previewWithdrawal.confirmedHora || ''}`
+                        : 'Recepción validada'}
+                    </span>
+                  </div>
+                </div>
+              ) : getWithdrawalStatus(previewWithdrawal) === 'entregado' ? (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs text-amber-950 text-[11px] font-semibold">
+                  Entregado a <strong>{previewWithdrawal.deliveredTo}</strong>. Esperando confirmación de recepción.
+                </div>
+              ) : (
+                <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#6F6860] text-[11px]">
+                  Efectivo pendiente en el local. Tildalo en la planilla cuando se entregue al Administrador o Encargado.
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                {canUserConfirmWithdrawal(previewWithdrawal, userSession, activeOperator, employees) && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleConfirmWithdrawalReceipt(previewWithdrawal);
+                      setPreviewWithdrawal(null);
+                    }}
+                    className="px-4 py-2 text-xs font-black bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs uppercase cursor-pointer flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Confirmar Recepción
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPreviewWithdrawal(null)}

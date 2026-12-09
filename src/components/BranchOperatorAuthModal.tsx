@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Lock, ShieldCheck, UserCheck, Eye, EyeOff, Clock, X, AlertCircle } from 'lucide-react';
-import { UserSession } from '../types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Lock, ShieldCheck, UserCheck, Eye, EyeOff, Clock, X, AlertCircle, CalendarClock } from 'lucide-react';
+import { BranchLocation, UserSession } from '../types';
 import {
   getActiveOperatorLastActivity,
   getActivePcOperator,
@@ -13,7 +13,12 @@ import {
   touchActivePcOperatorActivity,
   useIndividualCollaborators,
 } from '../utils/staffHelpers';
-import { verifyStaffPasswordByNameOrEmail } from '../services/firebase';
+import { subscribeToFirestoreBranches, verifyStaffPasswordByNameOrEmail } from '../services/firebase';
+import {
+  getBranchScheduledCollaborators,
+  resolveBranchSessionLocation,
+} from '../utils/rrhhBranches';
+import { getTodayIsoLocal } from '../utils/salesHelpers';
 import { fixUtf8Encoding } from '../utils/encodingUtils';
 
 interface BranchOperatorAuthModalProps {
@@ -21,11 +26,13 @@ interface BranchOperatorAuthModalProps {
 }
 
 export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = ({ userSession }) => {
-  const { collaborators, employees, activeOperator, remainingSeconds } = useIndividualCollaborators();
+  const { collaborators, employees, legajos, activeOperator, remainingSeconds } = useIndividualCollaborators();
   const isBranchAccount = Boolean(userSession && isBranchAccountSession(userSession, employees));
 
+  const [branches, setBranches] = useState<BranchLocation[]>([]);
   const [pendingRequest, setPendingRequest] = useState<OperatorAuthRequestDetail | null>(null);
   const [selectedCollaborator, setSelectedCollaborator] = useState<string>('');
+  const [showAllCollaborators, setShowAllCollaborators] = useState<boolean>(false);
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
@@ -34,6 +41,49 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
 
   const pendingQueueRef = useRef<OperatorAuthRequestDetail[]>([]);
   const lastTouchRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!isBranchAccount) return;
+    const unsub = subscribeToFirestoreBranches((list) => {
+      if (Array.isArray(list)) setBranches(list);
+    });
+    return () => {
+      try {
+        unsub();
+      } catch {}
+    };
+  }, [isBranchAccount]);
+
+  const todayIso = getTodayIsoLocal();
+  const currentBranchName = useMemo(
+    () => resolveBranchSessionLocation(userSession, employees, branches),
+    [userSession, employees, branches]
+  );
+
+  const roster = useMemo(
+    () =>
+      getBranchScheduledCollaborators({
+        branchName: currentBranchName,
+        dateStr: todayIso,
+        employees,
+        legajos,
+        allCollaborators: collaborators,
+        branches,
+      }),
+    [currentBranchName, todayIso, employees, legajos, collaborators, branches]
+  );
+
+  const hasScheduledToday = roster.scheduledAtBranch.length > 0;
+  const includeOthers = showAllCollaborators || !hasScheduledToday;
+
+  const visibleSelectableNames = useMemo(() => {
+    const names = [
+      ...roster.scheduledAtBranch.map((c) => c.name),
+      ...roster.adminsAndManagers.map((c) => c.name),
+      ...(includeOthers ? roster.otherCollaborators : []),
+    ];
+    return Array.from(new Set(names));
+  }, [roster, includeOthers]);
 
   // If account switches to a non-branch account, resolve any pending requests and clear stale operator
   useEffect(() => {
@@ -69,9 +119,18 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
       }
 
       setPendingRequest(detail);
-      setSelectedCollaborator(
-        fixUtf8Encoding(detail.preferredCollaborator || activeOperator || collaborators[0] || '').trim()
-      );
+      setShowAllCollaborators(false);
+      const preferred = fixUtf8Encoding(detail.preferredCollaborator || activeOperator || '').trim();
+      const preferredInScheduled =
+        preferred &&
+        (roster.scheduledAtBranch.some((c) => c.name === preferred) ||
+          roster.adminsAndManagers.some((c) => c.name === preferred));
+      const fallbackDefault =
+        roster.scheduledAtBranch[0]?.name ||
+        roster.adminsAndManagers[0]?.name ||
+        collaborators[0] ||
+        '';
+      setSelectedCollaborator(preferredInScheduled ? preferred : fallbackDefault);
       setPassword('');
       setShowPassword(false);
       setErrorMsg('');
@@ -81,14 +140,14 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
     return () => {
       window.removeEventListener(OPERATOR_AUTH_REQUEST_EVENT, handleAuthRequest as EventListener);
     };
-  }, [isBranchAccount, pendingRequest, activeOperator, collaborators]);
+  }, [isBranchAccount, pendingRequest, activeOperator, collaborators, roster]);
 
-  // Ensure a default collaborator is pre-selected once list loads
+  // Ensure a default collaborator is pre-selected once roster loads
   useEffect(() => {
-    if (pendingRequest && !selectedCollaborator && collaborators.length > 0) {
-      setSelectedCollaborator(collaborators[0]);
+    if (pendingRequest && (!selectedCollaborator || !visibleSelectableNames.includes(selectedCollaborator)) && visibleSelectableNames.length > 0) {
+      setSelectedCollaborator(visibleSelectableNames[0]);
     }
-  }, [pendingRequest, selectedCollaborator, collaborators]);
+  }, [pendingRequest, selectedCollaborator, visibleSelectableNames]);
 
   // Global activity tracking + 2-minute inactivity auto-lock (ONLY for branch accounts)
   useEffect(() => {
@@ -196,7 +255,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
   };
 
   const branchDisplayName = fixUtf8Encoding(
-    userSession?.name || userSession?.clientData?.fullName || userSession?.email || 'Sucursal'
+    currentBranchName || userSession?.name || userSession?.clientData?.fullName || userSession?.email || 'Sucursal'
   );
 
   return (
@@ -259,6 +318,23 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
                 </div>
               )}
 
+              {/* Sincronización en vivo con Horarios RRHH del local */}
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-xs px-3 py-2 text-[11px] text-emerald-950 flex items-start gap-2">
+                <CalendarClock className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <span className="font-bold block">
+                    {hasScheduledToday
+                      ? `Sincronizado con Horarios RRHH · ${roster.scheduledAtBranch.length} en turno hoy en ${branchDisplayName}`
+                      : `Sin turnos RRHH cargados hoy para ${branchDisplayName}`}
+                  </span>
+                  <span className="text-[10px] text-emerald-800 block mt-0.5">
+                    {hasScheduledToday
+                      ? 'Se muestran primero los colaboradores asignados hoy a este local y los encargados.'
+                      : 'Se habilitó la lista completa para no bloquear la operación.'}
+                  </span>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-[#6F6860] mb-1">
                   Colaborador *
@@ -273,15 +349,50 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
                   className="w-full px-3 py-2 text-xs border border-[#DCD4C9] rounded-xs bg-white text-[#18231C] font-semibold outline-none focus:border-[#18231C]"
                 >
                   <option value="">-- Seleccionar colaborador --</option>
-                  {collaborators.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
+                  {roster.scheduledAtBranch.length > 0 && (
+                    <optgroup label={`En turno hoy en ${branchDisplayName} (RRHH)`}>
+                      {roster.scheduledAtBranch.map((c) => (
+                        <option key={`sched_${c.name}`} value={c.name}>
+                          {c.name}{c.shiftLabel ? ` (${c.shiftLabel})` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {roster.adminsAndManagers.length > 0 && (
+                    <optgroup label="Administración / Encargados">
+                      {roster.adminsAndManagers.map((c) => (
+                        <option key={`adm_${c.name}`} value={c.name}>
+                          {c.name}{c.roleLabel ? ` · ${c.roleLabel}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {includeOthers && roster.otherCollaborators.length > 0 && (
+                    <optgroup label="Otros colaboradores (reemplazo / fuera de turno)">
+                      {roster.otherCollaborators.map((name) => (
+                        <option key={`oth_${name}`} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
+
+                {hasScheduledToday && roster.otherCollaborators.length > 0 && (
+                  <label className="mt-2 flex items-center gap-2 text-[11px] text-[#6F6860] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showAllCollaborators}
+                      onChange={(e) => setShowAllCollaborators(e.target.checked)}
+                      className="rounded-xs accent-[#18231C]"
+                    />
+                    <span>Mostrar resto del equipo (reemplazo o cambio de turno)</span>
+                  </label>
+                )}
+
                 {collaborators.length === 0 && (
                   <p className="text-[10px] text-amber-700 mt-1">
-                    No hay colaboradores individuales cargados en Panel de Control → Colaboradores.
+                    No hay colaboradores individuales cargados en Panel de Control → Usuarios &amp; Clientes.
                   </p>
                 )}
               </div>

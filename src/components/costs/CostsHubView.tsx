@@ -3080,16 +3080,16 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
               </div>
             </div>
 
-            {/* Retiros de Efectivo Firmados desde Módulo Venta (referencia en vivo) */}
+            {/* Retiros de Efectivo desde Módulo Venta (referencia en vivo con confirmación) */}
             {cashWithdrawals.length > 0 && (
               <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ECE5DC] pb-2.5">
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
-                      Planilla de Retiros Firmados en Cierre Diario (Módulo Venta)
+                      Planilla de Retiros de Caja y Entregas (Módulo Venta)
                     </h4>
                     <p className="text-[11px] text-[#6F6860]">
-                      Registro informativo de quién retiró dinero por sucursal (no descuenta saldo de Caja Chica ni ventas · {cashWithdrawals.filter((w) => branchMatches(w.local, pcBranchFilter)).length} registro(s)).
+                      Seguimiento de retiros apartados en caja, entregas a administración y confirmación de recepción ({cashWithdrawals.filter((w) => branchMatches(w.local, pcBranchFilter)).length} registro(s)).
                     </p>
                   </div>
                   <span className="text-xs font-mono font-bold text-[#18231C]">
@@ -3106,34 +3106,60 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-bold uppercase text-[#18231C] sticky top-0">
                       <tr>
-                        <th className="py-2 px-3">Fecha / Hora</th>
+                        <th className="py-2 px-3">Fecha Retiro</th>
                         <th className="py-2 px-3">Local</th>
-                        <th className="py-2 px-3">Quién se lo llevó</th>
+                        <th className="py-2 px-3">Entregado a</th>
                         <th className="py-2 px-3">Motivo</th>
                         <th className="py-2 px-3 text-right">Monto</th>
-                        <th className="py-2 px-3">Firma</th>
+                        <th className="py-2 px-3">Confirmación</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#ECE5DC]">
                       {cashWithdrawals
                         .filter((w) => branchMatches(w.local, pcBranchFilter))
                         .slice(0, 20)
-                        .map((w) => (
-                          <tr key={w.id} className="hover:bg-[#FAF8F5]/70">
-                            <td className="py-2 px-3 font-mono whitespace-nowrap">
-                              {w.fecha} · {w.hora}
-                            </td>
-                            <td className="py-2 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
-                            <td className="py-2 px-3 font-semibold text-[#18231C]">{w.responsible}</td>
-                            <td className="py-2 px-3 text-[#4A453F]">{w.concept}</td>
-                            <td className="py-2 px-3 text-right font-mono font-bold text-[#18231C] whitespace-nowrap">
-                              {formatARS(w.amount)}
-                            </td>
-                            <td className="py-2 px-3 text-[11px] font-semibold text-[#6F6860]">
-                              {w.signatureDataUrl ? 'Firmado' : 'Sin firma'}
-                            </td>
-                          </tr>
-                        ))}
+                        .map((w) => {
+                          const isConfirmed =
+                            w.status === 'confirmado' ||
+                            Boolean(w.confirmedBy || w.confirmedAtIso || w.signatureDataUrl);
+                          const isDelivered =
+                            !isConfirmed && (w.status === 'entregado' || Boolean(w.deliveredTo));
+                          return (
+                            <tr key={w.id} className="hover:bg-[#FAF8F5]/70">
+                              <td className="py-2 px-3 font-mono whitespace-nowrap">
+                                {w.fecha} · {w.hora}
+                              </td>
+                              <td className="py-2 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
+                              <td className="py-2 px-3 font-semibold text-[#18231C]">
+                                {w.deliveredTo || (isConfirmed ? w.responsible : 'Pendiente en local')}
+                                {w.deliveredFecha && (
+                                  <span className="block text-[10px] font-mono text-[#6F6860]">
+                                    Entregado: {w.deliveredFecha} {w.deliveredHora || ''}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 text-[#4A453F]">{w.concept}</td>
+                              <td className="py-2 px-3 text-right font-mono font-bold text-[#18231C] whitespace-nowrap">
+                                {formatARS(w.amount)}
+                              </td>
+                              <td className="py-2 px-3 text-[11px]">
+                                {isConfirmed ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xs font-bold">
+                                    Confirmado por {w.confirmedBy || w.deliveredTo || w.responsible}
+                                  </span>
+                                ) : isDelivered ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xs font-bold">
+                                    Esperando confirmación
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-[#6F6860]">
+                                    En local
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                     </tbody>
                   </table>
                 </div>

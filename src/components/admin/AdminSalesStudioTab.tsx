@@ -129,6 +129,7 @@ const TAB_LABEL_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'base_general', label: 'Pestaña Base General' },
   { key: 'base_no_ventas', label: 'Pestaña Base No Ventas' },
   { key: 'base_producto', label: 'Pestaña Base Producto' },
+  { key: 'liq_colaborador', label: 'Pestaña Liq_Colaborador (Admin)' },
 ];
 
 export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({

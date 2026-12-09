@@ -130,8 +130,8 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
 
   const effectiveSession: UserSession = userSession || {
     role: 'admin',
-    name: 'Administrador Maestro',
-    email: 'admin@pampero.local',
+    name: 'Joaquín Nievas',
+    email: 'joaquinnievass20@gmail.com',
   };
 
   const handleToggleProductCatalogActive = (productId: string) => {

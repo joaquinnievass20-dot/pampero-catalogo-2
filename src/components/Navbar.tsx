@@ -204,7 +204,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const getClientName = () => {
     if (!userSession) return '';
-    if (userSession.clientData?.fullName) return userSession.clientData.fullName;
+    if (userSession.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com') return 'Joaquín Nievas';
+    if (userSession.clientData?.fullName) {
+      return userSession.clientData.fullName.replace(/^Administrador Maestro\s+/i, '').trim() || 'Joaquín Nievas';
+    }
     if (userSession.clientData?.companyName) return userSession.clientData.companyName;
     if (userSession.email) return userSession.email.split('@')[0];
     return 'Mi Cuenta';

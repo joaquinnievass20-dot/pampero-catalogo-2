@@ -428,10 +428,24 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
       cuitOrDni: newAccountCuit.trim() || 'Sin registrar',
       address: newAccountAddress.trim() || 'Gran Mendoza',
       city: newAccountCity.trim() || 'Gran Mendoza',
-      nearestBranch: isEncargado ? 'Todas' : resolveConfiguredBranch(newAccountBranch, false),
+      nearestBranch: isEncargado
+        ? 'Todas'
+        : newAccountType === 'empleado' && !newAccountIsBranch && newAccountBranch === 'Rotativo'
+          ? 'Rotativo'
+          : resolveConfiguredBranch(newAccountBranch, false),
       companyLocation: newAccountLocation.trim() || undefined,
       locationUrl: newAccountLocationUrl.trim() || undefined,
-      branch: isEncargado ? 'Todas' : (newAccountType === 'empleado' ? resolveConfiguredBranch(newAccountBranch, false) : (newAccountType === 'admin' ? 'Administración Central' : resolveConfiguredBranch(newAccountBranch, false))),
+      branch: isEncargado
+        ? 'Todas'
+        : newAccountType === 'empleado'
+          ? newAccountIsBranch
+            ? resolveConfiguredBranch(newAccountBranch, false)
+            : newAccountBranch === 'Rotativo'
+              ? 'Rotativo'
+              : resolveConfiguredBranch(newAccountBranch, true)
+          : newAccountType === 'admin'
+            ? 'Administración Central'
+            : resolveConfiguredBranch(newAccountBranch, false),
       sellerRole: isEncargado ? 'encargado' : (newAccountType === 'empleado' ? (newAccountIsBranch ? 'local' : 'vendedor') : undefined),
       isBranchAccount: isStaffNew ? newAccountIsBranch : false,
       crmScope: isEncargado ? 'all' : (newAccountType === 'empleado' ? 'branch_only' : undefined),
@@ -450,8 +464,10 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
         ? 'Encargado General (Colaborador con acceso a todos los locales, sin permisos admin)'
         : (newAccountType === 'empleado'
             ? (newAccountIsBranch
-                ? `Cuenta Suc. (${newAccountBranch}) — solicita contraseña de colaborador`
-                : `Operador en sucursal ${newAccountBranch}`)
+                ? `Cuenta Suc. (${newAccountBranch}) — solicita contraseña de colaborador según horarios RRHH`
+                : newAccountBranch === 'Rotativo'
+                  ? 'Colaborador rotativo — asignado por horarios en RRHH'
+                  : `Operador en sucursal ${newAccountBranch}`)
             : 'Cuenta creada por administrador'),
     };
 
@@ -1267,7 +1283,12 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
 
                     <button
                       type="button"
-                      onClick={() => setNewAccountType('empleado')}
+                      onClick={() => {
+                        setNewAccountType('empleado');
+                        if (!newAccountIsBranch) {
+                          setNewAccountBranch('Rotativo');
+                        }
+                      }}
                       className={`p-2.5 border rounded-xs flex flex-col items-center justify-center gap-1 text-center cursor-pointer transition-all ${
                         newAccountType === 'empleado'
                           ? 'border-[#B9522F] bg-amber-50 text-amber-950 font-bold shadow-xs'
@@ -1344,13 +1365,16 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                     ) : newAccountType === 'empleado' ? (
                       <div>
                         <label className="block text-[11px] font-bold uppercase tracking-wider text-[#18231C] mb-1">
-                          Sucursal Asignada *
+                          {newAccountIsBranch ? 'Sucursal de Cuenta Suc. *' : 'Sucursal / Rotación RRHH'}
                         </label>
                         <select
                           value={newAccountBranch}
                           onChange={(e) => setNewAccountBranch(e.target.value)}
                           className="w-full px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-semibold text-[#18231C] outline-none focus:border-[#B9522F]"
                         >
+                          {!newAccountIsBranch && (
+                            <option value="Rotativo">Rotativo (según horarios RRHH)</option>
+                          )}
                           {branchOptions.map((b) => (
                             <option key={b} value={b}>
                               {b}
@@ -1366,12 +1390,22 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                       <div className="text-xs text-[#18231C]">
                         <span className="font-bold block">¿Es Cuenta Sucursal ("Suc.")?</span>
                         <span className="text-[11px] text-[#6F6860]">
-                          Activalo únicamente en cuentas compartidas de local (Suc. Maipú, Luján o Ciudad) para exigir contraseña de colaborador.
+                          Activalo únicamente en cuentas compartidas de local (Suc. Maipú, Luján o Ciudad). Los empleados individuales rotan según los horarios de RRHH.
                         </span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setNewAccountIsBranch((v) => !v)}
+                        onClick={() => {
+                          setNewAccountIsBranch((v) => {
+                            const next = !v;
+                            if (next && (newAccountBranch === 'Rotativo' || !newAccountBranch)) {
+                              setNewAccountBranch(branchOptions[0] || 'Pampero Maipú');
+                            } else if (!next && newAccountType === 'empleado') {
+                              setNewAccountBranch('Rotativo');
+                            }
+                            return next;
+                          });
+                        }}
                         className={`px-3 py-1.5 rounded-xs border text-xs font-black uppercase tracking-wider shrink-0 cursor-pointer transition-colors ${
                           newAccountIsBranch
                             ? 'bg-teal-700 border-teal-800 text-white'

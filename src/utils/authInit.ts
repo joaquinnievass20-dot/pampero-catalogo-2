@@ -8,7 +8,7 @@ export const MASTER_ADMIN_USER: RegisteredUser = {
   id: 'admin-master',
   type: 'admin',
   role: 'admin',
-  name: 'Administrador Maestro Joaquín Nievas',
+  name: 'Joaquín Nievas',
   repName: 'Administración Pampero Gran Mendoza',
   email: 'joaquinnievass20@gmail.com',
   phone: '2614980000',
@@ -100,6 +100,7 @@ export function ensureMasterAdminInitialized(): RegisteredUser[] {
       if (u.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase()) {
         return {
           ...u,
+          name: 'Joaquín Nievas',
           type: 'admin',
           role: 'admin',
           status: 'active',

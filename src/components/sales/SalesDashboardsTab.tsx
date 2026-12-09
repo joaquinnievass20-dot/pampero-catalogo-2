@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CustomSalesChartConfig,
   CustomSalesChartGroupBy,
+  PriceListItem,
+  SalesCuentaCorrienteRecord,
   SalesGeneralRow,
+  SalesHistorialCobroRecord,
+  SalesLiqColaboradorProfile,
   SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
 } from '../../types';
@@ -19,6 +23,7 @@ import {
   CalendarRange,
   Clock,
   Filter,
+  Layers,
   MousePointerClick,
   RotateCcw,
   ShoppingBag,
@@ -28,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { SalesPlantilla3Tab } from './SalesPlantilla3Tab';
+import { SalesPlantilla4Tab } from './SalesPlantilla4Tab';
 import { CustomSalesChartBody } from './CustomSalesChartRenderer';
 
 interface SalesDashboardsTabProps {
@@ -35,9 +41,13 @@ interface SalesDashboardsTabProps {
   noVentas: SalesNoVentaRecord[];
   branchNames: string[];
   appearanceConfig?: SalesModuleAppearanceConfig;
+  cuentaCorriente?: SalesCuentaCorrienteRecord[];
+  historialCobros?: SalesHistorialCobroRecord[];
+  liqProfiles?: SalesLiqColaboradorProfile[];
+  priceListItems?: PriceListItem[];
 }
 
-type TemplateMode = 'plantilla1' | 'plantilla2' | 'plantilla3';
+type TemplateMode = 'plantilla1' | 'plantilla2' | 'plantilla3' | 'plantilla4';
 type PeriodPreset = 'all' | 'today' | 'last7' | 'this_month' | 'prev_month' | 'this_year' | 'custom';
 
 interface DashboardSubFilters {
@@ -298,6 +308,10 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   noVentas,
   branchNames,
   appearanceConfig,
+  cuentaCorriente = [],
+  historialCobros = [],
+  liqProfiles = [],
+  priceListItems = [],
 }) => {
   const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
   const dashboardBg = app.dashboardBgColor || '#1B1B1B';
@@ -1084,7 +1098,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   return (
     <div
       style={{ backgroundColor: dashboardBg }}
-      className="text-[#F5F2EC] rounded-xs border border-[#18231C] p-4 sm:p-6 space-y-5 shadow-md"
+      className="dark-chart-surface text-[#F5F2EC] rounded-xs border border-[#18231C] p-4 sm:p-6 space-y-5 shadow-md"
     >
       {/* Header + Selector de Plantilla 1 / Plantilla 2 */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-4">
@@ -1097,7 +1111,9 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
               ? 'Plantilla 1 · Análisis Comercial General'
               : template === 'plantilla2'
                 ? 'Plantilla 2 · Ventas vs No Ventas por Hora'
-                : 'Plantilla 3 · Variación %, Comparativas Anuales y Proyecciones'}
+                : template === 'plantilla3'
+                  ? 'Plantilla 3 · Variación %, Comparativas Anuales y Proyecciones'
+                  : 'Plantilla 4 · Conversión Real, Ticket Promedio, Cartera & Rotación'}
           </h3>
         </div>
 
@@ -1152,6 +1168,23 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           >
             <CalendarRange className="w-4 h-4" />
             Comparativas &amp; Variación %
+          </button>
+          <button
+            type="button"
+            onClick={() => setTemplate('plantilla4')}
+            style={
+              template === 'plantilla4'
+                ? { backgroundColor: primaryColor, color: '#18231C', borderColor: primaryColor }
+                : { backgroundColor: cardBg }
+            }
+            className={`px-3.5 py-2 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-2 border cursor-pointer transition-colors ${
+              template === 'plantilla4'
+                ? ''
+                : 'text-neutral-300 border-white/15 hover:bg-white/10'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            Conversión, Cartera &amp; Rotación
           </button>
         </div>
       </div>
@@ -1979,6 +2012,22 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           onToggleSubFilter={toggleSubFilter}
           appearanceConfig={app}
           customCharts={plantilla3Charts}
+        />
+      )}
+
+      {/* ============================================ */}
+      {/* CONTENIDO PLANTILLA 4: CONVERSIÓN, CARTERA & ROTACIÓN */}
+      {/* ============================================ */}
+      {template === 'plantilla4' && (
+        <SalesPlantilla4Tab
+          allRows={allRows}
+          filteredRows={filteredRows}
+          filteredNoVentas={filteredNoVentas}
+          cuentaCorriente={cuentaCorriente}
+          historialCobros={historialCobros}
+          liqProfiles={liqProfiles}
+          priceListItems={priceListItems}
+          appearanceConfig={app}
         />
       )}
     </div>

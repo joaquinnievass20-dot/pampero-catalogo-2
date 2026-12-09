@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BranchLocation,
+  CRMExpense,
   DragonfishParserConfig,
   PriceListItem,
   Product,
@@ -9,6 +10,7 @@ import {
   SalesCashWithdrawalRecord,
   SalesCuentaCorrienteRecord,
   SalesHistorialCobroRecord,
+  SalesLiqColaboradorProfile,
   SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
   SalesTabPermissionKey,
@@ -16,6 +18,7 @@ import {
   UserSession,
 } from '../../types';
 import {
+  subscribeToCRMExpenses,
   subscribeToFirestoreBranches,
   subscribeToSalesAppearanceConfig,
   subscribeToSalesBaseProducto,
@@ -23,6 +26,7 @@ import {
   subscribeToSalesCashWithdrawals,
   subscribeToSalesCuentaCorriente,
   subscribeToSalesHistorialCobros,
+  subscribeToSalesLiqColaborador,
   subscribeToSalesNoVentas,
   subscribeToSalesParserConfig,
 } from '../../services/firebase';
@@ -54,8 +58,14 @@ import { SalesCargaNoVentaTab } from './SalesCargaNoVentaTab';
 import { SalesControlCierresTab } from './SalesControlCierresTab';
 import { SalesCuentaCorrienteTab } from './SalesCuentaCorrienteTab';
 import { SalesBasesTab } from './SalesBasesTab';
+import { SalesLiqColaboradorTab } from './SalesLiqColaboradorTab';
+import { WithdrawalConfirmNotificationModal } from './WithdrawalConfirmNotificationModal';
+import { getPendingWithdrawalsForUser } from '../../utils/withdrawalHelpers';
+import { formatARS } from '../../utils/salesHelpers';
 import {
   ArrowLeft,
+  BadgeDollarSign,
+  Banknote,
   BarChart3,
   Building2,
   CalendarCheck2,
@@ -93,7 +103,8 @@ type SalesTabKey =
   | 'cuenta_corriente'
   | 'base_general'
   | 'base_no_ventas'
-  | 'base_producto';
+  | 'base_producto'
+  | 'liq_colaborador';
 
 export const SalesHubView: React.FC<SalesHubViewProps> = ({
   userSession,
@@ -116,11 +127,14 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     if (initialAllowed.has('carga_no_venta')) return 'carga_no_venta';
     if (initialAllowed.has('control_cierres')) return 'control_cierres';
     if (initialAllowed.has('cuenta_corriente')) return 'cuenta_corriente';
+    if (initialAllowed.has('bases')) return 'base_general';
+    if (initialAllowed.has('liq_colaborador')) return 'liq_colaborador';
     return 'base_general';
   });
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
+  const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
 
   const [batches, setBatches] = useState<SalesBatchRecord[]>([]);
   const [noVentas, setNoVentas] = useState<SalesNoVentaRecord[]>([]);
@@ -129,6 +143,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   const [baseProducto, setBaseProducto] = useState<SalesBaseProductoItem[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
   const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
+  const [liqProfiles, setLiqProfiles] = useState<SalesLiqColaboradorProfile[]>([]);
+  const [crmExpenses, setCrmExpenses] = useState<CRMExpense[]>([]);
   const [liveBranches, setLiveBranches] = useState<BranchLocation[]>(branches);
   const [parserConfig, setParserConfig] = useState<DragonfishParserConfig>(
     DEFAULT_DRAGONFISH_PARSER_CONFIG
@@ -145,6 +161,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     const unsubProd = subscribeToSalesBaseProducto(setBaseProducto);
     const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);
     const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
+    const unsubLiq = subscribeToSalesLiqColaborador(setLiqProfiles);
+    const unsubExpenses = subscribeToCRMExpenses(setCrmExpenses);
     const unsubParser = subscribeToSalesParserConfig((cfg) => {
       if (cfg) {
         setParserConfig({
@@ -185,6 +203,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       unsubProd();
       unsubPriceItems();
       unsubWithdrawals();
+      unsubLiq();
+      unsubExpenses();
       unsubParser();
       unsubAppearance();
       unsubBranches();
@@ -283,6 +303,13 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
         label: `8. ${lbls.base_producto || 'Base_Producto'}`,
         icon: Package,
       },
+      {
+        key: 'liq_colaborador',
+        perm: 'liq_colaborador',
+        category: 'Liquidaciones (Admin)',
+        label: `9. ${lbls.liq_colaborador || 'Liq_Colaborador'}`,
+        icon: BadgeDollarSign,
+      },
     ];
 
     const allowedItems = allItems.filter((item) => allowedSet.has(item.perm));
@@ -325,6 +352,14 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
 
   const ActiveTabIcon = activeTabMeta.icon;
   const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
+  const myPendingWithdrawals = useMemo(
+    () => getPendingWithdrawalsForUser(cashWithdrawals, userSession, activeOperator, employees),
+    [cashWithdrawals, userSession, activeOperator, employees]
+  );
+  const myPendingWithdrawalsTotal = useMemo(
+    () => myPendingWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0),
+    [myPendingWithdrawals]
+  );
   const canOpenDashboard =
     Boolean(onOpenDashboards) && (allowedSet.has('tableros') || hasDashboardsAccess(userSession));
   const canJumpCosts = Boolean(onOpenCosts) && hasCostsAccess(userSession);
@@ -566,6 +601,20 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
+            {myPendingWithdrawals.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowWithdrawalConfirmModal(true)}
+                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                title="Tenés retiros de efectivo entregados esperando tu confirmación"
+              >
+                <Banknote className="w-3.5 h-3.5 text-[#FDB813]" />
+                <span>
+                  Confirmar Retiros ({myPendingWithdrawals.length} · {formatARS(myPendingWithdrawalsTotal)})
+                </span>
+              </button>
+            )}
+
             <CustomActionButtonsBar
               buttons={theme?.salesCustomButtons}
               fallbackWhatsapp={theme?.whatsappNumber}
@@ -645,6 +694,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 rows={allRows}
                 branchNames={configuredBranchNames}
                 cashWithdrawals={cashWithdrawals}
+                userSession={userSession}
               />
             )}
 
@@ -676,6 +726,18 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               />
             )}
 
+            {activeTab === 'liq_colaborador' && allowedSet.has('liq_colaborador') && (
+              <SalesLiqColaboradorTab
+                allRows={allRows}
+                batches={batches}
+                cuentaCorriente={cuentaCorriente}
+                crmExpenses={crmExpenses}
+                branchNames={configuredBranchNames}
+                profiles={liqProfiles}
+                userSession={userSession}
+              />
+            )}
+
             {navGroups.visible.length === 0 && (
               <div className="bg-white border border-[#DCD4C9] rounded-xs p-8 text-center space-y-3 text-sm text-[#6F6860]">
                 <p>No tenés pestañas operativas habilitadas dentro del Módulo Venta.</p>
@@ -693,6 +755,15 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
           </div>
         </div>
       </div>
+
+      <WithdrawalConfirmNotificationModal
+        open={showWithdrawalConfirmModal}
+        onClose={() => setShowWithdrawalConfirmModal(false)}
+        pendingWithdrawals={myPendingWithdrawals}
+        userSession={userSession}
+        activeOperator={activeOperator}
+        employees={employees}
+      />
     </div>
   );
 };

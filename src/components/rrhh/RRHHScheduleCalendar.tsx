@@ -123,10 +123,18 @@ export function resolveDayScheduleEntry(
   vacationNote?: string;
 } {
   const configuredBranches = getConfiguredBranchList(branches);
-  const rawBaseBranch = legajo?.assignedBranch || configuredBranches[0]?.name || 'Pampero Maipú';
-  const resolvedBaseBranch = resolveConfiguredBranchName(rawBaseBranch, configuredBranches, true);
+  const rawBaseBranch = (legajo?.assignedBranch || '').trim();
+  const isBaseRotative =
+    !rawBaseBranch ||
+    rawBaseBranch.toLowerCase() === 'rotativo' ||
+    rawBaseBranch.toLowerCase() === 'sin local fijo';
+  const resolvedBaseBranch = isBaseRotative
+    ? 'Rotativo'
+    : resolveConfiguredBranchName(rawBaseBranch, configuredBranches, true);
 
-  const branchObj = findConfiguredBranch(resolvedBaseBranch, configuredBranches);
+  const branchObj = isBaseRotative
+    ? undefined
+    : findConfiguredBranch(resolvedBaseBranch, configuredBranches);
   const branchParsed = branchObj ? parseBranchOpeningHours(branchObj) : null;
 
   const defaultStart = legajo?.scheduledStart || branchParsed?.fullShift.start || '08:30';
@@ -189,7 +197,7 @@ export function resolveDayScheduleEntry(
     };
   }
 
-  // 4. Fallback a días laborales + horarios de la sucursal configurada
+  // 4. Fallback a días laborales + horarios de la sucursal configurada (o Rotativo si no tiene local fijo)
   if (workDays.includes(dayKey)) {
     const isSat = dayKey === 'Sáb' && branchParsed?.saturdayShift && !legajo?.weeklySchedule;
     return {

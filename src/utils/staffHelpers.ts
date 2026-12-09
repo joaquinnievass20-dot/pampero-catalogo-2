@@ -386,7 +386,7 @@ export function resolveActorDisplayName(
     }
   }
 
-  const direct = fixUtf8Encoding(
+  const rawDirect = fixUtf8Encoding(
     String(
       session.clientData?.fullName ||
         session.name ||
@@ -394,10 +394,16 @@ export function resolveActorDisplayName(
         ''
     )
   ).trim();
-  if (direct) return direct;
+  const direct = rawDirect.replace(/^Administrador Maestro\s+/i, '').trim();
 
-  if (session.role === 'admin' || cleanEmail === 'joaquinnievass20@gmail.com') {
-    return 'Administrador Maestro Joaquín Nievas';
+  if (cleanEmail === 'joaquinnievass20@gmail.com') {
+    return direct && !/^administrador maestro$/i.test(direct) ? direct : 'Joaquín Nievas';
+  }
+
+  if (direct && !/^administrador maestro$/i.test(direct)) return direct;
+
+  if (session.role === 'admin') {
+    return 'Joaquín Nievas';
   }
 
   const fromEmail = cleanEmail ? cleanEmail.split('@')[0] : '';

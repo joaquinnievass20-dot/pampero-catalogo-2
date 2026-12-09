@@ -2474,12 +2474,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               }}
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-bold cursor-pointer"
                             >
+                              <option value="Rotativo">Rotativo (según grilla de horarios RRHH)</option>
                               {branchChoices.map((b) => (
                                 <option key={b} value={b}>
                                   {b}
                                 </option>
                               ))}
-                              <option value="Todas">Todas (Encargado / Rotativo)</option>
+                              <option value="Todas">Todas (Encargado General)</option>
                             </select>
                           </div>
                           <div>

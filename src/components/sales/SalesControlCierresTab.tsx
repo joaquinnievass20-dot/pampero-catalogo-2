@@ -1,19 +1,34 @@
 import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { SalesCashWithdrawalRecord, SalesGeneralRow } from '../../types';
+import { SalesCashWithdrawalRecord, SalesGeneralRow, UserSession } from '../../types';
+import { saveSalesCashWithdrawalsBulk } from '../../services/firebase';
 import {
   formatARS,
   normalizeSalesLocal,
   toSalesDisplayDate,
 } from '../../utils/salesHelpers';
+import {
+  buildConfirmedWithdrawals,
+  canUserConfirmWithdrawal,
+  getCurrentActorEmail,
+  getWithdrawalStatus,
+} from '../../utils/withdrawalHelpers';
+import {
+  ensureBranchOperatorSession,
+  resolveActorDisplayName,
+  useIndividualCollaborators,
+} from '../../utils/staffHelpers';
 import { groupWithdrawalsByDayBranch } from '../../utils/salesCostsSync';
 import {
   Banknote,
   CalendarCheck2,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
   Filter,
+  ShieldCheck,
+  UserCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -22,13 +37,17 @@ interface SalesControlCierresTabProps {
   rows: SalesGeneralRow[];
   branchNames: string[];
   cashWithdrawals?: SalesCashWithdrawalRecord[];
+  userSession?: UserSession;
 }
 
 export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
   rows,
   branchNames,
   cashWithdrawals = [],
+  userSession,
 }) => {
+  const { employees, activeOperator } = useIndividualCollaborators();
+  const [confirmingRetId, setConfirmingRetId] = useState<string | null>(null);
   const localColumns = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
     branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
@@ -74,16 +93,48 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
     [filteredWithdrawals]
   );
 
+  const handleConfirmWithdrawalReceipt = async (w: SalesCashWithdrawalRecord) => {
+    if (!userSession) return;
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu usuario para confirmar que recibiste este retiro de efectivo.'
+    );
+    if (!auth.ok) return;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+    const actorEmail = getCurrentActorEmail(userSession, activeOperator, employees);
+
+    setConfirmingRetId(w.id);
+    try {
+      const updated = buildConfirmedWithdrawals([w], actorName, actorEmail);
+      await saveSalesCashWithdrawalsBulk(
+        updated,
+        `${actorName} confirmó la recepción del retiro de ${formatARS(w.amount)} (${w.local} · ${w.fecha}).`
+      );
+    } finally {
+      setConfirmingRetId(null);
+    }
+  };
+
   const handleExportWithdrawalsXlsx = () => {
-    const wsRows = filteredWithdrawals.map((w) => ({
-      Fecha: w.fecha,
-      Hora: w.hora,
-      Local: w.local,
-      'Quién se lo llevó': w.responsible,
-      Motivo: w.concept,
-      Monto: Number(w.amount) || 0,
-      'Firmado Digitalmente': w.signatureDataUrl ? 'SÍ' : 'NO',
-    }));
+    const wsRows = filteredWithdrawals.map((w) => {
+      const st = getWithdrawalStatus(w);
+      return {
+        'Fecha Retiro': w.fecha,
+        Hora: w.hora,
+        Local: w.local,
+        'Entregado a': w.deliveredTo || '-',
+        'Fecha Entrega': w.deliveredFecha ? `${w.deliveredFecha} ${w.deliveredHora || ''}`.trim() : '-',
+        Motivo: w.concept,
+        Monto: Number(w.amount) || 0,
+        Estado:
+          st === 'confirmado'
+            ? `Confirmado por ${w.confirmedBy || w.deliveredTo || w.responsible}`
+            : st === 'entregado'
+            ? 'Entregado (Falta confirmar)'
+            : 'Pendiente en local',
+      };
+    });
     const ws = XLSX.utils.json_to_sheet(wsRows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Planilla_Retiros');
@@ -347,14 +398,14 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
         </div>
       </div>
 
-      {/* Planilla Histórica Digital de Retiros de Efectivo (con Firma) */}
+      {/* Planilla Histórica Digital de Retiros de Efectivo (Entregas y Confirmaciones) */}
       <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
         <div className="p-3.5 border-b border-[#DCD4C9] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-3">
           <div>
             <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
               <Banknote className="w-4 h-4 text-[#B9522F]" />
               <span>
-                Planilla Digital de Retiros de Efectivo ({filteredWithdrawals.length})
+                Planilla Digital de Retiros de Efectivo y Entregas ({filteredWithdrawals.length})
               </span>
             </h4>
             <p className="text-[11px] text-[#6F6860] mt-0.5">
@@ -378,12 +429,12 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
           <table className="w-full text-left text-[11px]">
             <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] font-black uppercase text-[10px] text-[#18231C] sticky top-0">
               <tr>
-                <th className="py-2 px-3">Fecha / Hora</th>
+                <th className="py-2 px-3">Fecha Retiro</th>
                 <th className="py-2 px-3">Local</th>
-                <th className="py-2 px-3">Quién se lo llevó</th>
+                <th className="py-2 px-3">Entregado a</th>
                 <th className="py-2 px-3">Motivo</th>
                 <th className="py-2 px-3 text-right">Monto</th>
-                <th className="py-2 px-3 text-center">Firma Digital</th>
+                <th className="py-2 px-3">Confirmación</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECE5DC]">
@@ -394,38 +445,70 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredWithdrawals.map((w) => (
-                  <tr key={w.id} className="hover:bg-amber-50/40">
-                    <td className="py-1.5 px-3 font-mono whitespace-nowrap">
-                      <span className="font-bold text-[#18231C]">{w.fecha}</span>
-                      <span className="text-[10px] text-[#6F6860] ml-1.5">{w.hora}</span>
-                    </td>
-                    <td className="py-1.5 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
-                    <td className="py-1.5 px-3 font-semibold text-[#18231C]">{w.responsible}</td>
-                    <td className="py-1.5 px-3 text-[#4A453F]">{w.concept}</td>
-                    <td className="py-1.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
-                      {formatARS(w.amount)}
-                    </td>
-                    <td className="py-1.5 px-3 text-center">
-                      {w.signatureDataUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewWithdrawal(w)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] rounded-xs cursor-pointer"
-                        >
-                          <img
-                            src={w.signatureDataUrl}
-                            alt={`Firma ${w.responsible}`}
-                            className="h-5 w-14 object-contain"
-                          />
-                          <Eye className="w-3 h-3 text-[#6F6860]" />
-                        </button>
-                      ) : (
-                        <span className="text-[10px] text-[#8C827A]">Sin firma</span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                filteredWithdrawals.map((w) => {
+                  const st = getWithdrawalStatus(w);
+                  const canConfirm = Boolean(
+                    userSession && canUserConfirmWithdrawal(w, userSession, activeOperator, employees)
+                  );
+                  return (
+                    <tr key={w.id} className="hover:bg-amber-50/40">
+                      <td className="py-1.5 px-3 font-mono whitespace-nowrap">
+                        <span className="font-bold text-[#18231C]">{w.fecha}</span>
+                        <span className="text-[10px] text-[#6F6860] ml-1.5">{w.hora}</span>
+                      </td>
+                      <td className="py-1.5 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
+                      <td className="py-1.5 px-3 font-semibold text-[#18231C]">
+                        <div>{w.deliveredTo || (st === 'confirmado' ? w.responsible : 'Pendiente en local')}</div>
+                        {w.deliveredFecha && (
+                          <div className="text-[10px] font-mono text-[#6F6860]">
+                            Entregado: {w.deliveredFecha} · {w.deliveredHora || ''}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-1.5 px-3 text-[#4A453F]">{w.concept}</td>
+                      <td className="py-1.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
+                        {formatARS(w.amount)}
+                      </td>
+                      <td className="py-1.5 px-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {st === 'confirmado' ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewWithdrawal(w)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 border border-emerald-300 bg-emerald-50 text-emerald-900 rounded-xs font-bold cursor-pointer"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span>Confirmado por {w.confirmedBy || w.deliveredTo || w.responsible}</span>
+                              <Eye className="w-3 h-3 opacity-60" />
+                            </button>
+                          ) : st === 'entregado' ? (
+                            <>
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xs font-bold">
+                                <UserCheck className="w-3 h-3" />
+                                Esperando confirmación
+                              </span>
+                              {canConfirm && (
+                                <button
+                                  type="button"
+                                  disabled={confirmingRetId === w.id}
+                                  onClick={() => handleConfirmWithdrawalReceipt(w)}
+                                  className="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                                >
+                                  {confirmingRetId === w.id ? '...' : 'Confirmar'}
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#6F6860]">
+                              <Clock className="w-3 h-3" />
+                              En local
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -450,7 +533,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
             <div className="p-4 space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-2 p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Fecha y Hora</span>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Fecha Retiro</span>
                   <span className="font-mono font-bold text-[#18231C]">
                     {previewWithdrawal.fecha} · {previewWithdrawal.hora}
                   </span>
@@ -460,8 +543,10 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   <span className="font-bold text-[#18231C]">{previewWithdrawal.local}</span>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Quién se lo llevó</span>
-                  <span className="font-bold text-[#18231C]">{previewWithdrawal.responsible}</span>
+                  <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Entregado a</span>
+                  <span className="font-bold text-[#18231C]">
+                    {previewWithdrawal.deliveredTo || previewWithdrawal.responsible}
+                  </span>
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Monto</span>
@@ -474,12 +559,18 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   <span className="text-[#18231C]">{previewWithdrawal.concept}</span>
                 </div>
               </div>
-              <div className="border border-[#DCD4C9] rounded-xs p-2 bg-[#FAF8F5]">
-                <img
-                  src={previewWithdrawal.signatureDataUrl}
-                  alt={`Firma de ${previewWithdrawal.responsible}`}
-                  className="w-full h-36 object-contain"
-                />
+              <div className="p-3 bg-emerald-50 border-2 border-emerald-400 rounded-xs flex items-center gap-2.5 text-emerald-950">
+                <ShieldCheck className="w-6 h-6 text-emerald-700 shrink-0" />
+                <div>
+                  <span className="font-black uppercase text-xs block">
+                    Confirmado por {previewWithdrawal.confirmedBy || previewWithdrawal.deliveredTo || previewWithdrawal.responsible}
+                  </span>
+                  <span className="text-[11px] text-emerald-800 font-mono">
+                    {previewWithdrawal.confirmedFecha
+                      ? `${previewWithdrawal.confirmedFecha} · ${previewWithdrawal.confirmedHora || ''}`
+                      : 'Recepción validada'}
+                  </span>
+                </div>
               </div>
               <div className="flex justify-end">
                 <button

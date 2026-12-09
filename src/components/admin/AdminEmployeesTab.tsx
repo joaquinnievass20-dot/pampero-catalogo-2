@@ -139,6 +139,9 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
   const handleApplyLocalPreset = () => {
     setSellerRole('local');
     setIsBranchAccount(true);
+    if (!branch || branch === 'Rotativo' || branch === 'Todas') {
+      setBranch(configuredBranchNames[0] || 'Pampero Maipú');
+    }
     setCrmScope('branch_only');
     setCanControlTasks(false);
     setAllowedTabs(['crm', 'rrhh']);
@@ -150,7 +153,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
     setName('');
     setEmail('');
     setPassword('Pampero2026');
-    setBranch(configuredBranchNames[0] || 'Pampero Maipú');
+    setBranch('Rotativo');
     setSellerName('');
     setSellerRole('vendedor');
     setIsBranchAccount(false);
@@ -583,20 +586,30 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-[#18231C] mb-1">
-                    Sucursal / Local Asignado *
+                    {isBranchAccount ? 'Sucursal de Cuenta Suc. *' : 'Sucursal / Rotación RRHH'}
                   </label>
                   <select
                     value={branch}
                     onChange={(e) => setBranch(e.target.value)}
                     className="w-full px-3 py-2 text-xs bg-[#FAF8F5] rounded-xs border border-[#DCD4C9] outline-none cursor-pointer"
                   >
+                    {!isBranchAccount && (
+                      <option value="Rotativo">Rotativo (según horarios RRHH — sin local fijo)</option>
+                    )}
                     {configuredBranchNames.map((b) => (
                       <option key={b} value={b}>
                         {b}
                       </option>
                     ))}
-                    <option value="Todas">Todas (Supervisor / Gerente)</option>
+                    {!isBranchAccount && (
+                      <option value="Todas">Todas (Supervisor / Gerente)</option>
+                    )}
                   </select>
+                  {!isBranchAccount && (
+                    <span className="text-[10px] text-[#6F6860] block mt-1">
+                      Los colaboradores individuales rotan según la grilla de horarios de RRHH y operan desde las Cuentas Suc.
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -610,21 +623,26 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
                       setSellerRole(next);
                       if (next === 'encargado') {
                         setCrmScope('all');
+                        setIsBranchAccount(false);
                         setBranch('Todas');
                         setCanControlTasks(true);
                       } else if (next === 'local') {
                         setCrmScope('branch_only');
-                        if (branch === 'Todas') setBranch(configuredBranchNames[0] || 'Pampero Maipú');
+                        setIsBranchAccount(true);
+                        if (branch === 'Todas' || branch === 'Rotativo') {
+                          setBranch(configuredBranchNames[0] || 'Pampero Maipú');
+                        }
                         setCanControlTasks(true);
                       } else {
                         setCrmScope('branch_only');
-                        if (branch === 'Todas') setBranch(configuredBranchNames[0] || 'Pampero Maipú');
+                        setIsBranchAccount(false);
+                        setBranch('Rotativo');
                       }
                     }}
                     className="w-full px-3 py-2 text-xs bg-[#FAF8F5] rounded-xs border border-[#DCD4C9] outline-none cursor-pointer font-semibold"
                   >
-                    <option value="vendedor">Colaborador Individual / Vendedor</option>
-                    <option value="local">Cuenta de Local / Encargado de Sucursal</option>
+                    <option value="vendedor">Colaborador Individual / Vendedor (Rotativo)</option>
+                    <option value="local">Cuenta de Local / Sucursal ("Suc.")</option>
                     <option value="encargado">Encargado General (Ve todos los locales)</option>
                   </select>
                 </div>
@@ -685,13 +703,21 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
                 <input
                   type="checkbox"
                   checked={isBranchAccount}
-                  onChange={(e) => setIsBranchAccount(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setIsBranchAccount(checked);
+                    if (checked && (!branch || branch === 'Rotativo' || branch === 'Todas')) {
+                      setBranch(configuredBranchNames[0] || 'Pampero Maipú');
+                    } else if (!checked && sellerRole === 'vendedor') {
+                      setBranch('Rotativo');
+                    }
+                  }}
                   className="mt-0.5 rounded-xs accent-teal-700"
                 />
                 <div className="text-xs text-[#18231C]">
                   <span className="font-bold block">Cuenta de Local / PC Compartida (Suc. Maipú, Luján o Ciudad)</span>
                   <span className="text-[11px] text-[#6F6860]">
-                    Marca esta cuenta como sesión compartida de mostrador/local para solicitar asociar un colaborador individual secundario al cargar visitas, pedidos o tareas.
+                    Centraliza la operación en la PC de sucursal: exige contraseña del colaborador que está en turno según los horarios de RRHH.
                   </span>
                 </div>
               </label>

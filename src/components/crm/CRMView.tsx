@@ -2503,9 +2503,16 @@ export const CRMView: React.FC<CRMViewProps> = ({
               }}
               className="flex-1 overflow-x-auto pb-4"
             >
-              <div 
-                className="grid gap-4 min-w-[1150px]"
-                style={{ gridTemplateColumns: `repeat(${companyColumns.length}, minmax(280px, 1fr))` }}
+              <div
+                className={`grid gap-4 w-full ${
+                  companyColumns.length <= 4 ? 'min-w-[880px]' : 'min-w-[1150px]'
+                }`}
+                style={{
+                  gridTemplateColumns:
+                    companyColumns.length <= 4
+                      ? `repeat(${companyColumns.length}, minmax(0, 1fr))`
+                      : `repeat(${companyColumns.length}, minmax(280px, 1fr))`,
+                }}
               >
                 {companyColumns.map((col) => {
                   const sortDir = colSortDir[col.id] || 'desc';
@@ -2522,7 +2529,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                     <div
                       key={col.id}
                       data-board-col-id={col.id}
-                      className={`rounded-sm border flex flex-col min-h-[520px] transition-colors ${
+                      className={`rounded-sm border flex flex-col min-h-[520px] transition-colors min-w-0 ${
                         isDragOver
                           ? 'border-[#18231C] bg-[#18231C]/5'
                           : 'border-[#DCD4C9] bg-[#ECE5DC]/35'
@@ -2531,15 +2538,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
                       onDragLeave={handleDragLeave}
                       onDrop={(e) => handleDrop(e, col.id as CRMOrderStatus)}
                     >
-                      {/* Clean Column Header */}
-                      <div className="px-3.5 py-2.5 border-b border-[#DCD4C9] rounded-t-sm bg-white space-y-1">
+                      {/* Uniform-Height Column Header */}
+                      <div className="h-[84px] px-3.5 py-2.5 border-b border-[#DCD4C9] rounded-t-sm bg-white flex flex-col justify-between shrink-0">
                         <div className="flex justify-between items-start gap-2">
                           <div className="flex items-start gap-2 min-w-0 flex-1">
                             <span
                               className="w-2.5 h-2.5 rounded-full shrink-0 mt-1"
                               style={{ backgroundColor: col.color }}
                             />
-                            <span className="font-bold text-xs uppercase tracking-wider text-[#18231C] leading-snug break-words">
+                            <span
+                              title={fixUtf8Encoding(col.label)}
+                              className="font-bold text-xs uppercase tracking-wider text-[#18231C] leading-tight line-clamp-2"
+                            >
                               {fixUtf8Encoding(col.label)}
                             </span>
                           </div>
@@ -2570,11 +2580,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
                             </span>
                           </div>
                         </div>
-                        {col.description && (
-                          <p className="text-[10px] text-[#6F6860] leading-snug break-words">
-                            {fixUtf8Encoding(col.description)}
-                          </p>
-                        )}
+                        <p
+                          title={col.description ? fixUtf8Encoding(col.description) : undefined}
+                          className="text-[10px] text-[#6F6860] leading-snug line-clamp-2"
+                        >
+                          {col.description ? fixUtf8Encoding(col.description) : '\u00A0'}
+                        </p>
                       </div>
 
                       {/* Cards */}

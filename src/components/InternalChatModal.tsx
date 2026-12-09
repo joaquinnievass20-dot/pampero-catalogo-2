@@ -174,7 +174,7 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
     // Master Admin always reachable
     upsert({
       id: 'joaquinnievass20@gmail.com',
-      name: 'Administrador Maestro Joaquín Nievas',
+      name: 'Joaquín Nievas',
       email: 'joaquinnievass20@gmail.com',
       role: 'admin',
       subLabel: 'Administrador General',

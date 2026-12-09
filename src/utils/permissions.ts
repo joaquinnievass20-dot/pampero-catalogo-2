@@ -192,6 +192,12 @@ export const SALES_TAB_DEFINITIONS: SalesModuleTabDefinition[] = [
     description: 'Deudas de clientes, liquidación de cobros e historial',
   },
   {
+    key: 'liq_colaborador',
+    label: 'Liq_Colaborador',
+    badge: 'Admin',
+    description: 'Liquidación privada de rentabilidad, amortización USD, comisiones, descuentos e historial de pagos',
+  },
+  {
     key: 'bases',
     label: 'Bases (General / No Venta / Prod.)',
     badge: 'Admin',
@@ -236,7 +242,8 @@ export function getSalesAllowedTabs(userSession: UserSession | null | undefined)
   if (Array.isArray(explicitTabs) && explicitTabs.length > 0) {
     return explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
   }
-  return [...ALL_SALES_TAB_KEYS];
+  // Por seguridad, Liq_Colaborador es solo para Admin salvo habilitación explícita
+  return ALL_SALES_TAB_KEYS.filter((k) => k !== 'liq_colaborador');
 }
 
 /**
@@ -364,22 +371,31 @@ export function canApprovePriceQuotes(
   return sellerRole === 'admin' || sellerRole === 'encargado' || sellerRole === 'local';
 }
 
-export type DashboardHubSectionKey = 'resumen' | 'ventas' | 'costos' | 'crm' | 'catalogo';
+export type DashboardHubSectionKey =
+  | 'resumen'
+  | 'ventas'
+  | 'cotizaciones'
+  | 'costos'
+  | 'crm'
+  | 'rrhh'
+  | 'catalogo';
 
 export function getDashboardsAllowedSections(
   userSession: UserSession | null | undefined
 ): DashboardHubSectionKey[] {
   if (!userSession) return [];
   if (userSession.role === 'admin') {
-    return ['resumen', 'ventas', 'costos', 'crm', 'catalogo'];
+    return ['resumen', 'ventas', 'cotizaciones', 'costos', 'crm', 'rrhh', 'catalogo'];
   }
   if (userSession.role !== 'employee') return [];
 
   const allowed: DashboardHubSectionKey[] = [];
   const salesTabs = getSalesAllowedTabs(userSession);
   if (salesTabs.includes('tableros')) allowed.push('ventas');
+  if (hasPricingAccess(userSession)) allowed.push('cotizaciones');
   if (hasCostsAccess(userSession)) allowed.push('costos');
   if (hasCRMAccess(userSession)) allowed.push('crm');
+  if (hasRRHHAccess(userSession) || canManageRRHH(userSession)) allowed.push('rrhh');
   const panelTabs = getEmployeePanelTabs(userSession);
   if (panelTabs.includes('analytics')) allowed.push('catalogo');
 

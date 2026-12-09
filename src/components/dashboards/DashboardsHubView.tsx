@@ -11,8 +11,15 @@ import {
   LeadVisit,
   PettyCashMovement,
   PriceListItem,
+  PriceQuoteRecord,
+  PricingSupplier,
+  RRHHCheckInRecord,
+  RRHHEmployeeRecord,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
+  SalesCuentaCorrienteRecord,
+  SalesHistorialCobroRecord,
+  SalesLiqColaboradorProfile,
   SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
   SupplierOrder,
@@ -35,13 +42,22 @@ import {
   subscribeToKanbanColumns,
   subscribeToLeadVisits,
   subscribeToPettyCashMovements,
+  subscribeToRRHHCheckIns,
+  subscribeToRRHHLegajos,
   subscribeToSalesAppearanceConfig,
   subscribeToSalesBatches,
   subscribeToSalesCashWithdrawals,
+  subscribeToSalesCuentaCorriente,
+  subscribeToSalesHistorialCobros,
+  subscribeToSalesLiqColaborador,
   subscribeToSalesNoVentas,
   subscribeToSupplierOrders,
 } from '../../services/firebase';
-import { subscribeToPriceListItems } from '../../services/pricingFirebase';
+import {
+  subscribeToPriceListItems,
+  subscribeToPriceQuotes,
+  subscribeToPriceSuppliers,
+} from '../../services/pricingFirebase';
 import {
   DashboardHubSectionKey,
   getDashboardsAllowedSections,
@@ -49,6 +65,7 @@ import {
   hasCostsAccess,
   hasCRMAccess,
   hasPricingAccess,
+  hasRRHHAccess,
   hasSalesAccess,
   resolveEmployeeRecord,
 } from '../../utils/permissions';
@@ -77,22 +94,21 @@ import { PamperoLogo } from '../PamperoLogo';
 import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import { applyOrderedFilter } from '../../utils/customOrderHelpers';
 import { SalesDashboardsTab } from '../sales/SalesDashboardsTab';
-import { CostsChartsSection } from '../costs/CostsChartsSection';
-import { CostsMarginAnalysisTab } from '../costs/CostsMarginAnalysisTab';
-import { CRMOverviewTab } from '../crm/CRMOverviewTab';
-import { AdminAnalyticsTab } from '../admin/AdminAnalyticsTab';
+import { PricingDashboardTab } from './PricingDashboardTab';
+import { RRHHDashboardTab } from './RRHHDashboardTab';
+import { CostsDarkDashboardTab } from './CostsDarkDashboardTab';
+import { CRMDarkDashboardTab } from './CRMDarkDashboardTab';
+import { CatalogDarkDashboardTab } from './CatalogDarkDashboardTab';
 import type { CostsSubTab } from '../costs/CostsHubView';
 import type { CRMTabKey } from '../crm/CRMView';
 import type { AdminTabKey } from '../AdminPanel';
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
   BarChart3,
   Building2,
   Calendar,
-  CheckCircle2,
   ChevronRight,
   Clock,
   FileText,
@@ -102,11 +118,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Percent,
-  Receipt,
   Settings,
   ShoppingBag,
-  TrendingDown,
+  Tag,
   TrendingUp,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -121,6 +137,7 @@ interface DashboardsHubViewProps {
   onOpenCosts?: (tab?: CostsSubTab) => void;
   onOpenCRM?: (tab?: CRMTabKey) => void;
   onOpenPricing?: () => void;
+  onOpenRRHH?: () => void;
   onOpenAdminTab?: (tab: AdminTabKey) => void;
 }
 
@@ -145,6 +162,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   onOpenCosts,
   onOpenCRM,
   onOpenPricing,
+  onOpenRRHH,
   onOpenAdminTab,
 }) => {
   const allowedSections = useMemo(
@@ -174,7 +192,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
 
   // Sub-view for Costos & Márgenes tab
-  const [costsSubMode, setCostsSubMode] = useState<'situacion' | 'margenes'>('situacion');
+  const [costsSubMode, setCostsSubMode] = useState<'situacion' | 'avanzado' | 'margenes'>('situacion');
   const currentMonthStr = new Date().toISOString().slice(0, 7);
   const todayIso = new Date().toISOString().split('T')[0];
   const [dashMonth, setDashMonth] = useState<string>(currentMonthStr);
@@ -191,6 +209,9 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     DEFAULT_SALES_APPEARANCE_CONFIG
   );
   const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
+  const [cuentaCorriente, setCuentaCorriente] = useState<SalesCuentaCorrienteRecord[]>([]);
+  const [historialCobros, setHistorialCobros] = useState<SalesHistorialCobroRecord[]>([]);
+  const [liqProfiles, setLiqProfiles] = useState<SalesLiqColaboradorProfile[]>([]);
 
   const [expenses, setExpenses] = useState<CRMExpense[]>([]);
   const [crmSales, setCrmSales] = useState<CRMSale[]>([]);
@@ -198,6 +219,8 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [pettyCash, setPettyCash] = useState<PettyCashMovement[]>([]);
   const [invoices, setInvoices] = useState<ExpenseInvoiceRecord[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
+  const [priceSuppliers, setPriceSuppliers] = useState<PricingSupplier[]>([]);
 
   const [orders, setOrders] = useState<CRMOrder[]>([]);
   const [visits, setVisits] = useState<LeadVisit[]>([]);
@@ -208,9 +231,22 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [companyColumns, setCompanyColumns] = useState<KanbanColumnConfig[]>(DEFAULT_COMPANY_COLUMNS);
   const [taskColumns, setTaskColumns] = useState<KanbanColumnConfig[]>(DEFAULT_TASK_COLUMNS);
 
-  const needsSalesData = allowedSet.has('ventas') || allowedSet.has('costos') || allowedSet.has('resumen');
+  const [rrhhLegajos, setRrhhLegajos] = useState<RRHHEmployeeRecord[]>([]);
+  const [rrhhCheckIns, setRrhhCheckIns] = useState<RRHHCheckInRecord[]>([]);
+
+  const needsSalesData =
+    allowedSet.has('ventas') ||
+    allowedSet.has('costos') ||
+    allowedSet.has('rrhh') ||
+    allowedSet.has('resumen');
+  const needsPricingData =
+    allowedSet.has('cotizaciones') ||
+    allowedSet.has('costos') ||
+    allowedSet.has('ventas') ||
+    allowedSet.has('resumen');
   const needsCostsData = allowedSet.has('costos') || allowedSet.has('resumen');
   const needsCrmData = allowedSet.has('crm') || allowedSet.has('resumen');
+  const needsRrhhData = allowedSet.has('rrhh') || allowedSet.has('resumen');
 
   useEffect(() => {
     const unsubs: Array<() => void> = [];
@@ -221,28 +257,38 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       })
     );
 
+    unsubs.push(
+      subscribeToSalesAppearanceConfig((cfg) => {
+        if (cfg) {
+          setSalesAppearance({
+            ...DEFAULT_SALES_APPEARANCE_CONFIG,
+            ...cfg,
+            branchColors: {
+              ...DEFAULT_SALES_APPEARANCE_CONFIG.branchColors,
+              ...(cfg.branchColors || {}),
+            },
+            tabLabels: {
+              ...DEFAULT_SALES_APPEARANCE_CONFIG.tabLabels,
+              ...(cfg.tabLabels || {}),
+            },
+          });
+        }
+      })
+    );
+
     if (needsSalesData) {
       unsubs.push(subscribeToSalesBatches(setSalesBatches));
       unsubs.push(subscribeToSalesNoVentas(setSalesNoVentas));
       unsubs.push(subscribeToSalesCashWithdrawals(setCashWithdrawals));
-      unsubs.push(
-        subscribeToSalesAppearanceConfig((cfg) => {
-          if (cfg) {
-            setSalesAppearance({
-              ...DEFAULT_SALES_APPEARANCE_CONFIG,
-              ...cfg,
-              branchColors: {
-                ...DEFAULT_SALES_APPEARANCE_CONFIG.branchColors,
-                ...(cfg.branchColors || {}),
-              },
-              tabLabels: {
-                ...DEFAULT_SALES_APPEARANCE_CONFIG.tabLabels,
-                ...(cfg.tabLabels || {}),
-              },
-            });
-          }
-        })
-      );
+      unsubs.push(subscribeToSalesCuentaCorriente(setCuentaCorriente));
+      unsubs.push(subscribeToSalesHistorialCobros(setHistorialCobros));
+      unsubs.push(subscribeToSalesLiqColaborador(setLiqProfiles));
+    }
+
+    if (needsPricingData) {
+      unsubs.push(subscribeToPriceListItems(setPriceListItems));
+      unsubs.push(subscribeToPriceQuotes(setPriceQuotes));
+      unsubs.push(subscribeToPriceSuppliers(setPriceSuppliers));
     }
 
     if (needsCostsData) {
@@ -251,7 +297,6 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       unsubs.push(subscribeToFinancialChecks(setChecks));
       unsubs.push(subscribeToPettyCashMovements(setPettyCash));
       unsubs.push(subscribeToExpenseInvoices(setInvoices));
-      unsubs.push(subscribeToPriceListItems(setPriceListItems));
     }
 
     if (needsCrmData) {
@@ -283,6 +328,11 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       );
     }
 
+    if (needsRrhhData) {
+      unsubs.push(subscribeToRRHHLegajos(setRrhhLegajos));
+      unsubs.push(subscribeToRRHHCheckIns(setRrhhCheckIns));
+    }
+
     return () => {
       unsubs.forEach((u) => {
         try {
@@ -290,7 +340,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
         } catch {}
       });
     };
-  }, [needsSalesData, needsCostsData, needsCrmData]);
+  }, [needsSalesData, needsPricingData, needsCostsData, needsCrmData, needsRrhhData]);
 
   // Derived branch names
   const branchOptions = useMemo(() => {
@@ -594,6 +644,45 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     };
   }, [userSession, liveBranches, orders, tasks, visits]);
 
+  // Pricing / Cotizaciones quick snapshot for Executive Summary & sidebar badge
+  const pricingSnapshot = useMemo(() => {
+    const pendingApproval = priceQuotes.filter((q) => q.status === 'pendiente_aprobacion').length;
+    const convertedCrm = priceQuotes.filter((q) => q.status === 'crm_enviada').length;
+    const totalQuoted = priceQuotes.reduce((acc, q) => acc + (Number(q.totalGeneral) || 0), 0);
+    const convPct =
+      priceQuotes.length > 0 ? Math.round((convertedCrm / priceQuotes.length) * 1000) / 10 : 0;
+    return {
+      totalQuotes: priceQuotes.length,
+      pendingApproval,
+      convertedCrm,
+      totalQuoted,
+      convPct,
+    };
+  }, [priceQuotes]);
+
+  // RRHH quick snapshot for Executive Summary
+  const rrhhSnapshot = useMemo(() => {
+    const activeStaff = rrhhLegajos.filter((l) => l.status !== 'inactivo');
+    const todayCheckIns = rrhhCheckIns.filter(
+      (c) => (c.dateIso || (c.timestamp || '').slice(0, 10)) === todayIso
+    );
+    const onVacationToday = activeStaff.filter((l) =>
+      (l.vacations || []).some(
+        (v) =>
+          v.status !== 'rechazada' &&
+          v.startDate &&
+          v.endDate &&
+          todayIso >= v.startDate &&
+          todayIso <= v.endDate
+      )
+    ).length;
+    return {
+      activeCount: activeStaff.length,
+      todayCheckInsCount: todayCheckIns.length,
+      onVacationToday,
+    };
+  }, [rrhhLegajos, rrhhCheckIns, todayIso]);
+
   // Theme colors driven live from Panel de Control (isolated Centro de Tableros + shared sidebar fallback)
   const st = theme?.siteTexts || theme?.screenTexts;
   const pageBg = theme?.dashboardsPageBgColor || '#F5F2EC';
@@ -606,11 +695,14 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const headerBg = theme?.dashboardsHeaderBgColor || '#FFFFFF';
   const headerIsDark = isColorDark(headerBg);
   const headerText = theme?.dashboardsHeaderTextColor || (headerIsDark ? '#F5F2EC' : '#18231C');
-  const primaryBtnBg = theme?.dashboardsButtonBg || '#18231C';
-  const primaryBtnText = theme?.dashboardsButtonTextColor || '#FDB813';
   const moduleTitle = st?.dashboardsTitle || 'Centro de Tableros';
   const moduleSubtitle = st?.dashboardsSubtitle || 'Analítica & Control';
   const backBtnLabel = st?.dashboardsBackBtnText || 'Volver al Hub';
+
+  // Unified dark Ventas palette shared across ALL dashboards
+  const darkSurfaceBg = salesAppearance.dashboardBgColor || '#1B1B1B';
+  const darkCardBg = salesAppearance.cardBgColor || '#121212';
+  const darkAccent = salesAppearance.primaryColor || '#FDB813';
 
   interface DashNavItem {
     key: DashboardHubSectionKey;
@@ -634,16 +726,26 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       items.push({
         key: 'ventas',
         label: st?.dashboardsTabVentasText || 'Dashboard Ventas',
-        subtitle: 'Plantillas analíticas, sucursales, vendedores y no ventas',
+        subtitle: 'Plantillas analíticas, sucursales, vendedores, conversión y rotación',
         icon: TrendingUp,
         badge: allSalesRows.length > 0 ? allSalesRows.length : undefined,
+      });
+    }
+    if (allowedSet.has('cotizaciones')) {
+      items.push({
+        key: 'cotizaciones',
+        label: 'Cotizaciones & Precios',
+        subtitle: 'Embudo de presupuestos, aprobaciones, top cotizados y márgenes',
+        icon: Tag,
+        badge:
+          pricingSnapshot.pendingApproval > 0 ? pricingSnapshot.pendingApproval : undefined,
       });
     }
     if (allowedSet.has('costos')) {
       items.push({
         key: 'costos',
         label: st?.dashboardsTabCostosText || 'Costos & Márgenes',
-        subtitle: 'Liquidez, evolución financiera y rentabilidad real por artículo',
+        subtitle: 'Liquidez, punto de equilibrio, flujo 60d, retiros y rentabilidad',
         icon: Wallet,
         badge:
           costsMetrics.overdueInvoicesCount > 0
@@ -655,12 +757,21 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       items.push({
         key: 'crm',
         label: st?.dashboardsTabCrmText || 'Dashboard Gestión / CRM',
-        subtitle: 'Pedidos empresas, visitas comerciales, tareas y alertas',
+        subtitle: 'Lead time Kanban, cobranza de pedidos, proveedores OTIF y visitas',
         icon: Building2,
         badge:
           crmScopeData.activeOrdersCount > 0
             ? crmScopeData.activeOrdersCount
             : undefined,
+      });
+    }
+    if (allowedSet.has('rrhh')) {
+      items.push({
+        key: 'rrhh',
+        label: 'RRHH & Asistencia',
+        subtitle: 'Puntualidad, horas fichadas, productividad por hora y cobertura',
+        icon: Users,
+        badge: rrhhSnapshot.activeCount > 0 ? rrhhSnapshot.activeCount : undefined,
       });
     }
     if (allowedSet.has('catalogo')) {
@@ -680,8 +791,10 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   }, [
     allowedSet,
     allSalesRows.length,
+    pricingSnapshot.pendingApproval,
     costsMetrics.overdueInvoicesCount,
     crmScopeData.activeOrdersCount,
+    rrhhSnapshot.activeCount,
     st?.dashboardsTabResumenText,
     st?.dashboardsTabVentasText,
     st?.dashboardsTabCostosText,
@@ -698,6 +811,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const canJumpCosts = hasCostsAccess(userSession) && Boolean(onOpenCosts);
   const canJumpCRM = hasCRMAccess(userSession) && Boolean(onOpenCRM);
   const canJumpPricing = hasPricingAccess(userSession) && Boolean(onOpenPricing);
+  const canJumpRRHH = hasRRHHAccess(userSession) && Boolean(onOpenRRHH || onOpenAdminTab);
   const canJumpAdmin = hasAdminPanelAccess(userSession) && Boolean(onOpenAdminTab);
 
   const sidebarActiveBg = sidebarIsDark ? '#24352A' : '#ECE5DC';
@@ -707,11 +821,18 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     if (activeSection === 'ventas' && canJumpSales && onOpenSales) {
       return { label: 'Abrir Módulo Venta', action: onOpenSales };
     }
+    if (activeSection === 'cotizaciones' && canJumpPricing && onOpenPricing) {
+      return { label: 'Abrir Precios & Cotizaciones', action: onOpenPricing };
+    }
     if (activeSection === 'costos' && canJumpCosts && onOpenCosts) {
       return { label: 'Abrir Costos & Finanzas', action: () => onOpenCosts('costs') };
     }
     if (activeSection === 'crm' && canJumpCRM && onOpenCRM) {
       return { label: 'Abrir Gestión / CRM', action: () => onOpenCRM('board') };
+    }
+    if (activeSection === 'rrhh' && canJumpRRHH) {
+      if (onOpenRRHH) return { label: 'Abrir Módulo RRHH', action: onOpenRRHH };
+      if (onOpenAdminTab) return { label: 'Abrir RRHH & Horarios', action: () => onOpenAdminTab('rrhh_admin') };
     }
     if (activeSection === 'catalogo' && canJumpAdmin && onOpenAdminTab) {
       return { label: 'Abrir Panel de Control', action: () => onOpenAdminTab('products') };
@@ -964,41 +1085,53 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
         </header>
 
         {/* Scrollable Content Viewport */}
-        <main className="flex-1 overflow-y-scroll min-w-0">
+        <main className="flex-1 overflow-y-scroll min-w-0 dark-chart-surface">
           <div className="p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-6">
           {/* ==============================================================
-              0. RESUMEN GENERAL (Executive multi-area control center)
+              0. RESUMEN GENERAL (Unified Dark Ventas Executive Control Center)
           ============================================================== */}
           {activeSection === 'resumen' && (
-            <div className="space-y-6">
-              {/* Filter bar for monthly summary */}
-              <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+            <div
+              style={{ backgroundColor: darkSurfaceBg }}
+              className="dark-chart-surface text-[#F5F2EC] rounded-xs border border-[#18231C] p-4 sm:p-6 space-y-5 shadow-md"
+            >
+              {/* Header & Monthly/Branch Filters */}
+              <div
+                style={{ backgroundColor: darkCardBg }}
+                className="border border-white/10 rounded-xs p-4 flex flex-wrap items-center justify-between gap-3"
+              >
                 <div>
-                  <h2 className="text-sm font-black uppercase tracking-wider text-[#18231C]">
-                    Tablero Ejecutivo Unificado
+                  <span
+                    style={{ color: darkAccent }}
+                    className="text-[10px] font-black uppercase tracking-[0.2em]"
+                  >
+                    Resumen Ejecutivo Unificado
+                  </span>
+                  <h2 className="text-base sm:text-lg font-display font-bold uppercase tracking-wider text-white mt-0.5">
+                    Pulso Integral de Todas las Áreas
                   </h2>
-                  <p className="text-xs text-[#6F6860] mt-0.5">
-                    Indicadores en tiempo real sincronizados desde Ventas, Costos, Precios y CRM.
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Indicadores en tiempo real sincronizados desde Ventas, Cotizaciones, Costos, CRM, RRHH y Catálogo Web.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-2.5 py-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-[#6F6860]" />
+                  <div className="flex items-center gap-1.5 bg-[#1F1F1F] border border-white/15 rounded-xs px-2.5 py-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-[#FDB813]" />
                     <input
                       type="month"
                       value={dashMonth}
                       onChange={(e) => setDashMonth(e.target.value)}
-                      className="text-xs font-bold text-[#18231C] bg-transparent outline-none cursor-pointer"
+                      className="text-xs font-bold text-white bg-transparent outline-none cursor-pointer [color-scheme:dark]"
                     />
                   </div>
                   <select
                     value={dashBranch}
                     onChange={(e) => setDashBranch(e.target.value)}
-                    className="px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] outline-none cursor-pointer"
+                    className="px-2.5 py-1.5 bg-[#1F1F1F] border border-white/15 rounded-xs text-xs font-bold text-white outline-none cursor-pointer"
                   >
-                    <option value="todas">Todas las sucursales</option>
+                    <option value="todas" className="bg-[#121212]">Todas las sucursales</option>
                     {branchOptions.map((b) => (
-                      <option key={b} value={b}>
+                      <option key={b} value={b} className="bg-[#121212]">
                         {b}
                       </option>
                     ))}
@@ -1006,39 +1139,42 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 </div>
               </div>
 
-              {/* Top KPI Grid — Clickable titles jump directly to each operational module */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              {/* Top Executive Scorecards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
                 {(allowedSet.has('ventas') || allowedSet.has('costos')) && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between">
+                  <div className="bg-[#252525] border border-white/10 rounded-xs p-4 flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       {canJumpSales && onOpenSales ? (
                         <button
                           type="button"
                           onClick={onOpenSales}
                           title="Ir directamente al Módulo Venta"
-                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-[#18231C] hover:text-[#B9522F] cursor-pointer transition-colors"
+                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-neutral-300 hover:text-[#FDB813] cursor-pointer transition-colors"
                         >
                           <span className="group-hover:underline">Ventas del Mes</span>
-                          <ArrowUpRight className="w-3 h-3 text-[#B9522F]" />
+                          <ArrowUpRight className="w-3 h-3 text-[#FDB813]" />
                         </button>
                       ) : (
-                        <span className="text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-neutral-400">
                           Ventas del Mes
                         </span>
                       )}
-                      <TrendingUp className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <TrendingUp className="w-4 h-4 text-[#FDB813] shrink-0" />
                     </div>
-                    <p className="text-xl xl:text-2xl font-black text-[#18231C] tabular-nums mt-2 break-words leading-tight">
+                    <p
+                      style={{ color: darkAccent }}
+                      className="text-xl xl:text-2xl font-black tabular-nums mt-2 break-words leading-tight"
+                    >
                       {formatARS(costsMetrics.totalSales)}
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                      <span className="text-[#6F6860] min-w-0 break-words">
+                    <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="text-neutral-400 min-w-0 break-words">
                         Resultado Op.:{' '}
                         <strong
                           className={
                             costsMetrics.operatingResult >= 0
-                              ? 'text-emerald-700'
-                              : 'text-red-700'
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
                           }
                         >
                           {formatARS(costsMetrics.operatingResult)} ({costsMetrics.marginPct}%)
@@ -1048,7 +1184,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setActiveSection('ventas')}
-                          className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
+                          className="text-[#FDB813] font-bold hover:underline cursor-pointer shrink-0"
                         >
                           Ver tablero
                         </button>
@@ -1058,40 +1194,40 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 )}
 
                 {allowedSet.has('costos') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between min-w-0">
+                  <div className="bg-[#252525] border border-white/10 rounded-xs p-4 flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       {canJumpCosts && onOpenCosts ? (
                         <button
                           type="button"
                           onClick={() => onOpenCosts('costs')}
                           title="Ir directamente a Costos & Finanzas"
-                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-[#18231C] hover:text-[#B9522F] cursor-pointer transition-colors"
+                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-neutral-300 hover:text-[#FDB813] cursor-pointer transition-colors"
                         >
                           <span className="group-hover:underline">Liquidez Neta Proyectada</span>
-                          <ArrowUpRight className="w-3 h-3 text-[#B9522F]" />
+                          <ArrowUpRight className="w-3 h-3 text-[#FDB813]" />
                         </button>
                       ) : (
-                        <span className="text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-neutral-400">
                           Liquidez Neta Proyectada
                         </span>
                       )}
-                      <Landmark className="w-4 h-4 text-[#18231C] shrink-0" />
+                      <Landmark className="w-4 h-4 text-emerald-400 shrink-0" />
                     </div>
                     <p
                       className={`text-xl xl:text-2xl font-black tabular-nums mt-2 break-words leading-tight ${
-                        costsMetrics.netLiquidity >= 0 ? 'text-[#18231C]' : 'text-red-700'
+                        costsMetrics.netLiquidity >= 0 ? 'text-white' : 'text-rose-400'
                       }`}
                     >
                       {formatARS(costsMetrics.netLiquidity)}
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                      <span className="text-[#6F6860] min-w-0 break-words">
+                    <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="text-neutral-400 min-w-0 break-words">
                         Facturas pend.:{' '}
                         <strong
                           className={
                             costsMetrics.overdueInvoicesCount > 0
-                              ? 'text-red-700'
-                              : 'text-[#18231C]'
+                              ? 'text-rose-400'
+                              : 'text-white'
                           }
                         >
                           {costsMetrics.pendingInvoicesCount} (
@@ -1104,7 +1240,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           setCostsSubMode('situacion');
                           setActiveSection('costos');
                         }}
-                        className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
+                        className="text-[#FDB813] font-bold hover:underline cursor-pointer shrink-0"
                       >
                         Detalle
                       </button>
@@ -1112,33 +1248,40 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                   </div>
                 )}
 
-                {allowedSet.has('costos') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between min-w-0">
+                {(allowedSet.has('cotizaciones') || allowedSet.has('costos')) && (
+                  <div className="bg-[#252525] border border-white/10 rounded-xs p-4 flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       {canJumpPricing && onOpenPricing ? (
                         <button
                           type="button"
                           onClick={onOpenPricing}
                           title="Ir directamente a Precios & Cotizaciones"
-                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-[#18231C] hover:text-[#B9522F] cursor-pointer transition-colors"
+                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-neutral-300 hover:text-[#FDB813] cursor-pointer transition-colors"
                         >
-                          <span className="group-hover:underline">Margen Promedio Lista</span>
-                          <ArrowUpRight className="w-3 h-3 text-[#B9522F]" />
+                          <span className="group-hover:underline">Margen Lista & Cotizaciones</span>
+                          <ArrowUpRight className="w-3 h-3 text-[#FDB813]" />
                         </button>
                       ) : (
-                        <span className="text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
-                          Margen Promedio Lista
+                        <span className="text-[10px] font-black uppercase tracking-widest text-neutral-400">
+                          Margen Lista & Cotizaciones
                         </span>
                       )}
-                      <Percent className="w-4 h-4 text-teal-700 shrink-0" />
+                      <Percent className="w-4 h-4 text-sky-400 shrink-0" />
                     </div>
-                    <p className="text-xl xl:text-2xl font-black text-[#18231C] tabular-nums mt-2">
-                      {marginSnapshot.avgMarginPct}%
+                    <p className="text-xl xl:text-2xl font-black text-white tabular-nums mt-2">
+                      {marginSnapshot.avgMarginPct}%{' '}
+                      <span className="text-xs font-bold text-neutral-400">
+                        · {pricingSnapshot.totalQuotes} cotiz.
+                      </span>
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                      <span className="text-[#6F6860]">
-                        {marginSnapshot.lowMarginCount > 0 ? (
-                          <strong className="text-amber-700">
+                    <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="text-neutral-400">
+                        {pricingSnapshot.pendingApproval > 0 ? (
+                          <strong className="text-amber-400">
+                            {pricingSnapshot.pendingApproval} por controlar
+                          </strong>
+                        ) : marginSnapshot.lowMarginCount > 0 ? (
+                          <strong className="text-amber-400">
                             {marginSnapshot.lowMarginCount} art. bajo 20%
                           </strong>
                         ) : (
@@ -1148,52 +1291,56 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setCostsSubMode('margenes');
-                          setActiveSection('costos');
+                          if (allowedSet.has('cotizaciones')) {
+                            setActiveSection('cotizaciones');
+                          } else {
+                            setCostsSubMode('margenes');
+                            setActiveSection('costos');
+                          }
                         }}
-                        className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
+                        className="text-[#FDB813] font-bold hover:underline cursor-pointer shrink-0"
                       >
-                        Ver márgenes
+                        Ver detalle
                       </button>
                     </div>
                   </div>
                 )}
 
                 {allowedSet.has('crm') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between min-w-0">
+                  <div className="bg-[#252525] border border-white/10 rounded-xs p-4 flex flex-col justify-between min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       {canJumpCRM && onOpenCRM ? (
                         <button
                           type="button"
                           onClick={() => onOpenCRM('board')}
                           title="Ir directamente a Gestión / CRM"
-                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-[#18231C] hover:text-[#B9522F] cursor-pointer transition-colors"
+                          className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-neutral-300 hover:text-[#FDB813] cursor-pointer transition-colors"
                         >
                           <span className="group-hover:underline">Pipeline CRM Activo</span>
-                          <ArrowUpRight className="w-3 h-3 text-[#B9522F]" />
+                          <ArrowUpRight className="w-3 h-3 text-[#FDB813]" />
                         </button>
                       ) : (
-                        <span className="text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-neutral-400">
                           Pipeline CRM Activo
                         </span>
                       )}
-                      <Building2 className="w-4 h-4 text-[#B9522F] shrink-0" />
+                      <Building2 className="w-4 h-4 text-[#FDB813] shrink-0" />
                     </div>
-                    <p className="text-xl xl:text-2xl font-black text-[#18231C] tabular-nums mt-2">
+                    <p className="text-xl xl:text-2xl font-black text-white tabular-nums mt-2">
                       {crmScopeData.activeOrdersCount}{' '}
-                      <span className="text-sm font-bold text-[#6F6860]">pedidos</span>
+                      <span className="text-sm font-bold text-neutral-400">pedidos</span>
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                      <span className="text-[#6F6860] min-w-0 break-words">
+                    <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                      <span className="text-neutral-400 min-w-0 break-words">
                         Est.:{' '}
-                        <strong className="text-[#18231C]">
+                        <strong className="text-white">
                           {formatARS(crmScopeData.activeOrdersTotal)}
                         </strong>
                       </span>
                       <button
                         type="button"
                         onClick={() => setActiveSection('crm')}
-                        className="text-[#B9522F] font-bold hover:underline cursor-pointer shrink-0"
+                        className="text-[#FDB813] font-bold hover:underline cursor-pointer shrink-0"
                       >
                         Ver CRM
                       </button>
@@ -1202,59 +1349,117 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 )}
               </div>
 
-              {/* Area Cards — Clicking the Area Title jumps straight to the Operational Module */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* All 6 Area Dashboard Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {allowedSet.has('ventas') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-5 shadow-2xs flex flex-col justify-between gap-4">
+                  <div
+                    style={{ backgroundColor: darkCardBg }}
+                    className="border border-white/10 rounded-xs p-5 flex flex-col justify-between gap-4"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-700">
-                          Área Comercial
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#FDB813]">
+                          Área Comercial · 4 Plantillas
                         </span>
                         {canJumpSales && onOpenSales ? (
                           <button
                             type="button"
                             onClick={onOpenSales}
                             title="Clic para abrir Módulo Venta"
-                            className="group mt-0.5 flex items-center gap-1.5 text-left text-base font-black uppercase text-[#18231C] hover:text-[#B9522F] transition-colors cursor-pointer"
+                            className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
                           >
-                            <span className="group-hover:underline">Ventas & Rendimiento por Local</span>
-                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#B9522F] opacity-80 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                            <span className="group-hover:underline">Ventas, Conversión & Cartera</span>
+                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
                           </button>
                         ) : (
-                          <h3 className="text-base font-black uppercase text-[#18231C] mt-0.5">
-                            Ventas & Rendimiento por Local
+                          <h3 className="text-sm font-black uppercase text-white mt-0.5">
+                            Ventas, Conversión & Cartera
                           </h3>
                         )}
-                        <p className="text-xs text-[#6F6860] mt-1">
-                          {allSalesRows.length.toLocaleString('es-AR')} operaciones cargadas ·{' '}
-                          {salesNoVentas.length.toLocaleString('es-AR')} no ventas registradas ·{' '}
-                          {costsMetrics.periodWithdrawalsCount} retiro(s) firmado(s) ({formatARS(costsMetrics.totalWithdrawalsAmount)}).
+                        <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
+                          {allSalesRows.length.toLocaleString('es-AR')} operaciones ·{' '}
+                          {salesNoVentas.length.toLocaleString('es-AR')} no ventas ·{' '}
+                          {cuentaCorriente.length} facturas Cta Cte ·{' '}
+                          {costsMetrics.periodWithdrawalsCount} retiro(s).
                         </p>
                       </div>
-                      <div className="p-2.5 rounded-xs bg-amber-50 border border-amber-200 text-[#B9522F]">
+                      <div className="p-2.5 rounded-xs bg-[#252525] border border-white/10 text-[#FDB813] shrink-0">
                         <TrendingUp className="w-5 h-5" />
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveSection('ventas')}
-                        style={{ backgroundColor: primaryBtnBg, color: primaryBtnText }}
-                        className="flex-1 px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <BarChart3 className="w-3.5 h-3.5" />
-                        <span>Abrir Dashboard Ventas</span>
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('ventas')}
+                      style={{ backgroundColor: darkAccent, color: '#121212' }}
+                      className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Abrir Dashboard Ventas</span>
+                    </button>
+                  </div>
+                )}
+
+                {allowedSet.has('cotizaciones') && (
+                  <div
+                    style={{ backgroundColor: darkCardBg }}
+                    className="border border-white/10 rounded-xs p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-400">
+                          Área Presupuestos & Listas
+                        </span>
+                        {canJumpPricing && onOpenPricing ? (
+                          <button
+                            type="button"
+                            onClick={onOpenPricing}
+                            title="Clic para abrir Precios & Cotizaciones"
+                            className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
+                          >
+                            <span className="group-hover:underline">Cotizaciones & Precios</span>
+                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
+                          </button>
+                        ) : (
+                          <h3 className="text-sm font-black uppercase text-white mt-0.5">
+                            Cotizaciones & Precios
+                          </h3>
+                        )}
+                        <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
+                          {pricingSnapshot.totalQuotes} cotizaciones ·{' '}
+                          <strong className="text-emerald-400">{pricingSnapshot.convPct}%</strong>{' '}
+                          convertidas a CRM
+                          {pricingSnapshot.pendingApproval > 0 && (
+                            <span className="text-amber-400 font-bold">
+                              {' '}· {pricingSnapshot.pendingApproval} pendiente(s) control
+                            </span>
+                          )}
+                          .
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-xs bg-[#252525] border border-white/10 text-amber-400 shrink-0">
+                        <Tag className="w-5 h-5" />
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('cotizaciones')}
+                      style={{ backgroundColor: darkAccent, color: '#121212' }}
+                      className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Abrir Dashboard Cotizaciones</span>
+                    </button>
                   </div>
                 )}
 
                 {allowedSet.has('costos') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-5 shadow-2xs flex flex-col justify-between gap-4">
+                  <div
+                    style={{ backgroundColor: darkCardBg }}
+                    className="border border-white/10 rounded-xs p-5 flex flex-col justify-between gap-4"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-700">
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-400">
                           Área Financiera
                         </span>
                         {canJumpCosts && onOpenCosts ? (
@@ -1262,147 +1467,200 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                             type="button"
                             onClick={() => onOpenCosts('costs')}
                             title="Clic para abrir Costos & Finanzas"
-                            className="group mt-0.5 flex items-center gap-1.5 text-left text-base font-black uppercase text-[#18231C] hover:text-[#B9522F] transition-colors cursor-pointer"
+                            className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
                           >
-                            <span className="group-hover:underline">Costos, Liquidez & Márgenes</span>
-                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#B9522F] opacity-80 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                            <span className="group-hover:underline">Costos, Equilibrio & Márgenes</span>
+                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
                           </button>
                         ) : (
-                          <h3 className="text-base font-black uppercase text-[#18231C] mt-0.5">
-                            Costos, Liquidez & Márgenes
+                          <h3 className="text-sm font-black uppercase text-white mt-0.5">
+                            Costos, Equilibrio & Márgenes
                           </h3>
                         )}
-                        <p className="text-xs text-[#6F6860] mt-1">
-                          Egresos del mes: <strong>{formatARS(costsMetrics.totalCosts)}</strong> ·
-                          Caja Chica: <strong>{formatARS(costsMetrics.totalPettyCashBalance)}</strong>
+                        <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
+                          Egresos: <strong className="text-white">{formatARS(costsMetrics.totalCosts)}</strong> ·
+                          Caja Chica: <strong className="text-white">{formatARS(costsMetrics.totalPettyCashBalance)}</strong>
                           {costsMetrics.overdueInvoicesCount > 0 && (
-                            <span className="text-red-700 font-bold">
-                              {' '}
-                              · {costsMetrics.overdueInvoicesCount} factura(s) vencida(s)
+                            <span className="text-rose-400 font-bold">
+                              {' '}· {costsMetrics.overdueInvoicesCount} vencida(s)
                             </span>
                           )}
                           .
                         </p>
                       </div>
-                      <div className="p-2.5 rounded-xs bg-emerald-50 border border-emerald-200 text-emerald-800">
+                      <div className="p-2.5 rounded-xs bg-[#252525] border border-white/10 text-emerald-400 shrink-0">
                         <Wallet className="w-5 h-5" />
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCostsSubMode('situacion');
-                          setActiveSection('costos');
-                        }}
-                        style={{ backgroundColor: primaryBtnBg, color: primaryBtnText }}
-                        className="flex-1 px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <BarChart3 className="w-3.5 h-3.5" />
-                        <span>Abrir Dashboard Costos</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCostsSubMode('situacion');
+                        setActiveSection('costos');
+                      }}
+                      style={{ backgroundColor: darkAccent, color: '#121212' }}
+                      className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Abrir Dashboard Costos</span>
+                    </button>
                   </div>
                 )}
 
                 {allowedSet.has('crm') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-5 shadow-2xs flex flex-col justify-between gap-4">
+                  <div
+                    style={{ backgroundColor: darkCardBg }}
+                    className="border border-white/10 rounded-xs p-5 flex flex-col justify-between gap-4"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#B9522F]">
-                          Área Empresas
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-sky-400">
+                          Área Empresas & Proveedores
                         </span>
                         {canJumpCRM && onOpenCRM ? (
                           <button
                             type="button"
                             onClick={() => onOpenCRM('board')}
                             title="Clic para abrir Gestión / CRM"
-                            className="group mt-0.5 flex items-center gap-1.5 text-left text-base font-black uppercase text-[#18231C] hover:text-[#B9522F] transition-colors cursor-pointer"
+                            className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
                           >
                             <span className="group-hover:underline">Gestión Comercial / CRM</span>
-                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#B9522F] opacity-80 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
                           </button>
                         ) : (
-                          <h3 className="text-base font-black uppercase text-[#18231C] mt-0.5">
+                          <h3 className="text-sm font-black uppercase text-white mt-0.5">
                             Gestión Comercial / CRM
                           </h3>
                         )}
-                        <p className="text-xs text-[#6F6860] mt-1">
+                        <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
                           {crmScopeData.activeOrdersCount} pedidos en curso ·{' '}
-                          {crmScopeData.visitsCount} visitas registradas ·{' '}
-                          {crmScopeData.pendingTasksCount} tareas pendientes.
+                          {crmScopeData.visitsCount} visitas ·{' '}
+                          {crmScopeData.pendingTasksCount} tareas pendientes ·{' '}
+                          {supplierOrders.length} pedidos a fábrica.
                         </p>
                       </div>
-                      <div className="p-2.5 rounded-xs bg-orange-50 border border-orange-200 text-[#B9522F]">
+                      <div className="p-2.5 rounded-xs bg-[#252525] border border-white/10 text-sky-400 shrink-0">
                         <Building2 className="w-5 h-5" />
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveSection('crm')}
-                        style={{ backgroundColor: primaryBtnBg, color: primaryBtnText }}
-                        className="flex-1 px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <BarChart3 className="w-3.5 h-3.5" />
-                        <span>Abrir Dashboard CRM</span>
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('crm')}
+                      style={{ backgroundColor: darkAccent, color: '#121212' }}
+                      className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Abrir Dashboard CRM</span>
+                    </button>
+                  </div>
+                )}
+
+                {allowedSet.has('rrhh') && (
+                  <div
+                    style={{ backgroundColor: darkCardBg }}
+                    className="border border-white/10 rounded-xs p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-purple-300">
+                          Área Personal & Turnos
+                        </span>
+                        {canJumpRRHH ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (onOpenRRHH) onOpenRRHH();
+                              else if (onOpenAdminTab) onOpenAdminTab('rrhh_admin');
+                            }}
+                            title="Clic para abrir RRHH"
+                            className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
+                          >
+                            <span className="group-hover:underline">RRHH, Asistencia & Cobertura</span>
+                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
+                          </button>
+                        ) : (
+                          <h3 className="text-sm font-black uppercase text-white mt-0.5">
+                            RRHH, Asistencia & Cobertura
+                          </h3>
+                        )}
+                        <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
+                          {rrhhSnapshot.activeCount} legajos activos ·{' '}
+                          {rrhhSnapshot.todayCheckInsCount} fichajes hoy ·{' '}
+                          {rrhhSnapshot.onVacationToday} en vacaciones hoy.
+                        </p>
+                      </div>
+                      <div className="p-2.5 rounded-xs bg-[#252525] border border-white/10 text-purple-300 shrink-0">
+                        <Users className="w-5 h-5" />
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('rrhh')}
+                      style={{ backgroundColor: darkAccent, color: '#121212' }}
+                      className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Abrir Dashboard RRHH</span>
+                    </button>
                   </div>
                 )}
 
                 {allowedSet.has('catalogo') && (
-                  <div className="bg-white border border-[#DCD4C9] rounded-xs p-5 shadow-2xs flex flex-col justify-between gap-4">
+                  <div
+                    style={{ backgroundColor: darkCardBg }}
+                    className="border border-white/10 rounded-xs p-5 flex flex-col justify-between gap-4"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-blue-700">
-                          Tienda & Catálogo
+                        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-400">
+                          Tienda & Catálogo Web
                         </span>
                         {canJumpAdmin && onOpenAdminTab ? (
                           <button
                             type="button"
                             onClick={() => onOpenAdminTab('products')}
                             title="Clic para abrir Panel de Control"
-                            className="group mt-0.5 flex items-center gap-1.5 text-left text-base font-black uppercase text-[#18231C] hover:text-[#B9522F] transition-colors cursor-pointer"
+                            className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
                           >
                             <span className="group-hover:underline">Analíticas Catálogo Web</span>
-                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#B9522F] opacity-80 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
                           </button>
                         ) : (
-                          <h3 className="text-base font-black uppercase text-[#18231C] mt-0.5">
+                          <h3 className="text-sm font-black uppercase text-white mt-0.5">
                             Analíticas Catálogo Web
                           </h3>
                         )}
-                        <p className="text-xs text-[#6F6860] mt-1">
+                        <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
                           Seguimiento de consultas por WhatsApp, búsquedas de clientes y prendas con mayor interacción.
                         </p>
                       </div>
-                      <div className="p-2.5 rounded-xs bg-blue-50 border border-blue-200 text-blue-800">
+                      <div className="p-2.5 rounded-xs bg-[#252525] border border-white/10 text-cyan-400 shrink-0">
                         <ShoppingBag className="w-5 h-5" />
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setActiveSection('catalogo')}
-                        style={{ backgroundColor: primaryBtnBg, color: primaryBtnText }}
-                        className="flex-1 px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <BarChart3 className="w-3.5 h-3.5" />
-                        <span>Ver Analíticas Web</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('catalogo')}
+                      style={{ backgroundColor: darkAccent, color: '#121212' }}
+                      className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>Ver Analíticas Web</span>
+                    </button>
                   </div>
                 )}
               </div>
 
-              {/* Quick Upcoming Maturities Alert Strip (if user has Costs access) */}
+              {/* Quick Upcoming Maturities Alert Strip (Dark Ventas style) */}
               {allowedSet.has('costos') && costsMetrics.upcomingItems.length > 0 && (
-                <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs">
+                <div
+                  style={{ backgroundColor: darkCardBg }}
+                  className="border border-white/10 rounded-xs p-4"
+                >
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-[#B9522F]" />
-                      <h3 className="text-xs font-black uppercase tracking-wider text-[#18231C]">
+                      <Clock className="w-4 h-4 text-[#FDB813]" />
+                      <h3 className="text-xs font-black uppercase tracking-wider text-white">
                         Próximos Vencimientos (próximos 15 días y vencidos)
                       </h3>
                     </div>
@@ -1410,13 +1668,13 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpenCosts('invoices')}
-                        className="text-[11px] font-bold text-[#B9522F] hover:underline cursor-pointer"
+                        className="text-[11px] font-bold text-[#FDB813] hover:underline cursor-pointer"
                       >
                         Gestionar en Costos →
                       </button>
                     )}
                   </div>
-                  <div className="divide-y divide-[#EFECE6]">
+                  <div className="divide-y divide-white/10">
                     {costsMetrics.upcomingItems.slice(0, 6).map((item) => (
                       <div
                         key={item.id}
@@ -1426,10 +1684,10 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           <span
                             className={`px-1.5 py-0.5 rounded-xs text-[10px] font-black uppercase ${
                               item.days < 0
-                                ? 'bg-red-100 text-red-800'
+                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
                                 : item.days <= 3
-                                  ? 'bg-amber-100 text-amber-900'
-                                  : 'bg-neutral-100 text-[#18231C]'
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                  : 'bg-white/10 text-neutral-200 border border-white/10'
                             }`}
                           >
                             {item.days < 0
@@ -1438,14 +1696,14 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                                 ? 'Hoy'
                                 : `En ${item.days}d`}
                           </span>
-                          <span className="font-semibold text-[#18231C] truncate">
+                          <span className="font-semibold text-white truncate">
                             {item.title}
                           </span>
-                          <span className="text-[11px] text-[#6F6860] hidden sm:inline">
+                          <span className="text-[11px] text-neutral-400 hidden sm:inline">
                             · {item.branch}
                           </span>
                         </div>
-                        <span className="font-black text-[#18231C] tabular-nums">
+                        <span className="font-black text-[#FDB813] tabular-nums">
                           {formatARS(item.amount)}
                         </span>
                       </div>
@@ -1457,7 +1715,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
           )}
 
           {/* ==============================================================
-              1. DASHBOARD VENTAS
+              1. DASHBOARD VENTAS (Plantillas 1, 2, 3 y 4)
           ============================================================== */}
           {activeSection === 'ventas' && allowedSet.has('ventas') && (
             <SalesDashboardsTab
@@ -1465,250 +1723,58 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               noVentas={salesNoVentas}
               branchNames={salesBranchNames}
               appearanceConfig={salesAppearance}
+              cuentaCorriente={cuentaCorriente}
+              historialCobros={historialCobros}
+              liqProfiles={liqProfiles}
+              priceListItems={priceListItems}
             />
           )}
 
           {/* ==============================================================
-              2. DASHBOARD COSTOS & MÁRGENES
+              2. DASHBOARD COTIZACIONES & PRECIOS (Dark Ventas)
           ============================================================== */}
-          {activeSection === 'costos' && allowedSet.has('costos') && (
-            <div className="space-y-5">
-              {/* Sub-mode switcher + filters */}
-              <div className="bg-white border border-[#DCD4C9] rounded-xs p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setCostsSubMode('situacion')}
-                    className={`px-3 py-1.5 rounded-xs text-xs font-black uppercase tracking-wider transition-colors cursor-pointer ${
-                      costsSubMode === 'situacion'
-                        ? 'bg-[#18231C] text-[#FDB813]'
-                        : 'bg-[#FAF8F5] text-[#6F6860] hover:text-[#18231C] border border-[#DCD4C9]'
-                    }`}
-                  >
-                    Situación & Liquidez
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCostsSubMode('margenes')}
-                    className={`px-3 py-1.5 rounded-xs text-xs font-black uppercase tracking-wider transition-colors cursor-pointer ${
-                      costsSubMode === 'margenes'
-                        ? 'bg-[#18231C] text-[#FDB813]'
-                        : 'bg-[#FAF8F5] text-[#6F6860] hover:text-[#18231C] border border-[#DCD4C9]'
-                    }`}
-                  >
-                    Análisis de Márgenes
-                  </button>
-                </div>
-
-                {costsSubMode === 'situacion' && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center gap-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-2.5 py-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-[#6F6860]" />
-                      <input
-                        type="month"
-                        value={dashMonth}
-                        onChange={(e) => setDashMonth(e.target.value)}
-                        className="text-xs font-bold text-[#18231C] bg-transparent outline-none cursor-pointer"
-                      />
-                    </div>
-                    <select
-                      value={dashBranch}
-                      onChange={(e) => setDashBranch(e.target.value)}
-                      className="px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] outline-none cursor-pointer"
-                    >
-                      <option value="todas">Todas las sucursales</option>
-                      {branchOptions.map((b) => (
-                        <option key={b} value={b}>
-                          {b}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              {costsSubMode === 'situacion' ? (
-                <div className="space-y-5">
-                  {/* 4 Financial KPIs */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                    <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs">
-                      <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
-                        <span>Ventas vs Costos</span>
-                        <TrendingUp className="w-4 h-4 text-emerald-700" />
-                      </div>
-                      <p className="text-2xl font-black text-[#18231C] tabular-nums mt-1.5">
-                        {formatARS(costsMetrics.totalSales)}
-                      </p>
-                      <p className="text-[11px] text-[#6F6860] mt-1">
-                        Costos: <strong>{formatARS(costsMetrics.totalCosts)}</strong> (Fijos{' '}
-                        {formatARS(costsMetrics.fixedCosts)})
-                      </p>
-                    </div>
-
-                    <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs">
-                      <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
-                        <span>Resultado Operativo</span>
-                        {costsMetrics.operatingResult >= 0 ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                        ) : (
-                          <TrendingDown className="w-4 h-4 text-red-700" />
-                        )}
-                      </div>
-                      <p
-                        className={`text-2xl font-black tabular-nums mt-1.5 ${
-                          costsMetrics.operatingResult >= 0
-                            ? 'text-emerald-800'
-                            : 'text-red-700'
-                        }`}
-                      >
-                        {formatARS(costsMetrics.operatingResult)}
-                      </p>
-                      <p className="text-[11px] text-[#6F6860] mt-1">
-                        Margen operativo: <strong>{costsMetrics.marginPct}%</strong>
-                      </p>
-                    </div>
-
-                    <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs">
-                      <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
-                        <span>Compromisos Pendientes</span>
-                        <Receipt className="w-4 h-4 text-[#B9522F]" />
-                      </div>
-                      <p className="text-2xl font-black text-[#B9522F] tabular-nums mt-1.5">
-                        {formatARS(
-                          costsMetrics.pendingInvoicesTotal +
-                            costsMetrics.issuedPendingChecks
-                        )}
-                      </p>
-                      <p className="text-[11px] text-[#6F6860] mt-1">
-                        Facturas: {formatARS(costsMetrics.pendingInvoicesTotal)} · Cheques em.:{' '}
-                        {formatARS(costsMetrics.issuedPendingChecks)}
-                      </p>
-                    </div>
-
-                    <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs">
-                      <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-[#6F6860]">
-                        <span>Liquidez Neta Proyectada</span>
-                        <Landmark className="w-4 h-4 text-[#18231C]" />
-                      </div>
-                      <p
-                        className={`text-2xl font-black tabular-nums mt-1.5 ${
-                          costsMetrics.netLiquidity >= 0 ? 'text-[#18231C]' : 'text-red-700'
-                        }`}
-                      >
-                        {formatARS(costsMetrics.netLiquidity)}
-                      </p>
-                      <p className="text-[11px] text-[#6F6860] mt-1">
-                        Caja Chica: {formatARS(costsMetrics.totalPettyCashBalance)} · Cheques
-                        cartera: {formatARS(costsMetrics.receivedActiveChecks)}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Interactive Financial Charts */}
-                  <CostsChartsSection
-                    sales={effectiveSales}
-                    expenses={expenses}
-                    invoices={invoices}
-                    checks={checks}
-                    pettyCash={pettyCash}
-                    branchOptions={branchOptions}
-                    selectedMonth={dashMonth}
-                    selectedBranch={dashBranch}
-                  />
-
-                  {/* Branch Performance + Informative Retiros */}
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div className="lg:col-span-2 bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs overflow-x-auto">
-                      <h3 className="text-xs font-black uppercase tracking-wider text-[#18231C] mb-3">
-                        Desempeño Financiero por Sucursal
-                      </h3>
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr className="border-b border-[#DCD4C9] text-[10px] uppercase tracking-wider text-[#6F6860]">
-                            <th className="text-left py-2 pr-3">Sucursal</th>
-                            <th className="text-right py-2 px-2">Ventas</th>
-                            <th className="text-right py-2 px-2">Costos</th>
-                            <th className="text-right py-2 px-2">Resultado</th>
-                            <th className="text-right py-2 pl-2">Caja Chica</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#EFECE6]">
-                          {costsMetrics.branchRows.map((row) => (
-                            <tr key={row.branch} className="hover:bg-[#FAF8F5]">
-                              <td className="py-2 pr-3 font-bold text-[#18231C]">
-                                {row.branch}
-                              </td>
-                              <td className="py-2 px-2 text-right tabular-nums">
-                                {formatARS(row.sales)}
-                              </td>
-                              <td className="py-2 px-2 text-right tabular-nums text-[#6F6860]">
-                                {formatARS(row.costs)}
-                              </td>
-                              <td
-                                className={`py-2 px-2 text-right font-black tabular-nums ${
-                                  row.result >= 0 ? 'text-emerald-700' : 'text-red-700'
-                                }`}
-                              >
-                                {formatARS(row.result)}
-                              </td>
-                              <td className="py-2 pl-2 text-right tabular-nums">
-                                {formatARS(row.pettyCash)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 shadow-2xs flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <h3 className="text-xs font-black uppercase tracking-wider text-[#18231C]">
-                            Retiros de Efectivo Firmados
-                          </h3>
-                          <span className="px-2 py-0.5 rounded-xs bg-amber-100 text-amber-900 text-[10px] font-black uppercase">
-                            Informativo
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#6F6860]">
-                          Registro de retiros firmados desde Cierre Diario. No descuenta caja ni liquidez.
-                        </p>
-                        <div className="mt-4 p-3 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9]">
-                          <p className="text-[10px] uppercase tracking-wider text-[#6F6860] font-bold">
-                            Total registrado ({dashMonth || 'Histórico'})
-                          </p>
-                          <p className="text-xl font-black text-[#18231C] tabular-nums mt-0.5">
-                            {formatARS(costsMetrics.totalWithdrawalsAmount)}
-                          </p>
-                          <p className="text-[11px] text-[#6F6860] mt-0.5">
-                            {costsMetrics.periodWithdrawalsCount} planilla(s) firmada(s)
-                          </p>
-                        </div>
-                      </div>
-                      {canJumpCosts && onOpenCosts && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenCosts('petty_cash')}
-                          className="mt-4 w-full px-3 py-2 rounded-xs bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <span>Ver Planilla de Retiros</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <CostsMarginAnalysisTab />
-              )}
-            </div>
+          {activeSection === 'cotizaciones' && allowedSet.has('cotizaciones') && (
+            <PricingDashboardTab
+              quotes={priceQuotes}
+              priceListItems={priceListItems}
+              suppliers={priceSuppliers}
+              appearanceConfig={salesAppearance}
+            />
           )}
 
           {/* ==============================================================
-              3. DASHBOARD GESTIÓN / CRM
+              3. DASHBOARD COSTOS & MÁRGENES (Dark Ventas)
+          ============================================================== */}
+          {activeSection === 'costos' && allowedSet.has('costos') && (
+            <CostsDarkDashboardTab
+              key={costsSubMode}
+              sales={effectiveSales}
+              expenses={expenses}
+              invoices={invoices}
+              checks={checks}
+              pettyCash={pettyCash}
+              cuentaCorriente={cuentaCorriente}
+              cashWithdrawals={cashWithdrawals}
+              priceListItems={priceListItems}
+              suppliers={priceSuppliers}
+              branchOptions={branchOptions}
+              dashMonth={dashMonth}
+              dashBranch={dashBranch}
+              onChangeMonth={setDashMonth}
+              onChangeBranch={setDashBranch}
+              initialSubMode={costsSubMode}
+              appearanceConfig={salesAppearance}
+              onOpenPettyCash={
+                canJumpCosts && onOpenCosts ? () => onOpenCosts('petty_cash') : undefined
+              }
+            />
+          )}
+
+          {/* ==============================================================
+              4. DASHBOARD GESTIÓN / CRM (Dark Ventas)
           ============================================================== */}
           {activeSection === 'crm' && allowedSet.has('crm') && (
-            <CRMOverviewTab
+            <CRMDarkDashboardTab
               orders={orders}
               visits={visits}
               tasks={tasks}
@@ -1717,32 +1783,43 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               visitColumns={visitColumns}
               companyColumns={companyColumns}
               taskColumns={taskColumns}
-              crmScope={crmScopeData.scope}
-              assignedBranch={crmScopeData.assignedBranch}
-              assignedSellerName={crmScopeData.assignedSellerName}
-              allowedCrmTabs={crmScopeData.allowedCrmTabs}
-              onNavigateTab={(tab) => {
-                if (onOpenCRM) onOpenCRM(tab);
-              }}
+              branchOptions={branchOptions}
+              appearanceConfig={salesAppearance}
             />
           )}
 
           {/* ==============================================================
-              4. ANALÍTICAS CATÁLOGO WEB
+              5. DASHBOARD RRHH & ASISTENCIA (Dark Ventas)
+          ============================================================== */}
+          {activeSection === 'rrhh' && allowedSet.has('rrhh') && (
+            <RRHHDashboardTab
+              legajos={rrhhLegajos}
+              checkIns={rrhhCheckIns}
+              salesRows={allSalesRows}
+              branches={liveBranches}
+              appearanceConfig={salesAppearance}
+            />
+          )}
+
+          {/* ==============================================================
+              6. ANALÍTICAS CATÁLOGO WEB (Dark Ventas)
           ============================================================== */}
           {activeSection === 'catalogo' && allowedSet.has('catalogo') && (
-            <AdminAnalyticsTab />
+            <CatalogDarkDashboardTab appearanceConfig={salesAppearance} />
           )}
 
           {/* Empty fallback if somehow no sections */}
           {navItems.length === 0 && (
-            <div className="bg-white border border-[#DCD4C9] rounded-xs p-8 text-center space-y-3">
-              <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
-              <h2 className="text-sm font-black uppercase text-[#18231C]">
+            <div
+              style={{ backgroundColor: darkSurfaceBg }}
+              className="border border-white/10 rounded-xs p-8 text-center space-y-3 text-[#F5F2EC]"
+            >
+              <AlertTriangle className="w-8 h-8 text-[#FDB813] mx-auto" />
+              <h2 className="text-sm font-black uppercase text-white">
                 Sin tableros habilitados para tu perfil
               </h2>
-              <p className="text-xs text-[#6F6860]">
-                Solicitá a un administrador acceso a Ventas, Costos, CRM o Panel de Control.
+              <p className="text-xs text-neutral-400">
+                Solicitá a un administrador acceso a Ventas, Cotizaciones, Costos, CRM, RRHH o Panel de Control.
               </p>
             </div>
           )}

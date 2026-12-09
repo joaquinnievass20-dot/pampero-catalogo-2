@@ -79,6 +79,7 @@ export type SalesTabPermissionKey =
   | 'carga_no_venta'
   | 'control_cierres'
   | 'cuenta_corriente'
+  | 'liq_colaborador'
   | 'bases';
 
 export type PricingTabPermissionKey =
@@ -1729,6 +1730,8 @@ export interface SalesBaseProductoItem {
   updatedAt?: string;
 }
 
+export type CashWithdrawalStatus = 'pendiente_entrega' | 'entregado' | 'confirmado';
+
 export interface SalesCashWithdrawalRecord {
   id: string;
   dateIso: string; // YYYY-MM-DD
@@ -1738,7 +1741,21 @@ export interface SalesCashWithdrawalRecord {
   amount: number;
   responsible: string;
   concept: string;
-  signatureDataUrl: string; // PNG base64 compacta de la firma manuscrita
+  signatureDataUrl?: string; // Legacy opcional
+  status?: CashWithdrawalStatus;
+  handoverBatchId?: string; // Agrupa varios retiros entregados juntos al Admin/Encargado
+  deliveredTo?: string; // Admin o Encargado que lo retiró
+  deliveredToEmail?: string; // Email normalizado para notificación directa
+  deliveredBy?: string; // Colaborador del local que realizó la entrega
+  deliveredAtIso?: string;
+  deliveredFecha?: string;
+  deliveredHora?: string;
+  confirmedBy?: string; // Quien confirmó la recepción (reemplaza la firma)
+  confirmedByEmail?: string;
+  confirmedAtIso?: string;
+  confirmedFecha?: string;
+  confirmedHora?: string;
+  confirmationNote?: string;
   syncToPettyCash?: boolean;
   linkedPettyCashId?: string;
   createdBy?: string;
@@ -1848,6 +1865,57 @@ export interface SalesModuleAppearanceConfig {
   noUsarButtonLabel: string;
   registerInvoiceLabel: string;
   registerNoVentaLabel: string;
+  updatedAt?: string;
+}
+
+export interface SalesLiqColaboradorAdvance {
+  id: string;
+  dateIso: string; // YYYY-MM-DD
+  monthIso: string; // YYYY-MM (Mes Imputación)
+  detail: string; // Detalle / Medio de pago
+  amount: number; // Monto Adelantado ARS
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface SalesLiqColaboradorPayment {
+  id: string;
+  paidAtIso: string; // Fecha Pago (YYYY-MM-DD)
+  periodIso: string; // YYYY-MM
+  periodLabel: string; // ej: oct-2026
+  bruto: number; // Rentabilidad + Comisiones
+  descCtaCte: number;
+  descAdelantos: number;
+  descCostosLaborales: number;
+  totalDescuentos: number;
+  netoPagado: number; // Neto Pagado (ARS)
+  medioComprobante: string; // Medio / Comprobante
+  registeredBy?: string;
+  registeredAt: string;
+}
+
+export interface SalesLiqColaboradorProfile {
+  id: string;
+  collaboratorName: string; // ej: Gustavo Sanchez
+  branch: string; // ej: MAIPU
+  sellerMatch: string; // Match contra Base_General.vendedor (ej: GUSTAVO)
+  ctaCteClientMatch: string; // Match contra Cuenta_Corriente.cliente (ej: SANCHEZ, GUSTAVO | GUSTAVO SANCHEZ)
+  periodTitle?: string; // ej: Octubre 2026 - Octubre 2028
+  startMonthIso: string; // ej: 2026-09
+  monthsCount: number; // ej: 26 (sep-2026 a oct-2028)
+  pisoVentasArs: number; // ej: 16000000 (sin IVA)
+  pctSobrePiso: number; // ej: 0.02 (2.0%)
+  pctBajoPiso: number; // ej: 0.005 (0.5%)
+  capitalInicialUsd: number; // ej: 3200
+  comisionNuevaPct: number; // ej: 0.04 (4.0%)
+  comisionViejaPct: number; // ej: 0.01 (1.0%)
+  ivaDivisor: number; // ej: 1.21
+  usdRateFallback: number; // ej: 1624.52
+  monthlyUsdRates: Record<string, number>; // ej: { '2026-09': 1528.86, '2026-10': 1560.34 }
+  monthlyLaborCosts: Record<string, number>; // ej: { '2026-10': 0 } (fila 77 Costos Laborales)
+  clientPortfolioOverrides?: Record<string, 'Nueva' | 'Vieja'>; // Override opcional por cliente empresa
+  advances: SalesLiqColaboradorAdvance[];
+  paymentsHistory: SalesLiqColaboradorPayment[];
   updatedAt?: string;
 }
 
