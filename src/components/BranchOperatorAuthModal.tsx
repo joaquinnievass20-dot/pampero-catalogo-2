@@ -4,16 +4,22 @@ import { BranchLocation, UserSession } from '../types';
 import {
   getActiveOperatorLastActivity,
   getActivePcOperator,
+  getOperatorIdleTimeoutMs,
   isBranchAccountSession,
   OPERATOR_AUTH_REQUEST_EVENT,
   OPERATOR_EXPIRED_EVENT,
-  OPERATOR_IDLE_TIMEOUT_MS,
   OperatorAuthRequestDetail,
   setActivePcOperator,
   touchActivePcOperatorActivity,
+  useBranchOperatorIdleTimeoutSeconds,
   useIndividualCollaborators,
 } from '../utils/staffHelpers';
-import { subscribeToFirestoreBranches, verifyStaffPasswordByNameOrEmail } from '../services/firebase';
+import {
+  subscribeToBranchOperatorSecurityConfig,
+  subscribeToFirestoreBranches,
+  verifyStaffPasswordByNameOrEmail,
+} from '../services/firebase';
+import { formatOperatorIdleTimeoutLabel } from '../utils/branchOperatorTimeout';
 import {
   getBranchScheduledCollaborators,
   resolveBranchSessionLocation,
@@ -27,6 +33,7 @@ interface BranchOperatorAuthModalProps {
 
 export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = ({ userSession }) => {
   const { collaborators, employees, legajos, activeOperator } = useIndividualCollaborators();
+  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
   const isBranchAccount = Boolean(userSession && isBranchAccountSession(userSession, employees));
 
   const [branches, setBranches] = useState<BranchLocation[]>([]);
@@ -41,6 +48,16 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
 
   const pendingQueueRef = useRef<OperatorAuthRequestDetail[]>([]);
   const lastTouchRef = useRef<number>(0);
+
+  // Mantener sincronizado en vivo el tiempo de inactividad configurado en Panel de Control
+  useEffect(() => {
+    const unsub = subscribeToBranchOperatorSecurityConfig(() => {});
+    return () => {
+      try {
+        unsub();
+      } catch {}
+    };
+  }, []);
 
   useEffect(() => {
     if (!isBranchAccount) return;
@@ -149,7 +166,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
     }
   }, [pendingRequest, selectedCollaborator, visibleSelectableNames]);
 
-  // Global activity tracking + 2-minute inactivity auto-lock (ONLY for branch accounts)
+  // Global activity tracking + configurable inactivity auto-lock (ONLY for branch accounts)
   useEffect(() => {
     if (!isBranchAccount) return;
 
@@ -158,13 +175,13 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
       if (!current) return;
       const now = Date.now();
       const last = getActiveOperatorLastActivity();
-      if (last && now - last >= OPERATOR_IDLE_TIMEOUT_MS) {
+      if (last && now - last >= getOperatorIdleTimeoutMs()) {
         setActivePcOperator('');
         window.dispatchEvent(new CustomEvent(OPERATOR_EXPIRED_EVENT));
         setExpiredNotice(true);
         return;
       }
-      if (now - lastTouchRef.current >= 5000) {
+      if (now - lastTouchRef.current >= 2000) {
         lastTouchRef.current = now;
         touchActivePcOperatorActivity();
       }
@@ -174,7 +191,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
       const current = getActivePcOperator();
       if (!current) return;
       const last = getActiveOperatorLastActivity();
-      if (!last || Date.now() - last >= OPERATOR_IDLE_TIMEOUT_MS) {
+      if (!last || Date.now() - last >= getOperatorIdleTimeoutMs()) {
         setActivePcOperator('');
         window.dispatchEvent(new CustomEvent(OPERATOR_EXPIRED_EVENT));
         setExpiredNotice(true);
@@ -191,7 +208,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
     window.addEventListener('focus', checkExpiry);
     document.addEventListener('visibilitychange', checkExpiry);
 
-    const interval = window.setInterval(checkExpiry, 5000);
+    const interval = window.setInterval(checkExpiry, 1000);
 
     return () => {
       activityEvents.forEach((ev) => window.removeEventListener(ev, recordActivity));
@@ -199,7 +216,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
       document.removeEventListener('visibilitychange', checkExpiry);
       window.clearInterval(interval);
     };
-  }, [isBranchAccount]);
+  }, [isBranchAccount, idleTimeoutSeconds]);
 
   // Clear expired notice once someone logs in again
   useEffect(() => {
@@ -267,7 +284,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
               Sesión de colaborador cerrada por inactividad
             </p>
             <p className="text-[11px] text-amber-800 mt-0.5">
-              Pasaron 2 minutos sin actividad. La cuenta del local sigue abierta; validá tu contraseña para continuar operando.
+              Pasaron {formatOperatorIdleTimeoutLabel(idleTimeoutSeconds)} sin actividad. La cuenta del local sigue abierta; validá tu contraseña para continuar operando.
             </p>
           </div>
           <button
@@ -425,7 +442,7 @@ export const BranchOperatorAuthModal: React.FC<BranchOperatorAuthModalProps> = (
                 </div>
                 <p className="text-[10px] text-[#8A8279] mt-1 flex items-center gap-1">
                   <Clock className="w-3 h-3" />
-                  Permanece activo mientras operás y se cierra automáticamente tras 2 minutos sin actividad.
+                  Permanece activo mientras operás y se cierra automáticamente tras {formatOperatorIdleTimeoutLabel(idleTimeoutSeconds)} sin actividad.
                 </p>
               </div>
 

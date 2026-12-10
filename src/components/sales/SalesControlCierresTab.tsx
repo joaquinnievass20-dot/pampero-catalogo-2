@@ -4,9 +4,11 @@ import { SalesCashWithdrawalRecord, SalesGeneralRow, UserSession } from '../../t
 import { saveSalesCashWithdrawalsBulk } from '../../services/firebase';
 import {
   formatARS,
+  formatSalesLocalDisplay,
   normalizeSalesLocal,
   toSalesDisplayDate,
 } from '../../utils/salesHelpers';
+import { formatCompactBranchLabel } from '../../utils/rrhhBranches';
 import {
   canUserConfirmWithdrawal,
   canUserEditWithdrawal,
@@ -40,6 +42,7 @@ import {
 interface SalesControlCierresTabProps {
   rows: SalesGeneralRow[];
   branchNames: string[];
+  branchDisplayNames?: string[];
   cashWithdrawals?: SalesCashWithdrawalRecord[];
   userSession?: UserSession;
 }
@@ -47,9 +50,11 @@ interface SalesControlCierresTabProps {
 export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
   rows,
   branchNames,
+  branchDisplayNames = [],
   cashWithdrawals = [],
   userSession,
 }) => {
+  const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
   const { employees, activeOperator } = useIndividualCollaborators();
   const [withdrawalActionModal, setWithdrawalActionModal] = useState<{
     record: SalesCashWithdrawalRecord;
@@ -119,7 +124,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
       return {
         'Fecha Retiro': w.fecha,
         Hora: w.hora,
-        Local: w.local,
+        Local: displayLocal(w.local),
         'Entregado a': w.deliveredTo || '-',
         'Fecha Entrega': w.deliveredFecha ? `${w.deliveredFecha} ${w.deliveredHora || ''}`.trim() : '-',
         Motivo: w.concept,
@@ -272,7 +277,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
             <option value="TODOS">Todos los locales</option>
             {localColumns.map((loc) => (
               <option key={loc} value={loc}>
-                {loc}
+                {displayLocal(loc)}
               </option>
             ))}
           </select>
@@ -320,7 +325,9 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   return (
                     <tr key={row.key} className="hover:bg-amber-50/40">
                       <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">{row.fecha}</td>
-                      <td className="py-1.5 px-2.5 font-bold text-[#18231C] whitespace-nowrap">{row.local}</td>
+                      <td className="py-1.5 px-2.5 font-bold text-[#18231C] whitespace-nowrap">
+                        {displayLocal(row.local)}
+                      </td>
                       <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.ef)}</td>
                       <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.db)}</td>
                       <td className="py-1.5 px-2 text-right tabular-nums">{formatARS(row.cr)}</td>
@@ -363,8 +370,8 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                 <tr>
                   <th className="py-2 px-2.5">FECHA</th>
                   {localColumns.map((loc) => (
-                    <th key={loc} className="py-2 px-2 text-center">
-                      {loc}
+                    <th key={loc} className="py-2 px-2 text-center" title={displayLocal(loc)}>
+                      {formatCompactBranchLabel(displayLocal(loc), displayLocal(loc))}
                     </th>
                   ))}
                 </tr>
@@ -461,7 +468,9 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                         <span className="font-bold text-[#18231C]">{w.fecha}</span>
                         <span className="text-[10px] text-[#6F6860] ml-1.5">{w.hora}</span>
                       </td>
-                      <td className="py-1.5 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
+                      <td className="py-1.5 px-3 font-bold text-[#18231C] whitespace-nowrap">
+                        {displayLocal(w.local)}
+                      </td>
                       <td className="py-1.5 px-3 font-semibold text-[#18231C]">
                         <div>{w.deliveredTo || (st === 'confirmado' ? w.responsible : 'Pendiente en local')}</div>
                         {w.deliveredFecha && (
@@ -491,7 +500,9 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                             <>
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xs font-bold">
                                 <UserCheck className="w-3 h-3" />
-                                Esperando confirmación
+                                {canConfirm
+                                  ? 'Pendiente de tu confirmación'
+                                  : `Solo confirma ${w.deliveredTo || 'el receptor'}`}
                               </span>
                               {canConfirm && (
                                 <button
@@ -556,7 +567,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Local</span>
-                  <span className="font-bold text-[#18231C]">{previewWithdrawal.local}</span>
+                  <span className="font-bold text-[#18231C]">{displayLocal(previewWithdrawal.local)}</span>
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Entregado a</span>

@@ -97,6 +97,12 @@ export function getActorWithdrawalRoleLabel(
   return 'Local';
 }
 
+const normalizePersonName = (str?: string): string =>
+  normText(str)
+    .replace(/^(?:administrador\s+maestro|administradora?|encargad[oa]\s+general|encargad[oa])\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 export function isWithdrawalAssignedToActor(
   w: SalesCashWithdrawalRecord,
   session: UserSession | null,
@@ -107,22 +113,40 @@ export function isWithdrawalAssignedToActor(
   if (!session) return false;
   if (getWithdrawalStatus(w) !== 'entregado') return false;
 
-  const actorName = normText(resolvedActorName || activeOperator || session.name || '');
+  const actorName = normalizePersonName(resolvedActorName || activeOperator || session.name || '');
   const actorEmail = getCurrentActorEmail(session, activeOperator, employees);
   const targetEmail = String(w.deliveredToEmail || '').toLowerCase().trim();
-  const targetName = normText(w.deliveredTo || w.responsible);
+  const targetRawName = w.deliveredTo || (!w.deliveredBy ? w.responsible : '');
+  const targetName = normalizePersonName(targetRawName);
 
-  if (targetEmail && actorEmail && targetEmail === actorEmail) return true;
-  if (
-    targetName &&
-    actorName &&
-    (targetName === actorName || targetName.includes(actorName) || actorName.includes(targetName))
-  ) {
-    return true;
+  // Si ambos emails existen, exigir coincidencia exacta de email (evita falsos positivos por apellido compartido)
+  if (targetEmail && actorEmail) {
+    return targetEmail === actorEmail;
+  }
+
+  // Si el retiro tiene email asignado y el actor tiene otro email distinto o es una cuenta sin coincidencia,
+  // validar también buscando el empleado por nombre solo si no hay conflicto de email
+  if (targetEmail && !actorEmail && actorName) {
+    const matchedEmp = (employees || []).find(
+      (e) => !e.isBranchAccount && normalizePersonName(e.sellerName || e.name) === actorName
+    );
+    if (matchedEmp?.email) {
+      return matchedEmp.email.toLowerCase().trim() === targetEmail;
+    }
+  }
+
+  // Fallback por nombre completo exacto normalizado (para registros históricos sin deliveredToEmail)
+  if (targetName && actorName) {
+    return targetName === actorName;
   }
   return false;
 }
 
+/**
+ * Regla estricta de confirmación de retiros:
+ * ÚNICAMENTE puede confirmar la persona a la que se le entregó el efectivo (deliveredTo / deliveredToEmail).
+ * Ni quien entrega, ni otros administradores o encargados pueden confirmar por otra persona.
+ */
 export function canUserConfirmWithdrawalCore(
   w: SalesCashWithdrawalRecord,
   session: UserSession | null,
@@ -132,17 +156,13 @@ export function canUserConfirmWithdrawalCore(
 ): boolean {
   if (!session) return false;
   if (getWithdrawalStatus(w) !== 'entregado') return false;
-  if (isWithdrawalAssignedToActor(w, session, activeOperator, employees, resolvedActorName)) {
-    return true;
-  }
-  if (isWithdrawalAdmin(session, activeOperator, employees)) return true;
-  return false;
+  return isWithdrawalAssignedToActor(w, session, activeOperator, employees, resolvedActorName);
 }
 
 /**
  * Reglas de edición de retiros (siempre con historial inmutable):
  * - 'pendiente_entrega': el local antes de entregarlo, Encargado o Administrador.
- * - 'entregado': únicamente quien lo revisa/confirma (receptor asignado o Administrador).
+ * - 'entregado': únicamente la persona receptora asignada que revisa y confirma.
  * - 'confirmado': únicamente Administrador (por auditoría).
  */
 export function canUserEditWithdrawalCore(

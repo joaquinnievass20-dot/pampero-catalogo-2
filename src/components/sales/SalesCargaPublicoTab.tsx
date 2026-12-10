@@ -28,6 +28,7 @@ import {
   DEFAULT_SALES_APPEARANCE_CONFIG,
   extractHoraGraf,
   formatARS,
+  formatSalesLocalDisplay,
   getTodayIsoLocal,
   normalizeSalesLocal,
   parseDragonfishReport,
@@ -78,6 +79,7 @@ import {
 
 interface SalesCargaPublicoTabProps {
   branchNames: string[];
+  branchDisplayNames?: string[];
   batches: SalesBatchRecord[];
   productDict: UnifiedProductDictionary;
   userSession: UserSession;
@@ -88,6 +90,7 @@ interface SalesCargaPublicoTabProps {
 
 export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   branchNames,
+  branchDisplayNames = [],
   batches,
   productDict,
   userSession,
@@ -95,6 +98,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   appearanceConfig = DEFAULT_SALES_APPEARANCE_CONFIG,
   cashWithdrawals = [],
 }) => {
+  const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
   const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
 
@@ -326,10 +330,11 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         : `entrega parcial (${deliveredRecipients || 'en proceso'})`;
 
       const summaryVars: Record<string, string | number> = {
-        local: localNorm,
+        local: displayLocal(localNorm),
         fecha: toSalesDisplayDate(mainDateIso),
         comprobantes: parsed.invoices.length,
         items: parsed.rows.length,
+        articulos: parsed.rows.length,
         efectivo: formatARS(parsed.totals.ef),
         debito: formatARS(parsed.totals.db),
         credito: formatARS(parsed.totals.cr),
@@ -736,7 +741,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 <option value="">Seleccionar sucursal...</option>
                 {localOptions.map((loc) => (
                   <option key={loc} value={loc}>
-                    {loc}
+                    {displayLocal(loc)}
                   </option>
                 ))}
               </select>
@@ -888,7 +893,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
             <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               <span>
-                Vista Previa Detectada: {previewResult.invoices.length} comprobantes · {previewResult.rows.length} ítems ·{' '}
+                Vista Previa Detectada: {previewResult.invoices.length} comprobantes · {previewResult.rows.length} artículos ·{' '}
                 {previewResult.totals.units} prendas
               </span>
             </h4>
@@ -1002,7 +1007,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               <option value="TODOS">Todos los locales</option>
               {localOptions.map((loc) => (
                 <option key={loc} value={loc}>
-                  {loc}
+                  {displayLocal(loc)}
                 </option>
               ))}
             </select>
@@ -1129,7 +1134,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   <option value="">Seleccionar local...</option>
                   {localOptions.map((loc) => (
                     <option key={loc} value={loc}>
-                      {loc}
+                      {displayLocal(loc)}
                     </option>
                   ))}
                 </select>
@@ -1325,7 +1330,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                         <span className="font-bold text-[#18231C]">{w.fecha}</span>
                         <span className="text-[10px] text-[#6F6860] ml-1.5">{w.hora}</span>
                       </td>
-                      <td className="py-2 px-3 font-bold text-[#18231C] whitespace-nowrap">{w.local}</td>
+                      <td className="py-2 px-3 font-bold text-[#18231C] whitespace-nowrap">
+                        {displayLocal(w.local)}
+                      </td>
                       <td className="py-2 px-3 max-w-[230px]">
                         <div className="text-[#18231C] font-semibold truncate" title={w.concept}>
                           {w.concept}
@@ -1364,7 +1371,10 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                                   Entregado a {w.deliveredTo || w.responsible}
                                 </span>
                                 <span className="text-[10px] text-amber-800 font-mono">
-                                  {w.deliveredFecha || w.fecha} · {w.deliveredHora || w.hora} · Esperando confirmación
+                                  {w.deliveredFecha || w.fecha} · {w.deliveredHora || w.hora} ·{' '}
+                                  {canConfirm
+                                    ? 'Pendiente de tu confirmación'
+                                    : `Solo confirma ${w.deliveredTo || 'el receptor'}`}
                                 </span>
                               </div>
                             </div>
@@ -1463,12 +1473,12 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               const total = (b.rows || []).reduce((s, r) => s + (Number(r.total) || 0), 0);
               return (
                 <div key={b.id} className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-black text-[#18231C]">{b.branch}</span>
-                    <span className="text-[10px] font-mono text-[#6F6860]">{toSalesDisplayDate(b.dateIso)}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-[#18231C] truncate">{displayLocal(b.branch)}</span>
+                    <span className="text-[10px] font-mono text-[#6F6860] shrink-0">{toSalesDisplayDate(b.dateIso)}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-[#6F6860]">{b.rows.length} ítems</span>
+                    <span className="text-[11px] text-[#6F6860]">{b.rows.length} artículos</span>
                     <span className="font-black text-emerald-800 tabular-nums">{formatARS(total)}</span>
                   </div>
                 </div>
@@ -1504,7 +1514,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Local</span>
-                  <span className="font-bold text-[#18231C]">{previewWithdrawal.local}</span>
+                  <span className="font-bold text-[#18231C]">{displayLocal(previewWithdrawal.local)}</span>
                 </div>
                 <div>
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Apartado por</span>
@@ -1634,7 +1644,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               <h4 className="font-black text-sm uppercase">⚠️ CIERRE YA CARGADO</h4>
             </div>
             <p className="text-xs text-[#18231C] leading-relaxed">
-              El local <strong>{normalizeSalesLocal(selectedLocal)}</strong> ya tiene un cierre cargado con fecha{' '}
+              El local <strong>{displayLocal(selectedLocal)}</strong> ya tiene un cierre cargado con fecha{' '}
               <strong>{duplicateDateLabel}</strong>.
               <br />
               ¿Deseás cargarlo de todas formas?

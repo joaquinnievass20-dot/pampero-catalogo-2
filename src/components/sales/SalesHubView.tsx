@@ -48,6 +48,7 @@ import {
   resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
+import { getConfiguredBranchNames } from '../../utils/rrhhBranches';
 import { isColorDark } from '../../context/ThemeContext';
 import { PamperoLogo } from '../PamperoLogo';
 import { applyOrderedFilter } from '../../utils/customOrderHelpers';
@@ -218,6 +219,11 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       if (b?.name) set.add(normalizeSalesLocal(b.name));
     });
     return Array.from(set);
+  }, [liveBranches, branches]);
+
+  const configuredBranchDisplayNames = useMemo(() => {
+    const src = liveBranches.length > 0 ? liveBranches : branches;
+    return getConfiguredBranchNames(src);
   }, [liveBranches, branches]);
 
   const allRows = useMemo(() => {
@@ -661,6 +667,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             {activeTab === 'carga_publico' && allowedSet.has('carga_publico') && (
               <SalesCargaPublicoTab
                 branchNames={configuredBranchNames}
+                branchDisplayNames={configuredBranchDisplayNames}
                 batches={batches}
                 productDict={productDict}
                 userSession={userSession}
@@ -682,6 +689,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             {activeTab === 'carga_no_venta' && allowedSet.has('carga_no_venta') && (
               <SalesCargaNoVentaTab
                 branchNames={configuredBranchNames}
+                branchDisplayNames={configuredBranchDisplayNames}
                 noVentas={noVentas}
                 productDict={productDict}
                 userSession={userSession}
@@ -693,6 +701,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               <SalesControlCierresTab
                 rows={allRows}
                 branchNames={configuredBranchNames}
+                branchDisplayNames={configuredBranchDisplayNames}
                 cashWithdrawals={cashWithdrawals}
                 userSession={userSession}
               />
@@ -722,6 +731,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 priceListItems={priceListItems}
                 productDict={productDict}
                 userSession={userSession}
+                branchDisplayNames={configuredBranchDisplayNames}
                 ignoreCreditNotesInDuplicateCheck={parserConfig.ignoreCreditNotesInDuplicateCheck}
               />
             )}

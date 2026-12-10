@@ -1,5 +1,10 @@
 import { initializeApp, getApps, getApp, deleteApp } from 'firebase/app';
 import {
+  clampOperatorIdleTimeoutSeconds,
+  getOperatorIdleTimeoutSeconds,
+  setLocalOperatorIdleTimeoutSeconds,
+} from '../utils/branchOperatorTimeout';
+import {
   getAuth,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -9042,6 +9047,78 @@ export async function purgeSelectedModuleDatasets(
     errors,
   };
 }
+
+// ==========================================
+// SEGURIDAD CUENTAS DE SUCURSAL (TIEMPO DE INACTIVIDAD DE COLABORADOR)
+// ==========================================
+
+export function subscribeToBranchOperatorSecurityConfig(
+  onUpdate: (timeoutSeconds: number) => void
+): () => void {
+  const localCurrent = getOperatorIdleTimeoutSeconds();
+  onUpdate(localCurrent);
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  const docRef = doc(firestoreDb, 'store_config', 'branch_security');
+  try {
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { operatorIdleTimeoutSeconds?: unknown } | undefined;
+        if (data && data.operatorIdleTimeoutSeconds !== undefined && data.operatorIdleTimeoutSeconds !== null) {
+          const clean = setLocalOperatorIdleTimeoutSeconds(
+            clampOperatorIdleTimeoutSeconds(data.operatorIdleTimeoutSeconds)
+          );
+          onUpdate(clean);
+        }
+      },
+      (err) => {
+        console.warn('[BRANCH SECURITY] Listener notice:', err?.message || err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveBranchOperatorIdleTimeoutSeconds(
+  seconds: number,
+  updatedBy?: string
+): Promise<{ success: boolean; seconds: number; error?: string }> {
+  const clean = setLocalOperatorIdleTimeoutSeconds(clampOperatorIdleTimeoutSeconds(seconds));
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) {
+    return { success: true, seconds: clean };
+  }
+
+  try {
+    const docRef = doc(firestoreDb, 'store_config', 'branch_security');
+    await withTimeout(
+      setDoc(
+        docRef,
+        {
+          operatorIdleTimeoutSeconds: clean,
+          updatedAt: new Date().toISOString(),
+          updatedBy: updatedBy || 'admin',
+        },
+        { merge: true }
+      ),
+      8000
+    );
+    return { success: true, seconds: clean };
+  } catch (err: any) {
+    console.warn('[BRANCH SECURITY] Error guardando tiempo de inactividad:', err?.message || err);
+    return {
+      success: false,
+      seconds: clean,
+      error: err?.message || 'Se guardó en este navegador pero falló la sincronización en la nube.',
+    };
+  }
+}
+
 
 
 

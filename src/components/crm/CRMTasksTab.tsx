@@ -30,7 +30,7 @@ import {
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { formatDateTime } from '../../utils/dateUtils';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
-import { branchMatches } from '../../utils/rrhhBranches';
+import { branchMatches, formatCompactBranchLabel } from '../../utils/rrhhBranches';
 import {
   useIndividualCollaborators,
   isBranchAccountSession,
@@ -1559,15 +1559,15 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                                 : theme?.crmCardBorderColor || '#DCD4C9',
                             color: theme?.crmCardTextColor || '#18231C',
                           }}
-                          className={`rounded-sm p-3 border shadow-2xs hover:border-[#18231C] hover:shadow-sm transition-all cursor-grab active:cursor-grabbing group space-y-2 select-none ${
+                          className={`rounded-sm p-3 border shadow-2xs hover:border-[#18231C] hover:shadow-sm transition-all cursor-grab active:cursor-grabbing group space-y-2 select-none overflow-hidden ${
                             dl.kind === 'overdue'
                               ? 'border-rose-300 bg-rose-50/15'
                               : 'bg-white border-[#DCD4C9]'
                           }`}
                         >
                           {/* Line 1: Priority dot + Branch */}
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-[10px] font-bold uppercase text-[#18231C] inline-flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0">
+                            <span className="text-[10px] font-bold uppercase text-[#18231C] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
                               <span
                                 className="w-2 h-2 rounded-full shrink-0"
                                 style={{ backgroundColor: imp.dotColor }}
@@ -1575,8 +1575,11 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                               <span>{imp.shortLabel}</span>
                             </span>
 
-                            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] text-[#6F6860] shrink-0">
-                              {fixUtf8Encoding(task.branch || 'Maipú')}
+                            <span
+                              title={fixUtf8Encoding(task.branch || 'Maipú')}
+                              className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] text-[#6F6860] min-w-0 max-w-full truncate"
+                            >
+                              {formatCompactBranchLabel(fixUtf8Encoding(task.branch || 'Maipú'))}
                             </span>
                           </div>
 
@@ -1651,7 +1654,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                                 const bp = task.branchProgress?.[tb]?.progressPercent ?? 0;
                                 return (
                                   <div key={tb} className="flex items-center justify-between gap-2 text-[10px]">
-                                    <span className="truncate font-semibold text-[#18231C]">{tb}</span>
+                                    <span className="truncate font-semibold text-[#18231C]" title={fixUtf8Encoding(tb)}>
+                                      {formatCompactBranchLabel(fixUtf8Encoding(tb))}
+                                    </span>
                                     <div className="flex items-center gap-1.5 shrink-0">
                                       <div className="w-12 h-1.5 bg-white border border-indigo-200 rounded-full overflow-hidden">
                                         <div

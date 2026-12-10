@@ -69,6 +69,20 @@ function normalizeKnownCase(rawName: string): string {
   return rawName.trim();
 }
 
+/**
+ * Devuelve una etiqueta corta y clara para mostrar en badges de tarjetas Kanban
+ * sin repetir el prefijo "Pampero " cuando ya estamos dentro del sistema Pampero.
+ */
+export function formatCompactBranchLabel(rawName?: string, fallback = 'Maipú'): string {
+  const trimmed = String(rawName || '').trim();
+  if (!trimmed) return fallback;
+  const withoutBrand = trimmed
+    .replace(/^(?:pampero\s*[-–·]?\s*)+/i, '')
+    .replace(/^(?:suc(?:ursal)?\.?\s*)+/i, '')
+    .trim();
+  return withoutBrand || trimmed;
+}
+
 export function getConfiguredBranchList(branches?: BranchLocation[]): BranchLocation[] {
   const source = Array.isArray(branches) && branches.length > 0 ? branches : FALLBACK_BRANCHES;
   const seen = new Set<string>();

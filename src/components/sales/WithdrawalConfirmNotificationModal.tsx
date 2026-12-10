@@ -4,6 +4,7 @@ import { saveSalesCashWithdrawalsBulk } from '../../services/firebase';
 import { formatARS } from '../../utils/salesHelpers';
 import {
   buildConfirmedWithdrawals,
+  canUserConfirmWithdrawal,
   getCurrentActorEmail,
 } from '../../utils/withdrawalHelpers';
 import {
@@ -100,8 +101,19 @@ export const WithdrawalConfirmNotificationModal: React.FC<
     );
     if (!auth.ok) return;
 
-    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
-    const actorEmail = getCurrentActorEmail(userSession, activeOperator, employees);
+    const effectiveOperator = auth.operatorName || activeOperator;
+    const unauthorized = items.find(
+      (w) => !canUserConfirmWithdrawal(w, userSession, effectiveOperator, employees)
+    );
+    if (unauthorized) {
+      setFeedback(
+        `Solo ${unauthorized.deliveredTo || 'la persona a la que se le entregó'} puede confirmar la recepción de este retiro.`
+      );
+      return;
+    }
+
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, effectiveOperator, employees);
+    const actorEmail = getCurrentActorEmail(userSession, effectiveOperator, employees);
     const total = items.reduce((s, w) => s + (Number(w.amount) || 0), 0);
 
     setConfirmingKey(key);

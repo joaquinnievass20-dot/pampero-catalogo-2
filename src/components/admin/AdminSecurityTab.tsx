@@ -15,6 +15,7 @@ import {
   isMasterAdminSession,
 } from '../../services/firebase';
 import { UserSession } from '../../types';
+import { BranchIdleTimeoutCard } from './BranchIdleTimeoutCard';
 
 interface AdminSecurityTabProps {
   triggerSaveNotice: () => void;
@@ -271,6 +272,12 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
           </span>
         </div>
       </div>
+
+      {/* Tiempo de inactividad en Cuentas de Sucursal */}
+      <BranchIdleTimeoutCard
+        updatedBy={userSession?.email || adminEmail}
+        onSaved={() => triggerSaveNotice()}
+      />
 
       {/* Alerts */}
       {errorMessage && (

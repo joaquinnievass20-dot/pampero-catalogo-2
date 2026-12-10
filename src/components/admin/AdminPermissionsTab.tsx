@@ -34,6 +34,9 @@ import {
   Filter,
   RotateCcw,
 } from 'lucide-react';
+import { BranchIdleTimeoutCard } from './BranchIdleTimeoutCard';
+import { useBranchOperatorIdleTimeoutSeconds } from '../../utils/staffHelpers';
+import { formatOperatorIdleTimeoutShort } from '../../utils/branchOperatorTimeout';
 
 interface AdminPermissionsTabProps {
   triggerSaveNotice?: () => void;
@@ -91,6 +94,8 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   const [expandedPanelEmpId, setExpandedPanelEmpId] = useState<string | null>(null);
   const [expandedSalesEmpId, setExpandedSalesEmpId] = useState<string | null>(null);
   const [expandedPricingEmpId, setExpandedPricingEmpId] = useState<string | null>(null);
+  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
+  const idleTimeoutShort = formatOperatorIdleTimeoutShort(idleTimeoutSeconds);
 
   // Filtros de matriz de permisos
   const [searchQuery, setSearchQuery] = useState('');
@@ -590,7 +595,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
       empId,
       updatedEmp,
       nextIsBranch
-        ? `${updatedEmp.name} activada como Cuenta Suc. (exige clave de colaborador cada 2 min)`
+        ? `${updatedEmp.name} activada como Cuenta Suc. (exige clave de colaborador tras ${idleTimeoutShort} sin actividad)`
         : `${updatedEmp.name} configurada como cuenta individual (sin bloqueo de sucursal)`
     );
   };
@@ -660,6 +665,14 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
           </div>
         )}
       </div>
+
+      {/* Configuración editable de tiempo de inactividad para Cuentas de Sucursal */}
+      <BranchIdleTimeoutCard
+        compact
+        onSaved={() => {
+          triggerSaveNotice?.();
+        }}
+      />
 
       {/* Barra de Filtros y Vista de Columnas */}
       <div className="bg-white p-3.5 rounded-xs border border-[#DCD4C9] space-y-3">
@@ -946,7 +959,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                           }`}
                           title={
                             emp.isBranchAccount
-                              ? 'Cuenta Suc. ACTIVA: solicita contraseña de colaborador tras 2 min de inactividad'
+                              ? `Cuenta Suc. ACTIVA: solicita contraseña de colaborador tras ${idleTimeoutShort} de inactividad`
                               : 'Cuenta individual (click para marcar como Cuenta Suc.)'
                           }
                         >

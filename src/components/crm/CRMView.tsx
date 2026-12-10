@@ -125,11 +125,13 @@ import {
 } from '../../utils/permissions';
 import {
   useIndividualCollaborators,
+  useBranchOperatorIdleTimeoutSeconds,
   isBranchAccountSession,
   ensureBranchOperatorSession,
   requestBranchOperatorUnlock,
   resolveActorDisplayName,
 } from '../../utils/staffHelpers';
+import { formatOperatorIdleTimeoutLabel } from '../../utils/branchOperatorTimeout';
 
 interface CRMTabErrorBoundaryProps {
   tabKey: string;
@@ -400,6 +402,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     remainingSeconds,
     lockOperatorNow,
   } = useIndividualCollaborators({ trackCountdown: true });
+  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
   const activeStaffUser = resolveActorDisplayName(userSession, activeOperator, allStaffEmployees);
   const isCurrentBranchAccount = isBranchAccountSession(userSession, allStaffEmployees);
 
@@ -1931,7 +1934,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                     ? 'bg-amber-50 border-amber-400 text-amber-950'
                     : 'bg-emerald-50/70 border-emerald-300 text-[#18231C]'
                 }`}
-                title="Colaborador validado en esta sucursal (se cierra automáticamente tras 2 minutos sin actividad)"
+                title={`Colaborador validado en esta sucursal (se cierra automáticamente tras ${formatOperatorIdleTimeoutLabel(idleTimeoutSeconds)} sin actividad)`}
               >
                 {activeOperator ? (
                   <>

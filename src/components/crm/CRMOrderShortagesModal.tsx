@@ -9,6 +9,10 @@ import {
 } from '../../types';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { getSavedColorCodes, resolveColorDef } from '../../utils/colorUtils';
+import {
+  dedupeSupplierNames,
+  resolveCanonicalSupplierName,
+} from '../../utils/supplierNormalization';
 import { X, Plus, Trash2, PackageX, CheckCircle2, Truck } from 'lucide-react';
 
 interface CRMOrderShortagesModalProps {
@@ -79,11 +83,10 @@ export const CRMOrderShortagesModal: React.FC<CRMOrderShortagesModalProps> = ({
   }, [products, selectedCategory]);
 
   const supplierOptions = useMemo(() => {
-    const merged = new Set<string>([...DEFAULT_SUPPLIERS, ...knownSuppliers.filter(Boolean)]);
-    shortages.forEach((s) => {
-      if (s.supplier) merged.add(s.supplier);
-    });
-    return Array.from(merged);
+    return dedupeSupplierNames(
+      [...knownSuppliers, ...shortages.map((s) => s.supplier)],
+      DEFAULT_SUPPLIERS
+    );
   }, [knownSuppliers, shortages]);
 
   const matchedProduct = useMemo(() => {
@@ -199,7 +202,7 @@ export const CRMOrderShortagesModal: React.FC<CRMOrderShortagesModalProps> = ({
         size: size.trim() || 'U',
         color: color.trim() || 'Estándar',
         quantity: Math.max(1, Number(quantity) || 1),
-        supplier: supplier.trim() || 'Macata',
+        supplier: resolveCanonicalSupplierName(supplier, supplierOptions, 'Macata'),
         status: 'pendiente',
         createdAt: new Date().toISOString(),
         createdBy: activeStaffUser,

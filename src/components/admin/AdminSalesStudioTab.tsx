@@ -1656,10 +1656,10 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                   <div className="bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs p-2.5">
                     <span className="text-[10px] font-black uppercase text-[#6F6860] block">
-                      Facturas / Ítems
+                      Facturas / Artículos
                     </span>
                     <span className="text-sm font-black text-[#18231C]">
-                      {sampleAnalysis.invoices.length} fac. / {sampleAnalysis.rows.length} ítems
+                      {sampleAnalysis.invoices.length} fac. / {sampleAnalysis.rows.length} artículos
                     </span>
                   </div>
                   <div className="bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs p-2.5">

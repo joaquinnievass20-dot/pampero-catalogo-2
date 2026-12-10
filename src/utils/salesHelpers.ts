@@ -13,7 +13,7 @@ import {
 
 export const DEFAULT_CLOSING_SUMMARY_TEMPLATE =
   `¡Cierre de {local} procesado con éxito!\n\n` +
-  `📅 Fecha principal: {fecha} · {comprobantes} comprobantes ({items} ítems)\n\n` +
+  `📅 Fecha principal: {fecha} · {comprobantes} comprobantes ({items} artículos)\n\n` +
   `💰 RESUMEN:\n` +
   `💵 Efectivo: {efectivo}\n` +
   `💳 Débito: {debito}\n` +
@@ -35,7 +35,7 @@ export const CLOSING_SUMMARY_VARIABLES: Array<{ token: string; label: string }> 
   { token: '{local}', label: 'Local' },
   { token: '{fecha}', label: 'Fecha' },
   { token: '{comprobantes}', label: 'Cant. comprobantes' },
-  { token: '{items}', label: 'Cant. ítems' },
+  { token: '{items}', label: 'Cant. artículos' },
   { token: '{efectivo}', label: 'Efectivo' },
   { token: '{debito}', label: 'Débito' },
   { token: '{credito}', label: 'Crédito' },
@@ -52,14 +52,34 @@ export const CLOSING_SUMMARY_VARIABLES: Array<{ token: string; label: string }> 
   { token: '{ctacte_nuevas}', label: 'Facturas a Cta. Cte.' },
 ];
 
+export const normalizeClosingSummaryWording = (template: string): string => {
+  return String(template || '')
+    .replace(/(?<![A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_{])([ií])tems(?![A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_}_])/gi, (match) =>
+      match[0] === match[0].toUpperCase() ? 'Artículos' : 'artículos'
+    )
+    .replace(/(?<![A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_{])([ií])tem(?![A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9_}_])/gi, (match) =>
+      match[0] === match[0].toUpperCase() ? 'Artículo' : 'artículo'
+    );
+};
+
 export const renderClosingSummaryTemplate = (
   template: string,
   values: Record<string, string | number>
 ): string => {
-  return String(template || '').replace(/\{([a-z0-9_]+)\}/gi, (full, key) => {
+  const normalizedValues: Record<string, string | number> = { ...values };
+  if (
+    Object.prototype.hasOwnProperty.call(normalizedValues, 'items') &&
+    !Object.prototype.hasOwnProperty.call(normalizedValues, 'articulos')
+  ) {
+    normalizedValues.articulos = normalizedValues.items;
+  }
+  const interpolated = String(template || '').replace(/\{([a-z0-9_]+)\}/gi, (full, key) => {
     const k = String(key).toLowerCase();
-    return Object.prototype.hasOwnProperty.call(values, k) ? String(values[k]) : full;
+    return Object.prototype.hasOwnProperty.call(normalizedValues, k)
+      ? String(normalizedValues[k])
+      : full;
   });
+  return normalizeClosingSummaryWording(interpolated);
 };
 
 export const DEFAULT_DRAGONFISH_PARSER_CONFIG: DragonfishParserConfig = {
@@ -260,6 +280,58 @@ export const normalizeSalesLocal = (raw?: string): string => {
   if (clean.includes('LUJAN')) return 'LUJAN DE CUYO';
   if (clean.includes('MAIPU')) return 'MAIPU';
   return clean.replace(/^PAMPERO\s+/, '').trim() || clean;
+};
+
+const DEFAULT_CANONICAL_SALES_BRANCHES = [
+  'Pampero Ciudad de Mendoza',
+  'Pampero Luján de Cuyo',
+  'Pampero Maipú',
+];
+
+const toSalesBranchTitleCase = (raw: string): string => {
+  const lowerWords = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y']);
+  return raw
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word, idx) => {
+      if (!word) return '';
+      if (idx > 0 && lowerWords.has(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+};
+
+/**
+ * Sincroniza el texto de "Local" mostrado en Cierres, Retiros y Bases con el nombre oficial
+ * configurado en Sucursales, evitando mezcla de MAYÚSCULAS y minúsculas entre filas.
+ */
+export const formatSalesLocalDisplay = (
+  rawLocal?: string,
+  configuredBranchNames?: string[]
+): string => {
+  const trimmed = String(rawLocal || '').trim();
+  if (!trimmed) return 'General';
+
+  const key = normalizeSalesLocal(trimmed);
+  if (key === 'GENERAL') return 'General';
+
+  const candidates =
+    Array.isArray(configuredBranchNames) && configuredBranchNames.length > 0
+      ? configuredBranchNames
+      : DEFAULT_CANONICAL_SALES_BRANCHES;
+
+  const exactMatch = candidates.find(
+    (name) => Boolean(name?.trim()) && normalizeSalesLocal(name) === key
+  );
+  if (exactMatch) return exactMatch.trim();
+
+  const fallbackMatch = DEFAULT_CANONICAL_SALES_BRANCHES.find(
+    (name) => normalizeSalesLocal(name) === key
+  );
+  if (fallbackMatch) return fallbackMatch;
+
+  return toSalesBranchTitleCase(trimmed);
 };
 
 export const parseArgentineNumber = (val: unknown): number => {

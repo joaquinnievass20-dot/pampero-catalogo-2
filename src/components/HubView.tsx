@@ -6,7 +6,14 @@ import { subscribeToPriceQuotes } from '../services/pricingFirebase';
 import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
-import { useIndividualCollaborators, isBranchAccountSession, requestBranchOperatorUnlock, resolveActorDisplayName } from '../utils/staffHelpers';
+import {
+  useIndividualCollaborators,
+  isBranchAccountSession,
+  requestBranchOperatorUnlock,
+  resolveActorDisplayName,
+  useBranchOperatorIdleTimeoutSeconds,
+} from '../utils/staffHelpers';
+import { formatOperatorIdleTimeoutLabel } from '../utils/branchOperatorTimeout';
 import { getPendingWithdrawalsForUser } from '../utils/withdrawalHelpers';
 import { formatARS } from '../utils/salesHelpers';
 import { WithdrawalConfirmNotificationModal } from './sales/WithdrawalConfirmNotificationModal';
@@ -99,6 +106,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() => hasUnseenSystemUpdate());
   const { collaborators, employees, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators({ trackCountdown: true });
+  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
 
   useEffect(() => {
     const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
@@ -603,7 +611,7 @@ export const HubView: React.FC<HubViewProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <span
                     className="px-2 py-1 rounded-xs bg-white border border-emerald-300 text-emerald-800 font-mono text-[11px] font-bold flex items-center gap-1 tabular-nums"
-                    title="Se cierra automáticamente tras 2 minutos sin actividad"
+                    title={`Se cierra automáticamente tras ${formatOperatorIdleTimeoutLabel(idleTimeoutSeconds)} sin actividad`}
                   >
                     <Clock className="w-3 h-3" />
                     {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, '0')}

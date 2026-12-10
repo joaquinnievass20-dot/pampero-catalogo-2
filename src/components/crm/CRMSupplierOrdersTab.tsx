@@ -21,6 +21,12 @@ import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUti
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { getSavedColorCodes, resolveColorDef } from '../../utils/colorUtils';
 import {
+  dedupeSupplierNames,
+  groupShortagesBySupplierNormalized,
+  resolveCanonicalSupplierName,
+  suppliersMatch,
+} from '../../utils/supplierNormalization';
+import {
   Plus,
   Search,
   Filter,
@@ -195,14 +201,10 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
   const fileInputSupplierRef = React.useRef<HTMLInputElement>(null);
 
   const knownSuppliers = useMemo(() => {
-    const set = new Set<string>(['Macata', 'Pampero Central', 'Calzado Confort', 'Otro']);
-    orders.forEach((o) => {
-      if (o.supplierName) set.add(o.supplierName);
-    });
-    allShortages.forEach((s) => {
-      if (s.supplier) set.add(s.supplier);
-    });
-    return Array.from(set);
+    return dedupeSupplierNames([
+      ...orders.map((o) => o.supplierName),
+      ...allShortages.map((s) => s.supplier),
+    ]);
   }, [orders, allShortages]);
 
   // Catalog helpers for Stock Shortages Planilla modal
@@ -311,7 +313,7 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
       size: stockSize.trim() || 'U',
       color: stockColor.trim() || 'Estándar',
       quantity: Math.max(1, Number(stockQty) || 1),
-      supplier: stockSupplier.trim() || 'Macata',
+      supplier: resolveCanonicalSupplierName(stockSupplier, knownSuppliers, 'Macata'),
       branch: resolveConfiguredBranch(stockBranch, false),
       notes: stockNote.trim() || undefined,
     };
@@ -351,7 +353,7 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
           size: r.size || 'U',
           color: r.color || 'Estándar',
           quantity: Math.max(1, Number(r.quantity) || 1),
-          supplier: r.supplier || 'Macata',
+          supplier: resolveCanonicalSupplierName(r.supplier, knownSuppliers, 'Macata'),
           status: 'pendiente',
           notes: r.notes,
           createdAt: new Date().toISOString(),
@@ -780,7 +782,7 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
     const data: SupplierOrder = {
       id: editingOrder ? editingOrder.id : `SUP-${Date.now().toString().slice(-6)}`,
       orderNumber: orderNumber.trim(),
-      supplierName: supplierName.trim() || 'Macata',
+      supplierName: resolveCanonicalSupplierName(supplierName, knownSuppliers, 'Macata'),
       orderDate,
       estimatedArrivalDate: estimatedArrivalDate || orderDate,
       actualArrivalDate: resolvedActualArrival,
@@ -855,8 +857,7 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
   const filteredOrders = orders.filter((o) => {
     const q = searchQuery.toLowerCase();
     const matchSupplier =
-      supplierFilter === 'todos' ||
-      String(o.supplierName ?? '').toLowerCase() === supplierFilter.toLowerCase();
+      supplierFilter === 'todos' || suppliersMatch(o.supplierName, supplierFilter);
     const matchStatus = statusFilter === 'todos' || o.status === statusFilter;
     const matchSearch =
       !q ||
@@ -866,13 +867,12 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
     return matchSupplier && matchStatus && matchSearch;
   });
 
-  // Filtered & Grouped Shortages by Proveedor
+  // Filtered & Grouped Shortages by Proveedor (insensible a mayúsculas, minúsculas y tildes)
   const groupedShortagesBySupplier = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = allShortages.filter((s) => {
       const matchSup =
-        supplierFilter === 'todos' ||
-        (s.supplier || '').toLowerCase() === supplierFilter.toLowerCase();
+        supplierFilter === 'todos' || suppliersMatch(s.supplier, supplierFilter);
       const matchStatus =
         shortageStatusFilter === 'all' || s.status === shortageStatusFilter;
       const isStock = s.shortageKind === 'stock' || s.orderId === 'STOCK';
@@ -891,16 +891,8 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
       return matchSup && matchStatus && matchOrigin && matchSearch;
     });
 
-    const groups = new Map<string, CRMOrderShortageItem[]>();
-    filtered.forEach((item) => {
-      const supKey = fixUtf8Encoding((item.supplier || 'Sin Proveedor').trim()) || 'Sin Proveedor';
-      const arr = groups.get(supKey) || [];
-      arr.push(item);
-      groups.set(supKey, arr);
-    });
-
-    return Array.from(groups.entries()).sort((a, b) => b[1].length - a[1].length);
-  }, [allShortages, supplierFilter, shortageStatusFilter, shortageOriginFilter, searchQuery]);
+    return groupShortagesBySupplierNormalized(filtered, knownSuppliers);
+  }, [allShortages, supplierFilter, shortageStatusFilter, shortageOriginFilter, searchQuery, knownSuppliers]);
 
   const handleGenerateOrderFromGroup = (supplier: string, items: CRMOrderShortageItem[]) => {
     const pendingInGroup = items.filter((i) => i.status === 'pendiente');

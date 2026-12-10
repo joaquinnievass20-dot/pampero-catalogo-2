@@ -12,6 +12,8 @@ import {
 } from '../../services/firebase';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
+import { useBranchOperatorIdleTimeoutSeconds } from '../../utils/staffHelpers';
+import { formatOperatorIdleTimeoutShort } from '../../utils/branchOperatorTimeout';
 import { 
   Users, 
   Building2, 
@@ -83,6 +85,7 @@ export const INITIAL_REGISTERED_USERS: RegisteredUser[] = [
 
 export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice, branches }) => {
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
+  const idleTimeoutShort = formatOperatorIdleTimeoutShort(useBranchOperatorIdleTimeoutSeconds());
   const branchOptions = useMemo(
     () => (configuredBranchNames.length > 0 ? configuredBranchNames : (branches || []).map((b) => b.name).filter(Boolean)),
     [configuredBranchNames, branches]
@@ -997,7 +1000,7 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                                   ? 'bg-teal-700 border-teal-800 text-white hover:bg-teal-800'
                                   : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-teal-50 hover:border-teal-300 hover:text-teal-900'
                               }`}
-                              title="Activar solo en cuentas compartidas de sucursal (Suc.) para pedir contraseña de colaborador cada 2 min"
+                              title={`Activar solo en cuentas compartidas de sucursal (Suc.) para pedir contraseña de colaborador tras ${idleTimeoutShort} sin actividad`}
                             >
                               <span>Cuenta Suc.</span>
                               <span className={`px-1.5 py-0.2 rounded-xs text-[9px] font-black ${u.isBranchAccount ? 'bg-white text-teal-900' : 'bg-[#DCD4C9]/60 text-[#6F6860]'}`}>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EmployeeAccount, SalesCashWithdrawalRecord, UserSession } from '../types';
 import {
   applyWithdrawalEdit,
+  canUserConfirmWithdrawalCore,
   canUserDeleteWithdrawal,
   canUserEditWithdrawalCore as canUserEditWithdrawal,
   getActorWithdrawalRoleLabel,
@@ -64,6 +65,42 @@ const employees: EmployeeAccount[] = [
     branch: 'Ciudad de Mendoza',
     active: true,
   },
+  {
+    id: 'emp-gustavo',
+    name: 'Gustavo Nievas',
+    sellerName: 'Gustavo Nievas',
+    email: 'gustavo@pampero.com',
+    role: 'employee',
+    allowedTabs: ['sales'],
+    createdAt: '2026-01-01',
+    sellerRole: 'admin',
+    branch: 'Todas',
+    active: true,
+  },
+  {
+    id: 'emp-jeremias',
+    name: 'Jeremías Nievas',
+    sellerName: 'Jeremías Nievas',
+    email: 'jeremias@pampero.com',
+    role: 'employee',
+    allowedTabs: ['sales'],
+    createdAt: '2026-01-01',
+    sellerRole: 'admin',
+    branch: 'Todas',
+    active: true,
+  },
+  {
+    id: 'emp-carolina',
+    name: 'Carolina Gómez',
+    sellerName: 'Carolina Gómez',
+    email: 'carolina@pampero.com',
+    role: 'employee',
+    allowedTabs: ['sales'],
+    createdAt: '2026-01-01',
+    sellerRole: 'encargado',
+    branch: 'Todas',
+    active: true,
+  },
 ];
 
 const branchSession: UserSession = {
@@ -89,6 +126,30 @@ const adminSession: UserSession = {
   role: 'admin',
 };
 
+const gustavoSession: UserSession = {
+  id: 'emp-gustavo',
+  name: 'Gustavo Nievas',
+  email: 'gustavo@pampero.com',
+  role: 'admin',
+  sellerRole: 'admin',
+};
+
+const jeremiasSession: UserSession = {
+  id: 'emp-jeremias',
+  name: 'Jeremías Nievas',
+  email: 'jeremias@pampero.com',
+  role: 'admin',
+  sellerRole: 'admin',
+};
+
+const carolinaSession: UserSession = {
+  id: 'emp-carolina',
+  name: 'Carolina Gómez',
+  email: 'carolina@pampero.com',
+  role: 'employee',
+  sellerRole: 'encargado',
+};
+
 test('delete permission is strictly admin-only (branch staff and encargados cannot delete)', () => {
   assert.equal(canUserDeleteWithdrawal(branchSession, 'Lucas Pérez', employees), false);
   assert.equal(canUserDeleteWithdrawal(encargadoSession, null, employees), false);
@@ -97,10 +158,56 @@ test('delete permission is strictly admin-only (branch staff and encargados cann
   assert.equal(canUserDeleteWithdrawal(branchSession, 'Martín Ruiz', employees), true);
 });
 
-test('edit permissions follow stage rules: local can edit only before delivery, reviewer during entregado, admin anytime', () => {
+test('confirmation is strictly restricted to the recipient (deliveredTo), blocking other admins, encargados, and deliverer', () => {
+  const deliveredToJoaquin = baseWithdrawal({
+    status: 'entregado',
+    createdBy: 'Lucas Pérez',
+    deliveredBy: 'Lucas Pérez',
+    deliveredTo: 'Joaquín Nievas',
+    deliveredToEmail: 'joaquinnievass20@gmail.com',
+  });
+
+  // Solo Joaquín Nievas puede confirmarlo
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToJoaquin, adminSession, null, employees), true);
+  assert.equal(
+    canUserConfirmWithdrawalCore(deliveredToJoaquin, adminSession, null, employees, 'Administrador Maestro Joaquín Nievas'),
+    true
+  );
+
+  // Ni Gustavo Nievas, ni Jeremías Nievas, ni Carolina Gómez, ni quien lo entregó pueden confirmarlo
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToJoaquin, gustavoSession, null, employees), false);
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToJoaquin, jeremiasSession, null, employees), false);
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToJoaquin, carolinaSession, null, employees), false);
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToJoaquin, branchSession, 'Lucas Pérez', employees), false);
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToJoaquin, branchSession, 'Gustavo Nievas', employees), false);
+
+  // Y si se le entregó a Gustavo Nievas, ni Joaquín Nievas (master admin) puede confirmarlo por él
+  const deliveredToGustavo = baseWithdrawal({
+    status: 'entregado',
+    deliveredBy: 'Lucas Pérez',
+    deliveredTo: 'Gustavo Nievas',
+    deliveredToEmail: 'gustavo@pampero.com',
+  });
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToGustavo, gustavoSession, null, employees), true);
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToGustavo, adminSession, null, employees), false);
+  assert.equal(canUserConfirmWithdrawalCore(deliveredToGustavo, jeremiasSession, null, employees), false);
+
+  // Registro legado sin deliveredToEmail: coincide solo por nombre completo exacto (no por apellido compartido)
+  const legacyDeliveredToJoaquin = baseWithdrawal({
+    status: 'entregado',
+    deliveredBy: 'Lucas Pérez',
+    deliveredTo: 'Joaquín Nievas',
+    deliveredToEmail: '',
+  });
+  assert.equal(canUserConfirmWithdrawalCore(legacyDeliveredToJoaquin, adminSession, null, employees), true);
+  assert.equal(canUserConfirmWithdrawalCore(legacyDeliveredToJoaquin, gustavoSession, null, employees), false);
+});
+
+test('edit permissions follow stage rules: local can edit only before delivery, assigned recipient during entregado, admin on confirmado', () => {
   const pending = baseWithdrawal({ status: 'pendiente_entrega' });
   const deliveredToSofia = baseWithdrawal({
     status: 'entregado',
+    deliveredBy: 'Lucas Pérez',
     deliveredTo: 'Sofía Gómez',
     deliveredToEmail: 'sofia@pampero.com',
   });
@@ -116,10 +223,10 @@ test('edit permissions follow stage rules: local can edit only before delivery, 
   assert.equal(canUserEditWithdrawal(pending, encargadoSession, null, employees), true);
   assert.equal(canUserEditWithdrawal(pending, adminSession, null, employees), true);
 
-  // Entregado: local ya NO puede editar; sí pueden el receptor asignado (Sofía) y el Admin
+  // Entregado: únicamente el receptor asignado (Sofía) puede revisar/corregir antes de confirmar
   assert.equal(canUserEditWithdrawal(deliveredToSofia, branchSession, 'Lucas Pérez', employees), false);
   assert.equal(canUserEditWithdrawal(deliveredToSofia, encargadoSession, null, employees), true);
-  assert.equal(canUserEditWithdrawal(deliveredToSofia, adminSession, null, employees), true);
+  assert.equal(canUserEditWithdrawal(deliveredToSofia, adminSession, null, employees), false);
 
   // Confirmado: solo Admin puede corregir por auditoría
   assert.equal(canUserEditWithdrawal(confirmed, branchSession, 'Lucas Pérez', employees), false);

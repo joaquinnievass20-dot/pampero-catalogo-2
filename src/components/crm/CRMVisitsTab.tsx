@@ -51,7 +51,7 @@ import { exportVisitsToExcel, importVisitsFromExcel } from '../../utils/kanbanEx
 import { normalizeLeadVisit } from '../../utils/crmNormalizers';
 import { CRMObservationsModal } from './CRMObservationsModal';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
-import { branchMatches } from '../../utils/rrhhBranches';
+import { branchMatches, formatCompactBranchLabel } from '../../utils/rrhhBranches';
 import {
   useIndividualCollaborators,
   isBranchAccountName,
@@ -1238,16 +1238,19 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                           className="bg-white rounded-sm p-3 border border-[#DCD4C9] hover:border-[#18231C] shadow-2xs hover:shadow-sm transition-all cursor-grab active:cursor-grabbing group space-y-2 overflow-hidden"
                         >
                           {/* Line 1: Tracking Code + Branch */}
-                          <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0">
                             {visit.trackingCode ? (
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813]">
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] shrink-0 whitespace-nowrap">
                                 {visit.trackingCode}
                               </span>
                             ) : (
-                              <span className="text-[10px] text-[#8C827A] font-medium">Visita</span>
+                              <span className="text-[10px] text-[#8C827A] font-medium shrink-0">Visita</span>
                             )}
-                            <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] text-[#6F6860] shrink-0">
-                              {fixUtf8Encoding(visit.branch || 'Maipú')}
+                            <span
+                              title={fixUtf8Encoding(visit.branch || 'Maipú')}
+                              className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] text-[#6F6860] min-w-0 max-w-full truncate"
+                            >
+                              {formatCompactBranchLabel(fixUtf8Encoding(visit.branch || 'Maipú'))}
                             </span>
                           </div>
 

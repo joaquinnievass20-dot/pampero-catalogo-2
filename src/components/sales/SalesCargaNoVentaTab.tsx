@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import * as XLSX from 'xlsx';
 import { SalesModuleAppearanceConfig, SalesNoVentaRecord, UserSession } from '../../types';
-import { saveSalesNoVenta, deleteSalesNoVenta } from '../../services/firebase';
+import { saveSalesNoVenta, saveSalesNoVentasBulk, deleteSalesNoVenta } from '../../services/firebase';
 import {
+  formatSalesLocalDisplay,
   getTodayIsoLocal,
   normalizeSalesLocal,
   SALES_NO_VENTA_REASONS,
@@ -9,15 +11,17 @@ import {
   toSalesDisplayDate,
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
+import { parseNoVentasMatrix } from '../../utils/noVentasImport';
 import {
   ensureBranchOperatorSession,
   resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
-import { AlertTriangle, CheckCircle2, ClipboardList, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, Trash2, Upload } from 'lucide-react';
 
 interface SalesCargaNoVentaTabProps {
   branchNames: string[];
+  branchDisplayNames?: string[];
   noVentas: SalesNoVentaRecord[];
   productDict: UnifiedProductDictionary;
   userSession: UserSession;
@@ -26,12 +30,16 @@ interface SalesCargaNoVentaTabProps {
 
 export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
   branchNames,
+  branchDisplayNames = [],
   noVentas,
   productDict,
   userSession,
   appearanceConfig,
 }) => {
+  const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
 
   const localOptions = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
@@ -126,6 +134,43 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
     }
   };
 
+  const handleImportNoVentasExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    setToastMsg(null);
+    setIsImporting(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
+      const actorName = resolveActorDisplayName(userSession, activeOperator, employees);
+      const { records } = parseNoVentasMatrix(raw, {
+        createdBy: actorName || userSession.email || 'Importación Excel',
+        productDictByCode: productDict.byCode,
+      });
+      if (records.length === 0) {
+        setErrorMsg(
+          'No se detectaron registros válidos de No Venta en el archivo. Verificá columnas como FECHA, LOCAL, VENDEDOR, SECTOR y RAZÓN.'
+        );
+        return;
+      }
+      const res = await saveSalesNoVentasBulk(records);
+      if (res && res.success === false) {
+        setErrorMsg(`Error importando No Ventas: ${res.error || 'Error desconocido'}`);
+        return;
+      }
+      setToastMsg(`✔️ Se importaron ${records.length} registros de No Venta desde Excel.`);
+      setTimeout(() => setToastMsg(null), 5000);
+    } catch (err: any) {
+      setErrorMsg(`Error leyendo Excel: ${err?.message || String(err)}`);
+    } finally {
+      setIsImporting(false);
+      if (importFileRef.current) importFileRef.current.value = '';
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
       {/* Formulario estilo Foto 3 */}
@@ -160,7 +205,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
               <option value="">Seleccionar sucursal...</option>
               {localOptions.map((loc) => (
                 <option key={loc} value={loc}>
-                  {loc}
+                  {displayLocal(loc)}
                 </option>
               ))}
             </select>
@@ -280,11 +325,29 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
 
       {/* Últimos registros cargados */}
       <div className="lg:col-span-3 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col overflow-hidden">
-        <div className="p-4 border-b border-[#DCD4C9] bg-[#FAF8F5] flex items-center justify-between">
+        <div className="p-4 border-b border-[#DCD4C9] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-2">
           <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
             <ClipboardList className="w-4 h-4 text-[#B9522F]" />
             <span>Últimos Registros de No Venta ({noVentas.length})</span>
           </h4>
+          <div className="flex items-center gap-2">
+            <input
+              ref={importFileRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleImportNoVentasExcel}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={isImporting}
+              onClick={() => importFileRef.current?.click()}
+              className="px-3 py-1.5 bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{isImporting ? 'Importando...' : 'Importar Excel'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto flex-1 max-h-[460px]">
@@ -306,7 +369,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
                   <td className="py-2 px-3 whitespace-nowrap font-mono">
                     {nv.fecha} <span className="text-[#6F6860]">{nv.hora}</span>
                   </td>
-                  <td className="py-2 px-3 font-bold text-[#18231C]">{nv.local}</td>
+                  <td className="py-2 px-3 font-bold text-[#18231C]">{displayLocal(nv.local)}</td>
                   <td className="py-2 px-3">{nv.vendedor}</td>
                   <td className="py-2 px-3">
                     {nv.codigo && <span className="font-mono text-[10px] text-[#6F6860] mr-1">[{nv.codigo}]</span>}

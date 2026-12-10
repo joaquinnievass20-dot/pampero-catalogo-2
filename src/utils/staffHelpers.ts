@@ -2,13 +2,28 @@ import { useEffect, useMemo, useState } from 'react';
 import { EmployeeAccount, RRHHEmployeeRecord, Seller, UserSession } from '../types';
 import { subscribeToFirestoreEmployees, subscribeToRRHHLegajos } from '../services/firebase';
 import { fixUtf8Encoding } from './encodingUtils';
+import {
+  BRANCH_OPERATOR_TIMEOUT_STORAGE_KEY,
+  DEFAULT_OPERATOR_IDLE_TIMEOUT_SECONDS,
+  OPERATOR_TIMEOUT_CHANGED_EVENT,
+  getOperatorIdleTimeoutMs,
+  getOperatorIdleTimeoutSeconds,
+} from './branchOperatorTimeout';
 
 export const ACTIVE_OPERATOR_STORAGE_KEY = 'pampero_active_pc_operator';
 export const ACTIVE_OPERATOR_LAST_ACTIVITY_KEY = 'pampero_active_pc_operator_last_active';
-export const OPERATOR_IDLE_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutos de inactividad
+export const OPERATOR_IDLE_TIMEOUT_MS = DEFAULT_OPERATOR_IDLE_TIMEOUT_SECONDS * 1000;
 export const OPERATOR_CHANGED_EVENT = 'pampero-operator-changed';
 export const OPERATOR_AUTH_REQUEST_EVENT = 'pampero-operator-auth-request';
 export const OPERATOR_EXPIRED_EVENT = 'pampero-operator-expired';
+
+export {
+  BRANCH_OPERATOR_TIMEOUT_STORAGE_KEY,
+  DEFAULT_OPERATOR_IDLE_TIMEOUT_SECONDS,
+  OPERATOR_TIMEOUT_CHANGED_EVENT,
+  getOperatorIdleTimeoutMs,
+  getOperatorIdleTimeoutSeconds,
+};
 
 export interface OperatorAuthRequestDetail {
   preferredCollaborator?: string;
@@ -109,7 +124,7 @@ export function isActivePcOperatorValid(): boolean {
   if (!current) return false;
   const last = getActiveOperatorLastActivity();
   if (!last) return false;
-  return Date.now() - last < OPERATOR_IDLE_TIMEOUT_MS;
+  return Date.now() - last < getOperatorIdleTimeoutMs();
 }
 
 export function getRemainingOperatorSeconds(): number {
@@ -117,8 +132,31 @@ export function getRemainingOperatorSeconds(): number {
   if (!current) return 0;
   const last = getActiveOperatorLastActivity();
   if (!last) return 0;
-  const remainingMs = OPERATOR_IDLE_TIMEOUT_MS - (Date.now() - last);
+  const remainingMs = getOperatorIdleTimeoutMs() - (Date.now() - last);
   return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+}
+
+export function useBranchOperatorIdleTimeoutSeconds(): number {
+  const [seconds, setSeconds] = useState<number>(() => getOperatorIdleTimeoutSeconds());
+
+  useEffect(() => {
+    const sync = () => {
+      setSeconds(getOperatorIdleTimeoutSeconds());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === BRANCH_OPERATOR_TIMEOUT_STORAGE_KEY) {
+        sync();
+      }
+    };
+    window.addEventListener(OPERATOR_TIMEOUT_CHANGED_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(OPERATOR_TIMEOUT_CHANGED_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
+
+  return seconds;
 }
 
 export function touchActivePcOperatorActivity(): void {
@@ -296,13 +334,18 @@ export function useIndividualCollaborators(options?: { trackCountdown?: boolean 
     };
 
     const onStorage = (e: StorageEvent) => {
-      if (e.key === ACTIVE_OPERATOR_STORAGE_KEY || e.key === ACTIVE_OPERATOR_LAST_ACTIVITY_KEY) {
+      if (
+        e.key === ACTIVE_OPERATOR_STORAGE_KEY ||
+        e.key === ACTIVE_OPERATOR_LAST_ACTIVITY_KEY ||
+        e.key === BRANCH_OPERATOR_TIMEOUT_STORAGE_KEY
+      ) {
         syncOperatorState();
       }
     };
 
     window.addEventListener(OPERATOR_CHANGED_EVENT, syncOperatorState);
     window.addEventListener(OPERATOR_EXPIRED_EVENT, syncOperatorState);
+    window.addEventListener(OPERATOR_TIMEOUT_CHANGED_EVENT, syncOperatorState);
     window.addEventListener('storage', onStorage);
 
     return () => {
@@ -310,6 +353,7 @@ export function useIndividualCollaborators(options?: { trackCountdown?: boolean 
       unsubLeg();
       window.removeEventListener(OPERATOR_CHANGED_EVENT, syncOperatorState);
       window.removeEventListener(OPERATOR_EXPIRED_EVENT, syncOperatorState);
+      window.removeEventListener(OPERATOR_TIMEOUT_CHANGED_EVENT, syncOperatorState);
       window.removeEventListener('storage', onStorage);
     };
   }, [trackCountdown]);
@@ -351,7 +395,7 @@ export function useIndividualCollaborators(options?: { trackCountdown?: boolean 
     const clean = fixUtf8Encoding(String(name || '')).trim();
     setOperatorState(clean);
     if (trackCountdown) {
-      setRemainingSeconds(clean ? Math.ceil(OPERATOR_IDLE_TIMEOUT_MS / 1000) : 0);
+      setRemainingSeconds(clean ? getOperatorIdleTimeoutSeconds() : 0);
     }
   };
 

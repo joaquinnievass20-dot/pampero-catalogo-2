@@ -8,6 +8,7 @@ import { formatARS } from '../../utils/salesHelpers';
 import {
   applyWithdrawalEdit,
   buildConfirmedWithdrawals,
+  canUserConfirmWithdrawal,
   getActorWithdrawalRoleLabel,
   getCurrentActorEmail,
   getWithdrawalStatus,
@@ -265,6 +266,16 @@ export const WithdrawalEditModal: React.FC<WithdrawalEditModalProps> = ({
       auth.operatorName || resolveActorDisplayName(userSession, effectiveOperator, employees);
     const actorEmail = getCurrentActorEmail(userSession, effectiveOperator, employees);
     const actorRole = getActorWithdrawalRoleLabel(userSession, effectiveOperator, employees);
+
+    if (
+      mode === 'confirm' &&
+      !canUserConfirmWithdrawal(withdrawal, userSession, effectiveOperator, employees)
+    ) {
+      setErrorMsg(
+        `Solo ${withdrawal.deliveredTo || 'la persona a la que se le entregó'} puede confirmar la recepción de este retiro.`
+      );
+      return;
+    }
 
     setSaving(true);
     try {
