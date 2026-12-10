@@ -18,6 +18,11 @@ import {
   Tag
 } from 'lucide-react';
 import { PamperoLogo } from '../PamperoLogo';
+import {
+  HORSESHOE_LOADER_OPTIONS,
+  HorseshoeIcon,
+  persistHorseshoeVariantLocal,
+} from '../HorseshoeLoader';
 import { AdminColorArticlesSection } from './AdminColorArticlesSection';
 import { isColorDark } from '../../context/ThemeContext';
 import { recordAuditLog, saveFirestoreStoreConfig } from '../../services/firebase';
@@ -688,6 +693,78 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* SECCIÓN: HERRADURA MINIMALISTA DE CARGA (4 OPCIONES EN VIVO) & EFECTOS */}
+      <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] space-y-4 shadow-2xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#DCD4C9] pb-3">
+          <div>
+            <h4 className="font-bold text-xs uppercase tracking-widest text-[#18231C]">
+              Animación de Carga (Herradura Minimalista B&amp;N) y Efectos Visuales
+            </h4>
+            <p className="text-xs text-[#6F6860] mt-0.5">
+              Elegí cuál de las 4 herraduras en blanco y negro gira cuando dice &ldquo;Cargando módulo...&rdquo;. Todas son vectoriales livianas y no afectan la velocidad.
+            </p>
+          </div>
+
+          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] text-xs font-semibold text-[#18231C] cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={currentTheme.enableUiEffects !== false}
+              onChange={(e) => {
+                applyLiveChange('enableUiEffects', e.target.checked);
+                triggerSaveNotice();
+              }}
+              className="accent-[#18231C] w-4 h-4 cursor-pointer"
+            />
+            <span>Efectos suaves en botones y ventanas (GPU)</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {HORSESHOE_LOADER_OPTIONS.map((opt) => {
+            const activeVariant = currentTheme.loaderHorseshoeVariant || 'classic_solid';
+            const isSelected = activeVariant === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  persistHorseshoeVariantLocal(opt.id);
+                  applyLiveChange('loaderHorseshoeVariant', opt.id);
+                  triggerSaveNotice();
+                }}
+                className={`p-4 rounded-xs border text-left flex flex-col items-center gap-2.5 transition-all cursor-pointer pampero-hover-lift ${
+                  isSelected
+                    ? 'bg-[#18231C] text-white border-[#18231C] shadow-sm'
+                    : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-white'
+                }`}
+              >
+                <div className="w-16 h-16 rounded-full bg-white border border-black/10 flex items-center justify-center">
+                  <HorseshoeIcon
+                    variant={opt.id}
+                    size={42}
+                    className="text-[#111111] horseshoe-spin"
+                  />
+                </div>
+                <div className="text-center space-y-0.5">
+                  <div className="text-xs font-bold flex items-center justify-center gap-1.5">
+                    <span>Opción {opt.number} · {opt.name}</span>
+                  </div>
+                  <p className={`text-[11px] leading-snug ${isSelected ? 'text-white/75' : 'text-[#6F6860]'}`}>
+                    {opt.description}
+                  </p>
+                </div>
+                {isSelected && (
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#FDB813] flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    Activa
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 

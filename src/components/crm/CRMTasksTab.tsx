@@ -9,6 +9,7 @@ import {
   CRMTaskScheduleType,
   CRMTaskTag,
   CRMTaskTemplate,
+  RegisteredUser,
   Seller,
   ThemeConfig,
   UserSession,
@@ -23,6 +24,7 @@ import {
   saveCRMTask,
   subscribeToCRMTaskConfig,
   subscribeToCRMTasks,
+  subscribeToFirestoreUsers,
   subscribeToKanbanColumns,
 } from '../../services/firebase';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
@@ -31,11 +33,11 @@ import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
 import {
   useIndividualCollaborators,
-  isBranchAccountName,
   isBranchAccountSession,
   ensureBranchOperatorSession,
   requestBranchOperatorUnlock,
 } from '../../utils/staffHelpers';
+import { collectRealStaffAccounts, isBranchOrGenericAccountName } from '../../utils/teamAccountsRules';
 import {
   AlertTriangle,
   ArrowRight,
@@ -63,7 +65,6 @@ import {
   Trash2,
   TrendingUp,
   UserCheck,
-  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -320,19 +321,10 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   theme,
 }) => {
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
-  const { collaborators: hookCollaborators, employees, activeOperator: hookActiveOperator } = useIndividualCollaborators();
+  const { employees, activeOperator: hookActiveOperator } = useIndividualCollaborators();
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
   const isBranchPC = isBranchAccountSession(userSession, employees);
   const resolvedActiveOperator = isBranchPC ? (activeOperatorName || hookActiveOperator || '').trim() : '';
-  const individualCollaboratorsList = useMemo(() => {
-    const map = new Map<string, string>();
-    [...(collaboratorOptionsProp || []), ...hookCollaborators].forEach((n) => {
-      const clean = fixUtf8Encoding(String(n || '').trim());
-      if (clean && !isBranchAccountName(clean, employees) && !map.has(clean.toLowerCase())) {
-        map.set(clean.toLowerCase(), clean);
-      }
-    });
-    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
-  }, [collaboratorOptionsProp, hookCollaborators, employees]);
   const [columns, setColumns] = useState<KanbanColumnConfig[]>(() => {
     try {
       const saved = localStorage.getItem('pampero_kanban_tasks_cols');
@@ -370,42 +362,27 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       if (Array.isArray(cfg.tags) && cfg.tags.length > 0) setTaskTags(cfg.tags);
       if (Array.isArray(cfg.templates)) setTaskTemplates(cfg.templates);
     });
+    const unsubUsers = subscribeToFirestoreUsers((list) => {
+      if (Array.isArray(list)) setRegisteredUsers(list);
+    });
     return () => {
       unsubCols();
       unsubTasks();
       unsubCfg();
+      unsubUsers();
     };
   }, []);
 
-  const teamMembers = useMemo(() => {
-    const names = new Set<string>();
-    sellersList.forEach((s) => {
-      if (s.name) names.add(fixUtf8Encoding(s.name));
-    });
-    try {
-      const empRaw = JSON.parse(localStorage.getItem('pampero_employees') || '[]');
-      if (Array.isArray(empRaw)) {
-        empRaw.forEach((e: any) => {
-          const n = e.sellerName || e.name;
-          if (n) names.add(fixUtf8Encoding(n));
-        });
-      }
-    } catch {}
-    individualCollaboratorsList.forEach((n) => names.add(fixUtf8Encoding(n)));
-    if (activeStaffUser) names.add(fixUtf8Encoding(activeStaffUser));
-    if (assignedSellerName) names.add(fixUtf8Encoding(assignedSellerName));
-    tasks.forEach((t) => {
-      if (t.assignedTo) names.add(fixUtf8Encoding(t.assignedTo));
-      (t.assignedToList || []).forEach((r) => {
-        if (r) names.add(fixUtf8Encoding(r));
-      });
-      if (t.secondaryCollaborator) names.add(fixUtf8Encoding(t.secondaryCollaborator));
-      (t.secondaryCollaborators || []).forEach((r) => {
-        if (r) names.add(fixUtf8Encoding(r));
-      });
-    });
-    return Array.from(names).filter(Boolean);
-  }, [sellersList, individualCollaboratorsList, activeStaffUser, assignedSellerName, tasks]);
+  // Únicamente cuentas reales y activas: Administradores, Encargados y Empleados
+  const realStaffAccounts = useMemo(
+    () => collectRealStaffAccounts(employees, registeredUsers),
+    [employees, registeredUsers]
+  );
+
+  const teamMembers = useMemo(
+    () => realStaffAccounts.map((acc) => acc.name),
+    [realStaffAccounts]
+  );
 
   const currentUserLabel = useMemo(() => {
     return (assignedSellerName || activeStaffUser || 'Personal Pampero').trim();
@@ -441,8 +418,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [description, setDescription] = useState('');
   const [columnId, setColumnId] = useState('');
   const [importance, setImportance] = useState<CRMTaskImportance>('media');
-  const [assignedToList, setAssignedToList] = useState<string[]>([currentUserLabel]);
-  const [customAssigneeInput, setCustomAssigneeInput] = useState('');
+  const [assignedToList, setAssignedToList] = useState<string[]>([]);
   const [secondaryCollaborators, setSecondaryCollaborators] = useState<string[]>([]);
   const [branch, setBranch] = useState(() =>
     assignedBranch && assignedBranch.toLowerCase() !== 'todas'
@@ -566,7 +542,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       );
       const nonBranchAssignees = rawAssignees
         .map((x) => fixUtf8Encoding(x || 'Sin asignar'))
-        .filter((x) => !isBranchAccountName(x, employees) && x.toLowerCase() !== 'sin asignar');
+        .filter((x) => !isBranchOrGenericAccountName(x, employees) && x.toLowerCase() !== 'sin asignar');
       const combinedIndividuals = Array.from(new Set([...nonBranchAssignees, ...secondaryList]));
       const whoList =
         combinedIndividuals.length > 0
@@ -692,8 +668,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     setDescription('');
     setColumnId(defaultColId || columns[0]?.id || 'pendiente');
     setImportance('media');
-    setAssignedToList([currentUserLabel]);
-    setCustomAssigneeInput('');
+    const defaultAssignee =
+      (isBranchPC && resolvedActiveOperator && teamMembers.find((m) => m.toLowerCase() === resolvedActiveOperator.toLowerCase())) ||
+      teamMembers.find((m) => m.toLowerCase() === currentUserLabel.toLowerCase()) ||
+      teamMembers[0] ||
+      '';
+    setAssignedToList(defaultAssignee ? [defaultAssignee] : []);
     setSecondaryCollaborators(resolvedActiveOperator ? [resolvedActiveOperator] : []);
     setBranch(
       assignedBranch && assignedBranch.toLowerCase() !== 'todas'
@@ -740,8 +720,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           .filter(Boolean)
       )
     );
-    setAssignedToList(initialList.length > 0 ? initialList : [currentUserLabel]);
-    setCustomAssigneeInput('');
+    setAssignedToList(initialList.length > 0 ? initialList : teamMembers[0] ? [teamMembers[0]] : []);
     const initialSecondary = Array.from(
       new Set(
         [
@@ -789,15 +768,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       }
       return [...prev, clean];
     });
-  };
-
-  const handleAddCustomResponsible = () => {
-    const clean = customAssigneeInput.trim();
-    if (!clean) return;
-    setAssignedToList((prev) =>
-      prev.some((p) => p.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]
-    );
-    setCustomAssigneeInput('');
   };
 
   const handleAddAdvanceLogInline = async () => {
@@ -2113,54 +2083,52 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
-                  {teamMembers.map((person) => {
-                    const active = assignedToList.some((x) => x.toLowerCase() === person.toLowerCase());
+                  {realStaffAccounts.map((acc) => {
+                    const active = assignedToList.some((x) => x.toLowerCase() === acc.name.toLowerCase());
                     return (
                       <button
-                        key={person}
+                        key={acc.email || acc.name}
                         type="button"
-                        onClick={() => toggleResponsible(person)}
-                        className={`px-2.5 py-1 rounded-xs text-[11px] font-bold border cursor-pointer transition-colors ${
+                        onClick={() => toggleResponsible(acc.name)}
+                        className={`px-2.5 py-1 rounded-xs text-[11px] font-bold border cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
                           active
                             ? 'bg-[#18231C] text-white border-[#18231C]'
                             : 'bg-white text-[#18231C] border-[#DCD4C9] hover:border-[#B9522F]'
                         }`}
                       >
-                        {active ? '✓ ' : '+ '}
-                        {person}
+                        <span>
+                          {active ? '✓ ' : '+ '}
+                          {acc.name}
+                        </span>
+                        {acc.roleLabel !== 'Empleado' && (
+                          <span
+                            className={`text-[9px] uppercase font-black px-1 py-0.2 rounded-xs ${
+                              active
+                                ? 'bg-[#FDB813] text-[#18231C]'
+                                : acc.roleLabel === 'Administrador'
+                                ? 'bg-amber-100 text-amber-950'
+                                : 'bg-emerald-50 text-emerald-900'
+                            }`}
+                          >
+                            {acc.roleLabel === 'Administrador' ? 'Admin' : 'Enc.'}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                   {assignedToList
                     .filter((p) => !teamMembers.some((m) => m.toLowerCase() === p.toLowerCase()))
-                    .map((customPerson) => (
+                    .map((legacyPerson) => (
                       <button
-                        key={customPerson}
+                        key={legacyPerson}
                         type="button"
-                        onClick={() => toggleResponsible(customPerson)}
-                        className="px-2.5 py-1 rounded-xs text-[11px] font-bold bg-[#18231C] text-white border border-[#18231C] cursor-pointer"
+                        onClick={() => toggleResponsible(legacyPerson)}
+                        title="Asignación anterior (clic para quitar)"
+                        className="px-2.5 py-1 rounded-xs text-[11px] font-bold bg-neutral-700 text-white border border-neutral-700 cursor-pointer"
                       >
-                        ✓ {customPerson}
+                        ✓ {legacyPerson} (anterior)
                       </button>
                     ))}
-                </div>
-
-                <div className="flex gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={customAssigneeInput}
-                    onChange={(e) => setCustomAssigneeInput(e.target.value)}
-                    placeholder="Agregar otro responsable por nombre..."
-                    className="flex-1 px-2.5 py-1.5 bg-white border border-[#DCD4C9] rounded-xs text-xs outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddCustomResponsible}
-                    className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-[11px] font-bold rounded-xs flex items-center gap-1 cursor-pointer"
-                  >
-                    <UserPlus className="w-3.5 h-3.5 text-[#FDB813]" />
-                    <span>Sumar Responsable</span>
-                  </button>
                 </div>
               </div>
 

@@ -266,21 +266,21 @@ export interface PricingModuleTabDefinition {
 
 export const PRICING_TAB_DEFINITIONS: PricingModuleTabDefinition[] = [
   {
-    key: 'cotizador',
-    label: 'Cotizador & Presupuestos',
-    badge: 'Vendedor',
-    description: 'Armar presupuestos con escala por cantidad, talles, bordado, PDF y envío a CRM',
+    key: 'listas',
+    label: '1. Listas de Precios (Buscador Rápido y Consulta)',
+    badge: 'Consulta',
+    description: 'Buscador rápido de precios y consulta por rubro sin acceso a costos ni edición (la edición vive en Panel de Control)',
   },
   {
-    key: 'listas',
-    label: 'Listas de Precios (Solo Consulta)',
-    badge: 'Consulta',
-    description: 'Consultar precios Lista, Público, Empresa y Mayorista sin acceso a costos ni edición (la edición vive en Panel de Control)',
+    key: 'cotizador',
+    label: '2. Cotizador & Presupuestos',
+    badge: 'Vendedor',
+    description: 'Armar presupuestos con escala por cantidad, talles, bordado, PDF y envío a CRM',
   },
 ];
 
 export const ALL_PRICING_TAB_KEYS: PricingTabPermissionKey[] = PRICING_TAB_DEFINITIONS.map((t) => t.key);
-export const PRICING_SELLER_DEFAULT_TABS: PricingTabPermissionKey[] = ['cotizador', 'listas'];
+export const PRICING_SELLER_DEFAULT_TABS: PricingTabPermissionKey[] = ['listas', 'cotizador'];
 export const PRICING_TAB_KEY_SET = new Set<string>(ALL_PRICING_TAB_KEYS);
 
 export function getPricingAllowedTabs(userSession: UserSession | null | undefined): PricingTabPermissionKey[] {

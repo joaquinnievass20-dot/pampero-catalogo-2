@@ -14,16 +14,17 @@ import {
 } from '../../utils/rrhhBranches';
 import {
   Calendar as CalendarIcon,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   Eraser,
-  Filter,
   Paintbrush,
   Palmtree,
   RotateCcw,
-  Check,
+  SlidersHorizontal,
   Wand2,
+  X,
 } from 'lucide-react';
 
 export const WEEKDAY_KEYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
@@ -197,7 +198,7 @@ export function resolveDayScheduleEntry(
     };
   }
 
-  // 4. Fallback a días laborales + horarios de la sucursal configurada (o Rotativo si no tiene local fijo)
+  // 4. Fallback a días laborales + horarios de la sucursal configurada
   if (workDays.includes(dayKey)) {
     const isSat = dayKey === 'Sáb' && branchParsed?.saturdayShift && !legajo?.weeklySchedule;
     return {
@@ -237,7 +238,7 @@ function formatReadableDateEs(dateStr: string): string {
   const wd = WEEKDAY_FULL_ES[WEEKDAY_KEYS[dt.getDay()]] || '';
   const dayNum = dt.getDate();
   const monthName = MONTH_NAMES[dt.getMonth()] || '';
-  return `${wd} ${dayNum} de ${monthName} ${dt.getFullYear()}`;
+  return `${wd} ${dayNum} de ${monthName.toLowerCase()}`;
 }
 
 interface RRHHScheduleCalendarProps {
@@ -247,7 +248,7 @@ interface RRHHScheduleCalendarProps {
   editable?: boolean;
   onUpdateLegajo?: (updated: RRHHEmployeeRecord) => void | Promise<void>;
   compact?: boolean;
-  externalBranchFilter?: string; // 'Todas' or exact branch name
+  externalBranchFilter?: string;
 }
 
 export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
@@ -265,9 +266,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
     now.getDate()
   ).padStart(2, '0')}`;
-  const [selectedDateStr, setSelectedDateStr] = useState<string>(todayStr);
 
-  // Filter pill inside calendar ('all' | branchName | 'Franco' | 'Vacaciones')
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
   useEffect(() => {
@@ -279,39 +278,40 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   }, [externalBranchFilter]);
 
   const configuredBranches = useMemo(() => getConfiguredBranchList(branches), [branches]);
-  const branchNames = useMemo(
-    () => configuredBranches.map((b) => b.name),
-    [configuredBranches]
-  );
+  const branchNames = useMemo(() => configuredBranches.map((b) => b.name), [configuredBranches]);
 
   const initialBrushBranch = useMemo(() => {
     const resolved = resolveConfiguredBranchName(legajo.assignedBranch, configuredBranches, false);
     return branchNames.includes(resolved) ? resolved : branchNames[0] || 'Pampero Maipú';
   }, [legajo.assignedBranch, configuredBranches, branchNames]);
 
-  // Editor state in right side panel when editable=true
-  const [quickPaintOnClick, setQuickPaintOnClick] = useState<boolean>(false);
-  const [brushBranch, setBrushBranch] = useState<string>(initialBrushBranch);
-  const [brushStart, setBrushStart] = useState<string>(legajo.scheduledStart || '08:30');
-  const [brushEnd, setBrushEnd] = useState<string>(legajo.scheduledEnd || '17:30');
+  // Modal & Quick Paint state (NO permanent right column!)
+  const [activeDayModal, setActiveDayModal] = useState<string | null>(null);
+  const [showWeeklyModal, setShowWeeklyModal] = useState<boolean>(false);
+  const [quickPaintMode, setQuickPaintMode] = useState<boolean>(false);
+
+  // Selected shift controls (shared by Day Modal and Quick Paint bar)
+  const [editBranch, setEditBranch] = useState<string>(initialBrushBranch);
+  const [editStart, setEditStart] = useState<string>(legajo.scheduledStart || '08:30');
+  const [editEnd, setEditEnd] = useState<string>(legajo.scheduledEnd || '17:30');
 
   useEffect(() => {
     const resolved = resolveConfiguredBranchName(legajo.assignedBranch, configuredBranches, false);
-    setBrushBranch(branchNames.includes(resolved) ? resolved : branchNames[0] || 'Pampero Maipú');
-    setBrushStart(legajo.scheduledStart || '08:30');
-    setBrushEnd(legajo.scheduledEnd || '17:30');
+    setEditBranch(branchNames.includes(resolved) ? resolved : branchNames[0] || 'Pampero Maipú');
+    setEditStart(legajo.scheduledStart || '08:30');
+    setEditEnd(legajo.scheduledEnd || '17:30');
   }, [legajo.id, legajo.assignedBranch, legajo.scheduledStart, legajo.scheduledEnd, configuredBranches, branchNames]);
 
-  const selectedBrushBranchObj = useMemo(
-    () => findConfiguredBranch(brushBranch, configuredBranches),
-    [brushBranch, configuredBranches]
+  const selectedEditBranchObj = useMemo(
+    () => findConfiguredBranch(editBranch, configuredBranches),
+    [editBranch, configuredBranches]
   );
-  const selectedBrushParsed = useMemo(
-    () => (selectedBrushBranchObj ? parseBranchOpeningHours(selectedBrushBranchObj) : null),
-    [selectedBrushBranchObj]
+  const selectedEditParsed = useMemo(
+    () => (selectedEditBranchObj ? parseBranchOpeningHours(selectedEditBranchObj) : null),
+    [selectedEditBranchObj]
   );
 
-  // Grilla completa (incluyendo días relleno mes anterior/siguiente para mantener formato mensual limpio)
+  // Month calendar cells
   const calendarCells = useMemo(() => {
     const firstDay = new Date(year, month, 1);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -339,10 +339,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     }
 
     for (let d = 1; d <= daysInMonth; d++) {
-      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(
-        2,
-        '0'
-      )}`;
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       cells.push({
         dateStr,
         dayNum: d,
@@ -372,34 +369,30 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     const counts: Record<string, number> = {};
     let totalDaysInMonth = 0;
     let totalMinutes = 0;
+    let overridesCount = 0;
+
     calendarCells.forEach((cell) => {
       if (!cell.inCurrentMonth) return;
       totalDaysInMonth += 1;
+      if (cell.resolved.source === 'override') overridesCount += 1;
       const b = cell.resolved.source === 'vacation' ? 'Vacaciones' : cell.resolved.entry.branch || 'Franco';
       counts[b] = (counts[b] || 0) + 1;
       if (!cell.resolved.entry.isOffDay && cell.resolved.source !== 'vacation') {
-        totalMinutes += calcShiftMinutes(
-          cell.resolved.entry.startTime,
-          cell.resolved.entry.endTime
-        );
+        totalMinutes += calcShiftMinutes(cell.resolved.entry.startTime, cell.resolved.entry.endTime);
       }
     });
+
     return {
       counts,
       totalDaysInMonth,
       totalHours: Math.round((totalMinutes / 60) * 10) / 10,
+      overridesCount,
     };
   }, [calendarCells]);
 
-  // Filtros color-coded: Todos + Sucursales configuradas + Franco + Vacaciones
   const filterItems = useMemo(() => {
     const items: Array<{ key: string; label: string; count: number; color: string }> = [
-      {
-        key: 'all',
-        label: 'Todos',
-        count: monthStats.totalDaysInMonth,
-        color: '#18231C',
-      },
+      { key: 'all', label: 'Todos', count: monthStats.totalDaysInMonth, color: '#18231C' },
     ];
     branchNames.forEach((b) => {
       items.push({
@@ -409,12 +402,12 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
         color: getBranchColor(b, config.branchColors, configuredBranches),
       });
     });
-    if ((monthStats.counts['Todas'] || 0) > 0 && !branchNames.includes('Todas')) {
+    if ((monthStats.counts['Rotativo'] || 0) > 0) {
       items.push({
-        key: 'Todas',
-        label: 'Rotativo / Todas',
-        count: monthStats.counts['Todas'] || 0,
-        color: getBranchColor('Todas', config.branchColors, configuredBranches),
+        key: 'Rotativo',
+        label: 'Rotativo',
+        count: monthStats.counts['Rotativo'] || 0,
+        color: '#7C3AED',
       });
     }
     items.push({
@@ -453,20 +446,31 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   const handleGoToday = () => {
     setYear(now.getFullYear());
     setMonth(now.getMonth());
-    setSelectedDateStr(todayStr);
   };
 
-  const applyShiftToDate = (dateStr: string) => {
+  const selectBranchPreset = (nextBranch: string) => {
+    setEditBranch(nextBranch);
+    if (nextBranch !== 'Franco') {
+      const bObj = findConfiguredBranch(nextBranch, configuredBranches);
+      if (bObj) {
+        const parsed = parseBranchOpeningHours(bObj);
+        setEditStart(parsed.fullShift.start);
+        setEditEnd(parsed.fullShift.end);
+      }
+    }
+  };
+
+  const applyShiftToDate = (dateStr: string, branchVal = editBranch, startVal = editStart, endVal = editEnd) => {
     if (!editable || !onUpdateLegajo) return;
     const currentOverrides = { ...(legajo.dateSchedules || {}) };
     currentOverrides[dateStr] =
-      brushBranch === 'Franco'
+      branchVal === 'Franco'
         ? { date: dateStr, branch: 'Franco', isOffDay: true }
         : {
             date: dateStr,
-            branch: brushBranch,
-            startTime: brushStart || '08:30',
-            endTime: brushEnd || '17:30',
+            branch: branchVal,
+            startTime: startVal || '08:30',
+            endTime: endVal || '17:30',
             isOffDay: false,
           };
     onUpdateLegajo({
@@ -485,30 +489,16 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     });
   };
 
-  const handleDayClick = (dateStr: string, inCurrentMonth: boolean) => {
-    setSelectedDateStr(dateStr);
-    if (!inCurrentMonth) {
-      const dt = new Date(`${dateStr}T12:00:00`);
-      if (!isNaN(dt.getTime())) {
-        setYear(dt.getFullYear());
-        setMonth(dt.getMonth());
-      }
-    }
-    if (editable && quickPaintOnClick) {
-      applyShiftToDate(dateStr);
-    }
-  };
-
-  const applyShiftToWeekday = (dayKey: string) => {
+  const applyShiftToWeekday = (dayKey: string, branchVal = editBranch, startVal = editStart, endVal = editEnd) => {
     if (!editable || !onUpdateLegajo) return;
     const currentWeekly = { ...(legajo.weeklySchedule || {}) };
     currentWeekly[dayKey] =
-      brushBranch === 'Franco'
+      branchVal === 'Franco'
         ? { branch: 'Franco', isOffDay: true }
         : {
-            branch: brushBranch,
-            startTime: brushStart || '08:30',
-            endTime: brushEnd || '17:30',
+            branch: branchVal,
+            startTime: startVal || '08:30',
+            endTime: endVal || '17:30',
             isOffDay: false,
           };
 
@@ -525,19 +515,22 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     });
   };
 
-  const handleApplyBranchScheduleToWeek = (mode: 'full' | 'morning' | 'afternoon') => {
-    if (!editable || !onUpdateLegajo || !selectedBrushBranchObj) return;
-    const built = buildWeeklyScheduleFromBranch(selectedBrushBranchObj, mode);
+  const handleApplyBranchScheduleToWeek = (branchName: string) => {
+    if (!editable || !onUpdateLegajo) return;
+    const bObj = findConfiguredBranch(branchName, configuredBranches);
+    if (!bObj) return;
+    const built = buildWeeklyScheduleFromBranch(bObj, 'full');
     onUpdateLegajo({
       ...legajo,
-      assignedBranch: selectedBrushBranchObj.name,
+      assignedBranch: bObj.name,
       scheduledStart: built.scheduledStart,
       scheduledEnd: built.scheduledEnd,
       workDays: built.workDays,
       weeklySchedule: built.weeklySchedule,
     });
-    setBrushStart(built.scheduledStart);
-    setBrushEnd(built.scheduledEnd);
+    setEditBranch(bObj.name);
+    setEditStart(built.scheduledStart);
+    setEditEnd(built.scheduledEnd);
   };
 
   const handleResetMonthOverrides = () => {
@@ -553,29 +546,161 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     });
   };
 
-  const selectedDayResolved = useMemo(
-    () => resolveDayScheduleEntry(legajo, selectedDateStr, configuredBranches),
-    [legajo, selectedDateStr, configuredBranches]
+  const handleDayClick = (dateStr: string, inCurrentMonth: boolean) => {
+    if (!inCurrentMonth) {
+      const dt = new Date(`${dateStr}T12:00:00`);
+      if (!isNaN(dt.getTime())) {
+        setYear(dt.getFullYear());
+        setMonth(dt.getMonth());
+      }
+    }
+
+    if (editable && quickPaintMode) {
+      applyShiftToDate(dateStr);
+      return;
+    }
+
+    // Open clean day modal prefilled with that day's current branch/hours
+    const resolved = resolveDayScheduleEntry(legajo, dateStr, configuredBranches);
+    if (resolved.source !== 'vacation') {
+      const b = resolved.entry.isOffDay ? 'Franco' : resolved.entry.branch || initialBrushBranch;
+      setEditBranch(b === 'Rotativo' ? initialBrushBranch : b);
+      if (resolved.entry.startTime) setEditStart(resolved.entry.startTime);
+      if (resolved.entry.endTime) setEditEnd(resolved.entry.endTime);
+    }
+    setActiveDayModal(dateStr);
+  };
+
+  const activeDayResolved = useMemo(
+    () => (activeDayModal ? resolveDayScheduleEntry(legajo, activeDayModal, configuredBranches) : null),
+    [legajo, activeDayModal, configuredBranches]
   );
 
-  const selectedDayWeekdayKey = useMemo(() => {
-    const dt = new Date(`${selectedDateStr}T12:00:00`);
+  const activeDayWeekdayKey = useMemo(() => {
+    if (!activeDayModal) return 'Lun';
+    const dt = new Date(`${activeDayModal}T12:00:00`);
     return isNaN(dt.getTime()) ? 'Lun' : WEEKDAY_KEYS[dt.getDay()];
-  }, [selectedDateStr]);
-
-  const selectedDayBranchObj = useMemo(() => {
-    if (selectedDayResolved.entry.isOffDay || selectedDayResolved.source === 'vacation') {
-      return undefined;
-    }
-    return findConfiguredBranch(selectedDayResolved.entry.branch, configuredBranches);
-  }, [selectedDayResolved, configuredBranches]);
+  }, [activeDayModal]);
 
   return (
     <div className="space-y-3">
-      {/* Color-Coded Filter Bar (CRM-style) */}
-      <div className="bg-white p-3 rounded-xs border border-[#DCD4C9] flex flex-wrap items-center justify-between gap-2.5">
+      {/* Top Toolbar */}
+      <div className="bg-white px-4 py-3 rounded-xs border border-[#DCD4C9] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center border border-[#DCD4C9] rounded-xs overflow-hidden bg-white">
+            <button
+              type="button"
+              onClick={handlePrevMonth}
+              className="p-2 hover:bg-[#FAF8F5] text-[#18231C] cursor-pointer"
+              title="Mes anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleGoToday}
+              className="px-3 py-1.5 text-xs font-bold text-[#18231C] hover:bg-[#FAF8F5] border-x border-[#DCD4C9] cursor-pointer whitespace-nowrap"
+            >
+              Hoy
+            </button>
+            <button
+              type="button"
+              onClick={handleNextMonth}
+              className="p-2 hover:bg-[#FAF8F5] text-[#18231C] cursor-pointer"
+              title="Mes siguiente"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <h4 className="font-display font-bold text-base text-[#18231C] ml-1 whitespace-nowrap">
+            {MONTH_NAMES[month]} {year}
+          </h4>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-mono font-semibold text-[#5C534A] tabular-nums px-2">
+            Total mes: <strong className="text-[#18231C]">{monthStats.totalHours} hs</strong>
+          </span>
+
+          {editable && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowWeeklyModal(true)}
+                className="px-3 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-semibold text-[#18231C] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#B9522F]" />
+                <span>Semana habitual</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setQuickPaintMode((v) => !v)}
+                className={`px-3 py-1.5 rounded-xs border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  quickPaintMode
+                    ? 'bg-[#18231C] border-[#18231C] text-[#FDB813]'
+                    : 'bg-white border-[#DCD4C9] text-[#18231C] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <Paintbrush className="w-3.5 h-3.5" />
+                <span>{quickPaintMode ? 'Salir de asignación rápida' : 'Asignar varios días'}</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Slim Quick-Assign Strip (ONLY visible when user explicitly toggles "Asignar varios días") */}
+      {editable && quickPaintMode && (
+        <div className="bg-[#FAF8F5] px-4 py-3 rounded-xs border border-[#18231C] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-bold text-[#18231C]">Hacé clic en cada día para asignar:</span>
+            <select
+              value={editBranch}
+              onChange={(e) => selectBranchPreset(e.target.value)}
+              className="px-2.5 py-1.5 bg-white border border-[#DCD4C9] rounded-xs font-bold text-[#18231C] cursor-pointer outline-none"
+            >
+              {branchNames.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+              <option value="Franco">Franco</option>
+            </select>
+
+            {editBranch !== 'Franco' && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="time"
+                  value={editStart}
+                  onChange={(e) => setEditStart(e.target.value)}
+                  className="px-2 py-1 bg-white border border-[#DCD4C9] rounded-xs font-mono tabular-nums"
+                />
+                <span className="text-[#6F6860]">a</span>
+                <input
+                  type="time"
+                  value={editEnd}
+                  onChange={(e) => setEditEnd(e.target.value)}
+                  className="px-2 py-1 bg-white border border-[#DCD4C9] rounded-xs font-mono tabular-nums"
+                />
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setQuickPaintMode(false)}
+            className="px-3 py-1.5 bg-[#18231C] text-[#FDB813] font-bold rounded-xs cursor-pointer"
+          >
+            Listo
+          </button>
+        </div>
+      )}
+
+      {/* Compact Branch Filter Bar */}
+      <div className="bg-white px-4 py-2.5 rounded-xs border border-[#DCD4C9] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <Filter className="w-3.5 h-3.5 text-[#8C827A] mr-1 shrink-0" />
           {filterItems.map((item) => {
             const isSelected = categoryFilter === item.key;
             return (
@@ -583,19 +708,11 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => setCategoryFilter(item.key)}
-                className="px-2.5 py-1 text-[11px] font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1.5"
+                className="px-2.5 py-1 text-xs font-semibold rounded-xs border transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 style={
                   isSelected
-                    ? {
-                        backgroundColor: item.color,
-                        borderColor: item.color,
-                        color: '#FFFFFF',
-                      }
-                    : {
-                        backgroundColor: `${item.color}12`,
-                        borderColor: `${item.color}45`,
-                        color: '#18231C',
-                      }
+                    ? { backgroundColor: item.color, borderColor: item.color, color: '#FFFFFF' }
+                    : { backgroundColor: '#FFFFFF', borderColor: '#DCD4C9', color: '#4A453F' }
                 }
               >
                 <span
@@ -603,434 +720,378 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                   style={{ backgroundColor: isSelected ? '#FFFFFF' : item.color }}
                 />
                 <span>{item.label}</span>
-                <span
-                  className="px-1.5 py-0.2 rounded-xs text-[10px] font-mono tabular-nums"
-                  style={
-                    isSelected
-                      ? { backgroundColor: 'rgba(255,255,255,0.22)', color: '#FFFFFF' }
-                      : { backgroundColor: 'rgba(0,0,0,0.07)', color: '#18231C' }
-                  }
-                >
-                  {item.count}d
-                </span>
+                <span className="font-mono text-[11px] tabular-nums opacity-75">{item.count}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="px-2.5 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] font-mono font-bold text-[#18231C] tabular-nums">
-          Total mes: {monthStats.totalHours} hs
+        {editable && monthStats.overridesCount > 0 && (
+          <button
+            type="button"
+            onClick={handleResetMonthOverrides}
+            className="text-xs font-semibold text-[#6F6860] hover:text-red-700 flex items-center gap-1 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Limpiar cambios de {MONTH_NAMES[month]}</span>
+          </button>
+        )}
+      </div>
+
+      {/* FULL-WIDTH Monthly Calendar Grid (NO permanent right column!) */}
+      <div className="bg-white rounded-xs border border-[#DCD4C9] overflow-hidden">
+        <div className="grid grid-cols-7 border-b border-[#DCD4C9] bg-[#FAF8F5]">
+          {WEEKDAY_MON_FIRST.map((dayName) => (
+            <div
+              key={dayName}
+              className="py-2.5 text-center text-xs font-bold text-[#5C534A] border-r border-[#ECE5DC] last:border-r-0"
+            >
+              {dayName}
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-7">
+          {calendarCells.map((cell) => {
+            const { entry, source } = cell.resolved;
+            const isToday = cell.dateStr === todayStr;
+            const isVacation = source === 'vacation';
+            const isOff = entry.isOffDay || entry.branch === 'Franco';
+            const effectiveBranch = isVacation ? 'Vacaciones' : entry.branch || 'Franco';
+            const color = isVacation
+              ? '#059669'
+              : getBranchColor(effectiveBranch, config.branchColors, configuredBranches);
+
+            const matchesFilter =
+              categoryFilter === 'all' ||
+              effectiveBranch.toLowerCase() === categoryFilter.toLowerCase();
+
+            return (
+              <button
+                key={cell.dateStr}
+                type="button"
+                onClick={() => handleDayClick(cell.dateStr, cell.inCurrentMonth)}
+                className={`${
+                  compact ? 'min-h-[78px]' : 'min-h-[96px]'
+                } p-2 border-b border-r border-[#ECE5DC] text-left flex flex-col justify-between transition-colors cursor-pointer ${
+                  cell.inCurrentMonth
+                    ? 'bg-white hover:bg-[#FAF8F5]'
+                    : 'bg-[#FAF8F5]/60 text-[#9C9289] hover:bg-[#FAF8F5]'
+                } ${!matchesFilter ? 'opacity-25' : ''}`}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span
+                    className={`text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full tabular-nums ${
+                      isToday
+                        ? 'bg-[#18231C] text-[#FDB813]'
+                        : cell.inCurrentMonth
+                        ? 'text-[#18231C]'
+                        : 'text-[#9C9289]'
+                    }`}
+                  >
+                    {cell.dayNum}
+                  </span>
+
+                  <div className="flex items-center gap-1">
+                    {source === 'override' && (
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#B9522F]"
+                        title="Horario modificado solo para esta fecha"
+                      />
+                    )}
+                    {isVacation && <Palmtree className="w-3.5 h-3.5 text-emerald-700" />}
+                  </div>
+                </div>
+
+                <div className="space-y-1 w-full min-w-0">
+                  <div
+                    className="text-[11px] font-semibold px-1.5 py-0.5 rounded-xs border truncate flex items-center gap-1.5"
+                    style={{
+                      backgroundColor: isVacation ? '#ECFDF5' : isOff ? '#F5F5F4' : `${color}12`,
+                      borderColor: isVacation ? '#A7F3D0' : isOff ? '#E7E5E4' : `${color}40`,
+                      color: isVacation ? '#065F46' : isOff ? '#57534E' : color,
+                    }}
+                    title={effectiveBranch}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: color }}
+                    />
+                    <span className="truncate">{effectiveBranch}</span>
+                  </div>
+
+                  {!isVacation && !isOff && entry.startTime && (
+                    <div className="text-[11px] font-mono text-[#5C534A] tabular-nums truncate pl-0.5">
+                      {entry.startTime} – {entry.endTime || ''}
+                    </div>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Main Split: Left 2/3 Monthly Grid + Right 1/3 Agenda/Editor Panel */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        {/* Monthly Calendar Grid */}
-        <div className="xl:col-span-2 bg-white rounded-xs border border-[#DCD4C9] flex flex-col overflow-hidden">
-          {/* Month Controls */}
-          <div className="p-3.5 border-b border-[#DCD4C9] flex items-center justify-between bg-[#FAF8F5]">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handlePrevMonth}
-                className="p-1.5 bg-white border border-[#DCD4C9] rounded-xs hover:bg-[#ECE5DC] text-[#18231C] cursor-pointer"
-                title="Mes anterior"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <h4 className="font-display font-bold text-sm sm:text-base uppercase tracking-wider text-[#18231C] min-w-[165px] text-center">
-                {MONTH_NAMES[month]} {year}
-              </h4>
-              <button
-                type="button"
-                onClick={handleNextMonth}
-                className="p-1.5 bg-white border border-[#DCD4C9] rounded-xs hover:bg-[#ECE5DC] text-[#18231C] cursor-pointer"
-                title="Mes siguiente"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {editable && (
-                <button
-                  type="button"
-                  onClick={() => setQuickPaintOnClick((v) => !v)}
-                  className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                    quickPaintOnClick
-                      ? 'bg-[#18231C] border-[#18231C] text-[#FDB813]'
-                      : 'bg-white border-[#DCD4C9] text-[#18231C] hover:bg-[#ECE5DC]'
-                  }`}
-                  title="Al activarlo, cada clic sobre un día del calendario asigna el local y horario elegido en el panel derecho"
-                >
-                  <Paintbrush className="w-3.5 h-3.5" />
-                  <span>{quickPaintOnClick ? 'Pintando al hacer clic' : 'Modo Pincel'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleGoToday}
-                className="px-3 py-1.5 bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] uppercase cursor-pointer"
-              >
-                Hoy
-              </button>
-            </div>
-          </div>
-
-          {/* Weekdays Header */}
-          <div className="grid grid-cols-7 border-b border-[#DCD4C9] bg-[#ECE5DC]/40">
-            {WEEKDAY_MON_FIRST.map((dayName) => (
-              <div
-                key={dayName}
-                className="py-2 text-center text-[10px] font-black uppercase tracking-wider text-[#6F6860]"
-              >
-                {dayName}
+      {/* === FLOATING MODAL: CLICKED DAY DETAIL / EDITOR === */}
+      {activeDayModal && activeDayResolved && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setActiveDayModal(null)}
+        >
+          <div
+            className="bg-white rounded-xs border border-[#DCD4C9] shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#18231C] text-white flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h4 className="font-bold text-sm capitalize">
+                  {activeDayModal === todayStr
+                    ? `Hoy · ${formatReadableDateEs(activeDayModal)}`
+                    : formatReadableDateEs(activeDayModal)}
+                </h4>
               </div>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => setActiveDayModal(null)}
+                className="text-white/75 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-          {/* Days Grid */}
-          <div className="grid grid-cols-7 flex-1 auto-rows-fr">
-            {calendarCells.map((cell) => {
-              const { entry, source } = cell.resolved;
-              const isToday = cell.dateStr === todayStr;
-              const isSelected = cell.dateStr === selectedDateStr;
-              const isVacation = source === 'vacation';
-              const isOff = entry.isOffDay || entry.branch === 'Franco';
-              const effectiveBranch = isVacation ? 'Vacaciones' : entry.branch || 'Franco';
-              const color = isVacation
-                ? '#059669'
-                : getBranchColor(effectiveBranch, config.branchColors, configuredBranches);
-
-              const matchesFilter =
-                categoryFilter === 'all' ||
-                effectiveBranch.toLowerCase() === categoryFilter.toLowerCase();
-
-              return (
-                <button
-                  key={cell.dateStr}
-                  type="button"
-                  onClick={() => handleDayClick(cell.dateStr, cell.inCurrentMonth)}
-                  className={`${
-                    compact ? 'min-h-[68px]' : 'min-h-[86px]'
-                  } p-1.5 border-b border-r border-[#DCD4C9]/70 text-left flex flex-col justify-between transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-amber-50/90 ring-2 ring-inset ring-[#B9522F]'
-                      : cell.inCurrentMonth
-                        ? 'bg-white hover:bg-[#FAF8F5]'
-                        : 'bg-neutral-50/70 text-neutral-400 hover:bg-neutral-100'
-                  } ${!matchesFilter ? 'opacity-30' : ''}`}
-                >
-                  <div className="flex items-center justify-between w-full mb-1">
-                    <span
-                      className={`text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full tabular-nums ${
-                        isToday
-                          ? 'bg-[#18231C] text-[#FDB813] font-black'
-                          : isSelected
-                            ? 'bg-[#18231C] text-white'
-                            : cell.inCurrentMonth
-                              ? 'text-[#18231C]'
-                              : 'text-neutral-400'
-                      }`}
-                    >
-                      {cell.dayNum}
-                    </span>
-
-                    <div className="flex items-center gap-1">
-                      {source === 'override' && (
-                        <span
-                          className="text-[8px] font-black uppercase px-1 py-0.2 rounded-xs bg-[#18231C] text-[#FDB813]"
-                          title="Turno modificado manualmente para esta fecha"
-                        >
-                          Esp
-                        </span>
-                      )}
-                      {isVacation && <Palmtree className="w-3 h-3 text-emerald-700" />}
-                    </div>
+            <div className="p-5 space-y-4 text-xs">
+              {/* Current status summary */}
+              {activeDayResolved.source === 'vacation' ? (
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xs space-y-1">
+                  <div className="font-bold text-sm text-emerald-900 flex items-center gap-1.5">
+                    <Palmtree className="w-4 h-4" />
+                    <span>Vacaciones</span>
                   </div>
-
-                  <div className="space-y-1 w-full overflow-hidden">
-                    <div
-                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-xs border truncate flex items-center gap-1"
-                      style={{
-                        backgroundColor: isVacation
-                          ? '#ECFDF5'
-                          : isOff
-                            ? '#F3F4F6'
-                            : `${color}15`,
-                        borderColor: isVacation
-                          ? '#A7F3D0'
-                          : isOff
-                            ? '#D1D5DB'
-                            : `${color}55`,
-                        color: isVacation ? '#065F46' : isOff ? '#4B5563' : color,
-                      }}
-                      title={effectiveBranch}
-                    >
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: color }}
-                      />
-                      <span className="truncate">{effectiveBranch}</span>
-                    </div>
-
-                    {!isVacation && !isOff && entry.startTime && (
-                      <div className="text-[10px] font-mono font-semibold text-[#4A453F] tabular-nums truncate pl-0.5">
-                        {entry.startTime} - {entry.endTime || ''}
-                      </div>
+                  {activeDayResolved.vacationNote && (
+                    <p className="text-emerald-800">{activeDayResolved.vacationNote}</p>
+                  )}
+                </div>
+              ) : !editable ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-[#18231C]">
+                      {activeDayResolved.entry.isOffDay ? 'Franco / Descanso' : activeDayResolved.entry.branch}
+                    </span>
+                    {!activeDayResolved.entry.isOffDay && (
+                      <span className="font-mono font-bold text-sm text-[#18231C] tabular-nums">
+                        {activeDayResolved.entry.startTime} – {activeDayResolved.entry.endTime} hs
+                      </span>
                     )}
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+                  <p className="text-[#6F6860]">
+                    {activeDayResolved.source === 'override'
+                      ? 'Turno asignado especialmente para esta fecha.'
+                      : 'Según tu horario semanal habitual.'}
+                  </p>
+                </div>
+              ) : (
+                /* Editable Mode: Simple, clear controls */
+                <div className="space-y-4">
+                  {/* Pick Branch as clean clickable buttons */}
+                  <div>
+                    <label className="block font-bold text-[#18231C] mb-1.5">Local o Franco</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {[...branchNames, 'Franco'].map((b) => {
+                        const active = editBranch === b;
+                        const col = getBranchColor(b, config.branchColors, configuredBranches);
+                        return (
+                          <button
+                            key={b}
+                            type="button"
+                            onClick={() => selectBranchPreset(b)}
+                            className={`px-3 py-2 rounded-xs border text-left text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#18231C] text-white border-[#18231C]'
+                                : 'bg-white text-[#18231C] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: active ? '#FDB813' : col }}
+                            />
+                            <span className="truncate">{b}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-        {/* Right Column: Selected Day Detail & Editor (CRM Agenda style) */}
-        <div className="bg-white rounded-xs border border-[#DCD4C9] flex flex-col overflow-hidden">
-          <div className="p-3.5 border-b border-[#DCD4C9] bg-[#18231C] text-white flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <span className="text-[10px] uppercase tracking-widest text-[#FDB813] font-bold block">
-                Detalle del Día
-              </span>
-              <h4 className="font-bold text-xs sm:text-sm uppercase tracking-wider mt-0.5 truncate">
-                {selectedDateStr === todayStr
-                  ? `Hoy · ${formatReadableDateEs(selectedDateStr)}`
-                  : formatReadableDateEs(selectedDateStr)}
-              </h4>
-            </div>
-            <CalendarIcon className="w-4 h-4 text-[#FDB813] shrink-0" />
-          </div>
+                  {/* Time pickers + branch shift shortcuts */}
+                  {editBranch !== 'Franco' && (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-bold text-[#18231C] mb-1">Ingreso</label>
+                          <input
+                            type="time"
+                            value={editStart}
+                            onChange={(e) => setEditStart(e.target.value)}
+                            className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs font-mono tabular-nums outline-none focus:border-[#18231C]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-bold text-[#18231C] mb-1">Salida</label>
+                          <input
+                            type="time"
+                            value={editEnd}
+                            onChange={(e) => setEditEnd(e.target.value)}
+                            className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs font-mono tabular-nums outline-none focus:border-[#18231C]"
+                          />
+                        </div>
+                      </div>
 
-          <div className="p-3.5 flex-1 bg-[#FAF8F5] space-y-3.5 overflow-y-auto text-xs">
-            {/* Day Summary Card */}
-            {(() => {
-              const isVac = selectedDayResolved.source === 'vacation';
-              const isOff = selectedDayResolved.entry.isOffDay;
-              const label = isVac ? 'Vacaciones' : selectedDayResolved.entry.branch;
-              const col = isVac
-                ? '#059669'
-                : getBranchColor(label, config.branchColors, configuredBranches);
-              const sourceLabel =
-                selectedDayResolved.source === 'vacation'
-                  ? 'Período de vacaciones'
-                  : selectedDayResolved.source === 'override'
-                    ? 'Asignación puntual del día'
-                    : selectedDayResolved.source === 'weekly'
-                      ? 'Por plantilla semanal'
-                      : 'Por sucursal base';
+                      {selectedEditParsed && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditStart(selectedEditParsed.fullShift.start);
+                              setEditEnd(selectedEditParsed.fullShift.end);
+                            }}
+                            className="px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-mono font-semibold text-[#18231C] cursor-pointer"
+                          >
+                            Completo {selectedEditParsed.fullShift.start}-{selectedEditParsed.fullShift.end}
+                          </button>
+                          {selectedEditParsed.morningShift && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditStart(selectedEditParsed.morningShift!.start);
+                                setEditEnd(selectedEditParsed.morningShift!.end);
+                              }}
+                              className="px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-mono font-semibold text-[#18231C] cursor-pointer"
+                            >
+                              Mañana {selectedEditParsed.morningShift.start}-{selectedEditParsed.morningShift.end}
+                            </button>
+                          )}
+                          {selectedEditParsed.afternoonShift && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditStart(selectedEditParsed.afternoonShift!.start);
+                                setEditEnd(selectedEditParsed.afternoonShift!.end);
+                              }}
+                              className="px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-mono font-semibold text-[#18231C] cursor-pointer"
+                            >
+                              Tarde {selectedEditParsed.afternoonShift.start}-{selectedEditParsed.afternoonShift.end}
+                            </button>
+                          )}
+                          {selectedEditParsed.saturdayShift && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditStart(selectedEditParsed.saturdayShift!.start);
+                                setEditEnd(selectedEditParsed.saturdayShift!.end);
+                              }}
+                              className="px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-mono font-semibold text-[#18231C] cursor-pointer"
+                            >
+                              Sáb {selectedEditParsed.saturdayShift.start}-{selectedEditParsed.saturdayShift.end}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-              return (
-                <div
-                  className="bg-white p-3 rounded-sm border border-[#DCD4C9] space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860]">
-                      {sourceLabel}
-                    </span>
-                    {editable && selectedDayResolved.source === 'override' && (
+                  {/* Clean Save Buttons */}
+                  <div className="pt-3 border-t border-[#ECE5DC] space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyShiftToDate(activeDayModal);
+                        setActiveDayModal(null);
+                      }}
+                      className="w-full py-2.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Guardar solo para este día</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyShiftToWeekday(activeDayWeekdayKey);
+                        setActiveDayModal(null);
+                      }}
+                      className="w-full py-2 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-xs font-semibold rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <CalendarIcon className="w-3.5 h-3.5" />
+                      <span>Aplicar a todos los {WEEKDAY_FULL_ES[activeDayWeekdayKey]}</span>
+                    </button>
+
+                    {activeDayResolved.source === 'override' && (
                       <button
                         type="button"
-                        onClick={() => clearOverrideForDate(selectedDateStr)}
-                        className="text-[10px] font-bold text-[#B9522F] hover:underline flex items-center gap-1 cursor-pointer"
+                        onClick={() => {
+                          clearOverrideForDate(activeDayModal);
+                          setActiveDayModal(null);
+                        }}
+                        className="w-full py-1.5 text-[#B9522F] hover:underline text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <Eraser className="w-3 h-3" />
-                        <span>Quitar cambio</span>
+                        <Eraser className="w-3.5 h-3.5" />
+                        <span>Volver al horario habitual</span>
                       </button>
                     )}
                   </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-black text-sm flex items-center gap-1.5" style={{ color: col }}>
-                      <span
-                        className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
-                        style={{ backgroundColor: col }}
-                      />
-                      <span>{label}</span>
-                    </span>
-                    {!isVac && !isOff && (
-                      <span className="font-mono font-bold text-xs text-[#18231C] bg-[#FAF8F5] px-2 py-0.5 border border-[#DCD4C9] rounded-xs tabular-nums">
-                        {selectedDayResolved.entry.startTime} - {selectedDayResolved.entry.endTime} hs
-                      </span>
-                    )}
-                  </div>
-
-                  {selectedDayResolved.vacationNote && (
-                    <p className="text-[11px] text-emerald-800">{selectedDayResolved.vacationNote}</p>
-                  )}
-
-                  {selectedDayBranchObj && (
-                    <div className="pt-1.5 border-t border-[#ECE5DC] text-[11px] text-[#6F6860]">
-                      <span className="font-bold text-[#18231C]">Horario de apertura del local: </span>
-                      <span>
-                        {selectedDayBranchObj.openingHours || selectedDayBranchObj.hours || 'Sin especificar'}
-                      </span>
-                    </div>
-                  )}
                 </div>
-              );
-            })()}
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
-            {/* Edit Controls when in Panel de Control */}
-            {editable && (
-              <div className="bg-white p-3.5 rounded-xs border border-[#DCD4C9] space-y-3">
-                <div className="flex items-center justify-between border-b border-[#ECE5DC] pb-2">
-                  <span className="font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-[#B9522F]" />
-                    <span>Asignar Turno / Sucursal</span>
-                  </span>
-                </div>
+      {/* === FLOATING MODAL: SEMANA HABITUAL (ADMIN) === */}
+      {editable && showWeeklyModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setShowWeeklyModal(false)}
+        >
+          <div
+            className="bg-white rounded-xs border border-[#DCD4C9] shadow-xl w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#18231C] text-white flex items-center justify-between gap-2">
+              <h4 className="font-bold text-sm flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#FDB813]" />
+                <span>Semana habitual de {legajo.employeeName}</span>
+              </h4>
+              <button
+                type="button"
+                onClick={() => setShowWeeklyModal(false)}
+                className="text-white/75 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                    Sucursal / Estado
-                  </label>
-                  <select
-                    value={brushBranch}
-                    onChange={(e) => {
-                      const nextB = e.target.value;
-                      setBrushBranch(nextB);
-                      const bObj = findConfiguredBranch(nextB, configuredBranches);
-                      if (bObj) {
-                        const parsed = parseBranchOpeningHours(bObj);
-                        setBrushStart(parsed.fullShift.start);
-                        setBrushEnd(parsed.fullShift.end);
-                      }
-                    }}
-                    className="w-full px-2.5 py-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] cursor-pointer outline-none"
-                  >
-                    {branchNames.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                    <option value="Franco">Franco / Descanso</option>
-                  </select>
-                </div>
-
-                {brushBranch !== 'Franco' && (
-                  <>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                          Ingreso
-                        </label>
-                        <input
-                          type="time"
-                          value={brushStart}
-                          onChange={(e) => setBrushStart(e.target.value)}
-                          className="w-full px-2 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-mono tabular-nums outline-none"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                          Salida
-                        </label>
-                        <input
-                          type="time"
-                          value={brushEnd}
-                          onChange={(e) => setBrushEnd(e.target.value)}
-                          className="w-full px-2 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-mono tabular-nums outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    {selectedBrushBranchObj && selectedBrushParsed && (
-                      <div className="p-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-1.5">
-                        <div className="text-[10px] text-[#6F6860]">
-                          <strong className="text-[#18231C]">Franjas de {selectedBrushBranchObj.name}:</strong>{' '}
-                          {selectedBrushParsed.rawText}
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {selectedBrushParsed.morningShift && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBrushStart(selectedBrushParsed.morningShift!.start);
-                                setBrushEnd(selectedBrushParsed.morningShift!.end);
-                              }}
-                              className="px-2 py-1 bg-white hover:bg-neutral-100 border border-[#DCD4C9] rounded-xs text-[10px] font-mono font-bold text-[#18231C] cursor-pointer"
-                            >
-                              Mañana {selectedBrushParsed.morningShift.start}-{selectedBrushParsed.morningShift.end}
-                            </button>
-                          )}
-                          {selectedBrushParsed.afternoonShift && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBrushStart(selectedBrushParsed.afternoonShift!.start);
-                                setBrushEnd(selectedBrushParsed.afternoonShift!.end);
-                              }}
-                              className="px-2 py-1 bg-white hover:bg-neutral-100 border border-[#DCD4C9] rounded-xs text-[10px] font-mono font-bold text-[#18231C] cursor-pointer"
-                            >
-                              Tarde {selectedBrushParsed.afternoonShift.start}-{selectedBrushParsed.afternoonShift.end}
-                            </button>
-                          )}
-                          {selectedBrushParsed.saturdayShift && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setBrushStart(selectedBrushParsed.saturdayShift!.start);
-                                setBrushEnd(selectedBrushParsed.saturdayShift!.end);
-                              }}
-                              className="px-2 py-1 bg-white hover:bg-neutral-100 border border-[#DCD4C9] rounded-xs text-[10px] font-mono font-bold text-[#18231C] cursor-pointer"
-                            >
-                              Sáb {selectedBrushParsed.saturdayShift.start}-{selectedBrushParsed.saturdayShift.end}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                <div className="grid grid-cols-1 gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => applyShiftToDate(selectedDateStr)}
-                    className="w-full py-2 px-3 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5 text-[#18231C]" />
-                    <span>Aplicar solo al {selectedDateStr}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyShiftToWeekday(selectedDayWeekdayKey)}
-                    className="w-full py-2 px-3 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <CalendarIcon className="w-3.5 h-3.5" />
-                    <span>Aplicar a todos los {WEEKDAY_FULL_ES[selectedDayWeekdayKey] || selectedDayWeekdayKey}</span>
-                  </button>
-                  {selectedBrushBranchObj && brushBranch !== 'Franco' && (
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              {/* 1-click fill whole week from a branch */}
+              <div className="bg-[#FAF8F5] p-3 rounded-xs border border-[#ECE5DC] space-y-2">
+                <span className="font-bold text-[#18231C] flex items-center gap-1.5">
+                  <Wand2 className="w-3.5 h-3.5 text-[#B9522F]" />
+                  <span>Cargar semana completa según un local:</span>
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {branchNames.map((b) => (
                     <button
+                      key={b}
                       type="button"
-                      onClick={() => handleApplyBranchScheduleToWeek('full')}
-                      className="w-full py-1.5 px-3 bg-[#FAF8F5] hover:bg-neutral-100 border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold uppercase flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={() => handleApplyBranchScheduleToWeek(b)}
+                      className="px-2.5 py-1.5 bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-xs font-semibold text-[#18231C] cursor-pointer"
                     >
-                      <Wand2 className="w-3 h-3 text-[#B9522F]" />
-                      <span>Usar semana tipo de {selectedBrushBranchObj.name}</span>
+                      {b}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleResetMonthOverrides}
-                    className="w-full py-1.5 px-3 bg-white hover:bg-red-50 border border-[#DCD4C9] text-[#6F6860] hover:text-red-700 rounded-xs text-[10px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Limpiar cambios puntuales de {MONTH_NAMES[month]}</span>
-                  </button>
+                  ))}
                 </div>
               </div>
-            )}
 
-            {/* Compact Weekly Template Overview */}
-            <div className="bg-white p-3 rounded-xs border border-[#DCD4C9] space-y-2">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860]">
-                {editable
-                  ? 'Semana habitual (clic en un día para asignarle el local elegido)'
-                  : 'Tu semana habitual'}
-              </div>
-              <div className="space-y-1">
+              {/* Clean 7-day inline editable rows */}
+              <div className="divide-y divide-[#ECE5DC] border border-[#DCD4C9] rounded-xs overflow-hidden">
                 {WEEKDAY_MON_FIRST.map((dayKey) => {
                   const weeklyEntry = legajo.weeklySchedule?.[dayKey];
                   const defaultBranch = resolveConfiguredBranchName(
@@ -1044,51 +1105,87 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                   const resolvedBranch = weeklyEntry
                     ? resolveConfiguredBranchName(weeklyEntry.branch, configuredBranches, true)
                     : isDefaultWork
-                      ? defaultBranch
-                      : 'Franco';
+                    ? defaultBranch
+                    : 'Franco';
                   const resolvedStart = weeklyEntry?.startTime || legajo.scheduledStart || '08:30';
                   const resolvedEnd = weeklyEntry?.endTime || legajo.scheduledEnd || '17:30';
                   const isOff = resolvedBranch === 'Franco' || weeklyEntry?.isOffDay;
-                  const color = getBranchColor(resolvedBranch, config.branchColors, configuredBranches);
 
-                  const RowTag = editable ? 'button' : 'div';
                   return (
-                    <RowTag
+                    <div
                       key={dayKey}
-                      {...(editable
-                        ? {
-                            type: 'button' as const,
-                            onClick: () => applyShiftToWeekday(dayKey),
-                            title: `Clic para asignar ${brushBranch} a todos los ${WEEKDAY_FULL_ES[dayKey]}`,
-                          }
-                        : {})}
-                      className={`w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs flex items-center justify-between gap-2 text-[11px] ${
-                        editable ? 'hover:bg-white cursor-pointer' : ''
-                      }`}
+                      className="px-3 py-2.5 bg-white flex flex-wrap sm:flex-nowrap items-center justify-between gap-2"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: color }}
-                        />
-                        <span className="font-black text-[#18231C] uppercase w-7 shrink-0">
-                          {dayKey}
-                        </span>
-                        <span className="font-bold truncate" style={{ color }}>
-                          {isOff ? 'Franco' : resolvedBranch}
-                        </span>
-                      </div>
-                      <span className="font-mono text-[10px] text-[#4A453F] tabular-nums shrink-0">
-                        {isOff ? '—' : `${resolvedStart}-${resolvedEnd}`}
+                      <span className="font-bold text-[#18231C] w-20 shrink-0">
+                        {WEEKDAY_FULL_ES[dayKey]}
                       </span>
-                    </RowTag>
+
+                      <select
+                        value={isOff ? 'Franco' : resolvedBranch}
+                        onChange={(e) => {
+                          const nextB = e.target.value;
+                          const bObj = findConfiguredBranch(nextB, configuredBranches);
+                          const parsed = bObj ? parseBranchOpeningHours(bObj) : null;
+                          applyShiftToWeekday(
+                            dayKey,
+                            nextB,
+                            parsed ? parsed.fullShift.start : resolvedStart,
+                            parsed ? parsed.fullShift.end : resolvedEnd
+                          );
+                        }}
+                        className="flex-1 min-w-[140px] px-2.5 py-1.5 border border-[#DCD4C9] rounded-xs bg-white font-semibold text-[#18231C] cursor-pointer outline-none"
+                      >
+                        {branchNames.map((b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ))}
+                        <option value="Franco">Franco</option>
+                      </select>
+
+                      {!isOff ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <input
+                            type="time"
+                            value={resolvedStart}
+                            onChange={(e) =>
+                              applyShiftToWeekday(dayKey, resolvedBranch, e.target.value, resolvedEnd)
+                            }
+                            className="px-1.5 py-1 border border-[#DCD4C9] rounded-xs font-mono text-[11px] tabular-nums"
+                          />
+                          <span className="text-[#8C827A]">–</span>
+                          <input
+                            type="time"
+                            value={resolvedEnd}
+                            onChange={(e) =>
+                              applyShiftToWeekday(dayKey, resolvedBranch, resolvedStart, e.target.value)
+                            }
+                            className="px-1.5 py-1 border border-[#DCD4C9] rounded-xs font-mono text-[11px] tabular-nums"
+                          />
+                        </div>
+                      ) : (
+                        <span className="text-[#8C827A] font-mono w-[144px] text-center shrink-0">
+                          Descanso
+                        </span>
+                      )}
+                    </div>
                   );
                 })}
+              </div>
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowWeeklyModal(false)}
+                  className="px-5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold rounded-xs cursor-pointer"
+                >
+                  Listo
+                </button>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

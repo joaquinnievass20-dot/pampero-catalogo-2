@@ -527,6 +527,20 @@ export function mergePricingModuleConfig(
       }
     });
   }
+  const rawLabels = raw?.appearance?.tabLabels || {};
+  const normalizedTabLabels: Record<string, string> = {
+    ...DEFAULT_PRICING_APPEARANCE.tabLabels,
+    ...rawLabels,
+  };
+  if (
+    rawLabels.listas === '2. Listas de Precios' ||
+    rawLabels.listas === '2. Listas de Precios (Consulta)'
+  ) {
+    normalizedTabLabels.listas = DEFAULT_PRICING_APPEARANCE.tabLabels.listas;
+  }
+  if (rawLabels.cotizador === '1. Cotizador & Presupuestos') {
+    normalizedTabLabels.cotizador = DEFAULT_PRICING_APPEARANCE.tabLabels.cotizador;
+  }
   return {
     ...DEFAULT_PRICING_MODULE_CONFIG,
     ...(raw || {}),
@@ -537,10 +551,7 @@ export function mergePricingModuleConfig(
     appearance: {
       ...DEFAULT_PRICING_APPEARANCE,
       ...(raw?.appearance || {}),
-      tabLabels: {
-        ...DEFAULT_PRICING_APPEARANCE.tabLabels,
-        ...(raw?.appearance?.tabLabels || {}),
-      },
+      tabLabels: normalizedTabLabels,
     },
   };
 }

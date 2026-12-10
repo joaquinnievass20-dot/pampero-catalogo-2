@@ -1,5 +1,4 @@
 import {
-  CashWithdrawalStatus,
   EmployeeAccount,
   RegisteredUser,
   SalesCashWithdrawalRecord,
@@ -9,6 +8,31 @@ import { MASTER_ADMIN_EMAIL } from './authInit';
 import { fixUtf8Encoding } from './encodingUtils';
 import { isBranchAccountName, resolveActorDisplayName } from './staffHelpers';
 import { toSalesDisplayDate } from './salesHelpers';
+import {
+  applyWithdrawalEdit,
+  canUserConfirmWithdrawalCore,
+  canUserDeleteWithdrawal,
+  canUserEditWithdrawalCore,
+  getActorWithdrawalRoleLabel,
+  getCurrentActorEmail,
+  getWithdrawalStatus,
+  hasWithdrawalBeenEdited,
+  isWithdrawalAdmin,
+  isWithdrawalAssignedToActor,
+  isWithdrawalEncargado,
+} from './withdrawalRules';
+
+export {
+  applyWithdrawalEdit,
+  canUserDeleteWithdrawal,
+  getActorWithdrawalRoleLabel,
+  getCurrentActorEmail,
+  getWithdrawalStatus,
+  hasWithdrawalBeenEdited,
+  isWithdrawalAdmin,
+  isWithdrawalEncargado,
+};
+export type { ApplyWithdrawalEditParams, ApplyWithdrawalEditResult } from './withdrawalRules';
 
 export interface WithdrawalApproverOption {
   name: string;
@@ -23,19 +47,6 @@ const normText = (str?: string): string =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
-
-export function getWithdrawalStatus(w: SalesCashWithdrawalRecord): CashWithdrawalStatus {
-  if (w.status === 'pendiente_entrega' || w.status === 'entregado' || w.status === 'confirmado') {
-    return w.status;
-  }
-  if (w.confirmedAtIso || w.confirmedBy || w.signatureDataUrl) {
-    return 'confirmado';
-  }
-  if (w.deliveredAtIso || w.deliveredTo) {
-    return 'entregado';
-  }
-  return 'pendiente_entrega';
-}
 
 export function getWithdrawalApprovers(
   employees: EmployeeAccount[],
@@ -156,21 +167,6 @@ export function getWithdrawalApprovers(
   });
 }
 
-export function getCurrentActorEmail(
-  session: UserSession | null,
-  activeOperator: string | null,
-  employees: EmployeeAccount[]
-): string {
-  if (!session) return '';
-  if (activeOperator) {
-    const matched = (employees || []).find(
-      (e) => normText(e.sellerName || e.name) === normText(activeOperator)
-    );
-    if (matched?.email) return matched.email.toLowerCase().trim();
-  }
-  return String(session.email || '').toLowerCase().trim();
-}
-
 export function isWithdrawalAssignedToUser(
   w: SalesCashWithdrawalRecord,
   session: UserSession | null,
@@ -178,18 +174,8 @@ export function isWithdrawalAssignedToUser(
   employees: EmployeeAccount[]
 ): boolean {
   if (!session) return false;
-  if (getWithdrawalStatus(w) !== 'entregado') return false;
-
-  const actorName = normText(resolveActorDisplayName(session, activeOperator, employees));
-  const actorEmail = getCurrentActorEmail(session, activeOperator, employees);
-  const targetEmail = String(w.deliveredToEmail || '').toLowerCase().trim();
-  const targetName = normText(w.deliveredTo || w.responsible);
-
-  if (targetEmail && actorEmail && targetEmail === actorEmail) return true;
-  if (targetName && actorName && (targetName === actorName || targetName.includes(actorName) || actorName.includes(targetName))) {
-    return true;
-  }
-  return false;
+  const resolvedName = resolveActorDisplayName(session, activeOperator, employees);
+  return isWithdrawalAssignedToActor(w, session, activeOperator, employees, resolvedName);
 }
 
 export function canUserConfirmWithdrawal(
@@ -199,21 +185,19 @@ export function canUserConfirmWithdrawal(
   employees: EmployeeAccount[]
 ): boolean {
   if (!session) return false;
-  if (getWithdrawalStatus(w) !== 'entregado') return false;
-  if (isWithdrawalAssignedToUser(w, session, activeOperator, employees)) return true;
+  const resolvedName = resolveActorDisplayName(session, activeOperator, employees);
+  return canUserConfirmWithdrawalCore(w, session, activeOperator, employees, resolvedName);
+}
 
-  // Master admin or admin role can also confirm if acting on behalf
-  const email = String(session.email || '').toLowerCase().trim();
-  if (session.role === 'admin' || email === MASTER_ADMIN_EMAIL.toLowerCase()) return true;
-
-  // Active unlocked branch operator with admin role
-  if (activeOperator) {
-    const opEmp = (employees || []).find(
-      (e) => normText(e.sellerName || e.name) === normText(activeOperator)
-    );
-    if (opEmp?.sellerRole === 'admin') return true;
-  }
-  return false;
+export function canUserEditWithdrawal(
+  w: SalesCashWithdrawalRecord,
+  session: UserSession | null | undefined,
+  activeOperator: string | null,
+  employees: EmployeeAccount[]
+): boolean {
+  if (!session) return false;
+  const resolvedName = resolveActorDisplayName(session, activeOperator, employees);
+  return canUserEditWithdrawalCore(w, session, activeOperator, employees, resolvedName);
 }
 
 export function getPendingWithdrawalsForUser(

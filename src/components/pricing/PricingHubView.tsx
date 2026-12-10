@@ -74,9 +74,9 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
 
   const [activeTab, setActiveTab] = useState<PricingMainTabKey>(() => {
     if (initialTab && allowedSet.has(initialTab)) return initialTab;
-    if (allowedSet.has('cotizador')) return 'cotizador';
     if (allowedSet.has('listas')) return 'listas';
-    return 'cotizador';
+    if (allowedSet.has('cotizador')) return 'cotizador';
+    return 'listas';
   });
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -159,19 +159,19 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
       alertCount?: number;
     }> = [
       {
+        key: 'listas',
+        label: lbls.listas || '1. Listas de Precios',
+        category: 'Consulta Protegida',
+        icon: FileSpreadsheet,
+        count: activePriceItemsCount,
+      },
+      {
         key: 'cotizador',
-        label: lbls.cotizador || '1. Cotizador & Presupuestos',
+        label: lbls.cotizador || '2. Cotizador & Presupuestos',
         category: 'Presupuestos Empresas',
         icon: Calculator,
         count: quotes.length,
         alertCount: pendingApprovalQuotes.length,
-      },
-      {
-        key: 'listas',
-        label: lbls.listas || '2. Listas de Precios (Consulta)',
-        category: 'Consulta Protegida',
-        icon: FileSpreadsheet,
-        count: activePriceItemsCount,
       },
     ];
     return applyOrderedFilter(
@@ -197,10 +197,10 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
   const activeTabMeta =
     tabs.find((t) => t.key === activeTab) ||
     tabs[0] || {
-      key: 'cotizador' as PricingMainTabKey,
-      label: 'Cotizador & Presupuestos',
-      category: 'Operación',
-      icon: Calculator,
+      key: 'listas' as PricingMainTabKey,
+      label: '1. Listas de Precios',
+      category: 'Consulta Protegida',
+      icon: FileSpreadsheet,
     };
   const ActiveTabIcon = activeTabMeta.icon;
 

@@ -248,8 +248,8 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
 ];
 
 const PRICING_TAB_LABEL_FIELDS: Array<{ key: string; label: string }> = [
-  { key: 'cotizador', label: 'Pestaña 1 · Cotizador & Presupuestos' },
-  { key: 'listas', label: 'Pestaña 2 · Listas de Precios' },
+  { key: 'listas', label: 'Pestaña 1 · Listas de Precios' },
+  { key: 'cotizador', label: 'Pestaña 2 · Cotizador & Presupuestos' },
   { key: 'proveedores', label: 'Pestaña 3 · Proveedores & Costos' },
   { key: 'reglas', label: 'Pestaña 4 · Reglas & Márgenes' },
 ];
@@ -2928,8 +2928,8 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                   'Orden de Pestañas en Precios & Cotizador',
                   'Elegí si aparece primero el Cotizador o las Listas de Precios.',
                   [
-                    { id: 'cotizador', label: pricingAppearance.tabLabels?.cotizador || '1. Cotizador & Presupuestos' },
-                    { id: 'listas', label: pricingAppearance.tabLabels?.listas || '2. Listas de Precios (Consulta)' },
+                    { id: 'listas', label: pricingAppearance.tabLabels?.listas || '1. Listas de Precios' },
+                    { id: 'cotizador', label: pricingAppearance.tabLabels?.cotizador || '2. Cotizador & Presupuestos' },
                   ],
                   'pricingTabOrder'
                 )}

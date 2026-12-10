@@ -27,8 +27,6 @@ import {
   RefreshCw,
   Save,
   Search,
-  Sparkles,
-  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -40,28 +38,31 @@ interface AdminCalendarTabProps {
   triggerSaveNotice: () => void;
 }
 
+type AdminCalSubTab = 'dates' | 'banners';
+
 export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
   promotions,
   onUpdatePromotions,
   setPromotions,
   triggerSaveNotice,
 }) => {
+  const [subTab, setSubTab] = useState<AdminCalSubTab>('dates');
   const [holidays, setHolidays] = useState<CalendarHolidayItem[]>(DEFAULT_ARGENTINA_MENDOZA_DATES);
   const [config, setConfig] = useState<CalendarModuleConfig>(DEFAULT_CALENDAR_MODULE_CONFIG);
-  const [scopeFilter, setScopeFilter] = useState<'all' | CalendarHolidayScope>('all');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'argentina' | 'mendoza' | 'local' | 'comercial'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Modal crear / editar fecha o feriado
+  // Create / Edit Modal
   const [editingItem, setEditingItem] = useState<CalendarHolidayItem | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [formTitle, setFormTitle] = useState('');
   const [formDate, setFormDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [formRecurring, setFormRecurring] = useState(true);
   const [formScope, setFormScope] = useState<CalendarHolidayScope>('mendoza');
-  const [formCategory, setFormCategory] =
-    useState<CalendarHolidayItem['category']>('fecha_importante');
+  const [formCategory, setFormCategory] = useState<CalendarHolidayItem['category']>('fecha_importante');
   const [formDescription, setFormDescription] = useState('');
   const [formMarketingIdea, setFormMarketingIdea] = useState('');
   const [formLinkedPromoId, setFormLinkedPromoId] = useState('');
@@ -78,6 +79,11 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
     return () => unsub();
   }, []);
 
+  const showToast = (msg: string) => {
+    setStatusMsg(msg);
+    setTimeout(() => setStatusMsg(null), 3500);
+  };
+
   const persistCalendarState = async (
     nextHolidays: CalendarHolidayItem[],
     nextConfig: CalendarModuleConfig,
@@ -89,21 +95,15 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
     try {
       await saveCalendarHolidaysAndConfig(nextHolidays, nextConfig);
       triggerSaveNotice();
-      if (noticeText) {
-        setStatusMsg(noticeText);
-        setTimeout(() => setStatusMsg(null), 4000);
-      }
+      if (noticeText) showToast(noticeText);
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleToggleConfigKey = (key: keyof CalendarModuleConfig, val: boolean | string) => {
-    const nextConfig: CalendarModuleConfig = {
-      ...config,
-      [key]: val,
-    };
-    persistCalendarState(holidays, nextConfig, 'Configuración del Calendario guardada.');
+    const nextConfig: CalendarModuleConfig = { ...config, [key]: val };
+    persistCalendarState(holidays, nextConfig, 'Preferencia guardada.');
   };
 
   const handleToggleHolidayActive = (id: string) => {
@@ -115,15 +115,13 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
     const existingIds = new Set(holidays.map((h) => h.id));
     const missing = DEFAULT_ARGENTINA_MENDOZA_DATES.filter((d) => !existingIds.has(d.id));
     if (missing.length === 0) {
-      setStatusMsg('Todas las fechas oficiales de Argentina, Mendoza, Ciudad, Maipú y Luján ya están cargadas.');
-      setTimeout(() => setStatusMsg(null), 4000);
+      showToast('Ya están cargadas todas las fechas oficiales.');
       return;
     }
-    const merged = [...holidays, ...missing];
     persistCalendarState(
-      merged,
+      [...holidays, ...missing],
       config,
-      `Se incorporaron ${missing.length} fechas oficiales/comerciales faltantes.`
+      `Se agregaron ${missing.length} fechas oficiales faltantes.`
     );
   };
 
@@ -176,18 +174,15 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
 
     setIsCreating(false);
     setEditingItem(null);
-    persistCalendarState(nextHolidays, config, 'Fecha / feriado actualizado en el Calendario.');
+    persistCalendarState(nextHolidays, config, 'Fecha guardada.');
   };
 
-  const handleDeleteHoliday = (id: string) => {
-    if (!confirm('¿Eliminar esta fecha del calendario? Podés desactivarla con el ojito si preferís ocultarla sin borrar.')) {
-      return;
-    }
+  const handleDeleteHolidayConfirmed = (id: string) => {
+    setConfirmDeleteId(null);
     const nextHolidays = holidays.filter((h) => h.id !== id);
-    persistCalendarState(nextHolidays, config, 'Fecha eliminada del Calendario.');
+    persistCalendarState(nextHolidays, config, 'Fecha eliminada.');
   };
 
-  // Central de Promociones & Banners vinculada al Calendario
   const handleTogglePromotionLive = async (promo: Promotion) => {
     const updatedPromo: Promotion = sanitizeObjectEncoding({
       ...promo,
@@ -201,22 +196,11 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
     } catch {}
     await saveFirestorePromotion(updatedPromo);
     triggerSaveNotice();
-    setStatusMsg(
-      updatedPromo.active
-        ? `Banner "${updatedPromo.title}" ACTIVADO en el catálogo.`
-        : `Banner "${updatedPromo.title}" PAUSADO del catálogo.`
-    );
-    setTimeout(() => setStatusMsg(null), 4000);
+    showToast(updatedPromo.active ? 'Banner activado en el catálogo.' : 'Banner pausado.');
   };
 
-  const handleUpdatePromoScheduleOrHoliday = async (
-    promo: Promotion,
-    patch: Partial<Promotion>
-  ) => {
-    const updatedPromo: Promotion = sanitizeObjectEncoding({
-      ...promo,
-      ...patch,
-    });
+  const handleUpdatePromoScheduleOrHoliday = async (promo: Promotion, patch: Partial<Promotion>) => {
+    const updatedPromo: Promotion = sanitizeObjectEncoding({ ...promo, ...patch });
     const nextPromos = promotions.map((p) => (p.id === promo.id ? updatedPromo : p));
     if (setPromotions) setPromotions(nextPromos);
     onUpdatePromotions(nextPromos);
@@ -231,12 +215,16 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
     const q = searchQuery.toLowerCase().trim();
     return holidays
       .filter((h) => {
-        if (scopeFilter !== 'all' && h.scope !== scopeFilter) return false;
+        if (scopeFilter === 'argentina' && h.scope !== 'argentina') return false;
+        if (scopeFilter === 'mendoza' && h.scope !== 'mendoza') return false;
+        if (scopeFilter === 'local' && h.scope !== 'ciudad' && h.scope !== 'maipu' && h.scope !== 'lujan') {
+          return false;
+        }
+        if (scopeFilter === 'comercial' && h.scope !== 'comercial') return false;
         if (
           q &&
           !fixUtf8Encoding(h.title).toLowerCase().includes(q) &&
           !fixUtf8Encoding(h.description || '').toLowerCase().includes(q) &&
-          !fixUtf8Encoding(h.marketingIdea || '').toLowerCase().includes(q) &&
           !h.date.includes(q)
         ) {
           return false;
@@ -249,420 +237,339 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
   const activePromosCount = promotions.filter((p) => p.active).length;
 
   return (
-    <div className="space-y-6 animate-fadeIn">
-      {/* Header */}
-      <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#B9522F] block">
-            CALENDARIO CENTRAL, FERIADOS Y CAMPAÑAS
-          </span>
-          <h3 className="font-display font-bold text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5">
-            <Calendar className="w-5 h-5 text-[#B9522F]" />
-            <span>Editor de Calendario, Feriados y Banners del Catálogo</span>
-          </h3>
-          <p className="text-xs text-[#6F6860] mt-1 max-w-3xl">
-            Administrá feriados de Argentina, Mendoza, Ciudad, Maipú y Luján de Cuyo, definí fechas comerciales para publicidad y activá o pausá promociones y banners del catálogo en un solo lugar.
-          </p>
+    <div className="space-y-4">
+      {/* Header + 2-Tab Switcher */}
+      <div className="bg-white px-5 py-4 rounded-xs border border-[#DCD4C9] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Calendar className="w-5 h-5 text-[#B9522F] shrink-0" />
+          <div>
+            <h3 className="font-display font-bold text-base text-[#18231C]">
+              Configuración del Calendario
+            </h3>
+            <p className="text-xs text-[#6F6860]">
+              Elegí qué feriados se muestran y gestioná fechas clave o banners vinculados.
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={handleMergeOfficialDefaults}
-            className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-[#B9522F]" />
-            <span>Sincronizar Oficiales</span>
-          </button>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="px-4 py-2 bg-[#18231C] hover:bg-black text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
-          >
-            <Plus className="w-4 h-4 text-[#FDB813]" />
-            <span>Agregar Fecha / Feriado</span>
-          </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center p-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+            <button
+              type="button"
+              onClick={() => setSubTab('dates')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-xs cursor-pointer transition-colors whitespace-nowrap ${
+                subTab === 'dates' ? 'bg-[#18231C] text-white' : 'text-[#5C534A] hover:text-[#18231C]'
+              }`}
+            >
+              Feriados y opciones ({holidays.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('banners')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-xs cursor-pointer transition-colors whitespace-nowrap ${
+                subTab === 'banners' ? 'bg-[#18231C] text-white' : 'text-[#5C534A] hover:text-[#18231C]'
+              }`}
+            >
+              Banners del catálogo ({activePromosCount})
+            </button>
+          </div>
+
+          {subTab === 'dates' && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold rounded-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nueva fecha</span>
+            </button>
+          )}
         </div>
       </div>
 
       {statusMsg && (
-        <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xs text-xs font-bold text-emerald-950 flex items-center gap-2 animate-fadeIn">
+        <div className="px-4 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xs text-xs font-semibold text-emerald-900 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{statusMsg}</span>
         </div>
       )}
 
-      {/* 1. Configuración del Calendario de Gestión */}
-      <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-4">
-        <div className="flex items-center justify-between flex-wrap gap-2 border-b border-[#ECE5DC] pb-3">
-          <div>
-            <h4 className="font-bold text-sm uppercase tracking-wider text-[#18231C]">
-              1. Visibilidad y Permisos del Calendario de Gestión
-            </h4>
-            <p className="text-[11px] text-[#6F6860]">
-              Elegí qué capas de feriados y fechas comerciales ve el equipo dentro de Gestión → 4. Calendario.
-            </p>
-          </div>
-          <span className="text-[10px] font-bold uppercase px-2 py-1 rounded-xs bg-amber-50 text-amber-900 border border-amber-200">
-            Sincronización en vivo
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-          {[
-            {
-              key: 'showArgentinaHolidays' as const,
-              label: 'Mostrar Feriados Nacionales (Argentina)',
-              desc: 'Inamovibles, trasladables y Carnaval/Semana Santa',
-            },
-            {
-              key: 'showMendozaHolidays' as const,
-              label: 'Mostrar Fechas de Mendoza',
-              desc: 'Patrono Santiago (25/07), Vendimia, Malbec, Agricultor',
-            },
-            {
-              key: 'showLocalHolidays' as const,
-              label: 'Mostrar Ciudad, Maipú y Luján de Cuyo',
-              desc: 'Aniversarios, patronales, Carrodilla y Día del Petróleo',
-            },
-            {
-              key: 'showCommercialDates' as const,
-              label: 'Mostrar Fechas Comerciales y Publicidad',
-              desc: 'Día del Trabajador, Cambios de Temporada, CyberMonday, EPP',
-            },
-            {
-              key: 'allowStaffCreateEvents' as const,
-              label: 'Permitir que colaboradores creen eventos',
-              desc: 'Los vendedores pueden agendar vencimientos con permisos',
-            },
-          ].map((opt) => {
-            const active = Boolean(config[opt.key]);
-            return (
-              <label
-                key={opt.key}
-                className={`p-3 rounded-xs border cursor-pointer flex items-start gap-2.5 transition-colors ${
-                  active ? 'bg-[#FAF8F5] border-[#18231C]' : 'bg-neutral-50 border-[#DCD4C9] opacity-75'
-                }`}
+      {/* === SUBTAB 1: OPTIONS + DATES LIST === */}
+      {subTab === 'dates' && (
+        <div className="space-y-4">
+          {/* Clean Horizontal Preferences Bar */}
+          <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#18231C]">Qué se muestra en el calendario</span>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={handleMergeOfficialDefaults}
+                className="text-xs font-semibold text-[#6F6860] hover:text-[#18231C] flex items-center gap-1 cursor-pointer"
               >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Restaurar feriados oficiales</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {[
+                { key: 'showArgentinaHolidays' as const, label: 'Feriados nacionales' },
+                { key: 'showMendozaHolidays' as const, label: 'Fechas de Mendoza' },
+                { key: 'showLocalHolidays' as const, label: 'Ciudad / Maipú / Luján' },
+                { key: 'showCommercialDates' as const, label: 'Fechas comerciales' },
+                { key: 'allowStaffCreateEvents' as const, label: 'Equipo puede crear eventos' },
+              ].map((opt) => {
+                const active = Boolean(config[opt.key]);
+                return (
+                  <label
+                    key={opt.key}
+                    className={`px-3 py-2 rounded-xs border cursor-pointer flex items-center gap-2 transition-colors ${
+                      active
+                        ? 'bg-[#FAF8F5] border-[#18231C] text-[#18231C] font-semibold'
+                        : 'bg-white border-[#DCD4C9] text-[#6F6860]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={(e) => handleToggleConfigKey(opt.key, e.target.checked)}
+                      className="accent-[#18231C] w-3.5 h-3.5 cursor-pointer"
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Filter & Clean Table of Dates */}
+          <div className="bg-white rounded-xs border border-[#DCD4C9] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#ECE5DC] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { key: 'all' as const, label: 'Todas' },
+                  { key: 'argentina' as const, label: 'Argentina' },
+                  { key: 'mendoza' as const, label: 'Mendoza' },
+                  { key: 'local' as const, label: 'Locales' },
+                  { key: 'comercial' as const, label: 'Comerciales' },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setScopeFilter(f.key)}
+                    className={`px-3 py-1.5 rounded-xs text-xs font-semibold border cursor-pointer transition-colors ${
+                      scopeFilter === f.key
+                        ? 'bg-[#18231C] text-white border-[#18231C]'
+                        : 'bg-white text-[#5C534A] border-[#DCD4C9] hover:text-[#18231C]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-56">
+                <Search className="w-3.5 h-3.5 text-[#8C827A] absolute left-2.5 top-2" />
                 <input
-                  type="checkbox"
-                  checked={active}
-                  onChange={(e) => handleToggleConfigKey(opt.key, e.target.checked)}
-                  className="mt-0.5 accent-[#B9522F] w-4 h-4 cursor-pointer"
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar fecha..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
                 />
-                <div>
-                  <span className="font-bold text-[#18231C] block">{opt.label}</span>
-                  <span className="text-[10px] text-[#6F6860] block mt-0.5">{opt.desc}</span>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[#ECE5DC]">
+              {filteredHolidays.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#6F6860]">
+                  No se encontraron fechas con ese filtro.
                 </div>
-              </label>
-            );
-          })}
+              ) : (
+                filteredHolidays.map((item) => {
+                  const meta = getScopeBadgeMeta(item.scope);
+                  return (
+                    <div
+                      key={item.id}
+                      className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors hover:bg-[#FAF8F5] ${
+                        item.active ? '' : 'opacity-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <span className="font-mono text-xs font-bold text-[#18231C] tabular-nums w-20 shrink-0">
+                          {item.recurringAnnual
+                            ? `${item.date.slice(8, 10)}/${item.date.slice(5, 7)}`
+                            : `${item.date.slice(8, 10)}/${item.date.slice(5, 7)}/${item.date.slice(2, 4)}`}
+                        </span>
 
-          <div className="p-3 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] flex flex-col justify-center">
-            <label className="text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-              Visibilidad predeterminada al crear evento
-            </label>
-            <select
-              value={config.defaultVisibilityType || 'all'}
-              onChange={(e) =>
-                handleToggleConfigKey('defaultVisibilityType', e.target.value as 'all' | 'branch')
-              }
-              className="w-full px-2.5 py-1.5 border border-[#DCD4C9] rounded-xs bg-white font-bold text-xs text-[#18231C] outline-none"
-            >
-              <option value="all">Todo el equipo Pampero</option>
-              <option value="branch">Solo mi sucursal</option>
-            </select>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-[#18231C] truncate">
+                            {fixUtf8Encoding(item.title)}
+                          </div>
+                          <div className="text-[11px] text-[#6F6860] flex items-center gap-1.5 flex-wrap">
+                            <span>{meta.shortLabel}</span>
+                            {item.recurringAnnual && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>Todos los años</span>
+                              </>
+                            )}
+                            {item.description && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate max-w-md">{fixUtf8Encoding(item.description)}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleHolidayActive(item.id)}
+                          className="p-1.5 hover:bg-[#ECE5DC] rounded-xs cursor-pointer"
+                          title={item.active ? 'Ocultar del calendario' : 'Mostrar en el calendario'}
+                        >
+                          {item.active ? (
+                            <Eye className="w-4 h-4 text-emerald-700" />
+                          ) : (
+                            <EyeOff className="w-4 h-4 text-[#8C827A]" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(item)}
+                          className="p-1.5 hover:bg-[#ECE5DC] rounded-xs text-[#18231C] cursor-pointer"
+                          title="Editar"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+
+                        {confirmDeleteId === item.id ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteHolidayConfirmed(item.id)}
+                            className="px-2 py-1 text-[11px] font-bold bg-red-600 text-white rounded-xs cursor-pointer"
+                          >
+                            Borrar
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            className="p-1.5 hover:bg-red-50 rounded-xs text-[#8C827A] hover:text-red-600 cursor-pointer"
+                            title="Eliminar"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* 2. Central de Activación de Promociones y Banners del Catálogo */}
-      <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#ECE5DC] pb-3">
-          <div>
-            <h4 className="font-bold text-sm uppercase tracking-wider text-[#18231C] flex items-center gap-2">
-              <Megaphone className="w-4 h-4 text-[#B9522F]" />
-              <span>2. Central de Promociones y Banners del Catálogo ({activePromosCount} activos)</span>
+      {/* === SUBTAB 2: BANNERS LINKED TO CALENDAR === */}
+      {subTab === 'banners' && (
+        <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] space-y-4">
+          <div className="flex items-center gap-2">
+            <Megaphone className="w-4 h-4 text-[#B9522F]" />
+            <h4 className="font-bold text-sm text-[#18231C]">
+              Promociones y banners vinculados al calendario
             </h4>
-            <p className="text-[11px] text-[#6F6860]">
-              Activá o desactivá al instante los banners y campañas publicitarias del catálogo público y vinculalos a una fecha del calendario.
-            </p>
           </div>
-        </div>
 
-        {promotions.length === 0 ? (
-          <div className="p-6 text-center bg-[#FAF8F5] border border-dashed border-[#DCD4C9] rounded-xs text-xs text-[#6F6860]">
-            No hay promociones o banners cargados aún. Podés crearlos en la pestaña &ldquo;Promociones &amp; Banners&rdquo;.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {promotions.map((promo) => {
-              const linkedDate = holidays.find((h) => h.id === promo.linkedHolidayId);
-              return (
+          {promotions.length === 0 ? (
+            <div className="p-8 text-center bg-[#FAF8F5] border border-dashed border-[#DCD4C9] rounded-xs text-xs text-[#6F6860]">
+              No hay promociones cargadas todavía. Podés crearlas en la pestaña de Promociones.
+            </div>
+          ) : (
+            <div className="divide-y divide-[#ECE5DC] border border-[#DCD4C9] rounded-xs overflow-hidden">
+              {promotions.map((promo) => (
                 <div
                   key={promo.id}
-                  className={`p-3.5 rounded-xs border transition-all flex flex-col justify-between gap-3 ${
-                    promo.active
-                      ? 'bg-emerald-50/40 border-emerald-400 shadow-2xs'
-                      : 'bg-[#FAF8F5] border-[#DCD4C9]'
-                  }`}
+                  className="p-4 bg-white flex flex-col md:flex-row md:items-center justify-between gap-3"
                 >
-                  <div className="flex items-start gap-3">
-                    <div className="w-24 h-16 rounded-xs overflow-hidden border border-[#DCD4C9] bg-neutral-200 shrink-0">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-16 h-12 rounded-xs overflow-hidden border border-[#DCD4C9] bg-neutral-100 shrink-0">
                       {promo.bannerImage ? (
                         <img
                           src={promo.bannerImage}
                           alt={promo.title}
                           className="w-full h-full object-cover"
                         />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[10px] text-neutral-500">
-                          Sin img
-                        </div>
-                      )}
+                      ) : null}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-xs border ${
-                            promo.active
-                              ? 'bg-emerald-600 text-white border-emerald-700'
-                              : 'bg-neutral-200 text-neutral-700 border-neutral-300'
-                          }`}
-                        >
-                          {promo.active ? 'ACTIVO EN CATÁLOGO' : 'PAUSADO'}
-                        </span>
-                        {promo.badge && (
-                          <span className="text-[10px] font-bold text-[#B9522F] truncate">
-                            {fixUtf8Encoding(promo.badge)}
-                          </span>
-                        )}
-                      </div>
-                      <h5 className="font-bold text-xs text-[#18231C] mt-1 truncate">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#18231C] truncate">
                         {fixUtf8Encoding(promo.title)}
-                      </h5>
-                      <p className="text-[11px] text-[#6F6860] truncate">
-                        Filtro: <strong>{promo.tagFilter || promo.categoryFilter || 'Todos'}</strong>
-                        {linkedDate ? ` · Fecha: ${fixUtf8Encoding(linkedDate.title)}` : ''}
-                      </p>
+                      </div>
+                      <div className="text-[11px] text-[#6F6860]">
+                        {promo.active ? 'Activo en catálogo' : 'Pausado'}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Vinculación a fecha + Vigencia + Botón Activar/Desactivar */}
-                  <div className="pt-2.5 border-t border-[#DCD4C9]/80 flex flex-col gap-2 text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <select
-                        value={promo.linkedHolidayId || ''}
-                        onChange={(e) =>
-                          handleUpdatePromoScheduleOrHoliday(promo, {
-                            linkedHolidayId: e.target.value || undefined,
-                          })
-                        }
-                        className="px-2 py-1 border border-[#DCD4C9] rounded-xs bg-white text-[11px] outline-none sm:col-span-1"
-                        title="Vincular campaña a una fecha del calendario"
-                      >
-                        <option value="">Sin fecha vinculada</option>
-                        {holidays.map((h) => (
-                          <option key={h.id} value={h.id}>
-                            {h.date.slice(5)} · {fixUtf8Encoding(h.title).slice(0, 28)}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="date"
-                        value={promo.scheduledStartDate || ''}
-                        onChange={(e) =>
-                          handleUpdatePromoScheduleOrHoliday(promo, {
-                            scheduledStartDate: e.target.value || undefined,
-                          })
-                        }
-                        title="Fecha inicio campaña (opcional)"
-                        className="px-2 py-1 border border-[#DCD4C9] rounded-xs bg-white text-[11px] outline-none"
-                      />
-                      <input
-                        type="date"
-                        value={promo.scheduledEndDate || ''}
-                        onChange={(e) =>
-                          handleUpdatePromoScheduleOrHoliday(promo, {
-                            scheduledEndDate: e.target.value || undefined,
-                          })
-                        }
-                        title="Fecha fin campaña (opcional)"
-                        className="px-2 py-1 border border-[#DCD4C9] rounded-xs bg-white text-[11px] outline-none"
-                      />
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <select
+                      value={promo.linkedHolidayId || ''}
+                      onChange={(e) =>
+                        handleUpdatePromoScheduleOrHoliday(promo, {
+                          linkedHolidayId: e.target.value || undefined,
+                        })
+                      }
+                      className="px-2.5 py-1.5 border border-[#DCD4C9] rounded-xs bg-white text-xs outline-none"
+                    >
+                      <option value="">Sin fecha vinculada</option>
+                      {holidays.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.date.slice(5)} · {fixUtf8Encoding(h.title).slice(0, 28)}
+                        </option>
+                      ))}
+                    </select>
 
                     <button
                       type="button"
                       onClick={() => handleTogglePromotionLive(promo)}
-                      className={`w-full py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      className={`px-3 py-1.5 rounded-xs text-xs font-bold cursor-pointer transition-colors ${
                         promo.active
-                          ? 'bg-white hover:bg-red-50 text-red-700 border border-red-300'
-                          : 'bg-[#18231C] hover:bg-black text-[#FDB813]'
+                          ? 'bg-white border border-red-300 text-red-700 hover:bg-red-50'
+                          : 'bg-[#18231C] text-[#FDB813] hover:bg-black'
                       }`}
                     >
-                      {promo.active ? (
-                        <>
-                          <EyeOff className="w-3.5 h-3.5" />
-                          <span>Pausar Banner del Catálogo</span>
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-3.5 h-3.5" />
-                          <span>Activar Banner en Catálogo</span>
-                        </>
-                      )}
+                      {promo.active ? 'Pausar' : 'Activar'}
                     </button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 3. Listado de Feriados y Fechas Clave */}
-      <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-[#ECE5DC] pb-3">
-          <div>
-            <h4 className="font-bold text-sm uppercase tracking-wider text-[#18231C]">
-              3. Feriados y Fechas Clave ({filteredHolidays.length})
-            </h4>
-            <p className="text-[11px] text-[#6F6860]">
-              Argentina, Provincia de Mendoza, Ciudad, Maipú, Luján de Cuyo y Campañas Comerciales Pampero.
-            </p>
-          </div>
-
-          <div className="relative min-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar feriado, fecha o idea..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
-            />
-          </div>
+              ))}
+            </div>
+          )}
         </div>
+      )}
 
-        {/* Scope Filter Pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { key: 'all' as const, label: 'Todas', count: holidays.length },
-            { key: 'argentina' as const, label: 'Argentina', count: holidays.filter((h) => h.scope === 'argentina').length },
-            { key: 'mendoza' as const, label: 'Mendoza', count: holidays.filter((h) => h.scope === 'mendoza').length },
-            { key: 'ciudad' as const, label: 'Ciudad de Mendoza', count: holidays.filter((h) => h.scope === 'ciudad').length },
-            { key: 'maipu' as const, label: 'Maipú', count: holidays.filter((h) => h.scope === 'maipu').length },
-            { key: 'lujan' as const, label: 'Luján de Cuyo', count: holidays.filter((h) => h.scope === 'lujan').length },
-            { key: 'comercial' as const, label: 'Comerciales / Publi', count: holidays.filter((h) => h.scope === 'comercial').length },
-          ].map((pill) => (
-            <button
-              key={pill.key}
-              type="button"
-              onClick={() => setScopeFilter(pill.key)}
-              className={`px-2.5 py-1 rounded-xs text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
-                scopeFilter === pill.key
-                  ? 'bg-[#18231C] text-white border-[#18231C]'
-                  : 'bg-[#FAF8F5] text-[#6F6860] border-[#DCD4C9] hover:text-[#18231C]'
-              }`}
-            >
-              <span>{pill.label}</span>
-              <span className="px-1 rounded-xs bg-black/10 text-[10px]">{pill.count}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[520px] overflow-y-auto pr-1">
-          {filteredHolidays.map((item) => {
-            const meta = getScopeBadgeMeta(item.scope);
-            const linkedPromo = promotions.find(
-              (p) => p.id === item.linkedPromotionId || p.linkedHolidayId === item.id
-            );
-            return (
-              <div
-                key={item.id}
-                className={`p-3 rounded-xs border flex flex-col justify-between gap-2 ${
-                  item.active ? 'bg-white border-[#DCD4C9]' : 'bg-neutral-50 border-neutral-200 opacity-60'
-                }`}
-              >
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span
-                        className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs border ${meta.bgClass} ${meta.textClass} ${meta.borderClass}`}
-                      >
-                        {meta.shortLabel}
-                      </span>
-                      <span className="font-mono font-black text-xs text-[#18231C]">
-                        {item.recurringAnnual ? `${item.date.slice(8, 10)}/${item.date.slice(5, 7)} (Anual)` : item.date}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleHolidayActive(item.id)}
-                        className="p-1 hover:bg-neutral-100 rounded-xs text-[#18231C] cursor-pointer"
-                        title={item.active ? 'Ocultar del calendario' : 'Mostrar en el calendario'}
-                      >
-                        {item.active ? <Eye className="w-3.5 h-3.5 text-emerald-700" /> : <EyeOff className="w-3.5 h-3.5 text-neutral-400" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(item)}
-                        className="p-1 hover:bg-amber-50 rounded-xs text-[#18231C] cursor-pointer"
-                        title="Editar fecha o idea publicitaria"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-[#B9522F]" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteHoliday(item.id)}
-                        className="p-1 hover:bg-red-50 rounded-xs text-neutral-400 hover:text-red-600 cursor-pointer"
-                        title="Eliminar"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <h5 className="font-bold text-xs text-[#18231C] leading-snug">
-                    {fixUtf8Encoding(item.title)}
-                  </h5>
-                  {item.description && (
-                    <p className="text-[11px] text-[#6F6860] leading-snug">
-                      {fixUtf8Encoding(item.description)}
-                    </p>
-                  )}
-                  {item.marketingIdea && (
-                    <div className="p-2 bg-amber-50 border border-amber-200 rounded-xs text-[10px] text-amber-950">
-                      <strong className="uppercase text-[#B9522F]">Publicidad / Acción:</strong>{' '}
-                      {fixUtf8Encoding(item.marketingIdea)}
-                    </div>
-                  )}
-                  {linkedPromo && (
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-xs">
-                      <Tag className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        Banner vinculado: {fixUtf8Encoding(linkedPromo.title)} ({linkedPromo.active ? 'ACTIVO' : 'Pausado'})
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Modal Crear / Editar Fecha / Feriado */}
+      {/* Create / Edit Date Modal */}
       {isCreating && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[92vh]">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => {
+            setIsCreating(false);
+            setEditingItem(null);
+          }}
+        >
+          <div
+            className="bg-white rounded-xs border border-[#DCD4C9] shadow-xl max-w-md w-full overflow-hidden flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-[#18231C] px-5 py-4 flex items-center justify-between text-white">
-              <h4 className="font-bold text-sm uppercase tracking-wider">
-                {editingItem ? 'Editar Fecha / Feriado' : 'Agregar Nueva Fecha / Campaña'}
+              <h4 className="font-bold text-sm">
+                {editingItem ? 'Editar fecha' : 'Nueva fecha en calendario'}
               </h4>
               <button
                 type="button"
@@ -670,149 +577,91 @@ export const AdminCalendarTab: React.FC<AdminCalendarTabProps> = ({
                   setIsCreating(false);
                   setEditingItem(null);
                 }}
-                className="text-white/70 hover:text-white cursor-pointer"
+                className="text-white/75 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveHolidayForm} className="p-5 space-y-3.5 text-xs overflow-y-auto">
+            <form onSubmit={handleSaveHolidayForm} className="p-5 space-y-4 text-xs overflow-y-auto">
               <div>
-                <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                  Nombre de la Fecha / Feriado *
-                </label>
+                <label className="block font-bold text-[#18231C] mb-1">Nombre *</label>
                 <input
                   type="text"
                   required
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
-                  placeholder="Ej: Promo Aniversario Pampero Maipú"
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+                  placeholder="Ej: Aniversario Pampero Maipú"
+                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                    Fecha *
-                  </label>
+                  <label className="block font-bold text-[#18231C] mb-1">Fecha *</label>
                   <input
                     type="date"
                     required
                     value={formDate}
                     onChange={(e) => setFormDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs font-mono outline-none focus:border-[#18231C]"
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                    Jurisdicción / Ámbito
-                  </label>
+                  <label className="block font-bold text-[#18231C] mb-1">Ámbito</label>
                   <select
                     value={formScope}
                     onChange={(e) => setFormScope(e.target.value as CalendarHolidayScope)}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold"
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none font-semibold"
                   >
-                    <option value="argentina">Argentina (Nacional)</option>
-                    <option value="mendoza">Mendoza (Provincial)</option>
+                    <option value="argentina">Argentina</option>
+                    <option value="mendoza">Mendoza</option>
                     <option value="ciudad">Ciudad de Mendoza</option>
                     <option value="maipu">Maipú</option>
                     <option value="lujan">Luján de Cuyo</option>
-                    <option value="comercial">Comercial / Campaña</option>
+                    <option value="comercial">Comercial</option>
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                    Categoría
-                  </label>
-                  <select
-                    value={formCategory}
-                    onChange={(e) =>
-                      setFormCategory(e.target.value as CalendarHolidayItem['category'])
-                    }
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none"
-                  >
-                    <option value="feriado_nacional">Feriado Nacional</option>
-                    <option value="feriado_provincial">Feriado Provincial</option>
-                    <option value="aniversario_local">Aniversario Local</option>
-                    <option value="campana_comercial">Campaña Comercial</option>
-                    <option value="fecha_importante">Fecha Importante</option>
-                  </select>
-                </div>
-                <label className="flex items-center gap-2 pt-5 font-bold text-[#18231C] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formRecurring}
-                    onChange={(e) => setFormRecurring(e.target.checked)}
-                    className="accent-[#B9522F] w-4 h-4 cursor-pointer"
-                  />
-                  <span>Se repite todos los años</span>
-                </label>
-              </div>
+              <label className="flex items-center gap-2 font-semibold text-[#18231C] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formRecurring}
+                  onChange={(e) => setFormRecurring(e.target.checked)}
+                  className="accent-[#18231C] w-4 h-4 cursor-pointer"
+                />
+                <span>Se repite todos los años</span>
+              </label>
 
               <div>
-                <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                  Descripción
-                </label>
+                <label className="block font-bold text-[#18231C] mb-1">Nota (opcional)</label>
                 <textarea
                   rows={2}
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none resize-none"
+                  placeholder="Descripción breve o acción comercial..."
+                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none resize-none focus:border-[#18231C]"
                 />
               </div>
 
-              <div>
-                <label className="block font-bold text-[#B9522F] uppercase text-[10px] mb-1">
-                  Idea / Sugerencia Publicitaria
-                </label>
-                <textarea
-                  rows={2}
-                  value={formMarketingIdea}
-                  onChange={(e) => setFormMarketingIdea(e.target.value)}
-                  placeholder="Ej: Lanzar banner de ropa térmica con 15% off y envíos en Maipú..."
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                  Vincular Banner / Promoción del Catálogo (opcional)
-                </label>
-                <select
-                  value={formLinkedPromoId}
-                  onChange={(e) => setFormLinkedPromoId(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none"
-                >
-                  <option value="">-- Ninguno --</option>
-                  {promotions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {fixUtf8Encoding(p.title)} ({p.active ? 'ACTIVO' : 'Pausado'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-[#DCD4C9]">
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#ECE5DC]">
                 <button
                   type="button"
                   onClick={() => {
                     setIsCreating(false);
                     setEditingItem(null);
                   }}
-                  className="px-4 py-2 text-neutral-600 hover:text-black font-bold cursor-pointer"
+                  className="px-4 py-2 text-[#6F6860] hover:text-[#18231C] font-semibold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#B9522F] hover:bg-[#9E3E1E] text-white font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+                  className="px-5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] font-bold rounded-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>Guardar en Calendario</span>
+                  <span>Guardar</span>
                 </button>
               </div>
             </form>

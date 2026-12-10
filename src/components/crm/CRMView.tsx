@@ -3109,6 +3109,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
             orders={orders}
             visits={visits}
             theme={theme}
+            onNavigateTab={(tab) => setActiveTab(tab)}
+            onOpenOrder={(ord) => {
+              setActiveTab('board');
+              setSelectedOrderForDetail(ord);
+            }}
           />
         )}
 

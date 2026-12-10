@@ -4,12 +4,16 @@
  * across Kanban boards, cards, and CRM cost reports.
  */
 
+const NEEDS_UTF8_FIX_RE =
+  /[\u00C2\u00C3\u00B3\u00B1\u00BA\u00AD]|reuni|se.?a|presentaci|cotizaci|producci|atenci|maip|luj|itat/i;
+
 export function fixUtf8Encoding(input: any): string {
   if (input === null || input === undefined) return '';
-  if (input instanceof Date) {
+  if (typeof input === 'string') {
+    if (!input || !NEEDS_UTF8_FIX_RE.test(input)) return input;
+  } else if (input instanceof Date) {
     return isNaN(input.getTime()) ? '' : input.toISOString().split('T')[0];
-  }
-  if (typeof input === 'object') {
+  } else if (typeof input === 'object') {
     if (typeof input.toDate === 'function') {
       try {
         const d = input.toDate();
@@ -22,7 +26,7 @@ export function fixUtf8Encoding(input: any): string {
   }
 
   let s = typeof input === 'string' ? input : String(input);
-  if (!s) return '';
+  if (!s || !NEEDS_UTF8_FIX_RE.test(s)) return s;
 
   // Specific common CRM corrupted patterns
   s = s
@@ -37,30 +41,32 @@ export function fixUtf8Encoding(input: any): string {
     .replace(/Itat[ÃA\u00C3\u00C2]?[­iíÍ]/gi, 'Itatí');
 
   // Double UTF-8 encoded sequences (Mojibake)
-  s = s
-    .replace(/Ã¡/g, 'á')
-    .replace(/Ã©/g, 'é')
-    .replace(/Ã­/g, 'í')
-    .replace(/Ã³/g, 'ó')
-    .replace(/Ãº/g, 'ú')
-    .replace(/Ã±/g, 'ñ')
-    .replace(/Ã /g, 'Á')
-    .replace(/Ã‰/g, 'É')
-    .replace(/Ã /g, 'Í')
-    .replace(/Ã“/g, 'Ó')
-    .replace(/Ãš/g, 'Ú')
-    .replace(/Ã‘/g, 'Ñ')
-    .replace(/Ã¼/g, 'ü')
-    .replace(/Ãœ/g, 'Ü')
-    .replace(/Â°/g, '°')
-    .replace(/Â¿/g, '¿')
-    .replace(/Â¡/g, '¡');
-
-  // Generic double-encoding attempt if any suspicious prefix remains
   if (/[\u00C2\u00C3]/.test(s)) {
-    try {
-      s = decodeURIComponent(escape(s));
-    } catch {}
+    s = s
+      .replace(/Ã¡/g, 'á')
+      .replace(/Ã©/g, 'é')
+      .replace(/Ã­/g, 'í')
+      .replace(/Ã³/g, 'ó')
+      .replace(/Ãº/g, 'ú')
+      .replace(/Ã±/g, 'ñ')
+      .replace(/Ã /g, 'Á')
+      .replace(/Ã‰/g, 'É')
+      .replace(/Ã /g, 'Í')
+      .replace(/Ã“/g, 'Ó')
+      .replace(/Ãš/g, 'Ú')
+      .replace(/Ã‘/g, 'Ñ')
+      .replace(/Ã¼/g, 'ü')
+      .replace(/Ãœ/g, 'Ü')
+      .replace(/Â°/g, '°')
+      .replace(/Â¿/g, '¿')
+      .replace(/Â¡/g, '¡');
+
+    // Generic double-encoding attempt if any suspicious prefix remains
+    if (/[\u00C2\u00C3]/.test(s)) {
+      try {
+        s = decodeURIComponent(escape(s));
+      } catch {}
+    }
   }
 
   return s;

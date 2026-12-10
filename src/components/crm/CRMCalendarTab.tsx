@@ -21,6 +21,7 @@ import {
 import {
   deleteCRMCalendarEvent,
   saveCRMCalendarEvent,
+  saveCRMTask,
   subscribeToCalendarConfig,
   subscribeToCRMCalendarEvents,
   subscribeToCRMTasks,
@@ -30,26 +31,24 @@ import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Building2,
   Calendar as CalendarIcon,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Eye,
-  Filter,
+  Edit3,
   Globe,
   Lock,
   MapPin,
-  Megaphone,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   User,
   Users,
   X,
-  CheckSquare,
 } from 'lucide-react';
 
 interface CRMCalendarTabProps {
@@ -63,31 +62,33 @@ interface CRMCalendarTabProps {
   orders: CRMOrder[];
   visits: LeadVisit[];
   theme?: ThemeConfig;
+  onNavigateTab?: (tab: 'overview' | 'visits' | 'board' | 'tasks' | 'calendar' | 'suppliers') => void;
+  onOpenOrder?: (order: CRMOrder) => void;
 }
 
-type CalendarSourceKind = 'all' | 'due' | 'task' | 'visit' | 'order' | 'custom' | 'holiday';
+type CalendarViewMode = 'month' | 'week' | 'agenda';
+type CalendarCategoryKey = 'all' | 'due' | 'commercial' | 'work';
 
 interface UnifiedCalendarEntry {
   uid: string;
   source: 'task' | 'visit' | 'order' | 'custom' | 'holiday';
+  category: 'due' | 'commercial' | 'work' | 'holiday';
   eventType: CRMCalendarEventType;
   date: string; // YYYY-MM-DD
   time?: string;
   title: string;
   subtitle?: string;
-  originReason: string;
+  typeLabel: string;
   branch?: string;
   responsible?: string;
-  badgeText: string;
-  colorHex: string;
-  bgClass: string;
-  textClass: string;
-  borderClass: string;
   isDueDate?: boolean;
   isCompleted?: boolean;
   isOverdue?: boolean;
   visibilityLabel?: string;
   rawCustomEvent?: CRMCalendarEvent;
+  rawTask?: CRMTask;
+  rawVisit?: LeadVisit;
+  rawOrder?: CRMOrder;
   rawHoliday?: CalendarHolidayItem;
   linkedPromoTitle?: string;
   linkedPromoActive?: boolean;
@@ -110,55 +111,19 @@ const MONTH_NAMES_ES = [
   'Diciembre',
 ];
 
-const WEEKDAYS_ES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const WEEKDAYS_SHORT = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const WEEKDAYS_FULL = [
+  'Domingo',
+  'Lunes',
+  'Martes',
+  'Miércoles',
+  'Jueves',
+  'Viernes',
+  'Sábado',
+];
 
-const CUSTOM_TYPE_META: Record<
-  CRMCalendarEventType,
-  { label: string; colorHex: string; bgClass: string; textClass: string; borderClass: string }
-> = {
-  vencimiento: {
-    label: 'Vencimiento',
-    colorHex: '#DC2626',
-    bgClass: 'bg-red-50',
-    textClass: 'text-red-950',
-    borderClass: 'border-red-400',
-  },
-  tarea: {
-    label: 'Tarea Manual',
-    colorHex: '#EA580C',
-    bgClass: 'bg-orange-50',
-    textClass: 'text-orange-950',
-    borderClass: 'border-orange-300',
-  },
-  seguimiento: {
-    label: 'Seguimiento',
-    colorHex: '#2563EB',
-    bgClass: 'bg-blue-50',
-    textClass: 'text-blue-950',
-    borderClass: 'border-blue-300',
-  },
-  visita: {
-    label: 'Visita',
-    colorHex: '#7C3AED',
-    bgClass: 'bg-purple-50',
-    textClass: 'text-purple-950',
-    borderClass: 'border-purple-300',
-  },
-  reunion: {
-    label: 'Reunión',
-    colorHex: '#0D9488',
-    bgClass: 'bg-teal-50',
-    textClass: 'text-teal-950',
-    borderClass: 'border-teal-300',
-  },
-  otro: {
-    label: 'Recordatorio',
-    colorHex: '#475569',
-    bgClass: 'bg-slate-100',
-    textClass: 'text-slate-900',
-    borderClass: 'border-slate-300',
-  },
-};
+const toIsoDate = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const toIsoDateOnly = (raw?: string): string | null => {
   if (!raw) return null;
@@ -169,10 +134,38 @@ const toIsoDateOnly = (raw?: string): string | null => {
   if (slashMatch) return `${slashMatch[3]}-${slashMatch[2]}-${slashMatch[1]}`;
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return null;
-  const y = parsed.getFullYear();
-  const m = String(parsed.getMonth() + 1).padStart(2, '0');
-  const d = String(parsed.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return toIsoDate(parsed);
+};
+
+const addDaysIso = (dateStr: string, days: number): string => {
+  const dt = new Date(`${dateStr}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return dateStr;
+  dt.setDate(dt.getDate() + days);
+  return toIsoDate(dt);
+};
+
+const formatReadableDate = (dateStr: string, todayStr: string): string => {
+  const dt = new Date(`${dateStr}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return dateStr;
+  const base = `${WEEKDAYS_FULL[dt.getDay()]} ${dt.getDate()} de ${MONTH_NAMES_ES[dt.getMonth()].toLowerCase()}`;
+  if (dateStr === todayStr) return `Hoy · ${base}`;
+  if (dateStr === addDaysIso(todayStr, 1)) return `Mañana · ${base}`;
+  if (dateStr === addDaysIso(todayStr, -1)) return `Ayer · ${base}`;
+  return base;
+};
+
+const formatShortDate = (dateStr: string): string => {
+  const dt = new Date(`${dateStr}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return dateStr;
+  return `${dt.getDate()} ${MONTH_NAMES_ES[dt.getMonth()].slice(0, 3).toLowerCase()}`;
+};
+
+const getMondayOfWeek = (d: Date): Date => {
+  const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const day = copy.getDay();
+  const diff = (day + 6) % 7;
+  copy.setDate(copy.getDate() - diff);
+  return copy;
 };
 
 const normalizeStr = (s?: string) =>
@@ -181,6 +174,32 @@ const normalizeStr = (s?: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
+
+const CATEGORY_STYLES: Record<
+  'due' | 'commercial' | 'work' | 'holiday',
+  { dot: string; chip: string; labelText: string }
+> = {
+  due: {
+    dot: 'bg-red-600',
+    chip: 'bg-red-50 text-red-900 border-red-200 hover:bg-red-100',
+    labelText: 'text-red-700',
+  },
+  commercial: {
+    dot: 'bg-blue-600',
+    chip: 'bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100',
+    labelText: 'text-blue-700',
+  },
+  work: {
+    dot: 'bg-[#18231C]',
+    chip: 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]',
+    labelText: 'text-[#18231C]',
+  },
+  holiday: {
+    dot: 'bg-amber-500',
+    chip: 'bg-amber-50/80 text-amber-900 border-amber-200/80 hover:bg-amber-100',
+    labelText: 'text-amber-800',
+  },
+};
 
 export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
   userSession,
@@ -192,48 +211,60 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
   crmScope = 'all',
   orders,
   visits,
-  theme,
+  onNavigateTab,
+  onOpenOrder,
 }) => {
-  const st = theme?.siteTexts;
-  const todayStr = useMemo(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
-      now.getDate()
-    ).padStart(2, '0')}`;
-  }, []);
+  const todayStr = useMemo(() => toIsoDate(new Date()), []);
 
-  const [currentMonthDate, setCurrentMonthDate] = useState<Date>(() => {
+  const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
+  const [anchorDate, setAnchorDate] = useState<Date>(() => {
     const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
   });
-  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
-  const [sourceFilter, setSourceFilter] = useState<CalendarSourceKind>('all');
+
+  const [categoryFilter, setCategoryFilter] = useState<CalendarCategoryKey>('all');
+  const [showHolidays, setShowHolidays] = useState<boolean>(true);
+  const [showCompleted, setShowCompleted] = useState<boolean>(false);
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
   const [branchFilter, setBranchFilter] = useState<string>(() => {
-    if (userSession?.role !== 'admin' && crmScope === 'branch_only' && assignedBranch && assignedBranch.toLowerCase() !== 'todas') {
+    if (
+      userSession?.role !== 'admin' &&
+      crmScope === 'branch_only' &&
+      assignedBranch &&
+      assignedBranch.toLowerCase() !== 'todas'
+    ) {
       return resolveConfiguredBranch(assignedBranch, false);
     }
     return 'todos';
   });
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Data from Firestore
   const [tasks, setTasks] = useState<CRMTask[]>([]);
   const [customEvents, setCustomEvents] = useState<CRMCalendarEvent[]>([]);
   const [holidays, setHolidays] = useState<CalendarHolidayItem[]>(DEFAULT_ARGENTINA_MENDOZA_DATES);
   const [calendarConfig, setCalendarConfig] = useState<CalendarModuleConfig>(DEFAULT_CALENDAR_MODULE_CONFIG);
 
-  // New Event Modal State
+  // Floating Modals (NO permanent sidebar!)
+  const [activeEventUid, setActiveEventUid] = useState<string | null>(null);
+  const [activeDayModal, setActiveDayModal] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isUpdatingItem, setIsUpdatingItem] = useState(false);
+
+  // Create / Edit Event Modal State
   const [showEventModal, setShowEventModal] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<CRMCalendarEvent | null>(null);
   const [eventTitle, setEventTitle] = useState('');
   const [eventDescription, setEventDescription] = useState('');
   const [eventDate, setEventDate] = useState(todayStr);
   const [eventTime, setEventTime] = useState('');
   const [eventType, setEventType] = useState<CRMCalendarEventType>('vencimiento');
-  const [eventBranch, setEventBranch] = useState(() =>
-    resolveConfiguredBranch(assignedBranch || '', true) || configuredBranchNames[0] || 'Pampero Ciudad de Mendoza'
+  const [eventBranch, setEventBranch] = useState(
+    () => resolveConfiguredBranch(assignedBranch || '', true) || configuredBranchNames[0] || 'Todas'
   );
   const [visibilityType, setVisibilityType] = useState<'all' | 'branch' | 'custom'>('all');
   const [visibleToUsers, setVisibleToUsers] = useState<string[]>([]);
+  const [showCustomUsersPicker, setShowCustomUsersPicker] = useState(false);
   const [isSavingEvent, setIsSavingEvent] = useState(false);
 
   useEffect(() => {
@@ -258,7 +289,6 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     };
   }, []);
 
-  // Pool de usuarios/operadores para selector de visibilidad
   const teamMembers = useMemo(() => {
     const map = new Map<string, { name: string; email?: string; branch?: string }>();
     (sellersList || []).forEach((s) => {
@@ -306,30 +336,26 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     ) {
       return true;
     }
-
     if (ev.visibilityType === 'all') return true;
-
     if (ev.visibilityType === 'branch') {
       if (userSession?.role === 'admin' || isManager) return true;
       return branchMatches(ev.branch, assignedBranch);
     }
-
     if (ev.visibilityType === 'custom') {
       const allowedList = Array.isArray(ev.visibleToUsers) ? ev.visibleToUsers : [];
       return allowedList.some((u) => currentUserIdentifiers.has(normalizeStr(u)));
     }
-
     return true;
   };
 
-  // Consolidar todos los eventos de Tareas, Visitas, Seguimiento y Eventos Propios
+  // Consolidate all real, actionable operational entries + optional holidays
   const allEntries: UnifiedCalendarEntry[] = useMemo(() => {
     const list: UnifiedCalendarEntry[] = [];
-    const viewedYear = currentMonthDate.getFullYear();
-    const viewedMonth = currentMonthDate.getMonth();
+    const viewedYear = anchorDate.getFullYear();
+    const viewedMonth = anchorDate.getMonth();
     const daysInViewedMonth = new Date(viewedYear, viewedMonth + 1, 0).getDate();
 
-    // 1. Tareas (vencimientos + activaciones futuras + días semanales)
+    // 1. Tareas
     tasks.forEach((task) => {
       if (
         userSession?.role !== 'admin' &&
@@ -342,16 +368,12 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       ) {
         return;
       }
-      if (
-        userSession?.role !== 'admin' &&
-        crmScope === 'own_only' &&
-        assignedSellerName
-      ) {
-        const respList = Array.isArray(task.assignedToList) && task.assignedToList.length > 0
-          ? task.assignedToList
-          : [task.assignedTo];
-        const matchesResp = respList.some((r) => normalizeStr(r) === normalizeStr(assignedSellerName));
-        if (!matchesResp) return;
+      if (userSession?.role !== 'admin' && crmScope === 'own_only' && assignedSellerName) {
+        const respList =
+          Array.isArray(task.assignedToList) && task.assignedToList.length > 0
+            ? task.assignedToList
+            : [task.assignedTo];
+        if (!respList.some((r) => normalizeStr(r) === normalizeStr(assignedSellerName))) return;
       }
 
       const respDisplay =
@@ -360,39 +382,29 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           : task.assignedTo;
 
       const due = toIsoDateOnly(task.dueDate);
-      const isDone = task.columnId === 'completado' || task.columnId === 'completada' || Number(task.progressPercent || 0) >= 100;
+      const isDone =
+        task.columnId === 'completado' ||
+        task.columnId === 'completada' ||
+        Number(task.progressPercent || 0) >= 100;
 
       if (due) {
         const taskOverdue = !isDone && due < todayStr;
         list.push({
-          uid: `task-due-${task.id}-${due}`,
+          uid: `task-due-${task.id}`,
           source: 'task',
+          category: isDone ? 'work' : taskOverdue || task.importance === 'alta' ? 'due' : 'work',
           eventType: 'vencimiento',
           date: due,
           time: task.dueTime,
           title: fixUtf8Encoding(task.title),
-          subtitle: task.description
-            ? fixUtf8Encoding(task.description)
-            : `Avance: ${task.progressPercent || 0}%${task.tags?.length ? ` · ${task.tags.join(', ')}` : ''}`,
-          originReason: isDone
-            ? 'Fecha de vencimiento de la tarea (ya completada)'
-            : taskOverdue
-            ? 'Fecha de vencimiento de tarea ya pasada (ATRASADA)'
-            : 'Fecha de vencimiento configurada en la tarea',
+          subtitle: task.description ? fixUtf8Encoding(task.description) : undefined,
+          typeLabel: isDone ? 'Tarea completada' : taskOverdue ? 'Tarea vencida' : 'Vencimiento de tarea',
           branch: task.branch,
           responsible: fixUtf8Encoding(respDisplay),
-          badgeText: isDone
-            ? 'Tarea Completada'
-            : taskOverdue
-            ? `VENCIDA (${task.importance.toUpperCase()})`
-            : `Vence Tarea (${task.importance.toUpperCase()})`,
-          colorHex: isDone ? '#059669' : taskOverdue ? '#B91C1C' : '#DC2626',
-          bgClass: isDone ? 'bg-emerald-50' : taskOverdue ? 'bg-red-100' : 'bg-red-50',
-          textClass: isDone ? 'text-emerald-900' : 'text-red-950',
-          borderClass: isDone ? 'border-emerald-300' : taskOverdue ? 'border-red-500' : 'border-red-400',
           isDueDate: true,
           isCompleted: isDone,
           isOverdue: taskOverdue,
+          rawTask: task,
         });
       }
 
@@ -401,22 +413,20 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         list.push({
           uid: `task-act-${task.id}-${act}`,
           source: 'task',
+          category: 'work',
           eventType: 'tarea',
           date: act,
-          title: `[Programada] ${fixUtf8Encoding(task.title)}`,
-          subtitle: task.description ? fixUtf8Encoding(task.description) : 'Activación programada en tablero de tareas',
-          originReason: 'Fecha programada para activar/iniciar la tarea',
+          title: fixUtf8Encoding(task.title),
+          subtitle: task.description ? fixUtf8Encoding(task.description) : undefined,
+          typeLabel: 'Inicio de tarea programada',
           branch: task.branch,
           responsible: fixUtf8Encoding(respDisplay),
-          badgeText: 'Inicio Programado',
-          colorHex: '#EA580C',
-          bgClass: 'bg-orange-50',
-          textClass: 'text-orange-950',
-          borderClass: 'border-orange-300',
           isCompleted: isDone,
+          rawTask: task,
         });
       }
 
+      // Weekly recurring tasks: only show from today onward in viewed month to avoid past clutter
       if (
         task.scheduleType === 'weekdays' &&
         Array.isArray(task.recurrenceWeekdays) &&
@@ -426,24 +436,21 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         for (let dNum = 1; dNum <= daysInViewedMonth; dNum++) {
           const dt = new Date(viewedYear, viewedMonth, dNum);
           if (task.recurrenceWeekdays.includes(dt.getDay())) {
-            const iso = `${viewedYear}-${String(viewedMonth + 1).padStart(2, '0')}-${String(dNum).padStart(2, '0')}`;
-            if (iso !== due) {
+            const iso = toIsoDate(dt);
+            if (iso >= todayStr && iso !== due) {
               list.push({
                 uid: `task-wd-${task.id}-${iso}`,
                 source: 'task',
+                category: 'work',
                 eventType: 'tarea',
                 date: iso,
                 time: task.dueTime,
-                title: `[Semanal] ${fixUtf8Encoding(task.title)}`,
-                subtitle: task.description ? fixUtf8Encoding(task.description) : 'Tarea periódica semanal',
-                originReason: 'Repetición semanal configurada en Tareas (no es vencimiento)',
+                title: fixUtf8Encoding(task.title),
+                subtitle: task.description ? fixUtf8Encoding(task.description) : undefined,
+                typeLabel: 'Tarea semanal',
                 branch: task.branch,
                 responsible: fixUtf8Encoding(respDisplay),
-                badgeText: 'Tarea Semanal',
-                colorHex: '#EA580C',
-                bgClass: 'bg-orange-50/80',
-                textClass: 'text-orange-900',
-                borderClass: 'border-orange-300',
+                rawTask: task,
               });
             }
           }
@@ -451,7 +458,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       }
     });
 
-    // 2. Visitas Comerciales (fecha de visita Y próximo paso)
+    // 2. Visitas Comerciales (solo fecha de visita y próximo paso real)
     (visits || []).forEach((visit) => {
       if (
         userSession?.role !== 'admin' &&
@@ -473,56 +480,51 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
 
       const nextDate = toIsoDateOnly(visit.nextStepDate);
       const visitDate = toIsoDateOnly(visit.date);
+      const isClosed = visit.status === 'cerrada' || Boolean(visit.archivedToHistory);
 
-      if (visitDate) {
+      if (nextDate) {
+        const nextIsOverdue = nextDate < todayStr && !isClosed;
         list.push({
-          uid: `visit-main-${visit.id}-${visitDate}`,
+          uid: `visit-next-${visit.id}-${nextDate}`,
           source: 'visit',
+          category: nextIsOverdue ? 'due' : 'commercial',
           eventType: 'visita',
-          date: visitDate,
-          title: `${fixUtf8Encoding(visit.companyName)}${visit.trackingCode ? ` (${visit.trackingCode})` : ''}`,
-          subtitle: fixUtf8Encoding(visit.objective || visit.nextStep || 'Visita / Contacto comercial'),
-          originReason: 'Fecha de visita / contacto comercial cargada en la ficha',
+          date: nextDate,
+          title: fixUtf8Encoding(visit.companyName),
+          subtitle: fixUtf8Encoding(visit.nextStep || visit.objective || 'Próximo paso comercial'),
+          typeLabel: nextIsOverdue ? 'Próximo paso vencido' : 'Próximo paso visita',
           branch: visit.branch,
           responsible: fixUtf8Encoding(visit.seller || 'Sin asignar'),
-          badgeText: 'Visita Comercial',
-          colorHex: '#7C3AED',
-          bgClass: 'bg-purple-50',
-          textClass: 'text-purple-950',
-          borderClass: 'border-purple-300',
+          isDueDate: true,
+          isCompleted: isClosed,
+          isOverdue: nextIsOverdue,
+          rawVisit: visit,
           locationText: visit.companyLocation,
           locationUrl: visit.locationUrl,
         });
       }
 
-      if (nextDate && nextDate !== visitDate) {
-        const nextIsOverdue = nextDate < todayStr && visit.status !== 'cerrada' && !visit.archivedToHistory;
+      if (visitDate && visitDate !== nextDate) {
         list.push({
-          uid: `visit-next-${visit.id}-${nextDate}`,
+          uid: `visit-main-${visit.id}-${visitDate}`,
           source: 'visit',
+          category: 'commercial',
           eventType: 'visita',
-          date: nextDate,
-          title: `${fixUtf8Encoding(visit.companyName)}${visit.trackingCode ? ` (${visit.trackingCode})` : ''}`,
-          subtitle: `Próximo paso: ${fixUtf8Encoding(visit.nextStep || visit.objective || 'Seguimiento comercial')}`,
-          originReason: nextIsOverdue
-            ? 'Fecha de próximo paso de visita ya vencida (pendiente de cierre)'
-            : 'Fecha de próximo paso agendada dentro de Visitas Comerciales',
+          date: visitDate,
+          title: fixUtf8Encoding(visit.companyName),
+          subtitle: fixUtf8Encoding(visit.objective || 'Visita comercial'),
+          typeLabel: 'Visita comercial',
           branch: visit.branch,
           responsible: fixUtf8Encoding(visit.seller || 'Sin asignar'),
-          badgeText: nextIsOverdue ? 'Próx. Paso Vencido' : 'Próx. Paso Visita',
-          colorHex: nextIsOverdue ? '#DC2626' : '#C026D3',
-          bgClass: nextIsOverdue ? 'bg-red-50' : 'bg-fuchsia-50',
-          textClass: nextIsOverdue ? 'text-red-950' : 'text-fuchsia-950',
-          borderClass: nextIsOverdue ? 'border-red-400' : 'border-fuchsia-300',
-          isDueDate: true,
-          isOverdue: nextIsOverdue,
+          isCompleted: isClosed,
+          rawVisit: visit,
           locationText: visit.companyLocation,
           locationUrl: visit.locationUrl,
         });
       }
     });
 
-    // 3. Seguimiento Empresas (pedidos activos)
+    // 3. Seguimiento Empresas (solo entregas estimadas reales, sin ruido de fecha de alta)
     (orders || []).forEach((order) => {
       if (order.status === 'entregado' || order.status === 'cancelado') return;
       if (
@@ -544,134 +546,84 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       }
 
       const estDeliveryIso = toIsoDateOnly((order as any).estimatedDeliveryDate);
-      const orderDate = estDeliveryIso || toIsoDateOnly(order.date);
-      if (!orderDate) return;
-      const daysOld = Math.floor((Date.now() - new Date(order.date).getTime()) / (1000 * 60 * 60 * 24));
-      const isDelayed =
-        (daysOld > 7 && (order.status === 'cotizacion' || order.status === 'sena_50')) ||
-        (Boolean(estDeliveryIso) && estDeliveryIso! < todayStr);
+      if (!estDeliveryIso) return; // Don't spam calendar with creation dates when no delivery date exists
 
+      const isDelayed = estDeliveryIso < todayStr;
       list.push({
-        uid: `order-${order.id}-${orderDate}`,
+        uid: `order-${order.id}`,
         source: 'order',
+        category: isDelayed ? 'due' : 'commercial',
         eventType: 'seguimiento',
-        date: orderDate,
-        title: `${fixUtf8Encoding(order.clientName)} (${order.trackingCode || order.orderNumber || order.id.slice(-6)})`,
-        subtitle: `${order.totalUnits || 0} prendas · Fase: ${fixUtf8Encoding(order.columnId || order.status)}`,
-        originReason: estDeliveryIso
-          ? estDeliveryIso < todayStr
-            ? 'Fecha estimada de entrega cargada en el pedido (VENCIDA / DEMORADA)'
-            : 'Fecha estimada de entrega cargada en la ficha del pedido'
-          : 'Fecha de alta del pedido en Seguimiento (sin entrega estimada cargada)',
+        date: estDeliveryIso,
+        title: `${fixUtf8Encoding(order.clientName)}${order.trackingCode ? ` · ${order.trackingCode}` : ''}`,
+        subtitle: `${order.totalUnits || 0} prendas · Estado: ${fixUtf8Encoding(order.columnId || order.status)}`,
+        typeLabel: isDelayed ? 'Entrega demorada' : 'Entrega estimada',
         branch: order.branch,
         responsible: fixUtf8Encoding(order.seller || 'Sin asignar'),
-        badgeText: estDeliveryIso
-          ? isDelayed
-            ? 'Entrega Demorada'
-            : 'Entrega Estimada'
-          : isDelayed
-          ? 'Seguimiento Demorado'
-          : 'Alta de Pedido',
-        colorHex: isDelayed ? '#E11D48' : '#2563EB',
-        bgClass: isDelayed ? 'bg-rose-50' : 'bg-blue-50',
-        textClass: isDelayed ? 'text-rose-950' : 'text-blue-950',
-        borderClass: isDelayed ? 'border-rose-400' : 'border-blue-300',
-        isDueDate: Boolean(estDeliveryIso),
+        isDueDate: true,
         isOverdue: isDelayed,
+        rawOrder: order,
         locationText: order.companyLocation,
         locationUrl: order.locationUrl,
       });
     });
 
-    // 4. Eventos personalizados con permisos por usuario/sucursal/público
+    // 4. Eventos y Recordatorios (incluye vencimientos de facturas sincronizados)
     customEvents.forEach((ev) => {
       if (!canSeeCustomEvent(ev)) return;
       const dateIso = toIsoDateOnly(ev.date);
       if (!dateIso) return;
-      const meta = CUSTOM_TYPE_META[ev.eventType] || CUSTOM_TYPE_META.otro;
+
       const isInvoiceDue = ev.id.startsWith('REM-INV-');
-      const isVisitRem = ev.id.startsWith('REM-VIS-');
-      const isOrderRem = ev.id.startsWith('REM-ORD-');
-      const isObsRem = isVisitRem || isOrderRem;
+      const isCommercialEvent =
+        ev.id.startsWith('REM-VIS-') ||
+        ev.id.startsWith('REM-ORD-') ||
+        ev.eventType === 'seguimiento' ||
+        ev.eventType === 'visita';
       const isDue = ev.eventType === 'vencimiento' || isInvoiceDue;
       const isOverdueCustom = !ev.completed && dateIso < todayStr && isDue;
 
       const visibilityLabel =
         ev.visibilityType === 'all'
-          ? 'Todos'
+          ? 'Todo el equipo'
           : ev.visibilityType === 'branch'
-          ? `Solo ${ev.branch || 'sucursal'}`
-          : `Privado (${ev.visibleToUsers?.length || 0} usuarios)`;
+          ? `Solo ${ev.branch || 'local'}`
+          : ev.visibleToUsers && ev.visibleToUsers.length > 0
+          ? `Privado (${ev.visibleToUsers.length})`
+          : 'Solo yo';
 
-      const originReason = isInvoiceDue
-        ? 'Vencimiento de factura sincronizado desde Costos & Finanzas'
-        : isVisitRem
-        ? 'Recordatorio guardado desde observaciones de Visitas Comerciales'
-        : isOrderRem
-        ? 'Recordatorio guardado desde observaciones de Seguimiento Empresas'
-        : isDue
-        ? 'Fecha de vencimiento cargada manualmente en el Calendario'
-        : `Evento tipo "${meta.label}" creado manualmente en el Calendario`;
-
-      const badgeText = ev.completed
-        ? `${meta.label} · Hecho`
-        : isInvoiceDue
+      const typeLabel = isInvoiceDue
         ? isOverdueCustom
-          ? 'Vto. Factura VENCIDA'
-          : 'Vto. Factura'
-        : isVisitRem
-        ? 'Recordatorio Visita'
-        : isOrderRem
-        ? 'Recordatorio Seguim.'
-        : isOverdueCustom
-        ? 'Vencimiento PASADO'
-        : meta.label;
-
-      const colorHex = ev.completed
-        ? '#059669'
-        : isObsRem
-        ? '#4F46E5'
-        : isOverdueCustom
-        ? '#B91C1C'
-        : meta.colorHex;
-      const bgClass = ev.completed
-        ? 'bg-emerald-50'
-        : isObsRem
-        ? 'bg-indigo-50'
-        : isOverdueCustom
-        ? 'bg-red-100'
-        : meta.bgClass;
-      const textClass = ev.completed
-        ? 'text-emerald-900'
-        : isObsRem
-        ? 'text-indigo-950'
-        : isOverdueCustom
-        ? 'text-red-950'
-        : meta.textClass;
-      const borderClass = ev.completed
-        ? 'border-emerald-300'
-        : isObsRem
-        ? 'border-indigo-300'
-        : isOverdueCustom
-        ? 'border-red-500'
-        : meta.borderClass;
+          ? 'Factura vencida'
+          : 'Vencimiento de factura'
+        : isDue
+        ? isOverdueCustom
+          ? 'Vencimiento atrasado'
+          : 'Vencimiento'
+        : ev.eventType === 'reunion'
+        ? 'Reunión'
+        : isCommercialEvent
+        ? 'Seguimiento comercial'
+        : 'Recordatorio';
 
       list.push({
         uid: `custom-${ev.id}`,
         source: 'custom',
+        category: ev.completed
+          ? 'work'
+          : isDue || isOverdueCustom
+          ? 'due'
+          : isCommercialEvent
+          ? 'commercial'
+          : 'work',
         eventType: ev.eventType,
         date: dateIso,
         time: ev.time,
         title: fixUtf8Encoding(ev.title),
         subtitle: ev.description ? fixUtf8Encoding(ev.description) : undefined,
-        originReason,
+        typeLabel,
         branch: ev.branch,
         responsible: fixUtf8Encoding(ev.createdBy),
-        badgeText,
-        colorHex,
-        bgClass,
-        textClass,
-        borderClass,
         isDueDate: isDue,
         isCompleted: Boolean(ev.completed),
         isOverdue: isOverdueCustom,
@@ -680,7 +632,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       });
     });
 
-    // 5. Feriados y Fechas Importantes (Argentina, Mendoza, Ciudad, Maipú, Luján de Cuyo y Comerciales)
+    // 5. Feriados (solo para los años que toca la vista actual)
     const candidateYears = Array.from(new Set([viewedYear - 1, viewedYear, viewedYear + 1]));
     let promosCache: Promotion[] = [];
     try {
@@ -695,13 +647,13 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       if (!h.active) return;
       if (h.scope === 'argentina' && !calendarConfig.showArgentinaHolidays) return;
       if (h.scope === 'mendoza' && !calendarConfig.showMendozaHolidays) return;
-      if ((h.scope === 'ciudad' || h.scope === 'maipu' || h.scope === 'lujan') && !calendarConfig.showLocalHolidays) return;
+      if ((h.scope === 'ciudad' || h.scope === 'maipu' || h.scope === 'lujan') && !calendarConfig.showLocalHolidays) {
+        return;
+      }
       if (h.scope === 'comercial' && !calendarConfig.showCommercialDates) return;
 
       const meta = getScopeBadgeMeta(h.scope);
-      const linkedPromo = promosCache.find(
-        (p) => p.id === h.linkedPromotionId || p.linkedHolidayId === h.id
-      );
+      const linkedPromo = promosCache.find((p) => p.id === h.linkedPromotionId || p.linkedHolidayId === h.id);
 
       candidateYears.forEach((yr) => {
         const resolvedDate = resolveHolidayDateForYear(h, yr);
@@ -709,14 +661,12 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         list.push({
           uid: `holiday-${h.id}-${resolvedDate}`,
           source: 'holiday',
+          category: 'holiday',
           eventType: 'otro',
           date: resolvedDate,
           title: fixUtf8Encoding(h.title),
           subtitle: h.description ? fixUtf8Encoding(h.description) : undefined,
-          originReason:
-            h.scope === 'comercial'
-              ? 'Fecha comercial clave cargada en configuración del calendario'
-              : `Feriado o fecha oficial (${meta.shortLabel})`,
+          typeLabel: meta.label,
           branch:
             h.scope === 'ciudad'
               ? 'Ciudad'
@@ -727,11 +677,6 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
               : h.scope === 'mendoza'
               ? 'Mendoza'
               : 'Nacional',
-          badgeText: meta.shortLabel,
-          colorHex: '#D97706',
-          bgClass: 'bg-amber-50',
-          textClass: 'text-amber-950',
-          borderClass: 'border-amber-300',
           rawHoliday: h,
           linkedPromoTitle: linkedPromo ? fixUtf8Encoding(linkedPromo.title) : undefined,
           linkedPromoActive: linkedPromo?.active,
@@ -747,7 +692,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     customEvents,
     holidays,
     calendarConfig,
-    currentMonthDate,
+    anchorDate,
     userSession?.role,
     crmScope,
     assignedBranch,
@@ -756,22 +701,16 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     currentUserIdentifiers,
   ]);
 
-  const filteredEntries = useMemo(() => {
+  // Base branch + search + completed filter (used for counts & views)
+  const baseFiltered = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return allEntries.filter((item) => {
-      if (sourceFilter === 'due') {
-        if (!item.isDueDate && !item.isOverdue) return false;
-      } else if (sourceFilter !== 'all' && item.source !== sourceFilter) {
-        return false;
-      }
+      if (!showCompleted && item.isCompleted) return false;
       if (branchFilter !== 'todos') {
         const b = String(item.branch || '').trim();
         const bLow = b.toLowerCase();
-        // National/Provincial holidays apply across all stores unless local holiday
         if (item.source === 'holiday') {
-          if (bLow !== 'nacional' && bLow !== 'mendoza' && !branchMatches(b, branchFilter)) {
-            return false;
-          }
+          if (bLow !== 'nacional' && bLow !== 'mendoza' && !branchMatches(b, branchFilter)) return false;
         } else if (b && bLow !== 'todas' && !branchMatches(b, branchFilter)) {
           return false;
         } else if (!b) {
@@ -782,7 +721,6 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         q &&
         !item.title.toLowerCase().includes(q) &&
         !(item.subtitle || '').toLowerCase().includes(q) &&
-        !(item.originReason || '').toLowerCase().includes(q) &&
         !(item.responsible || '').toLowerCase().includes(q) &&
         !(item.branch || '').toLowerCase().includes(q)
       ) {
@@ -790,90 +728,221 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       }
       return true;
     });
-  }, [allEntries, sourceFilter, branchFilter, searchQuery]);
+  }, [allEntries, showCompleted, branchFilter, searchQuery]);
 
-  // Agrupar entradas por fecha YYYY-MM-DD
-  const entriesByDate = useMemo(() => {
-    const map = new Map<string, UnifiedCalendarEntry[]>();
-    filteredEntries.forEach((entry) => {
-      const existing = map.get(entry.date) || [];
-      existing.push(entry);
-      map.set(entry.date, existing);
+  // Compute visible date range for accurate counts (no 3-year holiday inflation!)
+  const visibleDateRange = useMemo(() => {
+    if (viewMode === 'week') {
+      const mon = getMondayOfWeek(anchorDate);
+      const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+      return { start: toIsoDate(mon), end: toIsoDate(sun) };
+    }
+    if (viewMode === 'agenda') {
+      return { start: '0000-01-01', end: addDaysIso(todayStr, 14) };
+    }
+    const y = anchorDate.getFullYear();
+    const m = anchorDate.getMonth();
+    return {
+      start: toIsoDate(new Date(y, m, 1)),
+      end: toIsoDate(new Date(y, m + 1, 0)),
+    };
+  }, [viewMode, anchorDate, todayStr]);
+
+  // Operational entries in visible period (excluding holidays from main counters)
+  const visibleOperationalCounts = useMemo(() => {
+    let all = 0;
+    let due = 0;
+    let commercial = 0;
+    let work = 0;
+    let overdueTotal = 0;
+
+    baseFiltered.forEach((item) => {
+      if (item.source === 'holiday') return;
+      if (item.isOverdue && !item.isCompleted) overdueTotal += 1;
+      if (item.date >= visibleDateRange.start && item.date <= visibleDateRange.end) {
+        all += 1;
+        if (item.category === 'due') due += 1;
+        else if (item.category === 'commercial') commercial += 1;
+        else work += 1;
+      }
     });
-    return map;
+
+    return { all, due, commercial, work, overdueTotal };
+  }, [baseFiltered, visibleDateRange]);
+
+  const filteredEntries = useMemo(() => {
+    return baseFiltered.filter((item) => {
+      if (item.source === 'holiday') return showHolidays;
+      if (categoryFilter === 'all') return true;
+      return item.category === categoryFilter;
+    });
+  }, [baseFiltered, categoryFilter, showHolidays]);
+
+  // Group by date: operational events separate from holidays so holidays never crowd real work
+  const byDate = useMemo(() => {
+    const ops = new Map<string, UnifiedCalendarEntry[]>();
+    const hols = new Map<string, UnifiedCalendarEntry[]>();
+    filteredEntries.forEach((entry) => {
+      const target = entry.source === 'holiday' ? hols : ops;
+      const arr = target.get(entry.date) || [];
+      arr.push(entry);
+      target.set(entry.date, arr);
+    });
+    ops.forEach((arr) =>
+      arr.sort((a, b) => {
+        if (Boolean(a.isOverdue) !== Boolean(b.isOverdue)) return a.isOverdue ? -1 : 1;
+        return (a.time || '99:99').localeCompare(b.time || '99:99');
+      })
+    );
+    return { ops, hols };
   }, [filteredEntries]);
 
-  // Construir grilla mensual (lunes a domingo)
-  const calendarDays = useMemo(() => {
-    const year = currentMonthDate.getFullYear();
-    const month = currentMonthDate.getMonth();
+  // Month grid cells
+  const monthCells = useMemo(() => {
+    const year = anchorDate.getFullYear();
+    const month = anchorDate.getMonth();
     const firstDay = new Date(year, month, 1);
     const lastDay = new Date(year, month + 1, 0);
-
-    // Lunes = 0 ... Domingo = 6
     const startOffset = (firstDay.getDay() + 6) % 7;
-    const totalDaysInMonth = lastDay.getDate();
+    const totalDays = lastDay.getDate();
 
     const cells: Array<{ dateStr: string; dayNum: number; inCurrentMonth: boolean }> = [];
-
-    // Días previos del mes anterior
-    const prevMonthLastDay = new Date(year, month, 0).getDate();
+    const prevLast = new Date(year, month, 0).getDate();
     for (let i = startOffset - 1; i >= 0; i--) {
-      const d = new Date(year, month - 1, prevMonthLastDay - i);
-      cells.push({
-        dateStr: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
-        dayNum: d.getDate(),
-        inCurrentMonth: false,
-      });
+      const d = new Date(year, month - 1, prevLast - i);
+      cells.push({ dateStr: toIsoDate(d), dayNum: d.getDate(), inCurrentMonth: false });
     }
-
-    // Días del mes actual
-    for (let day = 1; day <= totalDaysInMonth; day++) {
+    for (let day = 1; day <= totalDays; day++) {
       cells.push({
         dateStr: `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
         dayNum: day,
         inCurrentMonth: true,
       });
     }
-
-    // Completar filas hasta múltiplo de 7
     let nextDay = 1;
     while (cells.length % 7 !== 0) {
       const d = new Date(year, month + 1, nextDay++);
-      cells.push({
-        dateStr: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
-        dayNum: d.getDate(),
-        inCurrentMonth: false,
-      });
+      cells.push({ dateStr: toIsoDate(d), dayNum: d.getDate(), inCurrentMonth: false });
     }
-
     return cells;
-  }, [currentMonthDate]);
+  }, [anchorDate]);
 
-  const selectedDayEntries = useMemo(() => {
-    return (entriesByDate.get(selectedDate) || []).slice().sort((a, b) => (a.time || '99:99').localeCompare(b.time || '99:99'));
-  }, [entriesByDate, selectedDate]);
+  // Week grid days (Lun - Dom)
+  const weekDays = useMemo(() => {
+    const mon = getMondayOfWeek(anchorDate);
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i);
+      return {
+        dateStr: toIsoDate(d),
+        dayNum: d.getDate(),
+        weekdayLabel: WEEKDAYS_SHORT[i],
+        monthShort: MONTH_NAMES_ES[d.getMonth()].slice(0, 3),
+      };
+    });
+  }, [anchorDate]);
+
+  // Agenda buckets (Overdue, Today, Next 14 days)
+  const agendaBuckets = useMemo(() => {
+    const endWindow = addDaysIso(todayStr, 14);
+    const overdue: UnifiedCalendarEntry[] = [];
+    const today: UnifiedCalendarEntry[] = [];
+    const upcoming: UnifiedCalendarEntry[] = [];
+
+    filteredEntries.forEach((item) => {
+      if (item.source === 'holiday') {
+        if (item.date === todayStr) today.push(item);
+        else if (item.date > todayStr && item.date <= endWindow) upcoming.push(item);
+        return;
+      }
+      if (item.date < todayStr && !item.isCompleted && (item.isDueDate || item.isOverdue)) {
+        overdue.push(item);
+      } else if (item.date === todayStr) {
+        today.push(item);
+      } else if (item.date > todayStr && item.date <= endWindow) {
+        upcoming.push(item);
+      }
+    });
+
+    const sortByDateTime = (a: UnifiedCalendarEntry, b: UnifiedCalendarEntry) =>
+      a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99');
+
+    overdue.sort(sortByDateTime);
+    today.sort(sortByDateTime);
+    upcoming.sort(sortByDateTime);
+
+    return { overdue, today, upcoming };
+  }, [filteredEntries, todayStr]);
+
+  const activeEvent = useMemo(
+    () => (activeEventUid ? allEntries.find((e) => e.uid === activeEventUid) || null : null),
+    [activeEventUid, allEntries]
+  );
 
   const canCreateCustomEvents =
     userSession?.role === 'admin' || isManager || calendarConfig.allowStaffCreateEvents !== false;
 
-  const openNewEventModal = (prefillDate?: string) => {
+  // Navigation handlers
+  const handlePrev = () => {
+    if (viewMode === 'week') {
+      setAnchorDate((prev) => new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() - 7));
+    } else {
+      setAnchorDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+    }
+  };
+
+  const handleNext = () => {
+    if (viewMode === 'week') {
+      setAnchorDate((prev) => new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 7));
+    } else {
+      setAnchorDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+    }
+  };
+
+  const handleToday = () => {
+    const now = new Date();
+    setAnchorDate(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
+  };
+
+  const periodHeading = useMemo(() => {
+    if (viewMode === 'week') {
+      const first = weekDays[0];
+      const last = weekDays[6];
+      return `${first.dayNum} ${first.monthShort} – ${last.dayNum} ${last.monthShort} ${anchorDate.getFullYear()}`;
+    }
+    return `${MONTH_NAMES_ES[anchorDate.getMonth()]} ${anchorDate.getFullYear()}`;
+  }, [viewMode, weekDays, anchorDate]);
+
+  // Create / Edit event modal handlers
+  const openCreateModal = (prefillDate?: string) => {
     if (!canCreateCustomEvents) return;
+    setEditingEvent(null);
     setEventTitle('');
     setEventDescription('');
-    setEventDate(prefillDate || selectedDate || todayStr);
+    setEventDate(prefillDate || todayStr);
     setEventTime('');
     setEventType('vencimiento');
-    setEventBranch(resolveConfiguredBranch(assignedBranch || '', true) || configuredBranchNames[0] || 'Pampero Maipú');
+    setEventBranch(
+      resolveConfiguredBranch(assignedBranch || '', true) || configuredBranchNames[0] || 'Todas'
+    );
     setVisibilityType(calendarConfig.defaultVisibilityType || 'all');
     setVisibleToUsers([]);
+    setShowCustomUsersPicker(false);
     setShowEventModal(true);
   };
 
-  const toggleVisibleUser = (userIdentifier: string) => {
-    setVisibleToUsers((prev) =>
-      prev.includes(userIdentifier) ? prev.filter((u) => u !== userIdentifier) : [...prev, userIdentifier]
-    );
+  const openEditModal = (ev: CRMCalendarEvent) => {
+    setActiveEventUid(null);
+    setEditingEvent(ev);
+    setEventTitle(fixUtf8Encoding(ev.title));
+    setEventDescription(fixUtf8Encoding(ev.description || ''));
+    setEventDate(toIsoDateOnly(ev.date) || todayStr);
+    setEventTime(ev.time || '');
+    setEventType(ev.eventType || 'otro');
+    setEventBranch(ev.branch || 'Todas');
+    setVisibilityType(ev.visibilityType || 'all');
+    setVisibleToUsers(Array.isArray(ev.visibleToUsers) ? ev.visibleToUsers : []);
+    setShowCustomUsersPicker(ev.visibilityType === 'custom' && (ev.visibleToUsers?.length || 0) > 0);
+    setShowEventModal(true);
   };
 
   const handleSaveCustomEvent = async (e: React.FormEvent) => {
@@ -882,8 +951,9 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     setIsSavingEvent(true);
     try {
       const creatorName = assignedSellerName || activeStaffUser || userSession?.email || 'Personal Pampero';
-      const newEvent: CRMCalendarEvent = sanitizeObjectEncoding({
-        id: `EVT-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      const nowIso = new Date().toISOString();
+      const payload: CRMCalendarEvent = sanitizeObjectEncoding({
+        id: editingEvent ? editingEvent.id : `EVT-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         title: eventTitle.trim(),
         description: eventDescription.trim() || undefined,
         date: eventDate,
@@ -892,795 +962,1226 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         branch: eventBranch,
         visibilityType,
         visibleToUsers: visibilityType === 'custom' ? visibleToUsers : [],
-        createdBy: creatorName,
-        createdByEmail: userSession?.email || '',
-        completed: false,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdBy: editingEvent ? editingEvent.createdBy : creatorName,
+        createdByEmail: editingEvent ? editingEvent.createdByEmail : userSession?.email || '',
+        completed: editingEvent ? Boolean(editingEvent.completed) : false,
+        createdAt: editingEvent ? editingEvent.createdAt : nowIso,
+        updatedAt: nowIso,
       });
-      await saveCRMCalendarEvent(newEvent);
-      setSelectedDate(eventDate);
+      await saveCRMCalendarEvent(payload);
       setShowEventModal(false);
+      setEditingEvent(null);
     } finally {
       setIsSavingEvent(false);
     }
   };
 
-  const handleToggleCustomEventDone = async (ev: CRMCalendarEvent) => {
-    await saveCRMCalendarEvent({
-      ...ev,
-      completed: !ev.completed,
-      updatedAt: new Date().toISOString(),
-    });
+  const handleToggleItemDone = async (item: UnifiedCalendarEntry) => {
+    setIsUpdatingItem(true);
+    try {
+      if (item.source === 'custom' && item.rawCustomEvent) {
+        await saveCRMCalendarEvent({
+          ...item.rawCustomEvent,
+          completed: !item.rawCustomEvent.completed,
+          updatedAt: new Date().toISOString(),
+        });
+      } else if (item.source === 'task' && item.rawTask) {
+        const nextDone = !item.isCompleted;
+        await saveCRMTask({
+          ...item.rawTask,
+          columnId: nextDone ? 'completada' : 'pendiente',
+          progressPercent: nextDone ? 100 : 0,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    } finally {
+      setIsUpdatingItem(false);
+    }
   };
 
-  const handleDeleteCustomEvent = async (ev: CRMCalendarEvent) => {
-    if (!confirm(`¿Eliminar el evento "${ev.title}" del calendario?`)) return;
-    await deleteCRMCalendarEvent(ev.id);
+  const handleRescheduleCustomEvent = async (ev: CRMCalendarEvent, nextDate: string) => {
+    if (!nextDate) return;
+    setIsUpdatingItem(true);
+    try {
+      await saveCRMCalendarEvent({
+        ...ev,
+        date: nextDate,
+        updatedAt: new Date().toISOString(),
+      });
+    } finally {
+      setIsUpdatingItem(false);
+    }
   };
 
-  const prevMonth = () => {
-    setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+  const handleDeleteCustomEventConfirmed = async (ev: CRMCalendarEvent) => {
+    setIsUpdatingItem(true);
+    try {
+      await deleteCRMCalendarEvent(ev.id);
+      setConfirmDeleteId(null);
+      setActiveEventUid(null);
+    } finally {
+      setIsUpdatingItem(false);
+    }
   };
-  const nextMonth = () => {
-    setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+
+  const canModifyCustomEvent = (ev?: CRMCalendarEvent): boolean => {
+    if (!ev) return false;
+    return (
+      userSession?.role === 'admin' ||
+      isManager ||
+      currentUserIdentifiers.has(normalizeStr(ev.createdBy)) ||
+      currentUserIdentifiers.has(normalizeStr(ev.createdByEmail))
+    );
   };
-  const goToToday = () => {
-    const now = new Date();
-    setCurrentMonthDate(new Date(now.getFullYear(), now.getMonth(), 1));
-    setSelectedDate(todayStr);
+
+  const toggleVisibleUser = (name: string) => {
+    setVisibleToUsers((prev) => (prev.includes(name) ? prev.filter((u) => u !== name) : [...prev, name]));
+  };
+
+  const renderAgendaRow = (item: UnifiedCalendarEntry) => {
+    const style = CATEGORY_STYLES[item.category];
+    const canQuickComplete =
+      (item.source === 'custom' && Boolean(item.rawCustomEvent)) ||
+      (item.source === 'task' && Boolean(item.rawTask));
+
+    return (
+      <div
+        key={item.uid}
+        className="flex items-center justify-between gap-3 px-4 py-3 bg-white hover:bg-[#FAF8F5] transition-colors border-b border-[#ECE5DC] last:border-b-0"
+      >
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          {canQuickComplete ? (
+            <button
+              type="button"
+              onClick={() => handleToggleItemDone(item)}
+              disabled={isUpdatingItem}
+              title={item.isCompleted ? 'Marcar pendiente' : 'Marcar completado'}
+              className={`w-5 h-5 rounded-xs border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                item.isCompleted
+                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                  : 'bg-white border-[#C8BFB3] hover:border-[#18231C] text-transparent'
+              }`}
+            >
+              <Check className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ml-1.5 mr-1 ${style.dot}`} />
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmDeleteId(null);
+              setActiveEventUid(item.uid);
+            }}
+            className="text-left min-w-0 flex-1 cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`text-sm font-semibold text-[#18231C] truncate ${
+                  item.isCompleted ? 'line-through opacity-60' : ''
+                }`}
+              >
+                {item.title}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs text-[#6F6860] mt-0.5 flex-wrap">
+              <span className={`font-semibold ${style.labelText}`}>{item.typeLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{formatShortDate(item.date)}</span>
+              {item.time && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{item.time} hs</span>
+                </>
+              )}
+              {item.branch && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{fixUtf8Encoding(item.branch)}</span>
+                </>
+              )}
+              {item.responsible && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{item.responsible}</span>
+                </>
+              )}
+            </div>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setConfirmDeleteId(null);
+            setActiveEventUid(item.uid);
+          }}
+          className="px-2.5 py-1.5 text-xs font-semibold text-[#5C534A] hover:text-[#18231C] hover:bg-[#ECE5DC] rounded-xs transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+        >
+          Ver detalle
+        </button>
+      </div>
+    );
   };
 
   return (
-    <div className="flex flex-col h-full space-y-4">
-      {/* Header Toolbar */}
-      <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider flex items-center gap-2">
-              <CalendarIcon className="w-5 h-5 text-[#B9522F]" />
-              {st?.crmCalendarTitle || 'Calendario de Gestión y Vencimientos'}
-            </h3>
-            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-xs bg-amber-100 text-amber-900 border border-amber-300">
-              {allEntries.length} eventos visibles
-            </span>
-          </div>
-          <p className="text-xs text-[#6F6860] mt-0.5">
-            {st?.crmCalendarSubtitle ||
-              'Visualizá en un solo lugar vencimientos de tareas, próximos pasos de visitas comerciales, seguimiento de empresas y recordatorios con permisos personalizados.'}
-          </p>
+    <div className="flex flex-col space-y-3">
+      {/* Top Bar: Navigation + View Switcher + Primary Action */}
+      <div className="bg-white px-4 py-3 rounded-xs border border-[#DCD4C9] flex flex-wrap items-center justify-between gap-3">
+        {/* Left: Period Controls */}
+        <div className="flex items-center gap-2">
+          {viewMode !== 'agenda' ? (
+            <>
+              <div className="flex items-center border border-[#DCD4C9] rounded-xs overflow-hidden bg-white">
+                <button
+                  type="button"
+                  onClick={handlePrev}
+                  className="p-2 hover:bg-[#FAF8F5] text-[#18231C] cursor-pointer"
+                  title="Anterior"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToday}
+                  className="px-3 py-1.5 text-xs font-bold text-[#18231C] hover:bg-[#FAF8F5] border-x border-[#DCD4C9] cursor-pointer whitespace-nowrap"
+                >
+                  Hoy
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNext}
+                  className="p-2 hover:bg-[#FAF8F5] text-[#18231C] cursor-pointer"
+                  title="Siguiente"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <h3 className="font-display font-bold text-base sm:text-lg text-[#18231C] ml-1 whitespace-nowrap">
+                {periodHeading}
+              </h3>
+            </>
+          ) : (
+            <div className="flex items-center gap-2">
+              <CalendarIcon className="w-4 h-4 text-[#B9522F]" />
+              <h3 className="font-display font-bold text-base sm:text-lg text-[#18231C]">
+                Pendientes y próximos 14 días
+              </h3>
+            </div>
+          )}
         </div>
 
-        {canCreateCustomEvents && (
-          <div className="flex items-center gap-2 flex-wrap">
+        {/* Center: View Mode Segmented Switcher */}
+        <div className="flex items-center p-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+          {(
+            [
+              { key: 'month', label: 'Mes' },
+              { key: 'week', label: 'Semana' },
+              {
+                key: 'agenda',
+                label:
+                  visibleOperationalCounts.overdueTotal > 0
+                    ? `Pendientes (${visibleOperationalCounts.overdueTotal})`
+                    : 'Pendientes',
+              },
+            ] as const
+          ).map((tab) => (
             <button
+              key={tab.key}
               type="button"
-              onClick={() => openNewEventModal(selectedDate)}
-              className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+              onClick={() => setViewMode(tab.key)}
+              className={`px-3 py-1.5 text-xs font-bold rounded-xs transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === tab.key
+                  ? 'bg-[#18231C] text-white'
+                  : 'text-[#5C534A] hover:text-[#18231C]'
+              }`}
             >
-              <Plus className="w-4 h-4" />
-              <span>{st?.crmNewEventBtnText || 'Nuevo Evento / Recordatorio'}</span>
+              {tab.label}
             </button>
-          </div>
+          ))}
+        </div>
+
+        {/* Right: Single Primary Action */}
+        {canCreateCustomEvents && (
+          <button
+            type="button"
+            onClick={() => openCreateModal(todayStr)}
+            className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nuevo recordatorio</span>
+          </button>
         )}
       </div>
 
-      {/* Filters & Search */}
-      <div className="bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <Filter className="w-4 h-4 text-[#8C827A] mr-1" />
-            {[
-              {
-                key: 'all' as const,
-                label: 'Todos',
-                count: allEntries.length,
-                hex: '#18231C',
-                activeClass: 'bg-[#18231C] text-white border-[#18231C]',
-                idleClass: 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100',
-                badgeActive: 'bg-white/20 text-white',
-                badgeIdle: 'bg-black/10 text-[#18231C]',
-              },
-              {
-                key: 'due' as const,
-                label: 'Solo Vencimientos',
-                count: allEntries.filter((e) => e.isDueDate || e.isOverdue).length,
-                hex: '#DC2626',
-                activeClass: 'bg-red-600 text-white border-red-700',
-                idleClass: 'bg-red-50 text-red-950 border-red-300 hover:bg-red-100',
-                badgeActive: 'bg-white/20 text-white',
-                badgeIdle: 'bg-red-200/80 text-red-950',
-              },
-              {
-                key: 'holiday' as const,
-                label: 'Feriados & Comerciales',
-                count: allEntries.filter((e) => e.source === 'holiday').length,
-                hex: '#D97706',
-                activeClass: 'bg-amber-600 text-white border-amber-700',
-                idleClass: 'bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100',
-                badgeActive: 'bg-white/20 text-white',
-                badgeIdle: 'bg-amber-200/80 text-amber-950',
-              },
-              {
-                key: 'task' as const,
-                label: 'Tareas',
-                count: allEntries.filter((e) => e.source === 'task').length,
-                hex: '#EA580C',
-                activeClass: 'bg-orange-600 text-white border-orange-700',
-                idleClass: 'bg-orange-50 text-orange-950 border-orange-300 hover:bg-orange-100',
-                badgeActive: 'bg-white/20 text-white',
-                badgeIdle: 'bg-orange-200/80 text-orange-950',
-              },
-              {
-                key: 'visit' as const,
-                label: 'Visitas Comerciales',
-                count: allEntries.filter((e) => e.source === 'visit').length,
-                hex: '#7C3AED',
-                activeClass: 'bg-purple-600 text-white border-purple-700',
-                idleClass: 'bg-purple-50 text-purple-950 border-purple-300 hover:bg-purple-100',
-                badgeActive: 'bg-white/20 text-white',
-                badgeIdle: 'bg-purple-200/80 text-purple-950',
-              },
-              {
-                key: 'order' as const,
-                label: 'Seguimiento Empresas',
-                count: allEntries.filter((e) => e.source === 'order').length,
-                hex: '#2563EB',
-                activeClass: 'bg-blue-600 text-white border-blue-700',
-                idleClass: 'bg-blue-50 text-blue-950 border-blue-300 hover:bg-blue-100',
-                badgeActive: 'bg-white/20 text-white',
-                badgeIdle: 'bg-blue-200/80 text-blue-950',
-              },
-              {
-                key: 'custom' as const,
-                label: 'Eventos y Recordatorios',
-                count: allEntries.filter((e) => e.source === 'custom').length,
-                hex: '#4F46E5',
-                activeClass: 'bg-indigo-600 text-white border-indigo-700',
-                idleClass: 'bg-indigo-50 text-indigo-950 border-indigo-300 hover:bg-indigo-100',
-                badgeActive: 'bg-white/20 text-white',
-                badgeIdle: 'bg-indigo-200/80 text-indigo-950',
-              },
-            ]
-              .filter((pill) => pill.key === 'all' || pill.count > 0)
-              .map((pill) => {
-                const isSelected = sourceFilter === pill.key;
-                return (
-                  <button
-                    key={pill.key}
-                    type="button"
-                    onClick={() => setSourceFilter(pill.key)}
-                    className={`px-2.5 py-1 text-[11px] font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1.5 ${
-                      isSelected ? pill.activeClass : pill.idleClass
-                    }`}
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: isSelected ? '#FFFFFF' : pill.hex }}
-                    />
-                    <span>{pill.label}</span>
-                    <span
-                      className={`px-1.5 py-0.2 rounded-xs text-[10px] font-mono tabular-nums ${
-                        isSelected ? pill.badgeActive : pill.badgeIdle
-                      }`}
-                    >
-                      {pill.count}
-                    </span>
-                  </button>
-                );
-              })}
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <select
-              value={branchFilter}
-              disabled={userSession?.role !== 'admin' && !isManager && crmScope === 'branch_only' && Boolean(assignedBranch) && assignedBranch.toLowerCase() !== 'todas'}
-              onChange={(e) => setBranchFilter(e.target.value)}
-              className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer disabled:bg-neutral-100"
-              title="Filtrar eventos del calendario por local"
-            >
-              <option value="todos">Todos los locales</option>
-              {configuredBranchNames.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-
-            <div className="relative min-w-[200px] flex-1 max-w-xs">
-              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar evento, motivo, empresa..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
-              />
-            </div>
-          </div>
+      {/* Compact Filter Bar (4 clean categories + Branch + Search + 2 quiet toggles) */}
+      <div className="bg-white px-4 py-2.5 rounded-xs border border-[#DCD4C9] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {(
+            [
+              { key: 'all', label: 'Todos', count: visibleOperationalCounts.all, dot: 'bg-[#18231C]' },
+              { key: 'due', label: 'Vencimientos', count: visibleOperationalCounts.due, dot: 'bg-red-600' },
+              { key: 'commercial', label: 'Comercial', count: visibleOperationalCounts.commercial, dot: 'bg-blue-600' },
+              { key: 'work', label: 'Tareas y avisos', count: visibleOperationalCounts.work, dot: 'bg-[#6F6860]' },
+            ] as const
+          ).map((cat) => {
+            const active = categoryFilter === cat.key;
+            return (
+              <button
+                key={cat.key}
+                type="button"
+                onClick={() => setCategoryFilter(cat.key)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-xs border transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                  active
+                    ? 'bg-[#18231C] text-white border-[#18231C]'
+                    : 'bg-white text-[#4A453F] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${active ? 'bg-[#FDB813]' : cat.dot}`} />
+                <span>{cat.label}</span>
+                <span className={`font-mono text-[11px] tabular-nums ${active ? 'text-white/80' : 'text-[#8C827A]'}`}>
+                  {cat.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Leyenda de colores */}
-        <div className="pt-2 border-t border-[#ECE5DC] flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-[#5C534A]">
-          <span className="font-black uppercase tracking-wider text-[#18231C]">Referencias de color:</span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-red-600 inline-block" /> Vencimientos (Tareas / Facturas / Manuales)
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-orange-600 inline-block" /> Tareas Programadas / Semanales
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-purple-600 inline-block" /> Visitas
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-fuchsia-600 inline-block" /> Próx. Paso Visita
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-blue-600 inline-block" /> Pedidos / Entregas
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" /> Recordatorios de Observaciones
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-teal-600 inline-block" /> Reuniones
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-amber-600 inline-block" /> Feriados / Comerciales
-          </span>
-          <span className="flex items-center gap-1 font-semibold">
-            <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" /> Completados
-          </span>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowHolidays((v) => !v)}
+            className={`px-2.5 py-1.5 text-xs font-semibold rounded-xs border transition-colors cursor-pointer whitespace-nowrap ${
+              showHolidays
+                ? 'bg-amber-50 text-amber-900 border-amber-300'
+                : 'bg-white text-[#6F6860] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+            }`}
+          >
+            {showHolidays ? 'Feriados visibles' : 'Mostrar feriados'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowCompleted((v) => !v)}
+            className={`px-2.5 py-1.5 text-xs font-semibold rounded-xs border transition-colors cursor-pointer whitespace-nowrap ${
+              showCompleted
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                : 'bg-white text-[#6F6860] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+            }`}
+          >
+            {showCompleted ? 'Incluyendo hechos' : 'Ver hechos'}
+          </button>
+
+          <select
+            value={branchFilter}
+            disabled={
+              userSession?.role !== 'admin' &&
+              !isManager &&
+              crmScope === 'branch_only' &&
+              Boolean(assignedBranch) &&
+              assignedBranch.toLowerCase() !== 'todas'
+            }
+            onChange={(e) => setBranchFilter(e.target.value)}
+            className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer disabled:bg-neutral-100"
+          >
+            <option value="todos">Todos los locales</option>
+            {configuredBranchNames.map((b) => (
+              <option key={b} value={b}>
+                {b}
+              </option>
+            ))}
+          </select>
+
+          <div className="relative w-44 sm:w-52">
+            <Search className="w-3.5 h-3.5 text-[#8C827A] absolute left-2.5 top-2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar..."
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Main Split: Calendar Month Grid + Selected Day Agenda */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 flex-1">
-        {/* Left 2 Columns: Month Calendar */}
-        <div className="xl:col-span-2 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col overflow-hidden">
-          {/* Month Controls */}
-          <div className="p-3.5 border-b border-[#DCD4C9] flex items-center justify-between bg-[#FAF8F5]">
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={prevMonth}
-                className="p-1.5 bg-white border border-[#DCD4C9] rounded-xs hover:bg-[#ECE5DC] text-[#18231C] cursor-pointer"
-                title="Mes anterior"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <h4 className="font-display font-bold text-base uppercase tracking-wider text-[#18231C] min-w-[170px] text-center">
-                {MONTH_NAMES_ES[currentMonthDate.getMonth()]} {currentMonthDate.getFullYear()}
-              </h4>
-              <button
-                type="button"
-                onClick={nextMonth}
-                className="p-1.5 bg-white border border-[#DCD4C9] rounded-xs hover:bg-[#ECE5DC] text-[#18231C] cursor-pointer"
-                title="Mes siguiente"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={goToToday}
-              className="px-3 py-1.5 bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] uppercase cursor-pointer"
-            >
-              Hoy
-            </button>
-          </div>
-
-          {/* Weekdays Header */}
-          <div className="grid grid-cols-7 border-b border-[#DCD4C9] bg-[#ECE5DC]/40">
-            {WEEKDAYS_ES.map((dayName) => (
+      {/* === VIEW 1: FULL-WIDTH MONTH GRID === */}
+      {viewMode === 'month' && (
+        <div className="bg-white rounded-xs border border-[#DCD4C9] overflow-hidden">
+          <div className="grid grid-cols-7 border-b border-[#DCD4C9] bg-[#FAF8F5]">
+            {WEEKDAYS_SHORT.map((dayName) => (
               <div
                 key={dayName}
-                className="py-2 text-center text-[10px] font-black uppercase tracking-wider text-[#6F6860]"
+                className="py-2.5 text-center text-xs font-bold text-[#5C534A] border-r border-[#ECE5DC] last:border-r-0"
               >
                 {dayName}
               </div>
             ))}
           </div>
 
-          {/* Days Grid */}
-          <div className="grid grid-cols-7 flex-1 auto-rows-fr">
-            {calendarDays.map((cell) => {
-              const dayItems = entriesByDate.get(cell.dateStr) || [];
+          <div className="grid grid-cols-7">
+            {monthCells.map((cell) => {
+              const dayOps = byDate.ops.get(cell.dateStr) || [];
+              const dayHols = byDate.hols.get(cell.dateStr) || [];
               const isToday = cell.dateStr === todayStr;
-              const isSelected = cell.dateStr === selectedDate;
-              const hasOverdue = dayItems.some((d) => d.isOverdue);
+              const hasOverdue = dayOps.some((d) => d.isOverdue && !d.isCompleted);
 
               return (
-                <button
+                <div
                   key={cell.dateStr}
-                  type="button"
-                  onClick={() => setSelectedDate(cell.dateStr)}
-                  className={`min-h-[96px] p-1.5 border-b border-r border-[#DCD4C9]/70 text-left flex flex-col justify-between transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-amber-50/90 ring-2 ring-inset ring-[#B9522F]'
-                      : cell.inCurrentMonth
-                      ? 'bg-white hover:bg-[#FAF8F5]'
-                      : 'bg-neutral-50/70 text-neutral-400 hover:bg-neutral-100'
+                  onClick={() => setActiveDayModal(cell.dateStr)}
+                  className={`group min-h-[124px] p-2 border-b border-r border-[#ECE5DC] flex flex-col gap-1.5 transition-colors cursor-pointer ${
+                    cell.inCurrentMonth ? 'bg-white hover:bg-[#FAF8F5]/70' : 'bg-[#FAF8F5]/55 text-[#9C9289]'
                   }`}
                 >
-                  <div className="flex items-center justify-between w-full mb-1">
-                    <span
-                      className={`text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full ${
-                        isToday
-                          ? 'bg-[#18231C] text-[#FDB813] font-black'
-                          : isSelected
-                          ? 'bg-[#18231C] text-white'
-                          : cell.inCurrentMonth
-                          ? 'text-[#18231C]'
-                          : 'text-neutral-400'
-                      }`}
-                    >
-                      {cell.dayNum}
-                    </span>
-                    {hasOverdue && (
-                      <span title="Tiene vencimientos o demoras">
-                        <AlertTriangle className="w-3 h-3 text-red-600 shrink-0" />
+                  {/* Day Header Row */}
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`text-xs font-bold w-6 h-6 flex items-center justify-center rounded-full tabular-nums shrink-0 ${
+                          isToday
+                            ? 'bg-[#18231C] text-[#FDB813]'
+                            : cell.inCurrentMonth
+                            ? 'text-[#18231C]'
+                            : 'text-[#9C9289]'
+                        }`}
+                      >
+                        {cell.dayNum}
                       </span>
+                      {hasOverdue && (
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                      )}
+                    </div>
+
+                    {canCreateCustomEvents && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCreateModal(cell.dateStr);
+                        }}
+                        title="Agregar recordatorio este día"
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded-xs hover:bg-[#ECE5DC] text-[#5C534A] hover:text-[#18231C] transition-opacity cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
                     )}
                   </div>
 
-                  <div className="space-y-0.5 w-full overflow-hidden">
-                    {dayItems.slice(0, 3).map((ev) => (
-                      <div
-                        key={ev.uid}
-                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-xs border border-l-[3px] truncate flex items-center gap-1 ${ev.bgClass} ${ev.textClass} ${ev.borderClass} ${
-                          ev.isCompleted ? 'line-through opacity-65' : ''
-                        }`}
-                        style={{ borderLeftColor: ev.colorHex }}
-                        title={`${ev.badgeText} · ${ev.originReason}\n${ev.title}`}
+                  {/* Subtle Holiday Line (does not consume operational slots) */}
+                  {showHolidays && dayHols.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteId(null);
+                        setActiveEventUid(dayHols[0].uid);
+                      }}
+                      className="w-full text-left text-[10px] font-semibold px-1.5 py-0.5 rounded-xs bg-amber-50 text-amber-900 border border-amber-200/80 truncate hover:bg-amber-100 transition-colors cursor-pointer"
+                      title={dayHols.map((h) => h.title).join(' · ')}
+                    >
+                      {dayHols[0].title}
+                      {dayHols.length > 1 ? ` (+${dayHols.length - 1})` : ''}
+                    </button>
+                  )}
+
+                  {/* Operational Event Chips (clickable individually!) */}
+                  <div className="space-y-1 flex-1 min-w-0">
+                    {dayOps.slice(0, 4).map((ev) => {
+                      const style = CATEGORY_STYLES[ev.category];
+                      return (
+                        <button
+                          key={ev.uid}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteId(null);
+                            setActiveEventUid(ev.uid);
+                          }}
+                          className={`w-full text-left text-[11px] font-medium px-1.5 py-1 rounded-xs border truncate flex items-center gap-1.5 transition-colors cursor-pointer ${
+                            style.chip
+                          } ${ev.isCompleted ? 'line-through opacity-55' : ''}`}
+                          title={`${ev.typeLabel} · ${ev.title}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${style.dot}`} />
+                          <span className="truncate">
+                            {ev.time ? `${ev.time} ` : ''}
+                            {ev.title}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {dayOps.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveDayModal(cell.dateStr);
+                        }}
+                        className="text-[11px] font-bold text-[#B9522F] hover:underline pl-1 cursor-pointer"
                       >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: ev.colorHex }}
-                        />
-                        <span className="truncate">
-                          {ev.time ? `${ev.time} ` : ''}
-                          {ev.title}
-                        </span>
-                      </div>
-                    ))}
-                    {dayItems.length > 3 && (
-                      <div className="text-[9px] font-black text-[#B9522F] pl-1">
-                        +{dayItems.length - 3} más...
-                      </div>
+                        +{dayOps.length - 4} más
+                      </button>
                     )}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
         </div>
+      )}
 
-        {/* Right Column: Agenda del Día Seleccionado */}
-        <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col overflow-hidden min-h-[480px]">
-          <div className="p-4 border-b border-[#DCD4C9] bg-[#18231C] text-white flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase tracking-widest text-[#FDB813] font-bold block">
-                Agenda del Día
-              </span>
-              <h4 className="font-bold text-sm uppercase tracking-wider mt-0.5">
-                {selectedDate === todayStr ? `Hoy · ${selectedDate}` : selectedDate}
-              </h4>
-            </div>
-            <button
-              type="button"
-              onClick={() => openNewEventModal(selectedDate)}
-              className="px-2.5 py-1.5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] text-[11px] font-black uppercase rounded-xs flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Agregar</span>
-            </button>
-          </div>
+      {/* === VIEW 2: FULL-WIDTH WEEK VIEW === */}
+      {viewMode === 'week' && (
+        <div className="bg-white rounded-xs border border-[#DCD4C9] overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-7 divide-y md:divide-y-0 md:divide-x divide-[#ECE5DC]">
+            {weekDays.map((day) => {
+              const dayOps = byDate.ops.get(day.dateStr) || [];
+              const dayHols = byDate.hols.get(day.dateStr) || [];
+              const isToday = day.dateStr === todayStr;
 
-          <div className="p-3.5 flex-1 overflow-y-auto space-y-2.5 bg-[#FAF8F5]">
-            {selectedDayEntries.length === 0 ? (
-              <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center p-4 text-[#6F6860]">
-                <CalendarIcon className="w-10 h-10 text-[#DCD4C9] mb-2" />
-                <p className="text-xs font-bold text-[#18231C]">No hay vencimientos ni eventos registrados para esta fecha</p>
-                <p className="text-[11px] mt-1">Podés crear un recordatorio o evento personalizado con permisos por usuario.</p>
-                <button
-                  type="button"
-                  onClick={() => openNewEventModal(selectedDate)}
-                  className="mt-3 px-3 py-1.5 bg-[#18231C] text-white text-xs font-bold rounded-xs uppercase cursor-pointer"
-                >
-                  + Crear evento este día
-                </button>
-              </div>
-            ) : (
-              selectedDayEntries.map((item) => {
-                const isCustomOwnerOrAdmin =
-                  item.source === 'custom' &&
-                  item.rawCustomEvent &&
-                  (userSession?.role === 'admin' ||
-                    isManager ||
-                    currentUserIdentifiers.has(normalizeStr(item.rawCustomEvent.createdBy)) ||
-                    currentUserIdentifiers.has(normalizeStr(item.rawCustomEvent.createdByEmail)));
-
-                return (
+              return (
+                <div key={day.dateStr} className="flex flex-col min-h-[420px]">
+                  {/* Day Column Header */}
                   <div
-                    key={item.uid}
-                    style={{ borderLeftColor: item.colorHex, borderLeftWidth: '4px' }}
-                    className={`bg-white p-3 rounded-sm border shadow-2xs space-y-1.5 ${
-                      item.isOverdue ? 'border-rose-300 bg-rose-50/20' : 'border-[#DCD4C9]'
+                    className={`px-3 py-2.5 border-b border-[#ECE5DC] flex items-center justify-between ${
+                      isToday ? 'bg-[#18231C] text-white' : 'bg-[#FAF8F5] text-[#18231C]'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span
-                          className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs border ${item.bgClass} ${item.textClass} ${item.borderClass}`}
-                        >
-                          {item.badgeText}
-                        </span>
-                        {item.isDueDate && !item.isCompleted && (
-                          <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-red-600 text-white">
-                            Vencimiento
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {item.time && (
-                          <span className="text-[10px] font-bold text-[#18231C] flex items-center gap-0.5">
-                            <Clock className="w-3 h-3 text-[#B9522F]" />
-                            {item.time}
-                          </span>
-                        )}
-                        {item.visibilityLabel && (
-                          <span
-                            className="text-[9px] px-1.5 py-0.5 bg-neutral-100 text-neutral-700 border border-neutral-200 rounded-xs flex items-center gap-0.5 font-semibold"
-                            title="Quiénes pueden ver este evento"
-                          >
-                            {item.rawCustomEvent?.visibilityType === 'all' ? (
-                              <Globe className="w-2.5 h-2.5 text-emerald-700" />
-                            ) : item.rawCustomEvent?.visibilityType === 'branch' ? (
-                              <Building2 className="w-2.5 h-2.5 text-blue-700" />
-                            ) : (
-                              <Lock className="w-2.5 h-2.5 text-amber-700" />
-                            )}
-                            <span>{item.visibilityLabel}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <h5
-                      className={`font-bold text-xs text-[#18231C] leading-snug ${
-                        item.isCompleted ? 'line-through opacity-65' : ''
-                      }`}
-                    >
-                      {item.title}
-                    </h5>
-
-                    <div className="text-[10px] font-medium text-[#5C534A] bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-2 py-1 flex items-start gap-1.5">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0 mt-1"
-                        style={{ backgroundColor: item.colorHex }}
-                      />
-                      <span>
-                        <strong className="text-[#18231C]">Por qué aparece:</strong> {item.originReason}
+                    <div className="flex items-center gap-1.5">
+                      <span className={`text-xs font-bold ${isToday ? 'text-[#FDB813]' : 'text-[#6F6860]'}`}>
+                        {day.weekdayLabel}
                       </span>
+                      <span className="text-sm font-bold tabular-nums">{day.dayNum}</span>
                     </div>
-
-                    {item.subtitle && (
-                      <p className="text-[11px] text-[#6F6860] leading-snug">{item.subtitle}</p>
+                    {canCreateCustomEvents && (
+                      <button
+                        type="button"
+                        onClick={() => openCreateModal(day.dateStr)}
+                        className={`p-1 rounded-xs cursor-pointer ${
+                          isToday ? 'hover:bg-white/15 text-[#FDB813]' : 'hover:bg-[#ECE5DC] text-[#5C534A]'
+                        }`}
+                        title="Agregar este día"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
                     )}
-
-                    {item.rawHoliday?.marketingIdea && (
-                      <div className="p-2 bg-amber-50 border border-amber-200 rounded-xs text-[10px] text-amber-950 flex items-start gap-1.5">
-                        <Megaphone className="w-3.5 h-3.5 text-[#B9522F] shrink-0 mt-0.5" />
-                        <span>
-                          <strong>Idea Comercial / Publicidad:</strong>{' '}
-                          {fixUtf8Encoding(item.rawHoliday.marketingIdea)}
-                        </span>
-                      </div>
-                    )}
-
-                    {item.linkedPromoTitle && (
-                      <div className="p-1.5 bg-emerald-50 border border-emerald-200 rounded-xs text-[10px] font-bold text-emerald-900 flex items-center gap-1.5">
-                        <Sparkles className="w-3 h-3 text-emerald-700 shrink-0" />
-                        <span>
-                          Banner: {item.linkedPromoTitle} ({item.linkedPromoActive ? 'ACTIVO en Catálogo' : 'Pausado'})
-                        </span>
-                      </div>
-                    )}
-
-                    {(item.locationText || item.locationUrl) && (
-                      <div className="text-[10px] bg-emerald-50 border border-emerald-200 rounded-xs px-2 py-1 flex items-center justify-between gap-2 text-emerald-950">
-                        <span className="truncate flex items-center gap-1">
-                          <MapPin className="w-3 h-3 text-emerald-700 shrink-0" />
-                          {fixUtf8Encoding(item.locationText || 'Ubicación cargada')}
-                        </span>
-                        {item.locationUrl && (
-                          <a
-                            href={item.locationUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-bold underline shrink-0 text-emerald-800"
-                          >
-                            Ver Mapa
-                          </a>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between pt-1.5 border-t border-neutral-100 text-[10px] text-[#8C827A]">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {item.responsible && (
-                          <span className="flex items-center gap-1 font-semibold text-[#18231C]">
-                            <User className="w-3 h-3 text-[#8C827A]" />
-                            {item.responsible}
-                          </span>
-                        )}
-                        {item.branch && (
-                          <span className="px-1.5 py-0.2 bg-[#ECE5DC] text-[#18231C] rounded-xs font-bold">
-                            {fixUtf8Encoding(item.branch)}
-                          </span>
-                        )}
-                      </div>
-
-                      {item.source === 'custom' && item.rawCustomEvent && (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleCustomEventDone(item.rawCustomEvent!)}
-                            className={`px-2 py-0.5 rounded-xs border text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
-                              item.isCompleted
-                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                : 'bg-white text-[#18231C] border-[#DCD4C9] hover:bg-emerald-50'
-                            }`}
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>{item.isCompleted ? 'Hecho' : 'Completar'}</span>
-                          </button>
-                          {isCustomOwnerOrAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCustomEvent(item.rawCustomEvent!)}
-                              className="p-1 text-red-600 hover:bg-red-50 rounded-xs cursor-pointer"
-                              title="Eliminar evento"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
                   </div>
-                );
-              })
+
+                  {/* Column Body */}
+                  <div className="p-2 space-y-2 flex-1 bg-white">
+                    {showHolidays &&
+                      dayHols.map((h) => (
+                        <button
+                          key={h.uid}
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            setActiveEventUid(h.uid);
+                          }}
+                          className="w-full text-left px-2 py-1.5 rounded-xs bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                        >
+                          {h.title}
+                        </button>
+                      ))}
+
+                    {dayOps.length === 0 && (!showHolidays || dayHols.length === 0) ? (
+                      <div className="py-8 text-center text-[11px] text-[#9C9289]">Libre</div>
+                    ) : (
+                      dayOps.map((ev) => {
+                        const style = CATEGORY_STYLES[ev.category];
+                        return (
+                          <button
+                            key={ev.uid}
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              setActiveEventUid(ev.uid);
+                            }}
+                            className={`w-full text-left p-2.5 rounded-xs border transition-colors cursor-pointer space-y-1 ${
+                              style.chip
+                            } ${ev.isCompleted ? 'opacity-55 line-through' : ''}`}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[10px] font-semibold opacity-80">
+                              <span className="truncate">{ev.typeLabel}</span>
+                              {ev.time && <span className="font-mono tabular-nums shrink-0">{ev.time}</span>}
+                            </div>
+                            <div className="text-xs font-bold leading-snug">{ev.title}</div>
+                            {(ev.branch || ev.responsible) && (
+                              <div className="text-[10px] opacity-75 truncate">
+                                {[ev.branch ? fixUtf8Encoding(ev.branch) : '', ev.responsible || '']
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* === VIEW 3: PENDIENTES / AGENDA === */}
+      {viewMode === 'agenda' && (
+        <div className="space-y-4">
+          {agendaBuckets.overdue.length > 0 && (
+            <div className="bg-white rounded-xs border border-red-200 overflow-hidden">
+              <div className="px-4 py-2.5 bg-red-50 border-b border-red-200 flex items-center justify-between">
+                <span className="text-xs font-bold text-red-900 flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-red-600" />
+                  Atrasados ({agendaBuckets.overdue.length})
+                </span>
+              </div>
+              <div>{agendaBuckets.overdue.map(renderAgendaRow)}</div>
+            </div>
+          )}
+
+          <div className="bg-white rounded-xs border border-[#DCD4C9] overflow-hidden">
+            <div className="px-4 py-2.5 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#18231C]">
+                {formatReadableDate(todayStr, todayStr)} ({agendaBuckets.today.length})
+              </span>
+              {canCreateCustomEvents && (
+                <button
+                  type="button"
+                  onClick={() => openCreateModal(todayStr)}
+                  className="text-xs font-bold text-[#B9522F] hover:underline cursor-pointer"
+                >
+                  + Agregar para hoy
+                </button>
+              )}
+            </div>
+            {agendaBuckets.today.length === 0 ? (
+              <div className="px-4 py-8 text-center text-xs text-[#6F6860]">
+                No hay pendientes cargados para hoy.
+              </div>
+            ) : (
+              <div>{agendaBuckets.today.map(renderAgendaRow)}</div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-xs border border-[#DCD4C9] overflow-hidden">
+            <div className="px-4 py-2.5 bg-[#FAF8F5] border-b border-[#DCD4C9]">
+              <span className="text-xs font-bold text-[#18231C]">
+                Próximos 14 días ({agendaBuckets.upcoming.length})
+              </span>
+            </div>
+            {agendaBuckets.upcoming.length === 0 ? (
+              <div className="px-4 py-8 text-center text-xs text-[#6F6860]">
+                Sin vencimientos ni eventos en los próximos 14 días.
+              </div>
+            ) : (
+              <div>{agendaBuckets.upcoming.map(renderAgendaRow)}</div>
             )}
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Modal: Nuevo Evento / Recordatorio con Permisos de Visibilidad */}
-      {showEventModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[92vh]">
-            <div className="bg-[#18231C] px-5 py-4 flex items-center justify-between text-white">
+      {/* === FLOATING MODAL: DAY OVERVIEW === */}
+      {activeDayModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setActiveDayModal(null)}
+        >
+          <div
+            className="bg-white rounded-xs border border-[#DCD4C9] shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#18231C] text-white flex items-center justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-sm capitalize">
+                  {formatReadableDate(activeDayModal, todayStr)}
+                </h4>
+              </div>
               <div className="flex items-center gap-2">
-                <CalendarIcon className="w-4 h-4 text-[#FDB813]" />
-                <h4 className="font-bold text-sm uppercase tracking-wider">
-                  Nuevo Evento / Recordatorio en Calendario
+                {canCreateCustomEvents && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = activeDayModal;
+                      setActiveDayModal(null);
+                      openCreateModal(d);
+                    }}
+                    className="px-3 py-1.5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] text-xs font-bold rounded-xs flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Agregar</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveDayModal(null)}
+                  className="p-1 text-white/75 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto divide-y divide-[#ECE5DC]">
+              {(() => {
+                const ops = byDate.ops.get(activeDayModal) || [];
+                const hols = showHolidays ? byDate.hols.get(activeDayModal) || [] : [];
+                const combined = [...hols, ...ops];
+                if (combined.length === 0) {
+                  return (
+                    <div className="p-8 text-center space-y-3">
+                      <p className="text-sm font-medium text-[#5C534A]">
+                        No hay eventos cargados para este día.
+                      </p>
+                      {canCreateCustomEvents && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const d = activeDayModal;
+                            setActiveDayModal(null);
+                            openCreateModal(d);
+                          }}
+                          className="px-4 py-2 bg-[#18231C] text-[#FDB813] text-xs font-bold rounded-xs cursor-pointer"
+                        >
+                          + Crear recordatorio
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+                return combined.map((item) => {
+                  const style = CATEGORY_STYLES[item.category];
+                  return (
+                    <button
+                      key={item.uid}
+                      type="button"
+                      onClick={() => {
+                        setActiveDayModal(null);
+                        setConfirmDeleteId(null);
+                        setActiveEventUid(item.uid);
+                      }}
+                      className="w-full text-left px-5 py-3.5 hover:bg-[#FAF8F5] transition-colors flex items-start justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${style.dot}`} />
+                        <div className="min-w-0">
+                          <div
+                            className={`text-sm font-semibold text-[#18231C] ${
+                              item.isCompleted ? 'line-through opacity-60' : ''
+                            }`}
+                          >
+                            {item.title}
+                          </div>
+                          <div className="text-xs text-[#6F6860] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                            <span className={`font-semibold ${style.labelText}`}>{item.typeLabel}</span>
+                            {item.time && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">{item.time} hs</span>
+                              </>
+                            )}
+                            {item.branch && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{fixUtf8Encoding(item.branch)}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#8C827A] shrink-0 mt-1" />
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === FLOATING MODAL: EVENT DETAIL & REAL ACTIONS === */}
+      {activeEvent && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => {
+            setActiveEventUid(null);
+            setConfirmDeleteId(null);
+          }}
+        >
+          <div
+            className="bg-white rounded-xs border border-[#DCD4C9] shadow-xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="px-5 py-4 border-b border-[#ECE5DC] flex items-start justify-between gap-3 bg-[#FAF8F5]">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-xs text-[#6F6860]">
+                  <span className={`w-2 h-2 rounded-full ${CATEGORY_STYLES[activeEvent.category].dot}`} />
+                  <span className={`font-bold ${CATEGORY_STYLES[activeEvent.category].labelText}`}>
+                    {activeEvent.typeLabel}
+                  </span>
+                  {activeEvent.isCompleted && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-emerald-700 font-bold">Completado</span>
+                    </>
+                  )}
+                </div>
+                <h4
+                  className={`font-bold text-base text-[#18231C] mt-1 leading-snug ${
+                    activeEvent.isCompleted ? 'line-through opacity-70' : ''
+                  }`}
+                >
+                  {activeEvent.title}
                 </h4>
               </div>
               <button
                 type="button"
-                onClick={() => setShowEventModal(false)}
-                className="text-white/70 hover:text-white cursor-pointer"
+                onClick={() => {
+                  setActiveEventUid(null);
+                  setConfirmDeleteId(null);
+                }}
+                className="p-1 text-[#6F6860] hover:text-[#18231C] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveCustomEvent} className="p-5 space-y-3.5 text-xs overflow-y-auto">
+            {/* Body */}
+            <div className="p-5 space-y-4 text-sm">
+              {/* Clean metadata list */}
+              <div className="space-y-2 text-xs text-[#4A453F]">
+                <div className="flex items-center gap-2">
+                  <CalendarIcon className="w-4 h-4 text-[#8C827A] shrink-0" />
+                  <span className="font-semibold text-[#18231C] capitalize">
+                    {formatReadableDate(activeEvent.date, todayStr)}
+                  </span>
+                  {activeEvent.time && (
+                    <span className="font-mono tabular-nums text-[#6F6860]">· {activeEvent.time} hs</span>
+                  )}
+                </div>
+
+                {activeEvent.branch && (
+                  <div className="flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-[#8C827A] shrink-0" />
+                    <span>{fixUtf8Encoding(activeEvent.branch)}</span>
+                  </div>
+                )}
+
+                {activeEvent.responsible && (
+                  <div className="flex items-center gap-2">
+                    <User className="w-4 h-4 text-[#8C827A] shrink-0" />
+                    <span>{activeEvent.responsible}</span>
+                  </div>
+                )}
+
+                {activeEvent.visibilityLabel && (
+                  <div className="flex items-center gap-2">
+                    {activeEvent.rawCustomEvent?.visibilityType === 'all' ? (
+                      <Globe className="w-4 h-4 text-[#8C827A] shrink-0" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-[#8C827A] shrink-0" />
+                    )}
+                    <span>Visible para: {activeEvent.visibilityLabel}</span>
+                  </div>
+                )}
+              </div>
+
+              {activeEvent.subtitle && (
+                <p className="text-xs text-[#4A453F] leading-relaxed bg-[#FAF8F5] p-3 rounded-xs border border-[#ECE5DC]">
+                  {activeEvent.subtitle}
+                </p>
+              )}
+
+              {activeEvent.rawHoliday?.marketingIdea && (
+                <div className="text-xs text-amber-950 bg-amber-50 p-3 rounded-xs border border-amber-200">
+                  <span className="font-bold block mb-0.5">Idea comercial</span>
+                  {fixUtf8Encoding(activeEvent.rawHoliday.marketingIdea)}
+                </div>
+              )}
+
+              {(activeEvent.locationText || activeEvent.locationUrl) && (
+                <div className="flex items-center justify-between gap-2 text-xs bg-[#FAF8F5] p-3 rounded-xs border border-[#ECE5DC]">
+                  <span className="flex items-center gap-1.5 text-[#18231C] truncate">
+                    <MapPin className="w-4 h-4 text-[#B9522F] shrink-0" />
+                    <span className="truncate">{fixUtf8Encoding(activeEvent.locationText || 'Ubicación')}</span>
+                  </span>
+                  {activeEvent.locationUrl && (
+                    <a
+                      href={activeEvent.locationUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-bold text-[#B9522F] hover:underline shrink-0"
+                    >
+                      Ver mapa
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Quick Reschedule for Custom Events */}
+              {activeEvent.source === 'custom' &&
+                activeEvent.rawCustomEvent &&
+                canModifyCustomEvent(activeEvent.rawCustomEvent) && (
+                  <div className="pt-3 border-t border-[#ECE5DC] space-y-2">
+                    <span className="text-xs font-semibold text-[#6F6860] block">Mover fecha rápido</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={isUpdatingItem}
+                        onClick={() =>
+                          handleRescheduleCustomEvent(
+                            activeEvent.rawCustomEvent!,
+                            addDaysIso(activeEvent.date, 1)
+                          )
+                        }
+                        className="px-2.5 py-1.5 text-xs font-semibold border border-[#DCD4C9] rounded-xs hover:bg-[#FAF8F5] cursor-pointer"
+                      >
+                        +1 día
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isUpdatingItem}
+                        onClick={() =>
+                          handleRescheduleCustomEvent(
+                            activeEvent.rawCustomEvent!,
+                            addDaysIso(activeEvent.date, 7)
+                          )
+                        }
+                        className="px-2.5 py-1.5 text-xs font-semibold border border-[#DCD4C9] rounded-xs hover:bg-[#FAF8F5] cursor-pointer"
+                      >
+                        +1 semana
+                      </button>
+                      <input
+                        type="date"
+                        value={activeEvent.date}
+                        disabled={isUpdatingItem}
+                        onChange={(e) =>
+                          handleRescheduleCustomEvent(activeEvent.rawCustomEvent!, e.target.value)
+                        }
+                        className="px-2 py-1 text-xs border border-[#DCD4C9] rounded-xs bg-white font-mono cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                )}
+
+              {/* Action Footer */}
+              <div className="pt-3 border-t border-[#ECE5DC] flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {/* Complete toggle for Tasks & Custom Events */}
+                  {(activeEvent.source === 'custom' || activeEvent.source === 'task') && (
+                    <button
+                      type="button"
+                      disabled={isUpdatingItem}
+                      onClick={() => handleToggleItemDone(activeEvent)}
+                      className={`px-3 py-2 text-xs font-bold rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        activeEvent.isCompleted
+                          ? 'bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100'
+                          : 'bg-[#18231C] text-[#FDB813] hover:bg-black'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{activeEvent.isCompleted ? 'Marcar pendiente' : 'Completar'}</span>
+                    </button>
+                  )}
+
+                  {/* Direct navigation into source module */}
+                  {activeEvent.source === 'task' && onNavigateTab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveEventUid(null);
+                        onNavigateTab('tasks');
+                      }}
+                      className="px-3 py-2 text-xs font-semibold border border-[#DCD4C9] rounded-xs hover:bg-[#FAF8F5] text-[#18231C] flex items-center gap-1 cursor-pointer"
+                    >
+                      <span>Abrir en Tareas</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {activeEvent.source === 'visit' && onNavigateTab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveEventUid(null);
+                        onNavigateTab('visits');
+                      }}
+                      className="px-3 py-2 text-xs font-bold bg-[#18231C] text-[#FDB813] hover:bg-black rounded-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Ir a Visitas</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {activeEvent.source === 'order' && activeEvent.rawOrder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ord = activeEvent.rawOrder!;
+                        setActiveEventUid(null);
+                        if (onOpenOrder) {
+                          onOpenOrder(ord);
+                        } else if (onNavigateTab) {
+                          onNavigateTab('board');
+                        }
+                      }}
+                      className="px-3 py-2 text-xs font-bold bg-[#18231C] text-[#FDB813] hover:bg-black rounded-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Abrir pedido</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {/* Edit button for Custom Events */}
+                  {activeEvent.source === 'custom' &&
+                    activeEvent.rawCustomEvent &&
+                    canModifyCustomEvent(activeEvent.rawCustomEvent) && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(activeEvent.rawCustomEvent!)}
+                        className="px-3 py-2 text-xs font-semibold border border-[#DCD4C9] rounded-xs hover:bg-[#FAF8F5] text-[#18231C] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+                    )}
+                </div>
+
+                {/* Safe 2-step in-app Delete for Custom Events */}
+                {activeEvent.source === 'custom' &&
+                  activeEvent.rawCustomEvent &&
+                  canModifyCustomEvent(activeEvent.rawCustomEvent) && (
+                    <div>
+                      {confirmDeleteId === activeEvent.rawCustomEvent.id ? (
+                        <button
+                          type="button"
+                          disabled={isUpdatingItem}
+                          onClick={() => handleDeleteCustomEventConfirmed(activeEvent.rawCustomEvent!)}
+                          className="px-3 py-2 text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-xs cursor-pointer"
+                        >
+                          Confirmar borrado
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(activeEvent.rawCustomEvent!.id)}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-xs cursor-pointer"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* === FLOATING MODAL: CREATE / EDIT QUICK EVENT === */}
+      {showEventModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => {
+            setShowEventModal(false);
+            setEditingEvent(null);
+          }}
+        >
+          <div
+            className="bg-white rounded-xs border border-[#DCD4C9] shadow-xl max-w-md w-full overflow-hidden flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#18231C] px-5 py-4 flex items-center justify-between text-white">
+              <h4 className="font-bold text-sm">
+                {editingEvent ? 'Editar recordatorio' : 'Nuevo recordatorio'}
+              </h4>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEventModal(false);
+                  setEditingEvent(null);
+                }}
+                className="text-white/75 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCustomEvent} className="p-5 space-y-4 text-xs overflow-y-auto">
               <div>
-                <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                  Título del Evento / Vencimiento *
-                </label>
+                <label className="block font-bold text-[#18231C] mb-1">¿Qué hay que recordar? *</label>
                 <input
                   type="text"
                   required
+                  autoFocus
                   value={eventTitle}
                   onChange={(e) => setEventTitle(e.target.value)}
-                  placeholder="Ej: Vencimiento entrega uniformes Bodega Trivento / Control stock"
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+                  placeholder="Ej: Llamar a Bodega Trivento / Pago proveedor"
+                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] text-sm"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                    Fecha *
-                  </label>
+                  <label className="block font-bold text-[#18231C] mb-1">Fecha *</label>
                   <input
                     type="date"
                     required
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                    Hora (opcional)
-                  </label>
-                  <input
-                    type="time"
-                    value={eventTime}
-                    onChange={(e) => setEventTime(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
-                  />
+                  <label className="block font-bold text-[#18231C] mb-1">Hora (opcional)</label>
+                  <div className="relative">
+                    <Clock className="w-3.5 h-3.5 text-[#8C827A] absolute left-2.5 top-2.5 pointer-events-none" />
+                    <input
+                      type="time"
+                      value={eventTime}
+                      onChange={(e) => setEventTime(e.target.value)}
+                      className="w-full pl-8 pr-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] font-mono"
+                    />
+                  </div>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                    Tipo de Evento
-                  </label>
+                  <label className="block font-bold text-[#18231C] mb-1">Tipo</label>
                   <select
                     value={eventType}
                     onChange={(e) => setEventType(e.target.value as CRMCalendarEventType)}
-                    className="w-full px-2 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none font-semibold"
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none font-semibold"
                   >
                     <option value="vencimiento">Vencimiento</option>
-                    <option value="seguimiento">Seguimiento</option>
-                    <option value="visita">Visita Comercial</option>
-                    <option value="tarea">Tarea</option>
+                    <option value="otro">Recordatorio</option>
                     <option value="reunion">Reunión</option>
-                    <option value="otro">Otro Recordatorio</option>
+                    <option value="seguimiento">Seguimiento comercial</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#18231C] mb-1">Local</label>
+                  <select
+                    value={eventBranch}
+                    onChange={(e) => setEventBranch(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none"
+                  >
+                    <option value="Todas">Todos los locales</option>
+                    {configuredBranchNames.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
               <div>
-                <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                  Sucursal / Local Asociado
-                </label>
-                <select
-                  value={eventBranch}
-                  onChange={(e) => setEventBranch(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none"
-                >
-                  {configuredBranchNames.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                  <option value="Todas">Todas las Sucursales</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-bold text-[#18231C] uppercase text-[10px] mb-1">
-                  Descripción / Detalles
-                </label>
+                <label className="block font-bold text-[#18231C] mb-1">Nota (opcional)</label>
                 <textarea
                   value={eventDescription}
                   onChange={(e) => setEventDescription(e.target.value)}
                   rows={2}
-                  placeholder="Detalles, contactos o acciones a recordar..."
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none resize-none"
+                  placeholder="Detalles breves..."
+                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] resize-none"
                 />
               </div>
 
-              {/* Visibilidad del Evento por Usuario */}
-              <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
-                <label className="block font-bold text-[#18231C] uppercase text-[10px] flex items-center gap-1.5">
-                  <Eye className="w-3.5 h-3.5 text-[#B9522F]" />
-                  <span>¿Quiénes tienen permiso para ver este evento?</span>
-                </label>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setVisibilityType('all')}
-                    className={`p-2 rounded-xs border text-left transition-colors cursor-pointer ${
-                      visibilityType === 'all'
-                        ? 'bg-[#18231C] text-white border-[#18231C]'
-                        : 'bg-white text-[#18231C] border-[#DCD4C9]'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1 text-[11px]">
-                      <Globe className="w-3.5 h-3.5" />
-                      <span>Todo el equipo</span>
-                    </div>
-                    <span className="text-[9px] opacity-80 block mt-0.5">Visible para todos</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setVisibilityType('branch')}
-                    className={`p-2 rounded-xs border text-left transition-colors cursor-pointer ${
-                      visibilityType === 'branch'
-                        ? 'bg-[#18231C] text-white border-[#18231C]'
-                        : 'bg-white text-[#18231C] border-[#DCD4C9]'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1 text-[11px]">
-                      <Building2 className="w-3.5 h-3.5" />
-                      <span>Solo Local</span>
-                    </div>
-                    <span className="text-[9px] opacity-80 block mt-0.5">Solo sucursal {eventBranch}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setVisibilityType('custom')}
-                    className={`p-2 rounded-xs border text-left transition-colors cursor-pointer ${
-                      visibilityType === 'custom'
-                        ? 'bg-[#18231C] text-white border-[#18231C]'
-                        : 'bg-white text-[#18231C] border-[#DCD4C9]'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1 text-[11px]">
-                      <Users className="w-3.5 h-3.5" />
-                      <span>Usuarios Elegidos</span>
-                    </div>
-                    <span className="text-[9px] opacity-80 block mt-0.5">Solo personas tildadas</span>
-                  </button>
+              {/* Simple 1-row visibility selector */}
+              <div className="space-y-2">
+                <label className="block font-bold text-[#18231C]">¿Quién lo puede ver?</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { key: 'all' as const, label: 'Todos', icon: Globe },
+                    { key: 'branch' as const, label: 'Solo local', icon: Building2 },
+                    { key: 'custom' as const, label: 'Solo yo / elegir', icon: Users },
+                  ].map((opt) => {
+                    const Icon = opt.icon;
+                    const active = visibilityType === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setVisibilityType(opt.key);
+                          if (opt.key !== 'custom') setShowCustomUsersPicker(false);
+                        }}
+                        className={`px-2.5 py-2 rounded-xs border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#18231C] text-white border-[#18231C]'
+                            : 'bg-white text-[#4A453F] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {visibilityType === 'custom' && (
-                  <div className="pt-2 border-t border-[#DCD4C9] space-y-1.5">
-                    <span className="text-[10px] font-bold text-[#6F6860] block">
-                      Seleccioná quiénes pueden ver este evento (vos siempre lo vas a ver como creador):
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-1 bg-white border border-[#DCD4C9] rounded-xs">
-                      {teamMembers.map((member) => {
-                        const identifier = member.email || member.name;
-                        const isChecked =
-                          visibleToUsers.includes(member.name) ||
-                          (member.email ? visibleToUsers.includes(member.email) : false);
-                        return (
-                          <label
-                            key={identifier}
-                            className={`flex items-center gap-2 p-1.5 rounded-xs border cursor-pointer text-[11px] ${
-                              isChecked ? 'bg-amber-50 border-amber-300 font-bold text-[#18231C]' : 'border-transparent hover:bg-neutral-50'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => {
-                                toggleVisibleUser(member.name);
-                              }}
-                              className="accent-[#18231C] w-3.5 h-3.5 cursor-pointer"
-                            />
-                            <span className="truncate flex-1">{member.name}</span>
-                            {member.branch && (
-                              <span className="text-[9px] text-[#8C827A] shrink-0">({member.branch})</span>
-                            )}
-                          </label>
-                        );
-                      })}
-                    </div>
-                    {visibleToUsers.length === 0 && (
-                      <p className="text-[10px] text-amber-800 font-semibold">
-                        Nota: Si no tildás a nadie más, el evento quedará como recordatorio privado solo para vos.
-                      </p>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomUsersPicker((v) => !v)}
+                      className="text-xs font-semibold text-[#B9522F] hover:underline cursor-pointer"
+                    >
+                      {showCustomUsersPicker
+                        ? 'Ocultar lista de personas'
+                        : visibleToUsers.length > 0
+                        ? `Compartido con ${visibleToUsers.length} persona(s) · Editar`
+                        : 'Solo para mí · Elegir a quién más compartir'}
+                    </button>
+
+                    {showCustomUsersPicker && (
+                      <div className="mt-2 grid grid-cols-2 gap-1.5 max-h-32 overflow-y-auto p-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                        {teamMembers.map((member) => {
+                          const isChecked = visibleToUsers.includes(member.name);
+                          return (
+                            <label
+                              key={member.email || member.name}
+                              className="flex items-center gap-2 p-1 rounded-xs hover:bg-white cursor-pointer text-xs"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleVisibleUser(member.name)}
+                                className="accent-[#18231C] w-3.5 h-3.5 cursor-pointer"
+                              />
+                              <span className="truncate">{member.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#DCD4C9]">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#ECE5DC]">
                 <button
                   type="button"
-                  onClick={() => setShowEventModal(false)}
-                  className="px-4 py-2 text-xs font-bold text-[#6F6860] hover:text-[#18231C] cursor-pointer"
+                  onClick={() => {
+                    setShowEventModal(false);
+                    setEditingEvent(null);
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-[#6F6860] hover:text-[#18231C] cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isSavingEvent}
-                  className="px-5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="px-5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold rounded-xs cursor-pointer disabled:opacity-60"
                 >
-                  <CheckSquare className="w-3.5 h-3.5" />
-                  <span>{isSavingEvent ? 'Guardando...' : 'Guardar Evento'}</span>
+                  {isSavingEvent ? 'Guardando...' : editingEvent ? 'Guardar cambios' : 'Guardar'}
                 </button>
               </div>
             </form>

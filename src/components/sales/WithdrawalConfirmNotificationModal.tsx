@@ -13,9 +13,14 @@ import {
 import {
   Banknote,
   CheckCircle2,
+  Pencil,
   ShieldCheck,
   X,
 } from 'lucide-react';
+import {
+  WithdrawalEditedBadge,
+  WithdrawalEditModal,
+} from './WithdrawalEditModal';
 
 interface WithdrawalConfirmNotificationModalProps {
   open: boolean;
@@ -38,6 +43,7 @@ export const WithdrawalConfirmNotificationModal: React.FC<
 }) => {
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [reviewingItem, setReviewingItem] = useState<SalesCashWithdrawalRecord | null>(null);
 
   const groupedBatches = useMemo(() => {
     const map = new Map<
@@ -209,10 +215,23 @@ export const WithdrawalConfirmNotificationModal: React.FC<
                           Sacado de caja: {w.fecha} · {w.hora} · {w.local}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="font-mono font-bold text-[#18231C] tabular-nums">
-                          {formatARS(w.amount)}
-                        </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right">
+                          <span className="font-mono font-bold text-[#18231C] tabular-nums block">
+                            {formatARS(w.amount)}
+                          </span>
+                          <WithdrawalEditedBadge withdrawal={w} />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={confirmingKey !== null}
+                          onClick={() => setReviewingItem(w)}
+                          className="px-2 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 rounded-xs text-[10px] font-bold uppercase cursor-pointer inline-flex items-center gap-1"
+                          title="Corregir monto recibido y confirmar dejando historial"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Corregir</span>
+                        </button>
                         {group.items.length > 1 && (
                           <button
                             type="button"
@@ -265,6 +284,29 @@ export const WithdrawalConfirmNotificationModal: React.FC<
           </div>
         </div>
       </div>
+
+      <WithdrawalEditModal
+        withdrawal={reviewingItem}
+        mode="confirm"
+        defaultAdjustOnConfirm={true}
+        onClose={() => setReviewingItem(null)}
+        userSession={userSession}
+        activeOperator={activeOperator}
+        employees={employees}
+        onSaveRecord={async (updated, auditDescription) => {
+          const res = await saveSalesCashWithdrawalsBulk([updated], auditDescription);
+          if (res.success) {
+            setFeedback(auditDescription);
+            if (pendingWithdrawals.length <= 1) {
+              setTimeout(() => {
+                setFeedback(null);
+                onClose();
+              }, 900);
+            }
+          }
+          return res;
+        }}
+      />
     </div>
   );
 };

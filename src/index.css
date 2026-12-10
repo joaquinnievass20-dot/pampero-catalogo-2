@@ -36,6 +36,76 @@ body {
   font-family: var(--font-family, 'Montserrat', sans-serif) !important;
 }
 
+/* ========================================================================= */
+/* ANIMACIONES GPU-ONLY (0% impacto en rendimiento: solo transform y opacity)*/
+/* ========================================================================= */
+@keyframes horseshoe-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pampero-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pampero-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.horseshoe-spin {
+  animation: horseshoe-spin 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform;
+}
+
+.pampero-fade-in,
+.animate-fadeIn {
+  animation: pampero-fade-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.pampero-pop {
+  animation: pampero-pop 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Micro-interacciones sutiles cuando los efectos visuales están activos */
+html:not(.pampero-reduced-fx) button:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+html:not(.pampero-reduced-fx) .pampero-hover-lift {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html:not(.pampero-reduced-fx) .pampero-hover-lift:hover {
+  transform: translateY(-2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .horseshoe-spin,
+  .pampero-fade-in,
+  .animate-fadeIn,
+  .pampero-pop {
+    animation: none !important;
+  }
+}
+
 /* Barras de desplazamiento negras y sutiles para tableros y gráficos oscuros */
 .dark-chart-surface,
 .dark-chart-surface * {

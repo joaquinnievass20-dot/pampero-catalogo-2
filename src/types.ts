@@ -887,7 +887,11 @@ export interface ThemeConfig {
 
   siteTexts?: SiteTextsConfig;
   screenTexts?: SiteTextsConfig;
+  loaderHorseshoeVariant?: HorseshoeLoaderVariant;
+  enableUiEffects?: boolean;
 }
+
+export type HorseshoeLoaderVariant = 'geometric' | 'classic_solid' | 'fine_double' | 'ring_modern';
 
 export interface CartItem {
   product: Product;
@@ -1732,6 +1736,23 @@ export interface SalesBaseProductoItem {
 
 export type CashWithdrawalStatus = 'pendiente_entrega' | 'entregado' | 'confirmado';
 
+export type CashWithdrawalEditorRole = 'Local' | 'Encargado' | 'Administrador';
+
+export interface CashWithdrawalEditEntry {
+  id: string;
+  previousAmount: number;
+  newAmount: number;
+  previousConcept?: string;
+  newConcept?: string;
+  reason: string;
+  editedBy: string;
+  editedByRole: CashWithdrawalEditorRole;
+  stage: CashWithdrawalStatus;
+  editedAtIso: string;
+  editedFecha: string;
+  editedHora: string;
+}
+
 export interface SalesCashWithdrawalRecord {
   id: string;
   dateIso: string; // YYYY-MM-DD
@@ -1739,6 +1760,8 @@ export interface SalesCashWithdrawalRecord {
   hora: string; // HH:mm
   local: string; // CIUDAD | LUJAN DE CUYO | MAIPU | ...
   amount: number;
+  originalAmount?: number; // Monto original cargado antes de cualquier corrección
+  editHistory?: CashWithdrawalEditEntry[]; // Historial inmutable de modificaciones
   responsible: string;
   concept: string;
   signatureDataUrl?: string; // Legacy opcional
@@ -1842,6 +1865,9 @@ export interface DragonfishParserConfig {
   comprobantePrefixes: string[];
   ignoreLineTokens: string[];
   paymentRules: DragonfishPaymentRules;
+  closingSummaryTemplate?: string;
+  closingSummaryWithdrawalsLine?: string;
+  closingSummaryReceivablesLine?: string;
   updatedAt?: string;
 }
 

@@ -31,6 +31,7 @@ import {
   savePriceSupplier,
   savePricingModuleConfig,
 } from '../../services/pricingFirebase';
+import { QuickPriceLookupPanel } from './QuickPriceLookupPanel';
 import {
   ArrowDown,
   ArrowRight,
@@ -79,7 +80,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
   canEditPrices,
   onSyncCatalogProducts,
 }) => {
-  const [selectedSector, setSelectedSector] = useState<'TODOS' | PriceSectorKey>('TODOS');
+  const [selectedSector, setSelectedSector] = useState<'BUSCADOR' | 'TODOS' | PriceSectorKey>('BUSCADOR');
   const [selectedSupplierFilter, setSelectedSupplierFilter] = useState<string>('TODOS');
   const [visibilityFilter, setVisibilityFilter] = useState<VisibilityFilter>('activos');
   const [catalogStatusFilter, setCatalogStatusFilter] = useState<CatalogStatusFilter>('todos');
@@ -250,8 +251,8 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return itemsMatchingVisibility.filter((it) => {
-      if (selectedSector !== 'TODOS' && it.sector !== selectedSector) return false;
-      if (selectedSector === 'TODOS' && hiddenSectorsSet.has(it.sector) && (!canEditPrices || visibilityFilter === 'activos')) {
+      if (selectedSector !== 'TODOS' && selectedSector !== 'BUSCADOR' && it.sector !== selectedSector) return false;
+      if ((selectedSector === 'TODOS' || selectedSector === 'BUSCADOR') && hiddenSectorsSet.has(it.sector) && (!canEditPrices || visibilityFilter === 'activos')) {
         return false;
       }
       if (selectedSupplierFilter !== 'TODOS' && (it.supplierName || '') !== selectedSupplierFilter) {
@@ -490,7 +491,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     const res = await savePricingModuleConfig({ ...config, hiddenSectors: nextHidden });
     if (res.success) {
       if (selectedSector === secKey) {
-        setSelectedSector('TODOS');
+        setSelectedSector('BUSCADOR');
       }
       const label = config.sectorRules?.[secKey]?.shortLabel || DEFAULT_SECTOR_RULES[secKey]?.shortLabel || secKey;
       notify(`Pestaña "${label}" ocultada (restaurable desde "Pestañas").`);
@@ -508,7 +509,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
       : [...current, secKey];
     const res = await savePricingModuleConfig({ ...config, hiddenSectors: nextHidden });
     if (res.success && !isHidden && selectedSector === secKey) {
-      setSelectedSector('TODOS');
+      setSelectedSector('BUSCADOR');
     }
   };
 
@@ -627,14 +628,16 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
       hiddenSectors: nextHidden,
     });
     if (res.success) {
-      if (selectedSector === secKey) setSelectedSector('TODOS');
+      if (selectedSector === secKey) setSelectedSector('BUSCADOR');
       notify(`Pestaña "${rule.shortLabel}" eliminada.`);
     }
   };
 
   const handleOpenNewItem = () => {
     const sector: PriceSectorKey =
-      selectedSector === 'TODOS' ? visibleSectors[0] || '1-INDUSTRIA' : selectedSector;
+      selectedSector === 'TODOS' || selectedSector === 'BUSCADOR'
+        ? visibleSectors[0] || '1-INDUSTRIA'
+        : selectedSector;
     const rule =
       config.sectorRules?.[sector] ||
       DEFAULT_SECTOR_RULES[sector] ||
@@ -828,7 +831,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
   };
 
   const activeSectorRule =
-    selectedSector !== 'TODOS'
+    selectedSector !== 'TODOS' && selectedSector !== 'BUSCADOR'
       ? config.sectorRules?.[selectedSector] || DEFAULT_SECTOR_RULES[selectedSector]
       : undefined;
 
@@ -958,15 +961,30 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#DCD4C9]/70">
           <button
             type="button"
-            onClick={() => setSelectedSector('TODOS')}
-            className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold uppercase whitespace-nowrap cursor-pointer ${
-              selectedSector === 'TODOS'
+            onClick={() => setSelectedSector('BUSCADOR')}
+            className={`px-3 py-1.5 rounded-xs border text-[11px] font-black uppercase whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${
+              selectedSector === 'BUSCADOR'
                 ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
                 : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100'
             }`}
           >
-            Todos ({itemsMatchingVisibility.length})
+            <Search className="w-3.5 h-3.5" />
+            <span>Buscador Rápido</span>
           </button>
+
+          {canEditPrices && (
+            <button
+              type="button"
+              onClick={() => setSelectedSector('TODOS')}
+              className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold uppercase whitespace-nowrap cursor-pointer ${
+                selectedSector === 'TODOS'
+                  ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                  : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100'
+              }`}
+            >
+              Todos ({itemsMatchingVisibility.length})
+            </button>
+          )}
 
           {visibleSectors.map((secKey) => {
             const rule = config.sectorRules?.[secKey] || DEFAULT_SECTOR_RULES[secKey];
@@ -1044,7 +1062,8 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
           )}
         </div>
 
-        {/* Search, Supplier, Visibility & Column Visibility Controls */}
+        {/* Search, Supplier, Visibility & Column Visibility Controls (solo en vistas de tabla) */}
+        {selectedSector !== 'BUSCADOR' && (
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[220px]">
             <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#6F6860]" />
@@ -1175,9 +1194,10 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
             )}
           </div>
         </div>
+        )}
 
         {/* Fast Bulk Selection Action Bar */}
-        {canEditPrices && selectedIds.size > 0 && (
+        {selectedSector !== 'BUSCADOR' && canEditPrices && selectedIds.size > 0 && (
           <div className="p-2.5 bg-[#18231C] text-white rounded-xs flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="px-2 py-0.5 bg-[#FDB813] text-[#18231C] font-black rounded-xs font-mono tabular-nums">
@@ -1281,7 +1301,18 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
         )}
       </div>
 
-      {/* Data Grid */}
+      {/* Vista Buscador Rápido o Planilla por Rubro */}
+      {selectedSector === 'BUSCADOR' ? (
+        <QuickPriceLookupPanel
+          priceItems={priceItems}
+          config={config}
+          hiddenSectorsSet={hiddenSectorsSet}
+          canSeeCosts={canSeeCosts}
+          canEditPrices={canEditPrices}
+          isColVisible={isColVisible}
+          onEditItem={canEditPrices ? (item) => setEditingItem({ ...item }) : undefined}
+        />
+      ) : (
       <div
         style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
         className="rounded-xs border overflow-hidden"
@@ -1571,6 +1602,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Modal: New Custom Sheet Tab */}
       {showNewTabModal && (

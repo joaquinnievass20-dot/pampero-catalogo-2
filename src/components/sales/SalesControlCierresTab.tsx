@@ -8,14 +8,17 @@ import {
   toSalesDisplayDate,
 } from '../../utils/salesHelpers';
 import {
-  buildConfirmedWithdrawals,
   canUserConfirmWithdrawal,
-  getCurrentActorEmail,
+  canUserEditWithdrawal,
   getWithdrawalStatus,
+  hasWithdrawalBeenEdited,
 } from '../../utils/withdrawalHelpers';
 import {
-  ensureBranchOperatorSession,
-  resolveActorDisplayName,
+  WithdrawalEditedBadge,
+  WithdrawalEditModal,
+  WithdrawalHistoryTimeline,
+} from './WithdrawalEditModal';
+import {
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import { groupWithdrawalsByDayBranch } from '../../utils/salesCostsSync';
@@ -27,6 +30,7 @@ import {
   Download,
   Eye,
   Filter,
+  Pencil,
   ShieldCheck,
   UserCheck,
   X,
@@ -47,7 +51,10 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
   userSession,
 }) => {
   const { employees, activeOperator } = useIndividualCollaborators();
-  const [confirmingRetId, setConfirmingRetId] = useState<string | null>(null);
+  const [withdrawalActionModal, setWithdrawalActionModal] = useState<{
+    record: SalesCashWithdrawalRecord;
+    mode: 'edit' | 'confirm';
+  } | null>(null);
   const localColumns = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
     branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
@@ -93,32 +100,22 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
     [filteredWithdrawals]
   );
 
-  const handleConfirmWithdrawalReceipt = async (w: SalesCashWithdrawalRecord) => {
-    if (!userSession) return;
-    const auth = await ensureBranchOperatorSession(
-      userSession,
-      employees,
-      'Validá tu usuario para confirmar que recibiste este retiro de efectivo.'
-    );
-    if (!auth.ok) return;
-    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
-    const actorEmail = getCurrentActorEmail(userSession, activeOperator, employees);
-
-    setConfirmingRetId(w.id);
-    try {
-      const updated = buildConfirmedWithdrawals([w], actorName, actorEmail);
-      await saveSalesCashWithdrawalsBulk(
-        updated,
-        `${actorName} confirmó la recepción del retiro de ${formatARS(w.amount)} (${w.local} · ${w.fecha}).`
-      );
-    } finally {
-      setConfirmingRetId(null);
+  const handleSaveWithdrawalUpdate = async (
+    updated: SalesCashWithdrawalRecord,
+    auditDescription: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const res = await saveSalesCashWithdrawalsBulk([updated], auditDescription);
+    if (res.success && previewWithdrawal?.id === updated.id) {
+      setPreviewWithdrawal(updated);
     }
+    return res;
   };
 
   const handleExportWithdrawalsXlsx = () => {
     const wsRows = filteredWithdrawals.map((w) => {
       const st = getWithdrawalStatus(w);
+      const edited = hasWithdrawalBeenEdited(w);
+      const lastEdit = w.editHistory && w.editHistory.length > 0 ? w.editHistory[w.editHistory.length - 1] : null;
       return {
         'Fecha Retiro': w.fecha,
         Hora: w.hora,
@@ -126,7 +123,12 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
         'Entregado a': w.deliveredTo || '-',
         'Fecha Entrega': w.deliveredFecha ? `${w.deliveredFecha} ${w.deliveredHora || ''}`.trim() : '-',
         Motivo: w.concept,
+        'Monto Original': typeof w.originalAmount === 'number' ? w.originalAmount : Number(w.amount) || 0,
         Monto: Number(w.amount) || 0,
+        Corregido: edited ? `Sí (${w.editHistory?.length || 1})` : 'No',
+        'Última Corrección': lastEdit
+          ? `${lastEdit.editedBy} (${lastEdit.editedByRole}) · ${lastEdit.editedFecha} ${lastEdit.editedHora} · ${lastEdit.reason}`
+          : '-',
         Estado:
           st === 'confirmado'
             ? `Confirmado por ${w.confirmedBy || w.deliveredTo || w.responsible}`
@@ -450,6 +452,9 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   const canConfirm = Boolean(
                     userSession && canUserConfirmWithdrawal(w, userSession, activeOperator, employees)
                   );
+                  const canEdit = Boolean(
+                    userSession && canUserEditWithdrawal(w, userSession, activeOperator, employees)
+                  );
                   return (
                     <tr key={w.id} className="hover:bg-amber-50/40">
                       <td className="py-1.5 px-3 font-mono whitespace-nowrap">
@@ -467,7 +472,8 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                       </td>
                       <td className="py-1.5 px-3 text-[#4A453F]">{w.concept}</td>
                       <td className="py-1.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
-                        {formatARS(w.amount)}
+                        <div>{formatARS(w.amount)}</div>
+                        <WithdrawalEditedBadge withdrawal={w} />
                       </td>
                       <td className="py-1.5 px-3">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -490,11 +496,10 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                               {canConfirm && (
                                 <button
                                   type="button"
-                                  disabled={confirmingRetId === w.id}
-                                  onClick={() => handleConfirmWithdrawalReceipt(w)}
+                                  onClick={() => setWithdrawalActionModal({ record: w, mode: 'confirm' })}
                                   className="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-[10px] font-black uppercase cursor-pointer"
                                 >
-                                  {confirmingRetId === w.id ? '...' : 'Confirmar'}
+                                  Revisar / Confirmar
                                 </button>
                               )}
                             </>
@@ -503,6 +508,17 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                               <Clock className="w-3 h-3" />
                               En local
                             </span>
+                          )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setWithdrawalActionModal({ record: w, mode: 'edit' })}
+                              className="p-1 text-[#6F6860] hover:text-amber-800 hover:bg-amber-50 rounded-xs cursor-pointer"
+                              title="Corregir monto (queda en el historial)"
+                              aria-label={`Corregir retiro de ${formatARS(w.amount)}`}
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
                           )}
                         </div>
                       </td>
@@ -553,12 +569,19 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   <span className="font-mono font-black text-[#18231C]">
                     {formatARS(previewWithdrawal.amount)}
                   </span>
+                  {typeof previewWithdrawal.originalAmount === 'number' &&
+                    previewWithdrawal.originalAmount !== Number(previewWithdrawal.amount) && (
+                      <span className="block text-[10px] font-mono text-amber-800">
+                        Orig: {formatARS(previewWithdrawal.originalAmount)}
+                      </span>
+                    )}
                 </div>
                 <div className="col-span-2">
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Motivo</span>
                   <span className="text-[#18231C]">{previewWithdrawal.concept}</span>
                 </div>
               </div>
+              <WithdrawalHistoryTimeline withdrawal={previewWithdrawal} />
               <div className="p-3 bg-emerald-50 border-2 border-emerald-400 rounded-xs flex items-center gap-2.5 text-emerald-950">
                 <ShieldCheck className="w-6 h-6 text-emerald-700 shrink-0" />
                 <div>
@@ -572,7 +595,21 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                   </span>
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                {userSession && canUserEditWithdrawal(previewWithdrawal, userSession, activeOperator, employees) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = previewWithdrawal;
+                      setPreviewWithdrawal(null);
+                      setWithdrawalActionModal({ record: target, mode: 'edit' });
+                    }}
+                    className="px-3.5 py-2 text-xs font-black bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded-xs uppercase cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Corregir</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPreviewWithdrawal(null)}
@@ -584,6 +621,18 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {userSession && (
+        <WithdrawalEditModal
+          withdrawal={withdrawalActionModal?.record || null}
+          mode={withdrawalActionModal?.mode || 'edit'}
+          onClose={() => setWithdrawalActionModal(null)}
+          userSession={userSession}
+          activeOperator={activeOperator}
+          employees={employees}
+          onSaveRecord={handleSaveWithdrawalUpdate}
+        />
       )}
     </div>
   );

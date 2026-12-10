@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { 
   Product, 
   Promotion, 
@@ -63,47 +63,43 @@ import {
 } from './utils/permissions';
 import { trackAddToCart } from './utils/analytics';
 import { Navbar } from './components/Navbar';
-import { LandingHero } from './components/LandingHero';
-import { CatalogView } from './components/CatalogView';
-import { ProductDetailView } from './components/ProductDetailView';
-import { LookbookView } from './components/LookbookView';
-import { AuthView } from './components/AuthView';
-import { AdminPanel, AdminTabKey } from './components/AdminPanel';
-import { CRMView, CRMTabKey } from './components/crm/CRMView';
-import { RRHHView } from './components/rrhh/RRHHView';
-import { CostsHubView, CostsSubTab } from './components/costs/CostsHubView';
-import { SalesHubView } from './components/sales/SalesHubView';
-import { PricingHubView } from './components/pricing/PricingHubView';
-import { ContactsHubView } from './components/contacts/ContactsHubView';
-import { DashboardsHubView } from './components/dashboards/DashboardsHubView';
-import { ClientUniformSimulatorView } from './components/client/ClientUniformSimulatorView';
-import { ClientSizingPortalView } from './components/client/ClientSizingPortalView';
-import { ClientOrderStatusView } from './components/client/ClientOrderStatusView';
-import { HubView } from './components/HubView';
-import { QuoteDrawer } from './components/QuoteDrawer';
-import { UserProfileModal } from './components/UserProfileModal';
-import { InternalChatModal } from './components/InternalChatModal';
+import { Footer } from './components/Footer';
 import { BranchOperatorAuthModal } from './components/BranchOperatorAuthModal';
 import { setActivePcOperator } from './utils/staffHelpers';
-import { Footer } from './components/Footer';
-import { PamperoLogo } from './components/PamperoLogo';
-import { CategoryMenuNav } from './components/CategoryMenuNav';
-import { UserNavMenu } from './components/UserNavMenu';
-import { CorporateServicesDropdown } from './components/CorporateServicesDropdown';
 import { isColorDark, applyThemeToDocument } from './context/ThemeContext';
+import { HorseshoeLoader, persistHorseshoeVariantLocal } from './components/HorseshoeLoader';
+import type { AdminTabKey } from './components/AdminPanel';
+import type { CRMTabKey } from './components/crm/CRMView';
+import type { CostsSubTab } from './components/costs/CostsHubView';
 import { 
   Settings, 
-  ShoppingBag, 
   MessageCircle, 
-  LogOut, 
-  User as UserIcon,
-  Tag,
-  Search,
-  Sparkles,
-  Shirt,
-  LayoutDashboard,
   Compass
 } from 'lucide-react';
+
+// Carga diferida (Code Splitting) de módulos pesados: el navegador descarga solo el módulo que abrís
+const LandingHero = React.lazy(() => import('./components/LandingHero').then((m) => ({ default: m.LandingHero })));
+const CatalogView = React.lazy(() => import('./components/CatalogView').then((m) => ({ default: m.CatalogView })));
+const ProductDetailView = React.lazy(() => import('./components/ProductDetailView').then((m) => ({ default: m.ProductDetailView })));
+const LookbookView = React.lazy(() => import('./components/LookbookView').then((m) => ({ default: m.LookbookView })));
+const AuthView = React.lazy(() => import('./components/AuthView').then((m) => ({ default: m.AuthView })));
+const AdminPanel = React.lazy(() => import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel })));
+const CRMView = React.lazy(() => import('./components/crm/CRMView').then((m) => ({ default: m.CRMView })));
+const RRHHView = React.lazy(() => import('./components/rrhh/RRHHView').then((m) => ({ default: m.RRHHView })));
+const CostsHubView = React.lazy(() => import('./components/costs/CostsHubView').then((m) => ({ default: m.CostsHubView })));
+const SalesHubView = React.lazy(() => import('./components/sales/SalesHubView').then((m) => ({ default: m.SalesHubView })));
+const PricingHubView = React.lazy(() => import('./components/pricing/PricingHubView').then((m) => ({ default: m.PricingHubView })));
+const ContactsHubView = React.lazy(() => import('./components/contacts/ContactsHubView').then((m) => ({ default: m.ContactsHubView })));
+const DashboardsHubView = React.lazy(() => import('./components/dashboards/DashboardsHubView').then((m) => ({ default: m.DashboardsHubView })));
+const ClientUniformSimulatorView = React.lazy(() => import('./components/client/ClientUniformSimulatorView').then((m) => ({ default: m.ClientUniformSimulatorView })));
+const ClientSizingPortalView = React.lazy(() => import('./components/client/ClientSizingPortalView').then((m) => ({ default: m.ClientSizingPortalView })));
+const ClientOrderStatusView = React.lazy(() => import('./components/client/ClientOrderStatusView').then((m) => ({ default: m.ClientOrderStatusView })));
+const HubView = React.lazy(() => import('./components/HubView').then((m) => ({ default: m.HubView })));
+const QuoteDrawer = React.lazy(() => import('./components/QuoteDrawer').then((m) => ({ default: m.QuoteDrawer })));
+const UserProfileModal = React.lazy(() => import('./components/UserProfileModal').then((m) => ({ default: m.UserProfileModal })));
+const InternalChatModal = React.lazy(() => import('./components/InternalChatModal').then((m) => ({ default: m.InternalChatModal })));
+
+const ModuleLoaderFallback: React.FC = () => <HorseshoeLoader label="Cargando módulo..." />;
 
 interface AppErrorBoundaryProps {
   children: React.ReactNode;
@@ -199,9 +195,15 @@ export default function App() {
     }
   });
 
-  // Sync theme CSS variables and global font to document and :root
+  // Sync theme CSS variables, horseshoe loader variant, GPU effects toggle and global font
   useEffect(() => {
     applyThemeToDocument(theme);
+    if (theme.loaderHorseshoeVariant) {
+      persistHorseshoeVariantLocal(theme.loaderHorseshoeVariant);
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('pampero-reduced-fx', theme.enableUiEffects === false);
+    }
   }, [theme]);
 
   // 2. Catalog Products State (initialized from indestructible local backup or defaults)
@@ -322,9 +324,8 @@ export default function App() {
     }
   });
 
-  // Sync products and store configuration in real-time across all devices and tabs
+  // Sync core store configuration & auth session in real-time (sin descargas duplicadas al arrancar)
   useEffect(() => {
-    console.log('%c🚀 PAMPERO GRAN MENDOZA v2.5.0-LIVE | Firestore Realtime, Storage & RBAC Activo', 'background: #18231C; color: #EAB308; font-weight: bold; font-size: 13px; padding: 4px 8px; border-radius: 4px;');
     // 0. Ensure Master Admin profile exists safely
     ensureMasterAdminInitialized();
 
@@ -336,10 +337,7 @@ export default function App() {
       } catch {}
     }
 
-    // Initial sync once on mount
-    syncFromServer();
-
-    // Real-time Firestore configuration updates listener
+    // Real-time Firestore configuration updates listener (sin llamar getDocs duplicado en paralelo)
     const unsubscribeFirestore = subscribeToFirestoreStoreConfig((remoteConfig) => {
       if (remoteConfig.theme) {
         setTheme((prev) => (JSON.stringify(prev) === JSON.stringify(remoteConfig.theme) ? prev : remoteConfig.theme!));
@@ -358,72 +356,6 @@ export default function App() {
       }
       if (Array.isArray(remoteConfig.lookbook)) {
         setLookbook((prev) => (JSON.stringify(prev) === JSON.stringify(remoteConfig.lookbook) ? prev : remoteConfig.lookbook!));
-      }
-    });
-
-    // Real-time Firestore dedicated 'promotions' collection listener (onSnapshot)
-    const unsubscribePromotions = subscribeToFirestorePromotions(
-      (remotePromos) => {
-        if (Array.isArray(remotePromos)) {
-          setPromotions((prev) => {
-            if (prev.length === remotePromos.length && JSON.stringify(prev) === JSON.stringify(remotePromos)) {
-              return prev;
-            }
-            return remotePromos;
-          });
-          setIsPromotionsLoading(false);
-        }
-      },
-      () => {
-        setIsPromotionsLoading(false);
-      }
-    );
-
-    // Real-time Firestore dedicated 'lookbook' listener (onSnapshot)
-    const unsubscribeLookbook = subscribeToFirestoreLookbook((remoteLooks) => {
-      if (Array.isArray(remoteLooks)) {
-        setLookbook((prev) => {
-          if (prev.length === remoteLooks.length && JSON.stringify(prev) === JSON.stringify(remoteLooks)) {
-            return prev;
-          }
-          return remoteLooks;
-        });
-      }
-    });
-
-    // Real-time Firestore products listener for instant cross-device image & catalog sync
-    const unsubscribeProducts = subscribeToFirestoreProducts((remoteProducts) => {
-      if (Array.isArray(remoteProducts) && remoteProducts.length > 0) {
-        setProducts((prev) => {
-          if (prev.length === remoteProducts.length) {
-            const hasDifference = remoteProducts.some((rp, i) => {
-              const p = prev[i];
-              return (
-                !p ||
-                p.id !== rp.id ||
-                p.name !== rp.name ||
-                p.price !== rp.price ||
-                p.corporatePrice !== rp.corporatePrice ||
-                p.image !== rp.image ||
-                Boolean(p.inStock) !== Boolean(rp.inStock) ||
-                p.category !== rp.category ||
-                (p.section || '') !== (rp.section || '') ||
-                (p.subCategory || '') !== (rp.subCategory || '') ||
-                JSON.stringify(p.specialSizeRanges || []) !==
-                  JSON.stringify(rp.specialSizeRanges || [])
-              );
-            });
-            if (!hasDifference) return prev;
-          }
-          const sanitized = remoteProducts.map((p) => ({
-            ...p,
-            category: sanitizeCategory(p.category),
-            section: p.section || '',
-            subCategory: p.subCategory || '',
-          }));
-          saveCatalogBackup(sanitized);
-          return sanitized;
-        });
       }
     });
 
@@ -456,9 +388,6 @@ export default function App() {
 
     return () => {
       unsubscribeFirestore();
-      unsubscribePromotions();
-      unsubscribeLookbook();
-      unsubscribeProducts();
       unsubscribeAuth();
     };
   }, []);
@@ -722,6 +651,96 @@ export default function App() {
       sessionStorage.setItem('pampero_active_view', viewMode);
     } catch {}
   }, [viewMode]);
+
+  // Suscripciones bajo demanda para catálogo, promociones y lookbook:
+  // No descargan el catálogo entero al entrar al Hub, Costos, RRHH, Contactos o Tableros.
+  const viewNeedsProducts =
+    viewMode === 'catalog' ||
+    viewMode === 'product_detail' ||
+    viewMode === 'lookbook' ||
+    viewMode === 'admin' ||
+    viewMode === 'crm' ||
+    viewMode === 'sales' ||
+    viewMode === 'pricing';
+  const viewNeedsPromotions =
+    viewMode === 'landing' || viewMode === 'catalog' || viewMode === 'admin';
+  const viewNeedsLookbook =
+    viewMode === 'landing' || viewMode === 'lookbook' || viewMode === 'admin';
+
+  useEffect(() => {
+    if (!viewNeedsProducts) return;
+    const unsubscribeProducts = subscribeToFirestoreProducts((remoteProducts) => {
+      if (Array.isArray(remoteProducts) && remoteProducts.length > 0) {
+        setProducts((prev) => {
+          if (prev.length === remoteProducts.length) {
+            const hasDifference = remoteProducts.some((rp, i) => {
+              const p = prev[i];
+              return (
+                !p ||
+                p.id !== rp.id ||
+                p.name !== rp.name ||
+                p.price !== rp.price ||
+                p.corporatePrice !== rp.corporatePrice ||
+                p.image !== rp.image ||
+                Boolean(p.inStock) !== Boolean(rp.inStock) ||
+                p.category !== rp.category ||
+                (p.section || '') !== (rp.section || '') ||
+                (p.subCategory || '') !== (rp.subCategory || '') ||
+                JSON.stringify(p.specialSizeRanges || []) !==
+                  JSON.stringify(rp.specialSizeRanges || [])
+              );
+            });
+            if (!hasDifference) return prev;
+          }
+          const sanitized = remoteProducts.map((p) => ({
+            ...p,
+            category: sanitizeCategory(p.category),
+            section: p.section || '',
+            subCategory: p.subCategory || '',
+          }));
+          saveCatalogBackup(sanitized);
+          return sanitized;
+        });
+      }
+    });
+    return () => unsubscribeProducts();
+  }, [viewNeedsProducts]);
+
+  useEffect(() => {
+    if (!viewNeedsPromotions) return;
+    const unsubscribePromotions = subscribeToFirestorePromotions(
+      (remotePromos) => {
+        if (Array.isArray(remotePromos)) {
+          setPromotions((prev) => {
+            if (prev.length === remotePromos.length && JSON.stringify(prev) === JSON.stringify(remotePromos)) {
+              return prev;
+            }
+            return remotePromos;
+          });
+          setIsPromotionsLoading(false);
+        }
+      },
+      () => {
+        setIsPromotionsLoading(false);
+      }
+    );
+    return () => unsubscribePromotions();
+  }, [viewNeedsPromotions]);
+
+  useEffect(() => {
+    if (!viewNeedsLookbook) return;
+    const unsubscribeLookbook = subscribeToFirestoreLookbook((remoteLooks) => {
+      if (Array.isArray(remoteLooks)) {
+        setLookbook((prev) => {
+          if (prev.length === remoteLooks.length && JSON.stringify(prev) === JSON.stringify(remoteLooks)) {
+            return prev;
+          }
+          return remoteLooks;
+        });
+      }
+    });
+    return () => unsubscribeLookbook();
+  }, [viewNeedsLookbook]);
 
   // Filtering, Selected Product & CRM Active Tab
   const [currentCategory, setCurrentCategory] = useState<MainCategory>('Hombre');
@@ -1443,6 +1462,7 @@ export default function App() {
 
       {/* Main View Router */}
       <main className="flex-1 w-full flex flex-col items-center">
+        <Suspense fallback={<ModuleLoaderFallback />}>
         {/* VIEW 1: LANDING PAGE (Screenshot 2: Hero with sliding covers) */}
         {viewMode === 'landing' && (
           <LandingHero
@@ -1555,7 +1575,7 @@ export default function App() {
             initialTab={adminInitialTab}
             onOpenPricingModule={() => {
               setAdminInitialTab(undefined);
-              setViewMode('pricing');
+              openPricingModule(undefined);
             }}
             onClose={() => {
               setAdminInitialTab(undefined);
@@ -1689,7 +1709,7 @@ export default function App() {
               onOpenSales={() => setViewMode('sales')}
               onOpenCosts={openCostsModule}
               onOpenCRM={openCRMModule}
-              onOpenPricing={() => openPricingModule('builder')}
+              onOpenPricing={() => openPricingModule(undefined)}
               onOpenRRHH={() => setViewMode('rrhh')}
               onOpenAdminTab={openAdminModule}
               onClose={() => setViewMode('hub')}
@@ -1705,7 +1725,7 @@ export default function App() {
               onOpenRRHH={() => setViewMode('rrhh')}
               onOpenCosts={() => openCostsModule('costs')}
               onOpenSales={() => setViewMode('sales')}
-              onOpenPricing={() => openPricingModule('builder')}
+              onOpenPricing={() => openPricingModule(undefined)}
               onOpenPricingApprovals={() => openPricingModule('approvals')}
               onOpenContacts={() => setViewMode('contacts')}
               onOpenDashboards={() => openDashboards('resumen')}
@@ -1718,6 +1738,7 @@ export default function App() {
               onOpenChat={openChatModal}
             />
           )}
+        </Suspense>
         </main>
 
       {/* Footer (only shown on public storefront / client views, hidden on internal workspaces) */}
@@ -1794,44 +1815,48 @@ export default function App() {
         </a>
       )}
 
-      {/* Quote Drawer Modal */}
-      <QuoteDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        items={cart}
-        onUpdateQuantity={handleUpdateCartQuantity}
-        onRemoveItem={handleRemoveFromCart}
-        onClear={handleClearCart}
-        userSession={userSession}
-        theme={theme}
-        coupons={coupons}
-        volumeDiscounts={volumeDiscounts}
-        onUpdateCartItem={handleUpdateCartItem}
-      />
+      {/* Lazy Modals: solo se montan y descargan cuando se abren */}
+      <Suspense fallback={null}>
+        {isCartOpen && (
+          <QuoteDrawer
+            isOpen={isCartOpen}
+            onClose={() => setIsCartOpen(false)}
+            items={cart}
+            onUpdateQuantity={handleUpdateCartQuantity}
+            onRemoveItem={handleRemoveFromCart}
+            onClear={handleClearCart}
+            userSession={userSession}
+            theme={theme}
+            coupons={coupons}
+            volumeDiscounts={volumeDiscounts}
+            onUpdateCartItem={handleUpdateCartItem}
+          />
+        )}
 
-      {/* User Profile / Address Editing Modal */}
-      <UserProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        userSession={userSession}
-        onUpdateSession={(updatedSession) => {
-          setUserSession(updatedSession);
-        }}
-        theme={theme}
-        onOpenChat={openChatModal}
-      />
+        {isProfileOpen && (
+          <UserProfileModal
+            isOpen={isProfileOpen}
+            onClose={() => setIsProfileOpen(false)}
+            userSession={userSession}
+            onUpdateSession={(updatedSession) => {
+              setUserSession(updatedSession);
+            }}
+            theme={theme}
+            onOpenChat={openChatModal}
+          />
+        )}
 
-      {/* Real-time Internal Chat Modal */}
-      {userSession && isChatOpen && (
-        <InternalChatModal
-          isOpen={isChatOpen}
-          onClose={() => setIsChatOpen(false)}
-          userSession={userSession}
-          threads={chatThreads}
-          initialThreadId={chatInitialThreadId}
-          theme={theme}
-        />
-      )}
+        {userSession && isChatOpen && (
+          <InternalChatModal
+            isOpen={isChatOpen}
+            onClose={() => setIsChatOpen(false)}
+            userSession={userSession}
+            threads={chatThreads}
+            initialThreadId={chatInitialThreadId}
+            theme={theme}
+          />
+        )}
+      </Suspense>
 
       {/* Branch Collaborator Password Verification & 2-min Idle Lock */}
       <BranchOperatorAuthModal userSession={userSession} />

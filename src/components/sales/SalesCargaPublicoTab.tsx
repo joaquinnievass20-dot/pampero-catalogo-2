@@ -21,6 +21,9 @@ import {
   subscribeToFirestoreUsers,
 } from '../../services/firebase';
 import {
+  DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
+  DEFAULT_CLOSING_SUMMARY_TEMPLATE,
+  DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE,
   DEFAULT_DRAGONFISH_PARSER_CONFIG,
   DEFAULT_SALES_APPEARANCE_CONFIG,
   extractHoraGraf,
@@ -29,17 +32,24 @@ import {
   normalizeSalesLocal,
   parseDragonfishReport,
   rawInputToMatrix,
+  renderClosingSummaryTemplate,
   toSalesDisplayDate,
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
 import {
-  buildConfirmedWithdrawals,
   buildDeliveredWithdrawals,
   canUserConfirmWithdrawal,
-  getCurrentActorEmail,
+  canUserDeleteWithdrawal,
+  canUserEditWithdrawal,
   getWithdrawalApprovers,
   getWithdrawalStatus,
+  hasWithdrawalBeenEdited,
 } from '../../utils/withdrawalHelpers';
+import {
+  WithdrawalEditedBadge,
+  WithdrawalEditModal,
+  WithdrawalHistoryTimeline,
+} from './WithdrawalEditModal';
 import {
   ensureBranchOperatorSession,
   resolveActorDisplayName,
@@ -56,6 +66,7 @@ import {
   Eye,
   FileSpreadsheet,
   History,
+  Pencil,
   Plus,
   Send,
   ShieldCheck,
@@ -131,9 +142,17 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   const [selectedRetIds, setSelectedRetIds] = useState<Record<string, boolean>>({});
   const [deliverRecipientEmailOrName, setDeliverRecipientEmailOrName] = useState<string>('');
   const [isHandingOver, setIsHandingOver] = useState<boolean>(false);
-  const [confirmingRetId, setConfirmingRetId] = useState<string | null>(null);
   const [previewWithdrawal, setPreviewWithdrawal] = useState<SalesCashWithdrawalRecord | null>(null);
+  const [withdrawalActionModal, setWithdrawalActionModal] = useState<{
+    record: SalesCashWithdrawalRecord;
+    mode: 'edit' | 'confirm';
+  } | null>(null);
   const [confirmDeleteRetId, setConfirmDeleteRetId] = useState<string | null>(null);
+
+  const canDeleteWithdrawals = useMemo(
+    () => canUserDeleteWithdrawal(userSession, activeOperator, employees),
+    [userSession, activeOperator, employees]
+  );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -284,30 +303,65 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         (sum, w) => sum + (Number(w.amount) || 0),
         0
       );
-      const withdrawalNames = Array.from(
-        new Set(dayWithdrawals.map((w) => w.responsible).filter(Boolean))
+      const apartadoPorNames = Array.from(
+        new Set(dayWithdrawals.map((w) => w.createdBy || w.responsible).filter(Boolean))
       ).join(', ');
+      const deliveredRecipients = Array.from(
+        new Set(
+          dayWithdrawals
+            .filter((w) => getWithdrawalStatus(w) !== 'pendiente_entrega' && w.deliveredTo)
+            .map((w) => w.deliveredTo as string)
+        )
+      ).join(', ');
+      const allPending =
+        dayWithdrawals.length > 0 &&
+        dayWithdrawals.every((w) => getWithdrawalStatus(w) === 'pendiente_entrega');
+      const allDelivered =
+        dayWithdrawals.length > 0 &&
+        dayWithdrawals.every((w) => getWithdrawalStatus(w) !== 'pendiente_entrega');
+      const estadoRetiros = allPending
+        ? 'pendiente de entrega'
+        : allDelivered
+        ? `entregado a ${deliveredRecipients || 'Administración'}`
+        : `entrega parcial (${deliveredRecipients || 'en proceso'})`;
 
-      let msg =
-        `¡Cierre de ${localNorm} procesado con éxito!\n\n` +
-        `📅 Fecha principal: ${toSalesDisplayDate(mainDateIso)} · ${parsed.invoices.length} comprobantes (${parsed.rows.length} ítems)\n\n` +
-        `💰 RESUMEN:\n` +
-        `💵 Efectivo: ${formatARS(parsed.totals.ef)}\n` +
-        `💳 Débito: ${formatARS(parsed.totals.db)}\n` +
-        `💳 Crédito: ${formatARS(parsed.totals.cr)}\n` +
-        `📱 MP: ${formatARS(parsed.totals.mp)}\n` +
-        `📱 MODO: ${formatARS(parsed.totals.md)}\n` +
-        `📒 Cta. Cte: ${formatARS(parsed.totals.cc)}\n` +
-        `🏦 Cheques: ${formatARS(parsed.totals.ch)}\n` +
-        `--------------------------------\n` +
-        `📈 TOTAL VENTAS: ${formatARS(parsed.totals.total)}`;
+      const summaryVars: Record<string, string | number> = {
+        local: localNorm,
+        fecha: toSalesDisplayDate(mainDateIso),
+        comprobantes: parsed.invoices.length,
+        items: parsed.rows.length,
+        efectivo: formatARS(parsed.totals.ef),
+        debito: formatARS(parsed.totals.db),
+        credito: formatARS(parsed.totals.cr),
+        mp: formatARS(parsed.totals.mp),
+        modo: formatARS(parsed.totals.md),
+        ctacte: formatARS(parsed.totals.cc),
+        cheques: formatARS(parsed.totals.ch),
+        total: formatARS(parsed.totals.total),
+        retiros_cantidad: dayWithdrawals.length,
+        retiros_total: formatARS(dayWithdrawalsTotal),
+        apartado_por: apartadoPorNames || 'Sin especificar',
+        entregado_a: deliveredRecipients || 'Pendiente de entrega',
+        estado_retiros: estadoRetiros,
+        ctacte_nuevas: parsed.newReceivables.length,
+      };
+
+      const mainTemplate =
+        (parserConfig.closingSummaryTemplate || '').trim() || DEFAULT_CLOSING_SUMMARY_TEMPLATE;
+      let msg = renderClosingSummaryTemplate(mainTemplate, summaryVars);
 
       if (dayWithdrawals.length > 0) {
-        msg += `\n\n📝 Retiros registrados en planilla (${dayWithdrawals.length}): ${formatARS(dayWithdrawalsTotal)} · Se lo llevó: ${withdrawalNames || 'Sin especificar'} (no descuenta ventas).`;
+        const withdrawalsTemplate =
+          (parserConfig.closingSummaryWithdrawalsLine || '').trim() ||
+          DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE;
+        msg += `\n\n${renderClosingSummaryTemplate(withdrawalsTemplate, summaryVars)}`;
       }
 
       if (parsed.newReceivables.length > 0) {
-        msg += `\n\n⚠️ Se enviaron ${parsed.newReceivables.length} facturas a la Cuenta Corriente.`;
+        const receivablesTemplate =
+          (parserConfig.closingSummaryReceivablesLine || '').trim() ||
+          DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE;
+        msg += `\n\n${renderClosingSummaryTemplate(receivablesTemplate, summaryVars)}`;
       }
 
       setSummaryModal(msg);
@@ -604,39 +658,37 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     }
   };
 
-  const handleConfirmWithdrawalReceipt = async (w: SalesCashWithdrawalRecord) => {
-    const auth = await ensureBranchOperatorSession(
-      userSession,
-      employees,
-      'Validá tu usuario para confirmar que recibiste este retiro de efectivo.'
-    );
-    if (!auth.ok) return;
-    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
-    const actorEmail = getCurrentActorEmail(userSession, activeOperator, employees);
-
-    setConfirmingRetId(w.id);
-    try {
-      const updated = buildConfirmedWithdrawals([w], actorName, actorEmail);
-      await saveSalesCashWithdrawalsBulk(
-        updated,
-        `${actorName} confirmó la recepción del retiro de ${formatARS(w.amount)} (${w.local} · ${w.fecha}).`
-      );
-      showRetToast(`Recepción confirmada por ${actorName} (${formatARS(w.amount)}).`);
-    } finally {
-      setConfirmingRetId(null);
+  const handleSaveWithdrawalUpdate = async (
+    updated: SalesCashWithdrawalRecord,
+    auditDescription: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const res = await saveSalesCashWithdrawalsBulk([updated], auditDescription);
+    if (res.success) {
+      if (previewWithdrawal?.id === updated.id) {
+        setPreviewWithdrawal(updated);
+      }
+      showRetToast(auditDescription);
     }
+    return res;
   };
 
   const handleExportWithdrawalsXlsx = () => {
     const wsRows = filteredWithdrawals.map((w) => {
       const st = getWithdrawalStatus(w);
+      const edited = hasWithdrawalBeenEdited(w);
+      const lastEdit = w.editHistory && w.editHistory.length > 0 ? w.editHistory[w.editHistory.length - 1] : null;
       return {
         'Fecha Retiro Caja': w.fecha,
         Hora: w.hora,
         Local: w.local,
         'Apartado por': w.createdBy || w.responsible,
         Motivo: w.concept,
+        'Monto Original': typeof w.originalAmount === 'number' ? w.originalAmount : Number(w.amount) || 0,
         Monto: Number(w.amount) || 0,
+        Corregido: edited ? `Sí (${w.editHistory?.length || 1})` : 'No',
+        'Última Corrección': lastEdit
+          ? `${lastEdit.editedBy} (${lastEdit.editedByRole}) · ${lastEdit.editedFecha} ${lastEdit.editedHora} · ${lastEdit.reason}`
+          : '-',
         Estado:
           st === 'confirmado'
             ? 'Confirmado'
@@ -658,6 +710,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   };
 
   const handleDeleteWithdrawal = async (item: SalesCashWithdrawalRecord) => {
+    if (!canUserDeleteWithdrawal(userSession, activeOperator, employees)) return;
     setConfirmDeleteRetId(null);
     await deleteSalesCashWithdrawal(item.id);
     if (item.linkedPettyCashId) {
@@ -1241,6 +1294,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   const st = getWithdrawalStatus(w);
                   const isChecked = Boolean(selectedRetIds[w.id]);
                   const canConfirm = canUserConfirmWithdrawal(w, userSession, activeOperator, employees);
+                  const canEdit = canUserEditWithdrawal(w, userSession, activeOperator, employees);
                   return (
                     <tr
                       key={w.id}
@@ -1281,7 +1335,8 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                         </div>
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
-                        {formatARS(w.amount)}
+                        <div>{formatARS(w.amount)}</div>
+                        <WithdrawalEditedBadge withdrawal={w} />
                       </td>
                       <td className="py-2 px-3">
                         {st === 'confirmado' ? (
@@ -1316,12 +1371,11 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                             {canConfirm && (
                               <button
                                 type="button"
-                                disabled={confirmingRetId === w.id}
-                                onClick={() => handleConfirmWithdrawalReceipt(w)}
-                                className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xs text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                                onClick={() => setWithdrawalActionModal({ record: w, mode: 'confirm' })}
+                                className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-[10px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
                               >
                                 <CheckCircle2 className="w-3 h-3" />
-                                <span>{confirmingRetId === w.id ? 'Confirmando...' : 'Confirmar Recepción'}</span>
+                                <span>Revisar y Confirmar</span>
                               </button>
                             )}
                           </div>
@@ -1337,37 +1391,55 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                             type="button"
                             onClick={() => setPreviewWithdrawal(w)}
                             className="p-1.5 text-[#6F6860] hover:text-[#18231C] hover:bg-[#FAF8F5] rounded-xs cursor-pointer"
-                            title="Ver detalle completo"
+                            title="Ver detalle e historial"
+                            aria-label={`Ver detalle del retiro de ${formatARS(w.amount)}`}
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
-                          {confirmDeleteRetId === w.id ? (
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteWithdrawal(w)}
-                                className="px-2 py-1 bg-red-600 text-white text-[10px] font-bold uppercase rounded-xs cursor-pointer"
-                              >
-                                Confirmar
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteRetId(null)}
-                                className="px-2 py-1 bg-white border border-[#DCD4C9] text-[10px] font-bold rounded-xs cursor-pointer"
-                              >
-                                No
-                              </button>
-                            </div>
-                          ) : (
+                          {canEdit && (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteRetId(w.id)}
-                              className="p-1.5 text-[#6F6860] hover:text-red-700 hover:bg-red-50 rounded-xs cursor-pointer"
-                              title="Eliminar retiro"
+                              onClick={() => setWithdrawalActionModal({ record: w, mode: 'edit' })}
+                              className="p-1.5 text-[#6F6860] hover:text-amber-800 hover:bg-amber-50 rounded-xs cursor-pointer"
+                              title={
+                                st === 'pendiente_entrega'
+                                  ? 'Modificar monto antes de entregar (queda en el historial)'
+                                  : 'Corregir monto (queda en el historial)'
+                              }
+                              aria-label={`Corregir retiro de ${formatARS(w.amount)}`}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
+                          {canDeleteWithdrawals &&
+                            (confirmDeleteRetId === w.id ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteWithdrawal(w)}
+                                  className="px-2 py-1 bg-red-600 text-white text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                                >
+                                  Confirmar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteRetId(null)}
+                                  className="px-2 py-1 bg-white border border-[#DCD4C9] text-[10px] font-bold rounded-xs cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteRetId(w.id)}
+                                className="p-1.5 text-[#6F6860] hover:text-red-700 hover:bg-red-50 rounded-xs cursor-pointer"
+                                title="Eliminar retiro (solo Administrador)"
+                                aria-label={`Eliminar retiro de ${formatARS(w.amount)}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ))}
                         </div>
                       </td>
                     </tr>
@@ -1445,6 +1517,12 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   <span className="font-mono font-black text-[#18231C]">
                     {formatARS(previewWithdrawal.amount)}
                   </span>
+                  {typeof previewWithdrawal.originalAmount === 'number' &&
+                    previewWithdrawal.originalAmount !== Number(previewWithdrawal.amount) && (
+                      <span className="block text-[10px] font-mono text-amber-800">
+                        Orig: {formatARS(previewWithdrawal.originalAmount)}
+                      </span>
+                    )}
                 </div>
                 <div className="col-span-2">
                   <span className="text-[10px] font-bold uppercase text-[#6F6860] block">Motivo</span>
@@ -1463,6 +1541,8 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 )}
               </div>
 
+              <WithdrawalHistoryTimeline withdrawal={previewWithdrawal} />
+
               {getWithdrawalStatus(previewWithdrawal) === 'confirmado' ? (
                 <div className="p-3 bg-emerald-50 border-2 border-emerald-400 rounded-xs flex items-center gap-2.5 text-emerald-950">
                   <ShieldCheck className="w-6 h-6 text-emerald-700 shrink-0" />
@@ -1475,6 +1555,11 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                         ? `${previewWithdrawal.confirmedFecha} · ${previewWithdrawal.confirmedHora || ''}`
                         : 'Recepción validada'}
                     </span>
+                    {previewWithdrawal.confirmationNote && (
+                      <span className="block text-[11px] text-emerald-900 mt-0.5">
+                        Nota: {previewWithdrawal.confirmationNote}
+                      </span>
+                    )}
                   </div>
                 </div>
               ) : getWithdrawalStatus(previewWithdrawal) === 'entregado' ? (
@@ -1487,18 +1572,33 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 </div>
               )}
 
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
+                {canUserEditWithdrawal(previewWithdrawal, userSession, activeOperator, employees) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = previewWithdrawal;
+                      setPreviewWithdrawal(null);
+                      setWithdrawalActionModal({ record: target, mode: 'edit' });
+                    }}
+                    className="px-3.5 py-2 text-xs font-black bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 rounded-xs uppercase cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Corregir Monto</span>
+                  </button>
+                )}
                 {canUserConfirmWithdrawal(previewWithdrawal, userSession, activeOperator, employees) && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await handleConfirmWithdrawalReceipt(previewWithdrawal);
+                    onClick={() => {
+                      const target = previewWithdrawal;
                       setPreviewWithdrawal(null);
+                      setWithdrawalActionModal({ record: target, mode: 'confirm' });
                     }}
                     className="px-4 py-2 text-xs font-black bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs uppercase cursor-pointer flex items-center gap-1.5"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Confirmar Recepción
+                    Revisar y Confirmar
                   </button>
                 )}
                 <button
@@ -1513,6 +1613,17 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal Corregir / Confirmar Retiro con Historial */}
+      <WithdrawalEditModal
+        withdrawal={withdrawalActionModal?.record || null}
+        mode={withdrawalActionModal?.mode || 'edit'}
+        onClose={() => setWithdrawalActionModal(null)}
+        userSession={userSession}
+        activeOperator={activeOperator}
+        employees={employees}
+        onSaveRecord={handleSaveWithdrawalUpdate}
+      />
 
       {/* Modal Alerta Cierre Duplicado */}
       {duplicateConfirmOpen && (

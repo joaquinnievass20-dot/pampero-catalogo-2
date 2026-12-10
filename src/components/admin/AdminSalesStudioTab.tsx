@@ -29,6 +29,10 @@ import {
 import { subscribeToPriceListItems } from '../../services/pricingFirebase';
 import {
   buildProductDictionary,
+  CLOSING_SUMMARY_VARIABLES,
+  DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
+  DEFAULT_CLOSING_SUMMARY_TEMPLATE,
+  DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE,
   DEFAULT_DRAGONFISH_PARSER_CONFIG,
   DEFAULT_SALES_APPEARANCE_CONFIG,
   formatARS,
@@ -36,6 +40,7 @@ import {
   normalizeSalesLocal,
   parseDragonfishReport,
   rawInputToMatrix,
+  renderClosingSummaryTemplate,
 } from '../../utils/salesHelpers';
 import {
   AlertTriangle,
@@ -401,7 +406,7 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
             [
               { id: 'charts', label: 'Constructor de Gráficos', Icon: BarChart3 },
               { id: 'appearance', label: 'Botones & Colores', Icon: Palette },
-              { id: 'dragonfish', label: 'Códigos Dragonfish', Icon: Code2 },
+              { id: 'dragonfish', label: 'Dragonfish & Resumen Cierre', Icon: Code2 },
             ] as const
           ).map(({ id, label, Icon }) => (
             <button
@@ -1436,6 +1441,180 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
                   />
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Plantilla Editable del Resumen que aparece al enviar el reporte */}
+          <div className="bg-white border border-[#DCD4C9] rounded-xs p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#DCD4C9] pb-3">
+              <div>
+                <h4 className="text-sm font-black uppercase tracking-wider text-[#18231C]">
+                  Plantilla Editable del Resumen de Cierre (al enviar el reporte)
+                </h4>
+                <p className="text-xs text-[#6F6860] mt-0.5">
+                  Personalizá el texto exacto que ven y copian los locales al cerrar la caja. Por defecto los retiros figuran como <strong>Apartado por</strong> (pendiente de entrega) en vez de &ldquo;Se lo llevó&rdquo;.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setParserConfig({
+                      ...parserConfig,
+                      closingSummaryTemplate: DEFAULT_CLOSING_SUMMARY_TEMPLATE,
+                      closingSummaryWithdrawalsLine: DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE,
+                      closingSummaryReceivablesLine: DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
+                    })
+                  }
+                  className="px-3 py-1.5 bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#6F6860] flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Restaurar texto
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveParserConfig}
+                  className="px-4 py-2 bg-[#18231C] text-[#FDB813] rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  Guardar Plantilla
+                </button>
+              </div>
+            </div>
+
+            {/* Clickable variables helper */}
+            <div className="space-y-1.5">
+              <span className="text-[10px] font-black uppercase text-[#6F6860] block">
+                Variables disponibles (hacé clic para insertar en el cuerpo principal):
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {CLOSING_SUMMARY_VARIABLES.map((v) => (
+                  <button
+                    key={v.token}
+                    type="button"
+                    onClick={() =>
+                      setParserConfig({
+                        ...parserConfig,
+                        closingSummaryTemplate: `${parserConfig.closingSummaryTemplate ?? DEFAULT_CLOSING_SUMMARY_TEMPLATE}${v.token}`,
+                      })
+                    }
+                    className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-mono text-[#18231C] cursor-pointer"
+                    title={v.label}
+                  >
+                    {v.token}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                    Cuerpo principal del resumen
+                  </label>
+                  <textarea
+                    rows={12}
+                    value={parserConfig.closingSummaryTemplate ?? DEFAULT_CLOSING_SUMMARY_TEMPLATE}
+                    onChange={(e) =>
+                      setParserConfig({
+                        ...parserConfig,
+                        closingSummaryTemplate: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2.5 bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs text-xs font-mono leading-relaxed outline-none focus:border-[#18231C]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                    Línea de retiros (solo aparece si hubo retiros apartados ese día)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={
+                      parserConfig.closingSummaryWithdrawalsLine ??
+                      DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE
+                    }
+                    onChange={(e) =>
+                      setParserConfig({
+                        ...parserConfig,
+                        closingSummaryWithdrawalsLine: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs text-xs font-mono outline-none focus:border-[#18231C]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
+                    Línea de Cuenta Corriente (solo aparece si se enviaron facturas a Cta. Cte.)
+                  </label>
+                  <input
+                    type="text"
+                    value={
+                      parserConfig.closingSummaryReceivablesLine ??
+                      DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE
+                    }
+                    onChange={(e) =>
+                      setParserConfig({
+                        ...parserConfig,
+                        closingSummaryReceivablesLine: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs text-xs font-mono outline-none focus:border-[#18231C]"
+                  />
+                </div>
+              </div>
+
+              {/* Live preview */}
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-black uppercase text-[#6F6860]">
+                  Vista previa en vivo (ejemplo con cierre y retiro apartado)
+                </label>
+                <div className="bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-4">
+                  <pre className="whitespace-pre-wrap font-sans text-xs text-[#18231C] leading-relaxed">
+                    {(() => {
+                      const previewVars = {
+                        local: 'MAIPU',
+                        fecha: '10/12/2026',
+                        comprobantes: 18,
+                        items: 42,
+                        efectivo: formatARS(245000),
+                        debito: formatARS(180000),
+                        credito: formatARS(310500),
+                        mp: formatARS(95000),
+                        modo: formatARS(42000),
+                        ctacte: formatARS(120000),
+                        cheques: formatARS(0),
+                        total: formatARS(992500),
+                        retiros_cantidad: 1,
+                        retiros_total: formatARS(150000),
+                        apartado_por: 'Carolina Gomez',
+                        entregado_a: 'Pendiente de entrega',
+                        estado_retiros: 'pendiente de entrega',
+                        ctacte_nuevas: 2,
+                      };
+                      const mainPart = renderClosingSummaryTemplate(
+                        (parserConfig.closingSummaryTemplate || '').trim() ||
+                          DEFAULT_CLOSING_SUMMARY_TEMPLATE,
+                        previewVars
+                      );
+                      const retPart = renderClosingSummaryTemplate(
+                        (parserConfig.closingSummaryWithdrawalsLine || '').trim() ||
+                          DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE,
+                        previewVars
+                      );
+                      const ccPart = renderClosingSummaryTemplate(
+                        (parserConfig.closingSummaryReceivablesLine || '').trim() ||
+                          DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
+                        previewVars
+                      );
+                      return `${mainPart}\n\n${retPart}\n\n${ccPart}`;
+                    })()}
+                  </pre>
+                </div>
+              </div>
             </div>
           </div>
 

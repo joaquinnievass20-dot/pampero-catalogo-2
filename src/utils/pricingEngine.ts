@@ -30,8 +30,8 @@ export const DEFAULT_PRICING_APPEARANCE: PricingModuleAppearanceConfig = {
   positiveColor: '#16A34A',
   warningColor: '#B9522F',
   tabLabels: {
-    cotizador: '1. Cotizador & Presupuestos',
-    listas: '2. Listas de Precios',
+    listas: '1. Listas de Precios',
+    cotizador: '2. Cotizador & Presupuestos',
     proveedores: '3. Proveedores & Costos',
     reglas: '4. Reglas & Márgenes',
   },

@@ -11,6 +11,8 @@ import {
 import {
   initializeFirestore,
   getFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   collection,
   doc,
   getDocs,
@@ -24,6 +26,8 @@ import {
   setLogLevel,
   query,
   where,
+  orderBy,
+  limit,
   Firestore,
 } from 'firebase/firestore';
 import {
@@ -140,13 +144,22 @@ function createFirestoreInstance(): Firestore | null {
     } catch {}
     const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
     try {
-      // Force long polling to prevent WebSocket / WebChannel streaming 10s timeouts
-      // in browser iframes, strict proxies, or offline fallback scenarios.
+      // Caché persistente en IndexedDB (multi-pestaña) + detección automática de streaming:
+      // Carga las pantallas al instante desde disco local en recargas y sincroniza solo deltas.
       return initializeFirestore(app, {
-        experimentalForceLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+        experimentalAutoDetectLongPolling: true,
       });
     } catch {
-      return getFirestore(app);
+      try {
+        return initializeFirestore(app, {
+          experimentalAutoDetectLongPolling: true,
+        });
+      } catch {
+        return getFirestore(app);
+      }
     }
   } catch (error) {
     console.warn('[FIREBASE] Initialization warning (offline/fallback mode):', error);
@@ -585,40 +598,47 @@ export async function deleteFirestoreProductDoc(productId: string): Promise<{ su
 export function subscribeToFirestoreProducts(
   onProductsChange: (products: Product[]) => void
 ): () => void {
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-  try {
-    const colRef = collection(firestoreDb, 'productos');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        if (!snapshot.empty) {
-          const products: Product[] = [];
-          const seenIds = new Set<string>();
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data() as Product;
-            const sku = docSnap.id || data.code || data.id;
-            if (!seenIds.has(sku)) {
-              seenIds.add(sku);
-              products.push({
-                ...data,
-                id: sku,
-                code: data.code || sku,
+  return subscribeShared<Product[]>(
+    'firestore:productos',
+    (emit) => {
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+      try {
+        const colRef = collection(firestoreDb, 'productos');
+        const unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            if (!snapshot.empty) {
+              const products: Product[] = [];
+              const seenIds = new Set<string>();
+              snapshot.forEach((docSnap) => {
+                const data = docSnap.data() as Product;
+                const sku = docSnap.id || data.code || data.id;
+                if (!seenIds.has(sku)) {
+                  seenIds.add(sku);
+                  products.push({
+                    ...data,
+                    id: sku,
+                    code: data.code || sku,
+                  });
+                }
               });
+              emit(products);
             }
-          });
-          onProductsChange(products);
-        }
-      },
-      (error) => {
-        console.warn('[FIREBASE] Real-time products listener offline warning:', error.message);
+          },
+          (error) => {
+            console.warn('[FIREBASE] Real-time products listener offline warning:', error.message);
+          }
+        );
+        return unsubscribe;
+      } catch (err: any) {
+        console.warn('[FIREBASE] Error attaching real-time products listener:', err?.message || err);
+        return () => {};
       }
-    );
-    return unsubscribe;
-  } catch (err: any) {
-    console.warn('[FIREBASE] Error attaching real-time products listener:', err?.message || err);
-    return () => {};
-  }
+    },
+    onProductsChange,
+    10000
+  );
 }
 
 // ==========================================
@@ -1296,50 +1316,44 @@ export const subscribeToDeletedCRMOrders = (
 };
 
 export const subscribeToCRMOrders = (onUpdate: (orders: any[]) => void): () => void => {
-  // 1. Initial immediate local or seed load (healing any poisoned local records)
-  try {
-    const local = localStorage.getItem('pampero_crm_orders');
-    if (local) {
-      const parsed = JSON.parse(local);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const healed = parsed.map((o, i) => normalizeCRMOrder(o, i));
-        localStorage.setItem('pampero_crm_orders', JSON.stringify(healed));
-        onUpdate(healed);
-      } else if (Array.isArray(parsed) && parsed.length === 0) {
-        onUpdate([]);
-      } else {
-        const seeded = INITIAL_CRM_ORDERS.map((o, i) => normalizeCRMOrder(o, i));
-        onUpdate(seeded);
-        localStorage.setItem('pampero_crm_orders', JSON.stringify(seeded));
-      }
-    } else {
-      const seeded = INITIAL_CRM_ORDERS.map((o, i) => normalizeCRMOrder(o, i));
-      onUpdate(seeded);
-      localStorage.setItem('pampero_crm_orders', JSON.stringify(seeded));
-    }
-  } catch {
-    onUpdate(INITIAL_CRM_ORDERS.map((o, i) => normalizeCRMOrder(o, i)));
-  }
+  return subscribeShared<any[]>(
+    'firestore:crm_orders',
+    (emit) => {
+      try {
+        const local = localStorage.getItem('pampero_crm_orders');
+        if (local) {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed)) {
+            emit(parsed.map((o, i) => normalizeCRMOrder(o, i)));
+          }
+        }
+      } catch {}
 
-  // 2. Realtime listener from Firestore
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-  try {
-    const colRef = collection(firestoreDb, 'crm_orders');
-    return onSnapshot(colRef, (snapshot) => {
-      if (!snapshot.empty || !snapshot.metadata.fromCache) {
-        const orders = snapshot.docs.map((d, i) => normalizeCRMOrder({ id: d.id, ...d.data() }, i));
-        localStorage.setItem('pampero_crm_orders', JSON.stringify(orders));
-        onUpdate(orders);
+      try {
+        const colRef = collection(firestoreDb, 'crm_orders');
+        return onSnapshot(
+          colRef,
+          (snapshot) => {
+            if (!snapshot.empty || !snapshot.metadata.fromCache) {
+              const orders = snapshot.docs.map((d, i) => normalizeCRMOrder({ id: d.id, ...d.data() }, i));
+              scheduleSafeLocalStorageWrite('pampero_crm_orders', orders, 350_000, 900);
+              emit(orders);
+            }
+          },
+          (error) => {
+            console.warn('CRM orders listener warning (offline/local fallback):', error.message);
+          }
+        );
+      } catch (err) {
+        console.warn('Error initiating subscribeToCRMOrders:', err);
+        return () => {};
       }
-    }, (error) => {
-      console.warn('CRM orders listener warning (offline/local fallback):', error.message);
-    });
-  } catch (err) {
-    console.warn('Error initiating subscribeToCRMOrders:', err);
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 };
 
 // --- LEADS & VISITAS COMERCIALES ---
@@ -1390,38 +1404,44 @@ export const deleteLeadVisit = async (visitId: string): Promise<{ success: boole
 };
 
 export const subscribeToLeadVisits = (onUpdate: (visits: any[]) => void): () => void => {
-  try {
-    const local = localStorage.getItem('pampero_lead_visits');
-    if (local !== null) {
-      const parsed = JSON.parse(local);
-      if (Array.isArray(parsed)) {
-        const healed = parsed.map((v, i) => normalizeLeadVisit(v, i));
-        localStorage.setItem('pampero_lead_visits', JSON.stringify(healed));
-        onUpdate(healed);
-      }
-    }
-  } catch {
-    onUpdate([]);
-  }
-
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-
-  try {
-    const colRef = collection(firestoreDb, 'crm_leads_visitas');
-    return onSnapshot(colRef, (snapshot) => {
-      const visits = snapshot.docs.map((d, i) => normalizeLeadVisit({ id: d.id, ...d.data() }, i));
+  return subscribeShared<any[]>(
+    'firestore:crm_leads_visitas',
+    (emit) => {
       try {
-        localStorage.setItem('pampero_lead_visits', JSON.stringify(visits));
-      } catch {}
-      onUpdate(visits);
-    }, (error) => {
-      console.warn('Lead visits listener warning (offline/local fallback):', error.message);
-    });
-  } catch (err) {
-    console.warn('Error initiating subscribeToLeadVisits:', err);
-    return () => {};
-  }
+        const local = localStorage.getItem('pampero_lead_visits');
+        if (local !== null) {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed)) {
+            emit(parsed.map((v, i) => normalizeLeadVisit(v, i)));
+          }
+        }
+      } catch {
+        emit([]);
+      }
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        const colRef = collection(firestoreDb, 'crm_leads_visitas');
+        return onSnapshot(
+          colRef,
+          (snapshot) => {
+            const visits = snapshot.docs.map((d, i) => normalizeLeadVisit({ id: d.id, ...d.data() }, i));
+            scheduleSafeLocalStorageWrite('pampero_lead_visits', visits, 350_000, 900);
+            emit(visits);
+          },
+          (error) => {
+            console.warn('Lead visits listener warning (offline/local fallback):', error.message);
+          }
+        );
+      } catch (err) {
+        console.warn('Error initiating subscribeToLeadVisits:', err);
+        return () => {};
+      }
+    },
+    onUpdate
+  );
 };
 
 // --- PEDIDOS A PROVEEDOR (MACATA / PAMPERO CENTRAL) ---
@@ -3971,51 +3991,55 @@ export function subscribeToCRMExpenses(
   onUpdate: (expenses: CRMExpense[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  // Load initial local data
-  try {
-    const local = localStorage.getItem('pampero_crm_expenses');
-    if (local) {
-      const parsed = JSON.parse(local);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        onUpdate(parsed.map(sanitizeObjectEncoding));
-      }
-    }
-  } catch {}
+  return subscribeShared<CRMExpense[]>(
+    'firestore:crm_expenses',
+    (emit) => {
+      try {
+        const local = localStorage.getItem('pampero_crm_expenses');
+        if (local) {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            emit(parsed.map(sanitizeObjectEncoding));
+          }
+        }
+      } catch {}
 
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-  try {
-    const colRef = collection(firestoreDb, 'crm_expenses');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        const list: CRMExpense[] = [];
-        snapshot.forEach((d) => {
-          const data = d.data() as CRMExpense;
-          list.push(
-            sanitizeObjectEncoding({
-              ...data,
-              id: d.id,
-              amount: Number(data.amount) || 0,
-            })
-          );
-        });
-        // Sort by date descending
-        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-        localStorage.setItem('pampero_crm_expenses', JSON.stringify(list));
-        onUpdate(list);
-      },
-      (error) => {
-        console.warn('[FIREBASE] Real-time crm_expenses listener offline notice:', error.message);
-        if (onError) onError(error);
+      try {
+        const colRef = collection(firestoreDb, 'crm_expenses');
+        const unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            const list: CRMExpense[] = [];
+            snapshot.forEach((d) => {
+              const data = d.data() as CRMExpense;
+              list.push(
+                sanitizeObjectEncoding({
+                  ...data,
+                  id: d.id,
+                  amount: Number(data.amount) || 0,
+                })
+              );
+            });
+            list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            scheduleSafeLocalStorageWrite('pampero_crm_expenses', list, 350_000, 900);
+            emit(list);
+          },
+          (error) => {
+            console.warn('[FIREBASE] Real-time crm_expenses listener offline notice:', error.message);
+            if (onError) onError(error);
+          }
+        );
+        return unsubscribe;
+      } catch (err: any) {
+        console.warn('[FIREBASE] Error subscribing to crm_expenses:', err);
+        return () => {};
       }
-    );
-    return unsubscribe;
-  } catch (err: any) {
-    console.warn('[FIREBASE] Error subscribing to crm_expenses:', err);
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 }
 
 // ==========================================
@@ -4235,54 +4259,58 @@ export function subscribeToCRMSales(
   onUpdate: (sales: CRMSale[]) => void,
   onError?: (err: Error) => void
 ): () => void {
-  // 1. Initial local cache
-  try {
-    const local = localStorage.getItem('pampero_crm_sales');
-    if (local) {
-      const parsed = JSON.parse(local);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        onUpdate(parsed.map(sanitizeObjectEncoding));
-      }
-    }
-  } catch {}
+  return subscribeShared<CRMSale[]>(
+    'firestore:crm_sales',
+    (emit) => {
+      try {
+        const local = localStorage.getItem('pampero_crm_sales');
+        if (local) {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            emit(parsed.map(sanitizeObjectEncoding));
+          }
+        }
+      } catch {}
 
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
 
-  try {
-    const colRef = collection(firestoreDb, 'crm_sales');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        const list: CRMSale[] = [];
-        snapshot.forEach((d) => {
-          const data = d.data() as CRMSale;
-          const amt = Number(data.amount ?? data.totalDaily ?? 0) || 0;
-          list.push(
-            sanitizeObjectEncoding({
-              ...data,
-              id: d.id,
-              amount: amt,
-              totalDaily: amt,
-              period: data.period || 'Diario',
-            })
-          );
-        });
-        // Sort by date descending
-        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-        localStorage.setItem('pampero_crm_sales', JSON.stringify(list));
-        onUpdate(list);
-      },
-      (error) => {
-        console.warn('[FIREBASE] Real-time crm_sales listener notice:', error.message);
-        if (onError) onError(error);
+      try {
+        const colRef = collection(firestoreDb, 'crm_sales');
+        const unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            const list: CRMSale[] = [];
+            snapshot.forEach((d) => {
+              const data = d.data() as CRMSale;
+              const amt = Number(data.amount ?? data.totalDaily ?? 0) || 0;
+              list.push(
+                sanitizeObjectEncoding({
+                  ...data,
+                  id: d.id,
+                  amount: amt,
+                  totalDaily: amt,
+                  period: data.period || 'Diario',
+                })
+              );
+            });
+            list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            scheduleSafeLocalStorageWrite('pampero_crm_sales', list, 350_000, 900);
+            emit(list);
+          },
+          (error) => {
+            console.warn('[FIREBASE] Real-time crm_sales listener notice:', error.message);
+            if (onError) onError(error);
+          }
+        );
+        return unsubscribe;
+      } catch (err: any) {
+        console.warn('[FIREBASE] Error subscribing to crm_sales:', err);
+        return () => {};
       }
-    );
-    return unsubscribe;
-  } catch (err: any) {
-    console.warn('[FIREBASE] Error subscribing to crm_sales:', err);
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 }
 
 export async function fetchCRMSales(): Promise<CRMSale[]> {
@@ -5615,65 +5643,53 @@ export async function recordAuditLog(
 export function subscribeToAuditLogs(
   onUpdate: (logs: AuditLogEntry[]) => void
 ): () => void {
-  // Carga inicial local inmediata
-  try {
-    const local = localStorage.getItem('pampero_audit_logs');
-    if (local) {
-      const parsed = JSON.parse(local);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        onUpdate(parsed.map(sanitizeObjectEncoding));
-      }
-    }
-  } catch {}
-
-  const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return () => {};
-
-  try {
-    const colRef = collection(firestoreDb, 'audit_logs');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        const logs: AuditLogEntry[] = [];
-        snapshot.docs.forEach((d) => {
-          logs.push(sanitizeObjectEncoding({ id: d.id, ...d.data() }) as AuditLogEntry);
-        });
-        logs.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
-        
-        if (logs.length > 0) {
-          localStorage.setItem('pampero_audit_logs', JSON.stringify(logs));
-          onUpdate(logs);
-        } else {
-          // If Firestore is empty, check localStorage
-          try {
-            const local = localStorage.getItem('pampero_audit_logs');
-            if (local) {
-              const parsed = JSON.parse(local);
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                onUpdate(parsed.map(sanitizeObjectEncoding));
-                return;
-              }
-            }
-          } catch {}
-          onUpdate([]);
-        }
-      },
-      (error) => {
-        console.warn('[FIREBASE AUDIT] Listener offline notice:', error.message);
-        try {
-          const local = localStorage.getItem('pampero_audit_logs');
-          if (local) {
-            const parsed = JSON.parse(local);
-            if (Array.isArray(parsed)) onUpdate(parsed.map(sanitizeObjectEncoding));
+  return subscribeShared<AuditLogEntry[]>(
+    'firestore:audit_logs',
+    (emit) => {
+      try {
+        const local = localStorage.getItem('pampero_audit_logs');
+        if (local) {
+          const parsed = JSON.parse(local);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            emit(parsed.slice(0, 400).map(sanitizeObjectEncoding));
           }
-        } catch {}
+        }
+      } catch {}
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        const colRef = collection(firestoreDb, 'audit_logs');
+        const q = query(colRef, orderBy('timestamp', 'desc'), limit(400));
+        const unsubscribe = onSnapshot(
+          q,
+          (snapshot) => {
+            const logs: AuditLogEntry[] = [];
+            snapshot.docs.forEach((d) => {
+              logs.push(sanitizeObjectEncoding({ id: d.id, ...d.data() }) as AuditLogEntry);
+            });
+            logs.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+
+            if (logs.length > 0) {
+              scheduleSafeLocalStorageWrite('pampero_audit_logs', logs.slice(0, 200), 200_000, 1200);
+              emit(logs);
+            } else {
+              emit([]);
+            }
+          },
+          (error) => {
+            console.warn('[FIREBASE AUDIT] Listener offline notice:', error.message);
+          }
+        );
+        return unsubscribe;
+      } catch (err) {
+        console.warn('[FIREBASE AUDIT] Error subscribing to audit_logs:', err);
+        return () => {};
       }
-    );
-    return unsubscribe;
-  } catch (err) {
-    console.warn('[FIREBASE AUDIT] Error subscribing to audit_logs:', err);
-    return () => {};
-  }
+    },
+    onUpdate
+  );
 }
 
 /**

@@ -11,6 +11,57 @@ import {
   SalesModuleAppearanceConfig,
 } from '../types';
 
+export const DEFAULT_CLOSING_SUMMARY_TEMPLATE =
+  `¡Cierre de {local} procesado con éxito!\n\n` +
+  `📅 Fecha principal: {fecha} · {comprobantes} comprobantes ({items} ítems)\n\n` +
+  `💰 RESUMEN:\n` +
+  `💵 Efectivo: {efectivo}\n` +
+  `💳 Débito: {debito}\n` +
+  `💳 Crédito: {credito}\n` +
+  `📱 MP: {mp}\n` +
+  `📱 MODO: {modo}\n` +
+  `📒 Cta. Cte: {ctacte}\n` +
+  `🏦 Cheques: {cheques}\n` +
+  `--------------------------------\n` +
+  `📈 TOTAL VENTAS: {total}`;
+
+export const DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE =
+  `📝 Retiros apartados en caja ({retiros_cantidad}): {retiros_total} · Apartado por: {apartado_por} ({estado_retiros} — no descuenta ventas).`;
+
+export const DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE =
+  `⚠️ Se enviaron {ctacte_nuevas} facturas a la Cuenta Corriente.`;
+
+export const CLOSING_SUMMARY_VARIABLES: Array<{ token: string; label: string }> = [
+  { token: '{local}', label: 'Local' },
+  { token: '{fecha}', label: 'Fecha' },
+  { token: '{comprobantes}', label: 'Cant. comprobantes' },
+  { token: '{items}', label: 'Cant. ítems' },
+  { token: '{efectivo}', label: 'Efectivo' },
+  { token: '{debito}', label: 'Débito' },
+  { token: '{credito}', label: 'Crédito' },
+  { token: '{mp}', label: 'Mercado Pago' },
+  { token: '{modo}', label: 'MODO' },
+  { token: '{ctacte}', label: 'Cta. Cte.' },
+  { token: '{cheques}', label: 'Cheques' },
+  { token: '{total}', label: 'Total ventas' },
+  { token: '{retiros_cantidad}', label: 'Cant. retiros' },
+  { token: '{retiros_total}', label: 'Total retiros' },
+  { token: '{apartado_por}', label: 'Apartado por' },
+  { token: '{estado_retiros}', label: 'Estado retiros' },
+  { token: '{entregado_a}', label: 'Entregado a' },
+  { token: '{ctacte_nuevas}', label: 'Facturas a Cta. Cte.' },
+];
+
+export const renderClosingSummaryTemplate = (
+  template: string,
+  values: Record<string, string | number>
+): string => {
+  return String(template || '').replace(/\{([a-z0-9_]+)\}/gi, (full, key) => {
+    const k = String(key).toLowerCase();
+    return Object.prototype.hasOwnProperty.call(values, k) ? String(values[k]) : full;
+  });
+};
+
 export const DEFAULT_DRAGONFISH_PARSER_CONFIG: DragonfishParserConfig = {
   useBrutoColumnForDiscount: true,
   acceptPercentRecHeader: true,
@@ -39,6 +90,9 @@ export const DEFAULT_DRAGONFISH_PARSER_CONFIG: DragonfishParserConfig = {
       'CA',
     ],
   },
+  closingSummaryTemplate: DEFAULT_CLOSING_SUMMARY_TEMPLATE,
+  closingSummaryWithdrawalsLine: DEFAULT_CLOSING_SUMMARY_WITHDRAWALS_LINE,
+  closingSummaryReceivablesLine: DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
 };
 
 export const DEFAULT_SALES_APPEARANCE_CONFIG: SalesModuleAppearanceConfig = {
