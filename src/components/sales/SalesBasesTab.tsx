@@ -10,6 +10,9 @@ import {
 } from '../../types';
 import {
   deleteSalesBatch,
+  deleteSalesBatchesBulk,
+  deleteSalesNoVenta,
+  deleteSalesNoVentasBulk,
   saveSalesBaseProducto,
   saveSalesBatchesBulk,
   saveSalesNoVentasBulk,
@@ -23,24 +26,27 @@ import {
   recalculatePriceListItem,
 } from '../../utils/pricingEngine';
 import {
-  extractHoraGraf,
   findDuplicateInvoiceBatchIds,
   formatARS,
-  formatSalesDia,
   formatSalesLocalDisplay,
-  formatSalesMesAnio,
-  formatSalesMesAnioPago,
   getTodayIsoLocal,
   mapCategoryToSector,
   mapSalesSectorToPriceSectorKey,
   normalizeSalesLocal,
   parseArgentineNumber,
-  parseFlexDateToIso,
   SALES_SECTORS,
-  toSalesDisplayDate,
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
 import { parseNoVentasMatrix } from '../../utils/noVentasImport';
+import {
+  findLatestHistoricalSalesBatches,
+  findLatestNoVentasImportBatch,
+  isSalesBaseAdmin,
+  parseBaseGeneralMatrix,
+  parseBaseProductoMatrix,
+} from '../../utils/salesBaseMaintenance';
+import { SalesImportMode, SalesImportPreviewModal } from './SalesImportPreviewModal';
+import { SalesBaseCleanupModal, SalesBaseCleanupOption } from './SalesBaseCleanupModal';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -112,6 +118,35 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const baseGenFileRef = useRef<HTMLInputElement | null>(null);
   const baseNoVentasFileRef = useRef<HTMLInputElement | null>(null);
   const baseProdFileRef = useRef<HTMLInputElement | null>(null);
+
+  type PendingImportState =
+    | {
+        kind: 'base_no_ventas';
+        fileName: string;
+        records: SalesNoVentaRecord[];
+      }
+    | {
+        kind: 'base_general';
+        fileName: string;
+        rows: SalesGeneralRow[];
+        batches: SalesBatchRecord[];
+      }
+    | {
+        kind: 'base_producto';
+        fileName: string;
+        items: SalesBaseProductoItem[];
+      };
+
+  const [pendingImport, setPendingImport] = useState<PendingImportState | null>(null);
+  const [isConfirmingImport, setIsConfirmingImport] = useState(false);
+  const [showCleanupModal, setShowCleanupModal] = useState(false);
+  const [isCleaningBase, setIsCleaningBase] = useState(false);
+  const [confirmDeleteBatchRowId, setConfirmDeleteBatchRowId] = useState<string | null>(null);
+  const [confirmDeleteNoVentaId, setConfirmDeleteNoVentaId] = useState<string | null>(null);
+
+  const isAdmin = useMemo(() => isSalesBaseAdmin(userSession), [userSession]);
+  const latestNoVentasImport = useMemo(() => findLatestNoVentasImportBatch(noVentas), [noVentas]);
+  const latestGeneralImport = useMemo(() => findLatestHistoricalSalesBatches(batches), [batches]);
 
   const { duplicateCompositeKeys, duplicateBatchIds, duplicateRowCount } = useMemo(
     () => findDuplicateInvoiceBatchIds(batches, ignoreCreditNotesInDuplicateCheck),
@@ -375,17 +410,21 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     }
   };
 
-  // Importar Base_General o Base_No_Ventas histórica desde Excel
+  // Importar Base_General o Base_No_Ventas histórica desde Excel (abre Vista Previa antes de guardar)
   const handleImportBaseGeneralExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setImportNotice(null);
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      const isCsv = file.name.toLowerCase().endsWith('.csv');
+      const wb = XLSX.read(buf, { type: 'array', cellDates: !isCsv, raw: isCsv });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
-      if (raw.length < 2) return;
+      if (raw.length < 2) {
+        setImportNotice('⚠️ El archivo seleccionado no contiene filas de datos.');
+        return;
+      }
 
       const header = (raw[0] || []).map((h) => String(h ?? '').trim().toUpperCase());
       const isNoVentas = header.some((h) => h.includes('RAZÓN') || h.includes('RAZON'));
@@ -399,78 +438,25 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
           setImportNotice('⚠️ No se encontraron filas válidas para importar en Base_No_Ventas.');
           return;
         }
-        await saveSalesNoVentasBulk(importedNV);
-        setImportNotice(`✅ Se importaron ${importedNV.length} registros a Base_No_Ventas.`);
-      } else {
-        // Base_General (25 cols A..Y)
-        const importedRows: SalesGeneralRow[] = [];
-        const batchIdBase = `hist-${Date.now()}`;
-        for (let i = 1; i < raw.length; i++) {
-          const r = raw[i];
-          if (!r || !r[0]) continue;
-          const dateIso = parseFlexDateToIso(r[0]);
-          const paymentIso = r[18] ? parseFlexDateToIso(r[18], '') : '';
-          const ef = parseArgentineNumber(r[10]);
-          const db = parseArgentineNumber(r[11]);
-          const cr = parseArgentineNumber(r[12]);
-          const mp = parseArgentineNumber(r[13]);
-          const md = parseArgentineNumber(r[14]);
-          const cc = parseArgentineNumber(r[15]);
-          const ch = parseArgentineNumber(r[16]);
-          const total = parseArgentineNumber(r[22]) || ef + db + cr + mp + md + cc + ch;
-          const horaStr = String(r[23] ?? '').trim();
-
-          const chunkIdx = Math.floor(importedRows.length / 700);
-          importedRows.push({
-            id: `${batchIdBase}-${i}`,
-            batchId: `${batchIdBase}-c${chunkIdx}`,
-            dateIso,
-            fecha: toSalesDisplayDate(dateIso),
-            local: normalizeSalesLocal(String(r[1] ?? '')),
-            vendedor: String(r[2] ?? 'General').trim() || 'General',
-            factura: String(r[3] ?? '').trim(),
-            tipoCliente: String(r[4] ?? '').toLowerCase().includes('empresa') ? 'Empresa' : 'Salón',
-            cliente: String(r[5] ?? 'Consumidor Final').trim(),
-            codigo: String(r[6] ?? '').trim(),
-            detalle: String(r[7] ?? '').trim(),
-            cantidad: parseArgentineNumber(r[8]) || 1,
-            precioUnitario: parseArgentineNumber(r[9]),
-            efectivo: ef,
-            debito: db,
-            credito: cr,
-            mercadoPago: mp,
-            modo: md,
-            cuentaCorriente: cc,
-            cheque: ch,
-            tipoEmpresa: (String(r[17] ?? '').trim().toUpperCase() as any) || '',
-            paymentDateIso: paymentIso || undefined,
-            fechaPago: paymentIso ? toSalesDisplayDate(paymentIso) : '',
-            mesAnioPago: paymentIso ? formatSalesMesAnioPago(paymentIso) : '',
-            mesAnio: formatSalesMesAnio(dateIso),
-            dia: formatSalesDia(dateIso),
-            total,
-            hora: horaStr,
-            horaGraf: String(r[24] ?? '').trim() || extractHoraGraf(horaStr),
-          });
-        }
-
-        const grouped = new Map<string, SalesBatchRecord>();
-        importedRows.forEach((row) => {
-          const b = grouped.get(row.batchId) || {
-            id: row.batchId,
-            source: 'historico' as const,
-            branch: row.local,
-            dateIso: row.dateIso,
-            rows: [],
-            createdBy: userSession.email || 'Importación Excel',
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
-          b.rows.push(row);
-          grouped.set(row.batchId, b);
+        setPendingImport({
+          kind: 'base_no_ventas',
+          fileName: file.name,
+          records: importedNV,
         });
-        await saveSalesBatchesBulk(Array.from(grouped.values()));
-        setImportNotice(`✅ Se importaron ${importedRows.length} filas históricas a Base_General.`);
+      } else {
+        const { rows: importedRows, batches: parsedBatches } = parseBaseGeneralMatrix(raw, {
+          createdBy: userSession.email || 'Importación Excel',
+        });
+        if (importedRows.length === 0) {
+          setImportNotice('⚠️ No se detectaron filas válidas para importar en Base_General.');
+          return;
+        }
+        setPendingImport({
+          kind: 'base_general',
+          fileName: file.name,
+          rows: importedRows,
+          batches: parsedBatches,
+        });
       }
     } catch (err: any) {
       setImportNotice(`❌ Error importando Excel: ${err?.message || String(err)}`);
@@ -479,14 +465,15 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     }
   };
 
-  // Importar Base_No_Ventas directamente desde Excel o CSV
+  // Importar Base_No_Ventas directamente desde Excel o CSV (abre Vista Previa antes de guardar)
   const handleImportNoVentasExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setImportNotice(null);
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      const isCsv = file.name.toLowerCase().endsWith('.csv');
+      const wb = XLSX.read(buf, { type: 'array', cellDates: !isCsv, raw: isCsv });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
       const { records } = parseNoVentasMatrix(raw, {
@@ -499,12 +486,11 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         );
         return;
       }
-      const res = await saveSalesNoVentasBulk(records);
-      if (res && res.success === false) {
-        setImportNotice(`❌ Error guardando No Ventas: ${res.error || 'Error desconocido'}`);
-        return;
-      }
-      setImportNotice(`✅ Se importaron ${records.length} registros a Base_No_Ventas.`);
+      setPendingImport({
+        kind: 'base_no_ventas',
+        fileName: file.name,
+        records,
+      });
     } catch (err: any) {
       setImportNotice(`❌ Error importando No Ventas: ${err?.message || String(err)}`);
     } finally {
@@ -512,7 +498,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     }
   };
 
-  // Subir o pegar Base_Producto (Col A Código, Col B Nombre, Col C Sector)
+  // Subir Base_Producto (Col A Código, Col B Nombre, Col C Sector) con Vista Previa
   const handleImportBaseProductoExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -522,34 +508,385 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       const wb = XLSX.read(buf, { type: 'array' });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-      const mergedMap = new Map<string, SalesBaseProductoItem>();
-      baseProducto.forEach((bp) => mergedMap.set(bp.code.toUpperCase(), bp));
-
-      let count = 0;
-      raw.forEach((r, idx) => {
-        const code = String(r[0] ?? '').trim();
-        const name = String(r[1] ?? '').trim();
-        const sector = String(r[2] ?? 'GENERAL').trim().toUpperCase() || 'GENERAL';
-        if (!code || (idx === 0 && (code.toUpperCase().includes('COD') || code.toUpperCase().includes('ART')))) {
-          return;
-        }
-        mergedMap.set(code.toUpperCase(), {
-          code,
-          name: name || code,
-          sector,
-          updatedAt: new Date().toISOString(),
-        });
-        count++;
+      const parsedItems = parseBaseProductoMatrix(raw);
+      if (parsedItems.length === 0) {
+        setImportNotice('⚠️ No se detectaron artículos válidos en el archivo para Base_Producto.');
+        return;
+      }
+      setPendingImport({
+        kind: 'base_producto',
+        fileName: file.name,
+        items: parsedItems,
       });
-
-      await saveSalesBaseProducto(Array.from(mergedMap.values()));
-      setImportNotice(`✅ Base_Producto actualizada: ${count} artículos importados (${mergedMap.size} en total).`);
     } catch (err: any) {
       setImportNotice(`❌ Error leyendo Base_Producto: ${err?.message || String(err)}`);
     } finally {
       if (baseProdFileRef.current) baseProdFileRef.current.value = '';
     }
   };
+
+  const handleConfirmPendingImport = async (mode: SalesImportMode) => {
+    if (!pendingImport) return;
+    setIsConfirmingImport(true);
+    setImportNotice(null);
+    try {
+      const shouldReplace = mode === 'replace' && isAdmin;
+
+      if (pendingImport.kind === 'base_no_ventas') {
+        if (shouldReplace && noVentas.length > 0) {
+          const delRes = await deleteSalesNoVentasBulk(noVentas.map((nv) => nv.id));
+          if (delRes && delRes.success === false) {
+            setImportNotice(`❌ Error limpiando Base_No_Ventas: ${delRes.error || 'Error desconocido'}`);
+            return;
+          }
+        }
+        const saveRes = await saveSalesNoVentasBulk(pendingImport.records);
+        if (saveRes && saveRes.success === false) {
+          setImportNotice(`❌ Error guardando No Ventas: ${saveRes.error || 'Error desconocido'}`);
+          return;
+        }
+        setImportNotice(
+          shouldReplace
+            ? `✅ Base_No_Ventas reemplazada con ${pendingImport.records.length.toLocaleString('es-AR')} registros desde "${pendingImport.fileName}".`
+            : `✅ Se importaron ${pendingImport.records.length.toLocaleString('es-AR')} registros a Base_No_Ventas.`
+        );
+      } else if (pendingImport.kind === 'base_general') {
+        if (shouldReplace && batches.length > 0) {
+          const delRes = await deleteSalesBatchesBulk(batches.map((b) => b.id));
+          if (delRes && delRes.success === false) {
+            setImportNotice(`❌ Error limpiando Base_General: ${delRes.error || 'Error desconocido'}`);
+            return;
+          }
+        }
+        await saveSalesBatchesBulk(pendingImport.batches);
+        setImportNotice(
+          shouldReplace
+            ? `✅ Base_General reemplazada con ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas desde "${pendingImport.fileName}".`
+            : `✅ Se importaron ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas a Base_General.`
+        );
+      } else if (pendingImport.kind === 'base_producto') {
+        if (shouldReplace) {
+          await saveSalesBaseProducto(pendingImport.items);
+          setImportNotice(
+            `✅ Base_Producto manual reemplazada con ${pendingImport.items.length.toLocaleString('es-AR')} artículos desde "${pendingImport.fileName}".`
+          );
+        } else {
+          const mergedMap = new Map<string, SalesBaseProductoItem>();
+          baseProducto.forEach((bp) => mergedMap.set(bp.code.toUpperCase(), bp));
+          pendingImport.items.forEach((it) => mergedMap.set(it.code.toUpperCase(), it));
+          await saveSalesBaseProducto(Array.from(mergedMap.values()));
+          setImportNotice(
+            `✅ Base_Producto actualizada: ${pendingImport.items.length.toLocaleString('es-AR')} artículos importados (${mergedMap.size.toLocaleString('es-AR')} guardados en total).`
+          );
+        }
+      }
+      setPendingImport(null);
+    } catch (err: any) {
+      setImportNotice(`❌ Error confirmando importación: ${err?.message || String(err)}`);
+    } finally {
+      setIsConfirmingImport(false);
+    }
+  };
+
+  const previewModalConfig = useMemo(() => {
+    if (!pendingImport) return null;
+    if (pendingImport.kind === 'base_no_ventas') {
+      return {
+        fileName: pendingImport.fileName,
+        baseLabel: 'Base_No_Ventas',
+        columns: ['Fecha', 'Hora', 'Local', 'Vendedor', 'Código', 'Artículo', 'Sector', 'Razón'],
+        previewRows: pendingImport.records.slice(0, 6).map((nv) => [
+          nv.fecha,
+          nv.hora,
+          formatSalesLocalDisplay(nv.local, branchDisplayNames),
+          nv.vendedor,
+          nv.codigo || '',
+          nv.articulo || '',
+          nv.sector,
+          nv.razon,
+        ]),
+        totalCount: pendingImport.records.length,
+        existingCount: noVentas.length,
+        replaceWarningNote: undefined,
+      };
+    }
+    if (pendingImport.kind === 'base_general') {
+      return {
+        fileName: pendingImport.fileName,
+        baseLabel: 'Base_General',
+        columns: ['Fecha', 'Local', 'Vendedor', 'Factura', 'Cliente', 'Código', 'Detalle', 'Total'],
+        previewRows: pendingImport.rows.slice(0, 6).map((r) => [
+          r.fecha,
+          formatSalesLocalDisplay(r.local, branchDisplayNames),
+          r.vendedor,
+          r.factura,
+          r.cliente,
+          r.codigo,
+          r.detalle,
+          formatARS(r.total),
+        ]),
+        totalCount: pendingImport.rows.length,
+        existingCount: allRows.length,
+        replaceWarningNote: undefined,
+      };
+    }
+    return {
+      fileName: pendingImport.fileName,
+      baseLabel: 'Base_Producto',
+      columns: ['Código', 'Nombre Oficial', 'Sector', 'Precio Lista', 'Precio Empresa'],
+      previewRows: pendingImport.items.slice(0, 6).map((it) => [
+        it.code,
+        it.name,
+        it.sector,
+        it.price ? formatARS(it.price) : '',
+        it.corpPrice ? formatARS(it.corpPrice) : '',
+      ]),
+      totalCount: pendingImport.items.length,
+      existingCount: baseProducto.length,
+      replaceWarningNote:
+        'Solo reemplaza los códigos guardados en Base_Producto manual/importada. No elimina artículos de Lista de Precios ni del Catálogo.',
+    };
+  }, [pendingImport, noVentas.length, allRows.length, baseProducto.length, branchDisplayNames]);
+
+  const cleanupModalConfig = useMemo<{
+    baseLabel: string;
+    options: SalesBaseCleanupOption[];
+    footerNote?: string;
+  }>(() => {
+    const runCleanup = async (action: () => Promise<void>, successMessage: string) => {
+      setIsCleaningBase(true);
+      setImportNotice(null);
+      try {
+        await action();
+        setImportNotice(successMessage);
+        setShowCleanupModal(false);
+      } catch (err: any) {
+        setImportNotice(`❌ Error limpiando la base: ${err?.message || String(err)}`);
+      } finally {
+        setIsCleaningBase(false);
+      }
+    };
+
+    if (subTab === 'base_no_ventas') {
+      const hasActiveFilter = search.trim() !== '' || branchFilter !== 'TODOS';
+      const filteredCount = filteredNoVentas.length;
+      const canDeleteFiltered = hasActiveFilter && filteredCount > 0 && filteredCount < noVentas.length;
+
+      return {
+        baseLabel: 'Base_No_Ventas',
+        options: [
+          {
+            id: 'nv-latest-import',
+            title: 'Borrar última importación Excel',
+            description: latestNoVentasImport
+              ? `Elimina únicamente los ${latestNoVentasImport.count.toLocaleString('es-AR')} registros subidos en el último Excel${latestNoVentasImport.importedAtLabel ? ` (${latestNoVentasImport.importedAtLabel})` : ''}, sin tocar las cargas manuales.`
+              : 'Elimina únicamente el último lote importado desde Excel.',
+            disabledReason: 'No se encontró ningún lote importado desde Excel en Base_No_Ventas.',
+            count: latestNoVentasImport?.count ?? 0,
+            tone: 'amber',
+            disabled: !latestNoVentasImport,
+            onExecute: async () => {
+              if (!latestNoVentasImport) return;
+              await runCleanup(async () => {
+                const res = await deleteSalesNoVentasBulk(latestNoVentasImport.ids);
+                if (res && res.success === false) throw new Error(res.error || 'Error desconocido');
+              }, `✅ Se eliminaron ${latestNoVentasImport.count.toLocaleString('es-AR')} registros de la última importación en Base_No_Ventas.`);
+            },
+          },
+          {
+            id: 'nv-filtered',
+            title: 'Borrar filas filtradas actuales',
+            description:
+              'Elimina solo los registros de Base_No_Ventas que coinciden con tu búsqueda o sucursal seleccionada.',
+            disabledReason:
+              'Aplicá primero un filtro de búsqueda o sucursal para borrar un subconjunto específico.',
+            count: canDeleteFiltered ? filteredCount : 0,
+            tone: 'amber',
+            disabled: !canDeleteFiltered,
+            onExecute: async () => {
+              const ids = filteredNoVentas.map((nv) => nv.id);
+              await runCleanup(async () => {
+                const res = await deleteSalesNoVentasBulk(ids);
+                if (res && res.success === false) throw new Error(res.error || 'Error desconocido');
+              }, `✅ Se eliminaron ${ids.length.toLocaleString('es-AR')} registros filtrados de Base_No_Ventas.`);
+            },
+          },
+          {
+            id: 'nv-clear-all',
+            title: 'Vaciar Base_No_Ventas completa',
+            description:
+              'Elimina absolutamente todos los registros de Base_No_Ventas (importados y manuales).',
+            disabledReason: 'Base_No_Ventas ya está vacía.',
+            count: noVentas.length,
+            tone: 'red',
+            disabled: noVentas.length === 0,
+            onExecute: async () => {
+              const ids = noVentas.map((nv) => nv.id);
+              await runCleanup(async () => {
+                const res = await deleteSalesNoVentasBulk(ids);
+                if (res && res.success === false) throw new Error(res.error || 'Error desconocido');
+              }, `✅ Base_No_Ventas vaciada (${ids.length.toLocaleString('es-AR')} registros eliminados).`);
+            },
+          },
+        ],
+      };
+    }
+
+    if (subTab === 'base_general') {
+      const hasActiveFilter =
+        search.trim() !== '' ||
+        branchFilter !== 'TODOS' ||
+        typeFilter !== 'TODOS' ||
+        showDuplicatesOnly;
+      const filteredBatchIds: string[] = Array.from(
+        new Set<string>(
+          filteredBaseGeneral
+            .map((r) => r.batchId)
+            .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        )
+      );
+      const canDeleteFiltered =
+        hasActiveFilter && filteredBatchIds.length > 0 && filteredBatchIds.length < batches.length;
+
+      return {
+        baseLabel: 'Base_General',
+        options: [
+          {
+            id: 'bg-latest-import',
+            title: 'Borrar última importación histórica Excel',
+            description: latestGeneralImport
+              ? `Elimina los ${latestGeneralImport.batchIds.length} lotes (${latestGeneralImport.rowCount.toLocaleString('es-AR')} filas) del último Excel histórico${latestGeneralImport.importedAtLabel ? ` (${latestGeneralImport.importedAtLabel})` : ''}, sin tocar cierres diarios.`
+              : 'Elimina únicamente la última importación histórica de Excel.',
+            disabledReason: 'No se encontró ninguna importación histórica de Excel en Base_General.',
+            count: latestGeneralImport?.rowCount ?? 0,
+            countLabel: 'filas',
+            tone: 'amber',
+            disabled: !latestGeneralImport,
+            onExecute: async () => {
+              if (!latestGeneralImport) return;
+              await runCleanup(async () => {
+                const res = await deleteSalesBatchesBulk(latestGeneralImport.batchIds);
+                if (res && res.success === false) throw new Error(res.error || 'Error desconocido');
+              }, `✅ Se eliminó la última importación histórica (${latestGeneralImport.rowCount.toLocaleString('es-AR')} filas de Base_General).`);
+            },
+          },
+          {
+            id: 'bg-filtered',
+            title: 'Borrar lotes filtrados actuales',
+            description:
+              'Elimina los lotes completos que corresponden a las filas filtradas actualmente en pantalla (búsqueda, local, tipo o duplicados).',
+            disabledReason:
+              'Aplicá primero un filtro (búsqueda, local, tipo o duplicados) para borrar un subconjunto de lotes.',
+            count: canDeleteFiltered ? filteredBatchIds.length : 0,
+            countLabel: 'lotes',
+            tone: 'amber',
+            disabled: !canDeleteFiltered,
+            onExecute: async () => {
+              await runCleanup(async () => {
+                const res = await deleteSalesBatchesBulk(filteredBatchIds);
+                if (res && res.success === false) throw new Error(res.error || 'Error desconocido');
+              }, `✅ Se eliminaron ${filteredBatchIds.length.toLocaleString('es-AR')} lotes filtrados de Base_General.`);
+            },
+          },
+          {
+            id: 'bg-clear-all',
+            title: 'Vaciar Base_General completa',
+            description: `Elimina todas las ventas registradas en Base_General (${batches.length.toLocaleString('es-AR')} lotes en total).`,
+            disabledReason: 'Base_General ya está vacía.',
+            count: allRows.length,
+            countLabel: 'filas',
+            tone: 'red',
+            disabled: batches.length === 0,
+            onExecute: async () => {
+              const allIds = batches.map((b) => b.id);
+              const totalRowsCount = allRows.length;
+              await runCleanup(async () => {
+                const res = await deleteSalesBatchesBulk(allIds);
+                if (res && res.success === false) throw new Error(res.error || 'Error desconocido');
+              }, `✅ Base_General vaciada (${totalRowsCount.toLocaleString('es-AR')} filas eliminadas).`);
+            },
+          },
+        ],
+      };
+    }
+
+    // base_producto
+    const hasActiveFilter =
+      search.trim() !== '' || prodSectorFilter !== 'TODOS' || prodSourceFilter !== 'TODOS';
+    const filteredManualCodes = new Set<string>();
+    filteredProducts.forEach((p) => {
+      const codeKey = p.code.toUpperCase();
+      if (persistedBaseCodeSet.has(codeKey)) {
+        filteredManualCodes.add(codeKey);
+      }
+    });
+    const canDeleteFiltered =
+      hasActiveFilter && filteredManualCodes.size > 0 && filteredManualCodes.size < baseProducto.length;
+
+    return {
+      baseLabel: 'Base_Producto',
+      footerNote:
+        'Esta limpieza afecta únicamente los registros manuales/importados guardados en Base_Producto. Nunca elimina artículos de Lista de Precios ni del Catálogo.',
+      options: [
+        {
+          id: 'bp-filtered',
+          title: 'Borrar códigos filtrados de Base_Producto',
+          description:
+            'Elimina únicamente los códigos guardados en Base_Producto que coinciden con tu búsqueda o filtros actuales.',
+          disabledReason:
+            'Aplicá un filtro de búsqueda, sector u origen que incluya códigos guardados en Base_Producto.',
+          count: canDeleteFiltered ? filteredManualCodes.size : 0,
+          countLabel: 'códigos',
+          tone: 'amber',
+          disabled: !canDeleteFiltered,
+          onExecute: async () => {
+            const remaining = baseProducto.filter(
+              (bp) => !filteredManualCodes.has(bp.code.toUpperCase())
+            );
+            const removedCount = baseProducto.length - remaining.length;
+            await runCleanup(async () => {
+              await saveSalesBaseProducto(remaining);
+            }, `✅ Se eliminaron ${removedCount.toLocaleString('es-AR')} códigos filtrados de Base_Producto.`);
+          },
+        },
+        {
+          id: 'bp-clear-all',
+          title: 'Vaciar Base_Producto manual / importada',
+          description:
+            'Borra todos los códigos cargados o importados directamente en Base_Producto, conservando intactos los artículos de Lista de Precios y Catálogo.',
+          disabledReason: 'No hay códigos manuales/importados guardados en Base_Producto.',
+          count: baseProducto.length,
+          countLabel: 'códigos',
+          tone: 'red',
+          disabled: baseProducto.length === 0,
+          onExecute: async () => {
+            const removedCount = baseProducto.length;
+            await runCleanup(async () => {
+              await saveSalesBaseProducto([]);
+            }, `✅ Base_Producto manual vaciada (${removedCount.toLocaleString('es-AR')} códigos eliminados). Lista de Precios y Catálogo quedaron intactos.`);
+          },
+        },
+      ],
+    };
+  }, [
+    subTab,
+    search,
+    branchFilter,
+    typeFilter,
+    showDuplicatesOnly,
+    prodSectorFilter,
+    prodSourceFilter,
+    filteredNoVentas,
+    noVentas,
+    latestNoVentasImport,
+    filteredBaseGeneral,
+    batches,
+    allRows.length,
+    latestGeneralImport,
+    filteredProducts,
+    persistedBaseCodeSet,
+    baseProducto,
+  ]);
 
   const handleSavePastedBaseProducto = async () => {
     if (!pasteProdText.trim()) return;
@@ -777,6 +1114,17 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
             </>
           )}
 
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowCleanupModal(true)}
+              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-300 text-red-800 text-[11px] font-bold uppercase rounded-xs flex items-center gap-1 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Limpiar / Borrar</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleExportCurrentBase}
@@ -882,22 +1230,39 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                       <td className="py-1.5 px-2 font-mono">{r.hora || '-'}</td>
                       <td className="py-1.5 px-2 font-mono">{r.horaGraf || '-'}</td>
                       <td className="py-1.5 px-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (
-                              confirm(
-                                `¿Eliminar el lote completo de esta carga (${r.local} · ${r.fecha} · comprobante ${r.factura})?`
-                              )
-                            ) {
-                              deleteSalesBatch(r.batchId);
-                            }
-                          }}
-                          className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
-                          title="Eliminar lote completo de esta carga"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {isAdmin && (
+                          confirmDeleteBatchRowId === r.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await deleteSalesBatch(r.batchId);
+                                  setConfirmDeleteBatchRowId(null);
+                                  setImportNotice(`✅ Lote eliminado (${displayLocal(r.local)} · ${r.fecha}).`);
+                                }}
+                                className="px-1.5 py-0.5 bg-red-700 hover:bg-red-800 text-white text-[9px] font-black uppercase rounded-xs cursor-pointer"
+                              >
+                                Sí
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteBatchRowId(null)}
+                                className="px-1.5 py-0.5 bg-neutral-200 hover:bg-neutral-300 text-[#18231C] text-[9px] font-bold uppercase rounded-xs cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteBatchRowId(r.id)}
+                              className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                              title="Eliminar lote completo de esta carga"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )
+                        )}
                       </td>
                     </tr>
                   );
@@ -929,7 +1294,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         </div>
       )}
 
-      {/* SUBTAB 2: BASE_NO_VENTAS (9 COLUMNAS EXACTAS) */}
+      {/* SUBTAB 2: BASE_NO_VENTAS (9 COLUMNAS EXACTAS + BORRADO ADMIN) */}
       {subTab === 'base_no_ventas' && (
         <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
           <div className="overflow-x-auto max-h-[600px]">
@@ -945,6 +1310,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                   <th className="py-2.5 px-3">ARTICULO</th>
                   <th className="py-2.5 px-3">SECTOR</th>
                   <th className="py-2.5 px-3">RAZÓN DE NO COMPRA</th>
+                  {isAdmin && <th className="py-2.5 px-2 text-right"></th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE5DC]">
@@ -959,8 +1325,49 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                     <td className="py-1.5 px-3">{nv.articulo || '-'}</td>
                     <td className="py-1.5 px-3 font-bold">{nv.sector}</td>
                     <td className="py-1.5 px-3">{nv.razon}</td>
+                    {isAdmin && (
+                      <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                        {confirmDeleteNoVentaId === nv.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteSalesNoVenta(nv.id);
+                                setConfirmDeleteNoVentaId(null);
+                              }}
+                              className="px-1.5 py-0.5 bg-red-700 hover:bg-red-800 text-white text-[9px] font-black uppercase rounded-xs cursor-pointer"
+                            >
+                              Sí
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteNoVentaId(null)}
+                              className="px-1.5 py-0.5 bg-neutral-200 hover:bg-neutral-300 text-[#18231C] text-[9px] font-bold uppercase rounded-xs cursor-pointer"
+                            >
+                              No
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteNoVentaId(nv.id)}
+                            className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                            title="Eliminar este registro de No Venta"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
+                {filteredNoVentas.length === 0 && (
+                  <tr>
+                    <td colSpan={isAdmin ? 10 : 9} className="py-10 text-center text-xs text-[#6F6860]">
+                      Todavía no hay registros en Base_No_Ventas.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -1312,6 +1719,37 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
             )}
           </div>
         </div>
+      )}
+      {/* Modal de Vista Previa de Importación (Sumar vs Reemplazar) */}
+      <SalesImportPreviewModal
+        open={Boolean(previewModalConfig)}
+        fileName={previewModalConfig?.fileName || ''}
+        baseLabel={previewModalConfig?.baseLabel || ''}
+        columns={previewModalConfig?.columns || []}
+        previewRows={previewModalConfig?.previewRows || []}
+        totalCount={previewModalConfig?.totalCount || 0}
+        existingCount={previewModalConfig?.existingCount || 0}
+        canReplaceAll={isAdmin}
+        replaceWarningNote={previewModalConfig?.replaceWarningNote}
+        isConfirming={isConfirmingImport}
+        onConfirm={handleConfirmPendingImport}
+        onCancel={() => {
+          if (!isConfirmingImport) setPendingImport(null);
+        }}
+      />
+
+      {/* Modal de Limpieza / Borrado en Lote (Solo Admin) */}
+      {isAdmin && (
+        <SalesBaseCleanupModal
+          open={showCleanupModal}
+          baseLabel={cleanupModalConfig.baseLabel}
+          isBusy={isCleaningBase}
+          options={cleanupModalConfig.options}
+          footerNote={cleanupModalConfig.footerNote}
+          onClose={() => {
+            if (!isCleaningBase) setShowCleanupModal(false);
+          }}
+        />
       )}
     </div>
   );

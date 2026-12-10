@@ -1,7 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { SalesModuleAppearanceConfig, SalesNoVentaRecord, UserSession } from '../../types';
-import { saveSalesNoVenta, saveSalesNoVentasBulk, deleteSalesNoVenta } from '../../services/firebase';
+import {
+  deleteSalesNoVenta,
+  deleteSalesNoVentasBulk,
+  saveSalesNoVenta,
+  saveSalesNoVentasBulk,
+} from '../../services/firebase';
 import {
   formatSalesLocalDisplay,
   getTodayIsoLocal,
@@ -12,6 +17,8 @@ import {
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
 import { parseNoVentasMatrix } from '../../utils/noVentasImport';
+import { isSalesBaseAdmin } from '../../utils/salesBaseMaintenance';
+import { SalesImportMode, SalesImportPreviewModal } from './SalesImportPreviewModal';
 import {
   ensureBranchOperatorSession,
   resolveActorDisplayName,
@@ -40,6 +47,12 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{
+    fileName: string;
+    records: SalesNoVentaRecord[];
+  } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const isAdmin = useMemo(() => isSalesBaseAdmin(userSession), [userSession]);
 
   const localOptions = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
@@ -139,10 +152,10 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
     if (!file) return;
     setErrorMsg(null);
     setToastMsg(null);
-    setIsImporting(true);
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      const isCsv = file.name.toLowerCase().endsWith('.csv');
+      const wb = XLSX.read(buf, { type: 'array', cellDates: !isCsv, raw: isCsv });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
       const actorName = resolveActorDisplayName(userSession, activeOperator, employees);
@@ -156,18 +169,44 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
         );
         return;
       }
-      const res = await saveSalesNoVentasBulk(records);
+      setPendingImport({ fileName: file.name, records });
+    } catch (err: any) {
+      setErrorMsg(`Error leyendo Excel: ${err?.message || String(err)}`);
+    } finally {
+      if (importFileRef.current) importFileRef.current.value = '';
+    }
+  };
+
+  const handleConfirmImport = async (mode: SalesImportMode) => {
+    if (!pendingImport) return;
+    setErrorMsg(null);
+    setToastMsg(null);
+    setIsImporting(true);
+    try {
+      const shouldReplace = mode === 'replace' && isAdmin;
+      if (shouldReplace && noVentas.length > 0) {
+        const delRes = await deleteSalesNoVentasBulk(noVentas.map((nv) => nv.id));
+        if (delRes && delRes.success === false) {
+          setErrorMsg(`Error limpiando Base_No_Ventas: ${delRes.error || 'Error desconocido'}`);
+          return;
+        }
+      }
+      const res = await saveSalesNoVentasBulk(pendingImport.records);
       if (res && res.success === false) {
         setErrorMsg(`Error importando No Ventas: ${res.error || 'Error desconocido'}`);
         return;
       }
-      setToastMsg(`✔️ Se importaron ${records.length} registros de No Venta desde Excel.`);
+      setToastMsg(
+        shouldReplace
+          ? `✔️ Base_No_Ventas reemplazada con ${pendingImport.records.length} registros desde Excel.`
+          : `✔️ Se importaron ${pendingImport.records.length} registros de No Venta desde Excel.`
+      );
+      setPendingImport(null);
       setTimeout(() => setToastMsg(null), 5000);
     } catch (err: any) {
-      setErrorMsg(`Error leyendo Excel: ${err?.message || String(err)}`);
+      setErrorMsg(`Error confirmando importación: ${err?.message || String(err)}`);
     } finally {
       setIsImporting(false);
-      if (importFileRef.current) importFileRef.current.value = '';
     }
   };
 
@@ -360,7 +399,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
                 <th className="py-2 px-3">Artículo</th>
                 <th className="py-2 px-3">Sector</th>
                 <th className="py-2 px-3">Razón</th>
-                <th className="py-2 px-2"></th>
+                {isAdmin && <th className="py-2 px-2"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECE5DC]">
@@ -381,23 +420,45 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
                       {nv.razon}
                     </span>
                   </td>
-                  <td className="py-2 px-2 text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (confirm('¿Eliminar este registro de No Venta?')) deleteSalesNoVenta(nv.id);
-                      }}
-                      className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
-                      title="Eliminar"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
+                  {isAdmin && (
+                    <td className="py-2 px-2 text-right whitespace-nowrap">
+                      {confirmDeleteId === nv.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteSalesNoVenta(nv.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="px-1.5 py-0.5 bg-red-700 hover:bg-red-800 text-white text-[9px] font-black uppercase rounded-xs cursor-pointer"
+                          >
+                            Sí
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-1.5 py-0.5 bg-neutral-200 hover:bg-neutral-300 text-[#18231C] text-[9px] font-bold uppercase rounded-xs cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(nv.id)}
+                          className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                          title="Eliminar"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
               {noVentas.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-xs text-[#6F6860]">
+                  <td colSpan={isAdmin ? 7 : 6} className="py-10 text-center text-xs text-[#6F6860]">
                     Todavía no hay registros de No Venta cargados.
                   </td>
                 </tr>
@@ -406,6 +467,31 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
           </table>
         </div>
       </div>
+
+      <SalesImportPreviewModal
+        open={Boolean(pendingImport)}
+        fileName={pendingImport?.fileName || ''}
+        baseLabel="Base_No_Ventas"
+        columns={['Fecha', 'Hora', 'Local', 'Vendedor', 'Código', 'Artículo', 'Sector', 'Razón']}
+        previewRows={(pendingImport?.records || []).slice(0, 6).map((nv) => [
+          nv.fecha,
+          nv.hora,
+          displayLocal(nv.local),
+          nv.vendedor,
+          nv.codigo || '',
+          nv.articulo || '',
+          nv.sector,
+          nv.razon,
+        ])}
+        totalCount={pendingImport?.records.length || 0}
+        existingCount={noVentas.length}
+        canReplaceAll={isAdmin}
+        isConfirming={isImporting}
+        onConfirm={handleConfirmImport}
+        onCancel={() => {
+          if (!isImporting) setPendingImport(null);
+        }}
+      />
     </div>
   );
 };

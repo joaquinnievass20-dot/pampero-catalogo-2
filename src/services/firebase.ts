@@ -7548,6 +7548,40 @@ export async function deleteSalesBatch(batchId: string): Promise<void> {
   } catch {}
 }
 
+export async function deleteSalesBatchesBulk(
+  batchIds: string[]
+): Promise<{ success: boolean; deletedCount: number; error?: string }> {
+  const uniqueIds = Array.from(new Set(batchIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return { success: true, deletedCount: 0 };
+  const idSet = new Set(uniqueIds);
+
+  try {
+    const local: SalesBatchRecord[] = JSON.parse(localStorage.getItem(SALES_BATCHES_LS_KEY) || '[]');
+    localStorage.setItem(
+      SALES_BATCHES_LS_KEY,
+      JSON.stringify(local.filter((b) => !idSet.has(b.id)))
+    );
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true, deletedCount: uniqueIds.length };
+
+  try {
+    for (let i = 0; i < uniqueIds.length; i += 250) {
+      const slice = uniqueIds.slice(i, i + 250);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((bid) => {
+        wb.delete(doc(firestoreDb, 'sales_batches', bid));
+      });
+      await wb.commit();
+    }
+    return { success: true, deletedCount: uniqueIds.length };
+  } catch (err: any) {
+    console.warn('[FIREBASE VENTA] Error eliminando batches masivos:', err?.message || err);
+    return { success: false, deletedCount: 0, error: err?.message || String(err) };
+  }
+}
+
 export function subscribeToSalesNoVentas(
   onUpdate: (items: SalesNoVentaRecord[]) => void
 ): () => void {
@@ -7658,6 +7692,40 @@ export async function deleteSalesNoVenta(id: string): Promise<void> {
   try {
     await deleteDoc(doc(firestoreDb, 'sales_no_ventas', id));
   } catch {}
+}
+
+export async function deleteSalesNoVentasBulk(
+  ids: string[]
+): Promise<{ success: boolean; deletedCount: number; error?: string }> {
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  if (uniqueIds.length === 0) return { success: true, deletedCount: 0 };
+  const idSet = new Set(uniqueIds);
+
+  try {
+    const local: SalesNoVentaRecord[] = JSON.parse(localStorage.getItem(SALES_NO_VENTAS_LS_KEY) || '[]');
+    localStorage.setItem(
+      SALES_NO_VENTAS_LS_KEY,
+      JSON.stringify(local.filter((x) => !idSet.has(x.id)))
+    );
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true, deletedCount: uniqueIds.length };
+
+  try {
+    for (let i = 0; i < uniqueIds.length; i += 250) {
+      const slice = uniqueIds.slice(i, i + 250);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((id) => {
+        wb.delete(doc(firestoreDb, 'sales_no_ventas', id));
+      });
+      await wb.commit();
+    }
+    return { success: true, deletedCount: uniqueIds.length };
+  } catch (err: any) {
+    console.warn('[FIREBASE VENTA] Error eliminando No Ventas masivas:', err?.message || err);
+    return { success: false, deletedCount: 0, error: err?.message || String(err) };
+  }
 }
 
 export function subscribeToSalesCuentaCorriente(
