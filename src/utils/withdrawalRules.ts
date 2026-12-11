@@ -29,6 +29,29 @@ export function getWithdrawalStatus(w: SalesCashWithdrawalRecord): CashWithdrawa
   return 'pendiente_entrega';
 }
 
+const normalizePersonName = (str?: string): string =>
+  normText(str)
+    .replace(/^(?:administrador\s+maestro|administradora?|encargad[oa]\s+general|encargad[oa])\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const isLikelyBranchSession = (
+  session: UserSession | null | undefined,
+  employees: EmployeeAccount[]
+): boolean => {
+  if (!session) return false;
+  if (session.isBranchAccount) return true;
+  const email = String(session.email || '').toLowerCase().trim();
+  const matched = (employees || []).find(
+    (e) =>
+      (session.id && e.id === session.id) ||
+      (email && String(e.email || '').toLowerCase().trim() === email)
+  );
+  if (matched?.isBranchAccount) return true;
+  const n = normText(session.name || session.clientData?.fullName || '');
+  return /^suc(?:\.|ursal)?\s+/.test(n);
+};
+
 export function getCurrentActorEmail(
   session: UserSession | null,
   activeOperator: string | null,
@@ -36,11 +59,20 @@ export function getCurrentActorEmail(
 ): string {
   if (!session) return '';
   if (activeOperator) {
+    const opNorm = normalizePersonName(activeOperator);
     const matched = (employees || []).find(
-      (e) => normText(e.sellerName || e.name) === normText(activeOperator)
+      (e) =>
+        !e.isBranchAccount &&
+        (normalizePersonName(e.sellerName) === opNorm ||
+          normalizePersonName(e.name) === opNorm ||
+          normText(e.email) === opNorm)
     );
     if (matched?.email) return matched.email.toLowerCase().trim();
+    if (opNorm === 'joaquin nievas') return MASTER_ADMIN_EMAIL.toLowerCase();
+    // En cuenta sucursal con operador validado, nunca devolver el email genérico de la sucursal
+    if (isLikelyBranchSession(session, employees)) return '';
   }
+  if (isLikelyBranchSession(session, employees)) return '';
   return String(session.email || '').toLowerCase().trim();
 }
 
@@ -57,7 +89,7 @@ export function isWithdrawalAdmin(
 
   if (activeOperator) {
     const opEmp = (employees || []).find(
-      (e) => normText(e.sellerName || e.name) === normText(activeOperator)
+      (e) => normalizePersonName(e.sellerName || e.name) === normalizePersonName(activeOperator)
     );
     if (opEmp && !opEmp.isBranchAccount && opEmp.sellerRole === 'admin') return true;
   }
@@ -72,7 +104,7 @@ export function isWithdrawalEncargado(
   if (!session) return false;
   if (activeOperator) {
     const opEmp = (employees || []).find(
-      (e) => normText(e.sellerName || e.name) === normText(activeOperator)
+      (e) => normalizePersonName(e.sellerName || e.name) === normalizePersonName(activeOperator)
     );
     if (opEmp && !opEmp.isBranchAccount && opEmp.sellerRole === 'encargado') return true;
   }
@@ -97,12 +129,6 @@ export function getActorWithdrawalRoleLabel(
   return 'Local';
 }
 
-const normalizePersonName = (str?: string): string =>
-  normText(str)
-    .replace(/^(?:administrador\s+maestro|administradora?|encargad[oa]\s+general|encargad[oa])\s+/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
 export function isWithdrawalAssignedToActor(
   w: SalesCashWithdrawalRecord,
   session: UserSession | null,
@@ -113,32 +139,83 @@ export function isWithdrawalAssignedToActor(
   if (!session) return false;
   if (getWithdrawalStatus(w) !== 'entregado') return false;
 
-  const actorName = normalizePersonName(resolvedActorName || activeOperator || session.name || '');
-  const actorEmail = getCurrentActorEmail(session, activeOperator, employees);
+  const isBranch = isLikelyBranchSession(session, employees);
+  // En una PC de sucursal sin colaborador validado con contraseña, nadie puede confirmar todavía
+  if (isBranch && !activeOperator) return false;
+
   const targetEmail = String(w.deliveredToEmail || '').toLowerCase().trim();
   const targetRawName = w.deliveredTo || (!w.deliveredBy ? w.responsible : '');
   const targetName = normalizePersonName(targetRawName);
 
-  // Si ambos emails existen, exigir coincidencia exacta de email (evita falsos positivos por apellido compartido)
-  if (targetEmail && actorEmail) {
-    return targetEmail === actorEmail;
-  }
+  // Construir el conjunto de nombres y emails que pertenecen inequívocamente al actor actual
+  const actorNames = new Set<string>();
+  const actorEmails = new Set<string>();
 
-  // Si el retiro tiene email asignado y el actor tiene otro email distinto o es una cuenta sin coincidencia,
-  // validar también buscando el empleado por nombre solo si no hay conflicto de email
-  if (targetEmail && !actorEmail && actorName) {
-    const matchedEmp = (employees || []).find(
-      (e) => !e.isBranchAccount && normalizePersonName(e.sellerName || e.name) === actorName
-    );
-    if (matchedEmp?.email) {
-      return matchedEmp.email.toLowerCase().trim() === targetEmail;
+  const pushName = (raw?: string) => {
+    const n = normalizePersonName(raw);
+    if (n && !/^suc(?:\.|ursal)?\s+/.test(n)) actorNames.add(n);
+  };
+  const pushEmail = (raw?: string) => {
+    const e = String(raw || '').toLowerCase().trim();
+    if (e) actorEmails.add(e);
+  };
+
+  if (activeOperator) {
+    pushName(activeOperator);
+    pushName(resolvedActorName);
+    const opNorm = normalizePersonName(activeOperator);
+    if (opNorm === 'joaquin nievas') pushEmail(MASTER_ADMIN_EMAIL);
+    (employees || []).forEach((emp) => {
+      if (emp.isBranchAccount) return;
+      if (
+        normalizePersonName(emp.sellerName) === opNorm ||
+        normalizePersonName(emp.name) === opNorm
+      ) {
+        pushName(emp.name);
+        pushName(emp.sellerName);
+        pushEmail(emp.email);
+      }
+    });
+  } else {
+    pushName(resolvedActorName);
+    pushName(session.name);
+    pushName(session.clientData?.fullName);
+    const sessEmail = String(session.email || '').toLowerCase().trim();
+    pushEmail(sessEmail);
+    if (sessEmail === MASTER_ADMIN_EMAIL.toLowerCase()) {
+      pushName('Joaquín Nievas');
     }
+    (employees || []).forEach((emp) => {
+      if (emp.isBranchAccount) return;
+      const empEmail = String(emp.email || '').toLowerCase().trim();
+      const empMatchesEmail = Boolean(sessEmail && empEmail && empEmail === sessEmail);
+      const empMatchesId = Boolean(session.id && emp.id === session.id);
+      const empMatchesName =
+        actorNames.has(normalizePersonName(emp.name)) ||
+        actorNames.has(normalizePersonName(emp.sellerName));
+      if (empMatchesEmail || empMatchesId || empMatchesName) {
+        pushName(emp.name);
+        pushName(emp.sellerName);
+        pushEmail(emp.email);
+      }
+    });
   }
 
-  // Fallback por nombre completo exacto normalizado (para registros históricos sin deliveredToEmail)
-  if (targetName && actorName) {
-    return targetName === actorName;
+  const resolvedEmail = getCurrentActorEmail(session, activeOperator, employees);
+  pushEmail(resolvedEmail);
+
+  // 1. Coincidencia exacta por email verificado del actor
+  if (targetEmail && actorEmails.has(targetEmail)) {
+    return true;
   }
+
+  // 2. Coincidencia exacta por nombre completo normalizado (resuelve casos donde un admin/encargado
+  // tiene dos emails distintos entre usuarios y empleados, o valida desde PC de sucursal sin email cargado).
+  // Exige coincidencia de nombre completo exacto para no confundir familiares (ej: Joaquín vs Gustavo Nievas).
+  if (targetName && actorNames.has(targetName)) {
+    return true;
+  }
+
   return false;
 }
 

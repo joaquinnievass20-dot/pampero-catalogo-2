@@ -812,10 +812,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     e.preventDefault();
     if (!branchForm.name?.trim()) return;
 
+    const cleanOpeningHours =
+      branchForm.openingHours?.trim() ||
+      branchForm.hours?.trim() ||
+      'Lunes a Viernes de 08:30 a 13:00 y 16:30 a 20:30, Sábados 09:00 a 13:30';
     let updated: BranchLocation[];
     if (editingBranch) {
       updated = branches.map((b) =>
-        b.id === editingBranch.id ? ({ ...b, ...branchForm } as BranchLocation) : b
+        b.id === editingBranch.id
+          ? ({
+              ...b,
+              ...branchForm,
+              openingHours: cleanOpeningHours,
+              hours: cleanOpeningHours,
+            } as BranchLocation)
+          : b
       );
     } else {
       const newBranch: BranchLocation = {
@@ -825,7 +836,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         city: branchForm.city?.trim() || 'Gran Mendoza',
         phone: branchForm.phone?.trim() || '',
         whatsappNumber: branchForm.whatsappNumber?.trim() || '',
-        openingHours: branchForm.openingHours?.trim() || 'Lunes a Viernes de 08:30 a 13:00 y 16:30 a 20:30, Sábados 09:00 a 13:30',
+        openingHours: cleanOpeningHours,
+        hours: cleanOpeningHours,
         mapUrl: branchForm.mapUrl?.trim() || '',
         isPrimary: Boolean(branchForm.isPrimary),
       };
@@ -2871,7 +2883,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       )}
                       <p className="flex items-start gap-2">
                         <Clock className="w-3.5 h-3.5 text-[#6F6860] shrink-0 mt-0.5" />
-                        <span>Horario: {b.openingHours}</span>
+                        <span>Horario: {b.openingHours || b.hours || 'Sin definir'}</span>
                       </p>
                     </div>
 
@@ -2892,7 +2904,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           type="button"
                           onClick={() => {
                             setEditingBranch(b);
-                            setBranchForm(b);
+                            setBranchForm({
+                              ...b,
+                              openingHours: b.openingHours || b.hours || '',
+                            });
                             setIsCreatingBranch(false);
                           }}
                           className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1 cursor-pointer border border-[#DCD4C9]"

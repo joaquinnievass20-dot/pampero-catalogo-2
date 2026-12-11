@@ -1471,8 +1471,11 @@ export interface RRHHCustomFieldDef {
 export interface RRHHScheduleEntry {
   date?: string; // YYYY-MM-DD
   branch: string; // 'Maipú' | 'Ciudad' | 'Luján' | 'Todas' | 'Franco'
-  startTime?: string; // HH:mm
+  startTime?: string; // HH:mm (1er turno o turno corrido)
   endTime?: string; // HH:mm
+  secondStartTime?: string; // HH:mm (2do turno si es horario cortado)
+  secondEndTime?: string; // HH:mm
+  dailyHours?: number; // Override opcional de horas efectivas para ese día
   isOffDay?: boolean;
   note?: string;
 }
@@ -1508,6 +1511,9 @@ export interface RRHHEmployeeRecord {
   assignedBranch: string; // Local asignado: 'Maipú' | 'Ciudad' | 'Luján' | 'Todas'
   scheduledStart: string; // HH:mm ej '08:30'
   scheduledEnd: string; // HH:mm ej '17:30'
+  scheduledSecondStart?: string; // HH:mm ej '16:30' (horario cortado)
+  scheduledSecondEnd?: string; // HH:mm ej '20:30' (horario cortado)
+  dailyHours?: number; // Horas diarias que trabaja el colaborador (ej: 8, 8.5, 6, 4)
   workDays?: string[]; // ej ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
   weeklySchedule?: Record<string, RRHHScheduleEntry>; // Clave: 'Lun'..'Dom'
   dateSchedules?: Record<string, RRHHScheduleEntry>; // Clave: 'YYYY-MM-DD'
@@ -1702,6 +1708,10 @@ export interface SalesCuentaCorrienteRecord {
   observaciones?: string;
   highlightColor?: 'none' | 'yellow' | 'orange' | 'red' | 'cyan' | 'green';
   linkedCrmOrderId?: string;
+  status?: 'activa' | 'anulada';
+  voidedAt?: string;
+  voidedBy?: string;
+  voidReason?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1718,6 +1728,8 @@ export interface SalesHistorialCobroRecord {
   fechaPago: string;
   fechaPagoIso: string;
   medioPago: string;
+  recordType?: 'cobro' | 'anulada';
+  voidReason?: string;
   observaciones?: string;
   settledBy?: string;
   settledAt: string;
@@ -1985,6 +1997,14 @@ export type PriceListColumnKey =
   | 'promo'
   | 'catalog';
 
+export type SyncablePriceColumnKey =
+  | 'publico'
+  | 'lista'
+  | 'lista1'
+  | 'empresa'
+  | 'empSinIva'
+  | 'mayorSinIva';
+
 export type QuoteScaleRuleType = 'A' | 'B' | 'custom';
 
 export interface PricingSectorRule {
@@ -2177,6 +2197,7 @@ export interface PricingModuleConfig {
   sectorOrder?: string[];
   hiddenSectors?: string[];
   hiddenColumns?: PriceListColumnKey[];
+  syncPriceColumn?: SyncablePriceColumnKey;
   appearance: PricingModuleAppearanceConfig;
   updatedAt?: string;
 }

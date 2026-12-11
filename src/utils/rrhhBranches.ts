@@ -185,16 +185,49 @@ export interface ParsedBranchSchedule {
   afternoonShift?: { start: string; end: string };
   fullShift: { start: string; end: string };
   saturdayShift?: { start: string; end: string };
+  saturdaySecondShift?: { start: string; end: string };
   sundayShift?: { start: string; end: string };
+  isSplitShift: boolean;
+  isSaturdaySplitShift: boolean;
+  effectiveWeekdayMinutes: number;
+  effectiveWeekdayHours: number;
+  effectiveSaturdayMinutes: number;
+  effectiveSaturdayHours: number;
 }
 
 function padHHMM(h: string, m: string): string {
   return `${String(Number(h)).padStart(2, '0')}:${String(Number(m)).padStart(2, '0')}`;
 }
 
+export function parseHHMMToMinutesSafe(hhmm?: string): number | null {
+  if (!hhmm || !hhmm.includes(':')) return null;
+  const [hStr, mStr] = hhmm.trim().split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+export function calcHHMMDurationMinutes(start?: string, end?: string): number {
+  const s = parseHHMMToMinutesSafe(start);
+  const e = parseHHMMToMinutesSafe(end);
+  if (s === null || e === null) return 0;
+  const diff = e - s;
+  return diff > 0 ? diff : 0;
+}
+
+const roundHours = (minutes: number): number => Math.round((minutes / 60) * 100) / 100;
+
+export function formatHoursLabel(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return '0 hs';
+  const hrs = Math.round((minutes / 60) * 10) / 10;
+  const text = Number.isInteger(hrs) ? String(hrs) : String(hrs).replace('.', ',');
+  return `${text} hs`;
+}
+
 function extractTimeRanges(text: string): Array<{ start: string; end: string }> {
   const ranges: Array<{ start: string; end: string }> = [];
-  const regex = /(\d{1,2})[:.](\d{2})\s*(?:a|hasta|-|–)\s*(\d{1,2})[:.](\d{2})/gi;
+  const regex = /(\d{1,2})[:.](\d{2})\s*(?:hs?\.?)?\s*(?:a|hasta|-|–)\s*(\d{1,2})[:.](\d{2})/gi;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
     ranges.push({
@@ -214,9 +247,9 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
   const norm = stripAccents(rawText);
   const openDays: string[] = [];
 
-  if (norm.includes('lunes a sabado')) {
+  if (norm.includes('lunes a sabado') || norm.includes('lun a sab')) {
     openDays.push('Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb');
-  } else if (norm.includes('lunes a domingo')) {
+  } else if (norm.includes('lunes a domingo') || norm.includes('lun a dom')) {
     openDays.push('Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom');
   } else {
     if (norm.includes('lunes') || norm.includes('lun')) openDays.push('Lun', 'Mar', 'Mié', 'Jue', 'Vie');
@@ -231,10 +264,30 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
     openDays.push('Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb');
   }
 
-  // Separar parte de semana vs sábado
-  const satSplit = rawText.split(/s[aá]bados?/i);
-  const weekdayPart = satSplit[0] || rawText;
-  const satPart = satSplit[1] || '';
+  // Separar cláusula independiente de Sábados SOLO cuando no forma parte de "Lunes a Sábados ..."
+  let weekdayPart = rawText;
+  let satPart = '';
+  const separateSatRegex = /(?:[,;|/]\s*|\.\s+|\s+y\s+)(s[aá]b(?:ados?|\.)?\b[\s\S]*)$/i;
+  const separateSatMatch = separateSatRegex.exec(rawText);
+  if (separateSatMatch && typeof separateSatMatch.index === 'number') {
+    const candidateWeekday = rawText.slice(0, separateSatMatch.index).trim();
+    const candidateSat = separateSatMatch[1].trim();
+    if (extractTimeRanges(candidateWeekday).length > 0 && extractTimeRanges(candidateSat).length > 0) {
+      weekdayPart = candidateWeekday;
+      satPart = candidateSat;
+    }
+  } else if (!/lunes?\s+(?:a|al|-|–)\s+s[aá]b/i.test(rawText)) {
+    // Fallback para textos sin coma tipo "Lun a Vie 08:30 a 13:00 Sábados 09:00 a 13:00"
+    const fallbackMatch = /\bs[aá]b(?:ados?|\.)?\b/i.exec(rawText);
+    if (fallbackMatch && typeof fallbackMatch.index === 'number' && fallbackMatch.index > 0) {
+      const candidateWeekday = rawText.slice(0, fallbackMatch.index).trim();
+      const candidateSat = rawText.slice(fallbackMatch.index).trim();
+      if (extractTimeRanges(candidateWeekday).length > 0 && extractTimeRanges(candidateSat).length > 0) {
+        weekdayPart = candidateWeekday;
+        satPart = candidateSat;
+      }
+    }
+  }
 
   const weekdayRanges = extractTimeRanges(weekdayPart);
   const satRanges = extractTimeRanges(satPart);
@@ -255,12 +308,53 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
     fullShift = weekdayRanges[0];
   }
 
-  const saturdayShift =
-    satRanges.length > 0
-      ? { start: satRanges[0].start, end: satRanges[satRanges.length - 1].end }
-      : openDays.includes('Sáb')
-        ? { start: '09:00', end: '13:30' }
-        : undefined;
+  const morningEndMin = parseHHMMToMinutesSafe(morningShift?.end);
+  const afternoonStartMin = parseHHMMToMinutesSafe(afternoonShift?.start);
+  const isSplitShift = Boolean(
+    morningShift &&
+      afternoonShift &&
+      morningEndMin !== null &&
+      afternoonStartMin !== null &&
+      afternoonStartMin > morningEndMin
+  );
+
+  const effectiveWeekdayMinutes = isSplitShift
+    ? calcHHMMDurationMinutes(morningShift?.start, morningShift?.end) +
+      calcHHMMDurationMinutes(afternoonShift?.start, afternoonShift?.end)
+    : calcHHMMDurationMinutes(fullShift.start, fullShift.end);
+
+  let saturdayShift: { start: string; end: string } | undefined;
+  let saturdaySecondShift: { start: string; end: string } | undefined;
+
+  if (satRanges.length >= 2) {
+    const s1End = parseHHMMToMinutesSafe(satRanges[0].end);
+    const s2Start = parseHHMMToMinutesSafe(satRanges[1].start);
+    if (s1End !== null && s2Start !== null && s2Start > s1End) {
+      saturdayShift = satRanges[0];
+      saturdaySecondShift = satRanges[1];
+    } else {
+      saturdayShift = { start: satRanges[0].start, end: satRanges[satRanges.length - 1].end };
+    }
+  } else if (satRanges.length === 1) {
+    saturdayShift = satRanges[0];
+  } else if (openDays.includes('Sáb')) {
+    if (norm.includes('lunes a sabado') || norm.includes('lun a sab')) {
+      // Mismo horario que lunes a viernes (incluyendo horario cortado)
+      if (isSplitShift && morningShift && afternoonShift) {
+        saturdayShift = morningShift;
+        saturdaySecondShift = afternoonShift;
+      } else {
+        saturdayShift = fullShift;
+      }
+    } else {
+      saturdayShift = { start: '09:00', end: '13:30' };
+    }
+  }
+
+  const isSaturdaySplitShift = Boolean(saturdayShift && saturdaySecondShift);
+  const effectiveSaturdayMinutes =
+    calcHHMMDurationMinutes(saturdayShift?.start, saturdayShift?.end) +
+    calcHHMMDurationMinutes(saturdaySecondShift?.start, saturdaySecondShift?.end);
 
   return {
     rawText,
@@ -269,6 +363,13 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
     afternoonShift,
     fullShift,
     saturdayShift,
+    saturdaySecondShift,
+    isSplitShift,
+    isSaturdaySplitShift,
+    effectiveWeekdayMinutes,
+    effectiveWeekdayHours: roundHours(effectiveWeekdayMinutes),
+    effectiveSaturdayMinutes,
+    effectiveSaturdayHours: roundHours(effectiveSaturdayMinutes),
   };
 }
 
@@ -280,14 +381,27 @@ export function buildWeeklyScheduleFromBranch(
   workDays: string[];
   scheduledStart: string;
   scheduledEnd: string;
+  scheduledSecondStart?: string;
+  scheduledSecondEnd?: string;
+  dailyHours: number;
 } {
   const parsed = parseBranchOpeningHours(branch);
-  const weekdayShift =
-    mode === 'morning' && parsed.morningShift
+  const useSplitFull =
+    mode === 'full' && parsed.isSplitShift && Boolean(parsed.morningShift && parsed.afternoonShift);
+
+  const primaryShift = useSplitFull
+    ? parsed.morningShift!
+    : mode === 'morning' && parsed.morningShift
       ? parsed.morningShift
       : mode === 'afternoon' && parsed.afternoonShift
         ? parsed.afternoonShift
         : parsed.fullShift;
+
+  const secondShift = useSplitFull ? parsed.afternoonShift : undefined;
+
+  const effectiveWeekdayMins =
+    calcHHMMDurationMinutes(primaryShift.start, primaryShift.end) +
+    calcHHMMDurationMinutes(secondShift?.start, secondShift?.end);
 
   const weeklySchedule: Record<string, RRHHScheduleEntry> = {};
   const allDays = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -296,17 +410,30 @@ export function buildWeeklyScheduleFromBranch(
     if (!parsed.openDays.includes(d)) {
       weeklySchedule[d] = { branch: 'Franco', isOffDay: true };
     } else if (d === 'Sáb' && parsed.saturdayShift) {
+      const useSatSplit =
+        mode === 'full' && parsed.isSaturdaySplitShift && Boolean(parsed.saturdaySecondShift);
+      const satFirst =
+        mode === 'afternoon' && parsed.saturdaySecondShift
+          ? parsed.saturdaySecondShift
+          : parsed.saturdayShift;
+      const satSecond = useSatSplit ? parsed.saturdaySecondShift : undefined;
       weeklySchedule[d] = {
         branch: branch.name,
-        startTime: parsed.saturdayShift.start,
-        endTime: parsed.saturdayShift.end,
+        startTime: satFirst.start,
+        endTime: satFirst.end,
+        ...(satSecond
+          ? { secondStartTime: satSecond.start, secondEndTime: satSecond.end }
+          : {}),
         isOffDay: false,
       };
     } else {
       weeklySchedule[d] = {
         branch: branch.name,
-        startTime: weekdayShift.start,
-        endTime: weekdayShift.end,
+        startTime: primaryShift.start,
+        endTime: primaryShift.end,
+        ...(secondShift
+          ? { secondStartTime: secondShift.start, secondEndTime: secondShift.end }
+          : {}),
         isOffDay: false,
       };
     }
@@ -315,8 +442,169 @@ export function buildWeeklyScheduleFromBranch(
   return {
     weeklySchedule,
     workDays: parsed.openDays,
-    scheduledStart: weekdayShift.start,
-    scheduledEnd: weekdayShift.end,
+    scheduledStart: primaryShift.start,
+    scheduledEnd: primaryShift.end,
+    ...(secondShift
+      ? { scheduledSecondStart: secondShift.start, scheduledSecondEnd: secondShift.end }
+      : {}),
+    dailyHours: roundHours(effectiveWeekdayMins) || 8,
+  };
+}
+
+/**
+ * Sincroniza un turno con el horario real configurado en Sucursales cuando proviene de un registro
+ * legado sin 2do turno que guardaba apertura-a-cierre corrido (ej. 08:30 a 20:30 = 12 hs en un local
+ * con horario cortado 08:30–12:30 y 16:30–20:30 = 8 hs).
+ */
+export function normalizeScheduleEntryWithBranch(
+  entry: RRHHScheduleEntry,
+  branch?: BranchLocation,
+  dayKey?: string
+): RRHHScheduleEntry {
+  const bNorm = stripAccents(entry.branch || '');
+  if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') {
+    return entry;
+  }
+  if (!branch) return entry;
+
+  const parsed = parseBranchOpeningHours(branch);
+  if (!parsed.isSplitShift || !parsed.morningShift || !parsed.afternoonShift) {
+    return entry;
+  }
+
+  // Si ya tiene 2do turno explícito, respetamos el horario guardado
+  if (entry.secondStartTime && entry.secondEndTime) {
+    return entry;
+  }
+
+  const startMin = parseHHMMToMinutesSafe(entry.startTime);
+  const endMin = parseHHMMToMinutesSafe(entry.endTime);
+  const branchOpenMin = parseHHMMToMinutesSafe(parsed.morningShift.start);
+  const branchMorningEndMin = parseHHMMToMinutesSafe(parsed.morningShift.end);
+  const branchAfternoonStartMin = parseHHMMToMinutesSafe(parsed.afternoonShift.start);
+  const branchCloseMin = parseHHMMToMinutesSafe(parsed.afternoonShift.end);
+
+  if (
+    startMin === null ||
+    endMin === null ||
+    branchOpenMin === null ||
+    branchMorningEndMin === null ||
+    branchAfternoonStartMin === null ||
+    branchCloseMin === null
+  ) {
+    return entry;
+  }
+
+  // Detecta turno legado corrido que cruza el corte de mediodía del local (ej. 08:30–20:30)
+  const spansMiddayClosure =
+    startMin <= branchMorningEndMin &&
+    endMin >= branchAfternoonStartMin &&
+    endMin - startMin >= 570; // >= 9h 30m corrido en un local con horario cortado
+
+  if (!spansMiddayClosure) {
+    return entry;
+  }
+
+  if (dayKey === 'Sáb' && parsed.saturdayShift) {
+    return {
+      ...entry,
+      startTime: parsed.saturdayShift.start,
+      endTime: parsed.saturdayShift.end,
+      secondStartTime: parsed.saturdaySecondShift?.start,
+      secondEndTime: parsed.saturdaySecondShift?.end,
+    };
+  }
+
+  return {
+    ...entry,
+    startTime: parsed.morningShift.start,
+    endTime: parsed.morningShift.end,
+    secondStartTime: parsed.afternoonShift.start,
+    secondEndTime: parsed.afternoonShift.end,
+  };
+}
+
+/**
+ * Calcula los minutos efectivos trabajados de una entrada de calendario,
+ * respetando:
+ * 1) Horario cortado (suma 1er turno + 2do turno sin contar la siesta cerrada).
+ * 2) Override puntual `entry.dailyHours` si existe.
+ * 3) `legajoDailyHours` (horas diarias configuradas por colaborador), manteniendo
+ *    correctamente los sábados/medias jornadas cuando el local abre menos horas.
+ */
+export function calcScheduleEntryMinutes(
+  entry: RRHHScheduleEntry,
+  branch?: BranchLocation,
+  legajoDailyHours?: number,
+  dayKey?: string
+): number {
+  const bNorm = stripAccents(entry.branch || '');
+  if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') return 0;
+
+  if (typeof entry.dailyHours === 'number' && Number.isFinite(entry.dailyHours) && entry.dailyHours > 0) {
+    return Math.round(entry.dailyHours * 60);
+  }
+
+  const normalized = normalizeScheduleEntryWithBranch(entry, branch, dayKey);
+  const actualMinutes =
+    calcHHMMDurationMinutes(normalized.startTime, normalized.endTime) +
+    calcHHMMDurationMinutes(normalized.secondStartTime, normalized.secondEndTime);
+
+  if (typeof legajoDailyHours === 'number' && Number.isFinite(legajoDailyHours) && legajoDailyHours > 0) {
+    const targetMins = Math.round(legajoDailyHours * 60);
+    // Si es media jornada (ej. Sábado 09:00-13:00 = 4 hs o un turno de mañana de 4 hs),
+    // no inflamos el sábado a 8 hs: tomamos el menor entre el turno real y las horas diarias.
+    if (actualMinutes > 0 && actualMinutes < targetMins) {
+      return actualMinutes;
+    }
+    return targetMins;
+  }
+
+  return actualMinutes;
+}
+
+export function formatScheduleEntryTimeRange(
+  entry: RRHHScheduleEntry,
+  branch?: BranchLocation,
+  dayKey?: string
+): string {
+  const bNorm = stripAccents(entry.branch || '');
+  if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') return '';
+  const norm = normalizeScheduleEntryWithBranch(entry, branch, dayKey);
+  if (!norm.startTime || !norm.endTime) return '';
+  if (norm.secondStartTime && norm.secondEndTime) {
+    return `${norm.startTime}–${norm.endTime} y ${norm.secondStartTime}–${norm.secondEndTime}`;
+  }
+  return `${norm.startTime}–${norm.endTime}`;
+}
+
+export function formatLegajoBaseScheduleSummary(
+  legajo: RRHHEmployeeRecord,
+  branches?: BranchLocation[]
+): {
+  rangeLabel: string;
+  hoursLabel: string;
+  effectiveDailyHours: number;
+  isSplit: boolean;
+} {
+  const configured = getConfiguredBranchList(branches);
+  const branchObj = findConfiguredBranch(legajo.assignedBranch, configured);
+  const sampleEntry: RRHHScheduleEntry = {
+    branch: legajo.assignedBranch,
+    startTime: legajo.scheduledStart,
+    endTime: legajo.scheduledEnd,
+    secondStartTime: legajo.scheduledSecondStart,
+    secondEndTime: legajo.scheduledSecondEnd,
+    isOffDay: false,
+  };
+  const normalized = normalizeScheduleEntryWithBranch(sampleEntry, branchObj, 'Lun');
+  const mins = calcScheduleEntryMinutes(normalized, branchObj, legajo.dailyHours, 'Lun');
+  const rangeLabel = formatScheduleEntryTimeRange(normalized, branchObj, 'Lun') || '08:30–17:30';
+  return {
+    rangeLabel,
+    hoursLabel: formatHoursLabel(mins),
+    effectiveDailyHours: roundHours(mins),
+    isSplit: Boolean(normalized.secondStartTime && normalized.secondEndTime),
   };
 }
 
@@ -477,10 +765,9 @@ export function getBranchScheduledCollaborators(params: {
       const resolvedB = resolveConfiguredBranchName(dateOverride.branch, list, true);
       const isOff = Boolean(dateOverride.isOffDay) || stripAccents(resolvedB) === 'franco';
       if (!isOff && branchName && branchMatches(resolvedB, branchName)) {
+        const bObj = findConfiguredBranch(resolvedB, list);
         const shiftLabel =
-          dateOverride.startTime && dateOverride.endTime
-            ? `${dateOverride.startTime}–${dateOverride.endTime}`
-            : undefined;
+          formatScheduleEntryTimeRange({ ...dateOverride, branch: resolvedB }, bObj, dayKey) || undefined;
         scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'override' });
         return;
       }
@@ -498,10 +785,9 @@ export function getBranchScheduledCollaborators(params: {
       const resolvedB = resolveConfiguredBranchName(weeklyEntry.branch, list, true);
       const isOff = Boolean(weeklyEntry.isOffDay) || stripAccents(resolvedB) === 'franco';
       if (!isOff && branchName && branchMatches(resolvedB, branchName)) {
+        const bObj = findConfiguredBranch(resolvedB, list);
         const shiftLabel =
-          weeklyEntry.startTime && weeklyEntry.endTime
-            ? `${weeklyEntry.startTime}–${weeklyEntry.endTime}`
-            : undefined;
+          formatScheduleEntryTimeRange({ ...weeklyEntry, branch: resolvedB }, bObj, dayKey) || undefined;
         scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'weekly' });
         return;
       }
@@ -537,10 +823,19 @@ export function getBranchScheduledCollaborators(params: {
           ? legajo.workDays
           : ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
       if (workDays.includes(dayKey)) {
+        const bObj = findConfiguredBranch(rawAssigned, list);
         const shiftLabel =
-          legajo?.scheduledStart && legajo?.scheduledEnd
-            ? `${legajo.scheduledStart}–${legajo.scheduledEnd}`
-            : undefined;
+          formatScheduleEntryTimeRange(
+            {
+              branch: rawAssigned,
+              startTime: legajo?.scheduledStart,
+              endTime: legajo?.scheduledEnd,
+              secondStartTime: legajo?.scheduledSecondStart,
+              secondEndTime: legajo?.scheduledSecondEnd,
+            },
+            bObj,
+            dayKey
+          ) || undefined;
         scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'default' });
         return;
       }

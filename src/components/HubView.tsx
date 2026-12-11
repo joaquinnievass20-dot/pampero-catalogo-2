@@ -1,7 +1,26 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { UserSession, ThemeConfig, InternalChatThread, PriceQuoteRecord, SalesCashWithdrawalRecord } from '../types';
+import {
+  CRMOrder,
+  CRMTask,
+  UserSession,
+  ThemeConfig,
+  InternalChatThread,
+  PriceQuoteRecord,
+  SalesCashWithdrawalRecord,
+} from '../types';
 import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History } from 'lucide-react';
-import { subscribeToFirestoreEmployees, subscribeToSalesCashWithdrawals } from '../services/firebase';
+import {
+  DEFAULT_COMPANY_COLUMNS,
+  KanbanColumnConfig,
+  getChatParticipantKey,
+  saveReadNotifications,
+  subscribeToCRMOrders,
+  subscribeToCRMTasks,
+  subscribeToFirestoreEmployees,
+  subscribeToKanbanColumns,
+  subscribeToReadNotifications,
+  subscribeToSalesCashWithdrawals,
+} from '../services/firebase';
 import { subscribeToPriceQuotes } from '../services/pricingFirebase';
 import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
@@ -18,6 +37,12 @@ import { getPendingWithdrawalsForUser } from '../utils/withdrawalHelpers';
 import { formatARS } from '../utils/salesHelpers';
 import { WithdrawalConfirmNotificationModal } from './sales/WithdrawalConfirmNotificationModal';
 import { SystemUpdatesModal } from './SystemUpdatesModal';
+import {
+  AdminManagementNotifMode,
+  HubNotificationItem,
+  buildHubNotifications,
+} from '../utils/hubNotifications';
+import { HubNotificationBell } from './HubNotificationBell';
 import {
   CURRENT_APP_VERSION,
   CURRENT_RELEASE_DATE,
@@ -102,6 +127,18 @@ export const HubView: React.FC<HubViewProps> = ({
   const [livePermTick, setLivePermTick] = useState(0);
   const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
   const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
+  const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
+  const [crmTasks, setCrmTasks] = useState<CRMTask[]>([]);
+  const [companyColumns, setCompanyColumns] = useState<KanbanColumnConfig[]>(DEFAULT_COMPANY_COLUMNS);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
+  const [adminNotifMode, setAdminNotifMode] = useState<AdminManagementNotifMode>(() => {
+    try {
+      const saved = localStorage.getItem('pampero_hub_admin_notif_mode');
+      return saved === 'all' ? 'all' : 'smart';
+    } catch {
+      return 'smart';
+    }
+  });
   const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() => hasUnseenSystemUpdate());
@@ -130,6 +167,36 @@ export const HubView: React.FC<HubViewProps> = ({
   const canSeeDashboards = hasDashboardsAccess(userSession) && Boolean(onOpenDashboards);
   const canSeeAdminPanel = hasAdminPanelAccess(userSession);
   const canSeeContacts = Boolean(onOpenContacts);
+  const isAdminSession =
+    userSession.role === 'admin' ||
+    (userSession as { type?: string }).type === 'admin' ||
+    userSession.sellerRole === 'admin';
+
+  const notifUserKey = useMemo(() => {
+    const idPart = userSession.email || userSession.id || userSession.name || 'staff';
+    return `hub_${idPart}`;
+  }, [userSession.email, userSession.id, userSession.name]);
+
+  useEffect(() => {
+    const unsubReads = subscribeToReadNotifications(notifUserKey, setReadNotifIds);
+    return () => unsubReads();
+  }, [notifUserKey]);
+
+  useEffect(() => {
+    if (!canSeeCRM) return;
+    const unsubOrders = subscribeToCRMOrders(setCrmOrders);
+    const unsubTasks = subscribeToCRMTasks(setCrmTasks);
+    const unsubCols = subscribeToKanbanColumns((cfg) => {
+      if (cfg?.companies && cfg.companies.length > 0) {
+        setCompanyColumns(cfg.companies);
+      }
+    });
+    return () => {
+      unsubOrders();
+      unsubTasks();
+      unsubCols();
+    };
+  }, [canSeeCRM]);
 
   const isQuoteApprover = useMemo(
     () => canApprovePriceQuotes(userSession, activeOperator, employees),
@@ -156,6 +223,76 @@ export const HubView: React.FC<HubViewProps> = ({
     () => myPendingWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0),
     [myPendingWithdrawals]
   );
+
+  const chatParticipantKey = useMemo(() => getChatParticipantKey(userSession), [userSession]);
+
+  const { items: hubNotifications, filteredOutRoutineCount } = useMemo(
+    () =>
+      buildHubNotifications({
+        userSession,
+        activeOperator,
+        employees,
+        pendingWithdrawals: myPendingWithdrawals,
+        pendingApprovalQuotes,
+        unreadChatThreads,
+        chatParticipantKey,
+        crmOrders,
+        crmTasks,
+        companyColumns,
+        canSeeCRM,
+        canSeePricing,
+        isQuoteApprover,
+        adminManagementMode: adminNotifMode,
+      }),
+    [
+      userSession,
+      activeOperator,
+      employees,
+      myPendingWithdrawals,
+      pendingApprovalQuotes,
+      unreadChatThreads,
+      chatParticipantKey,
+      crmOrders,
+      crmTasks,
+      companyColumns,
+      canSeeCRM,
+      canSeePricing,
+      isQuoteApprover,
+      adminNotifMode,
+    ]
+  );
+
+  const handleChangeAdminNotifMode = (mode: AdminManagementNotifMode) => {
+    setAdminNotifMode(mode);
+    try {
+      localStorage.setItem('pampero_hub_admin_notif_mode', mode);
+    } catch {}
+  };
+
+  const handleMarkHubNotifRead = async (id: string) => {
+    const next = Array.from(new Set([...readNotifIds, id]));
+    setReadNotifIds(next);
+    await saveReadNotifications(notifUserKey, next);
+  };
+
+  const handleMarkAllHubNotifsRead = async () => {
+    const next = Array.from(new Set([...readNotifIds, ...hubNotifications.map((n) => n.id)]));
+    setReadNotifIds(next);
+    await saveReadNotifications(notifUserKey, next);
+  };
+
+  const handleHubNotifAction = (item: HubNotificationItem) => {
+    if (item.actionType === 'confirm_withdrawal') {
+      setShowWithdrawalConfirmModal(true);
+    } else if (item.actionType === 'open_pricing_approvals') {
+      if (onOpenPricingApprovals) onOpenPricingApprovals();
+      else onOpenPricing?.();
+    } else if (item.actionType === 'open_chat') {
+      onOpenChat?.(item.chatThreadId);
+    } else {
+      onOpenCRM();
+    }
+  };
 
   const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
 
@@ -414,6 +551,7 @@ export const HubView: React.FC<HubViewProps> = ({
     onOpenAdmin,
     onOpenCatalog,
     unreadChatCount,
+    myPendingWithdrawals.length,
     isQuoteApprover,
     pendingApprovalQuotes.length,
     accent,
@@ -451,37 +589,37 @@ export const HubView: React.FC<HubViewProps> = ({
         style={{ backgroundColor: hubBg, color: hubText }}
         className="border-b border-black/30 px-4 sm:px-8 py-3.5 shadow-md sticky top-0 z-40 transition-colors"
       >
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             <PamperoLogo 
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
-              height={36}
+              height={34}
               navBgColor={hubBg}
               onDarkBackground={isHubDark}
             />
-            <div className={`border-l pl-3.5 hidden sm:block ${isHubDark ? 'border-white/20' : 'border-neutral-300'}`}>
-              <span className={`text-[10px] tracking-[0.25em] font-extrabold uppercase block leading-tight ${isHubDark ? 'text-amber-400' : 'text-[#B9522F]'}`}>
+            <div className={`border-l pl-3 hidden sm:block ${isHubDark ? 'border-white/20' : 'border-neutral-300'}`}>
+              <span className={`text-[10px] tracking-[0.22em] font-extrabold uppercase block leading-tight whitespace-nowrap ${isHubDark ? 'text-amber-400' : 'text-[#B9522F]'}`}>
                 {st?.hubHeaderTag || 'HUB DE TRABAJO INTERNO'}
               </span>
-              <span className={`text-xs font-medium ${isHubDark ? 'text-[#DCD4C9]/80' : 'text-[#6F6860]'}`}>
+              <span className={`text-[11px] font-medium block whitespace-nowrap ${isHubDark ? 'text-[#DCD4C9]/80' : 'text-[#6F6860]'}`}>
                 {st?.hubHeaderSub || 'Pampero Gran Mendoza · Sistema Operativo'}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3.5 flex-wrap justify-end">
+          <div className="flex items-center gap-2 flex-wrap lg:flex-nowrap justify-end">
             <CustomActionButtonsBar
               buttons={theme?.hubCustomButtons}
               fallbackWhatsapp={theme?.whatsappNumber}
               onDarkBackground={isHubDark}
               compact={true}
             />
-            <div className="flex items-center gap-2 text-right">
-              <div className="hidden md:block">
-                <p className={`text-xs font-bold leading-tight ${isHubDark ? 'text-white' : 'text-[#18231C]'}`}>
+            <div className="flex items-center gap-2 text-right shrink-0">
+              <div className="hidden xl:block">
+                <p className={`text-xs font-bold leading-tight whitespace-nowrap ${isHubDark ? 'text-white' : 'text-[#18231C]'}`}>
                   {operatorName}
                 </p>
-                <p className={`text-[10px] ${isHubDark ? 'text-neutral-300' : 'text-[#6F6860]'}`}>
+                <p className={`text-[10px] whitespace-nowrap ${isHubDark ? 'text-neutral-300' : 'text-[#6F6860]'}`}>
                   {userSession.role === 'admin'
                     ? (st?.hubRoleAdminText || 'Super Administrador')
                     : userSession.sellerRole === 'encargado'
@@ -491,7 +629,7 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
               <div
                 style={{ backgroundColor: `${accent}25`, borderColor: accent }}
-                className="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-black text-amber-300"
+                className="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-black text-amber-300 shrink-0"
               >
                 {userSession.role === 'admin' ? (
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
@@ -501,15 +639,27 @@ export const HubView: React.FC<HubViewProps> = ({
               </div>
             </div>
 
+            <HubNotificationBell
+              items={hubNotifications}
+              readIds={readNotifIds}
+              isAdmin={isAdminSession}
+              adminMode={adminNotifMode}
+              filteredOutRoutineCount={filteredOutRoutineCount}
+              onChangeAdminMode={handleChangeAdminNotifMode}
+              onMarkRead={handleMarkHubNotifRead}
+              onMarkAllRead={handleMarkAllHubNotifsRead}
+              onAction={handleHubNotifAction}
+            />
+
             <button
               type="button"
               onClick={() => setShowUpdatesModal(true)}
-              className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-[#FDB813]/15 hover:bg-[#FDB813]/25 text-[#FDB813] text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border border-[#FDB813]/40"
+              className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-[#FDB813]/15 hover:bg-[#FDB813]/25 text-[#FDB813] text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border border-[#FDB813]/40 whitespace-nowrap shrink-0"
               title={`Actualización ${CURRENT_APP_VERSION} (${CURRENT_RELEASE_DATE}) · Ver novedades`}
             >
               <History className="w-3.5 h-3.5 shrink-0" />
               <span className="font-mono">{CURRENT_APP_VERSION}</span>
-              <span className="hidden lg:inline text-[10px] opacity-90">· Novedades</span>
+              <span className="hidden xl:inline text-[10px] opacity-90">· Novedades</span>
               {hasUnseenUpdate && (
                 <span className="w-2 h-2 rounded-full bg-[#FDB813] animate-pulse shrink-0" />
               )}
@@ -519,10 +669,10 @@ export const HubView: React.FC<HubViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenChat()}
-                className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer border border-white/20"
+                className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer border border-white/20 whitespace-nowrap shrink-0"
                 title={st?.chatTitle || 'Abrir Chat Interno'}
               >
-                <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+                <MessageSquare className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span className="hidden sm:inline">{st?.chatNavBtnText || 'Chat'}</span>
                 {unreadChatCount > 0 && (
                   <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-black tabular-nums animate-pulse">
@@ -536,10 +686,10 @@ export const HubView: React.FC<HubViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenProfile}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer border border-white/20"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer border border-white/20 whitespace-nowrap shrink-0"
                 title="Mi Perfil & Seguridad (2FA)"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-300" />
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span className="hidden sm:inline">Seguridad 2FA</span>
               </button>
             )}
@@ -547,10 +697,10 @@ export const HubView: React.FC<HubViewProps> = ({
             <button
               type="button"
               onClick={onLogout}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-white/10 hover:bg-red-900/60 hover:text-white text-neutral-300 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-white/10 hover:bg-red-900/60 hover:text-white text-neutral-300 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap shrink-0"
               title="Cerrar sesión"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">{st?.hubLogoutBtnText || 'Salir'}</span>
             </button>
           </div>

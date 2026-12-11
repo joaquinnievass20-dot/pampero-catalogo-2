@@ -7,6 +7,7 @@ import {
   PricingSectorRule,
   PricingSupplier,
   Product,
+  SyncablePriceColumnKey,
   UserSession,
 } from '../../types';
 import {
@@ -19,10 +20,14 @@ import {
   exportPriceListToExcel,
   formatArs,
   getOrderedPriceSectors,
+  getSyncedItemPrice,
+  getSyncPriceColumnMeta,
   inferSectorFromCatalogProduct,
   parseWorkbookToPriceListItems,
   PRICE_LIST_COLUMN_DEFS,
   recalculatePriceListItem,
+  resolveSyncPriceColumn,
+  SYNCABLE_PRICE_COLUMNS,
 } from '../../utils/pricingEngine';
 import {
   deletePriceListItem,
@@ -30,6 +35,7 @@ import {
   savePriceListItemsBatch,
   savePriceSupplier,
   savePricingModuleConfig,
+  syncPriceListItemsToSalesBase,
 } from '../../services/pricingFirebase';
 import { QuickPriceLookupPanel } from './QuickPriceLookupPanel';
 import {
@@ -437,21 +443,44 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     }
   };
 
+  const syncPriceColumn = useMemo(() => resolveSyncPriceColumn(config), [config]);
+  const syncColMeta = useMemo(() => getSyncPriceColumnMeta(syncPriceColumn), [syncPriceColumn]);
+
+  const handleChangeSyncPriceColumn = async (nextCol: SyncablePriceColumnKey) => {
+    if (!canEditPrices || nextCol === syncPriceColumn) return;
+    const nextHiddenCols = (config.hiddenColumns || []).filter((k) => k !== nextCol);
+    const res = await savePricingModuleConfig({
+      ...config,
+      syncPriceColumn: nextCol,
+      hiddenColumns: nextHiddenCols,
+    });
+    if (res.success) {
+      const nextMeta = getSyncPriceColumnMeta(nextCol);
+      syncPriceListItemsToSalesBase(priceItems, nextCol).catch(() => {});
+      notify(
+        `Columna sincronizada cambiada a "${nextMeta.label}". Ventas/Base_Producto actualizada; usá "Sync ${nextMeta.shortLabel} → Catálogo" para actualizar el Catálogo Público.`
+      );
+    } else {
+      notify(`Error guardando columna sincronizada: ${res.error}`);
+    }
+  };
+
   // Single & Bulk Catalog Activation / Deactivation (direct from Panel de Control Price Lists)
   const handleToggleSingleCatalog = (item: PriceListItem) => {
     if (!canEditPrices) return;
     const existing = catalogByCode.get((item.code || '').trim().toUpperCase());
     const currentlyActive = Boolean(existing && existing.inStock !== false);
     const { updatedProducts, createdCount, activatedCount, deactivatedCount } =
-      applyCatalogActivationToProducts([item], !currentlyActive, products);
+      applyCatalogActivationToProducts([item], !currentlyActive, products, syncPriceColumn);
     onSyncCatalogProducts(updatedProducts);
+    const syncedVal = getSyncedItemPrice(item, syncPriceColumn);
 
     if (createdCount > 0) {
       notify(
-        `"${item.code} - ${item.name}" publicado y activado en el Catálogo Público ($${item.lista.toLocaleString('es-AR')}).`
+        `"${item.code} - ${item.name}" publicado y activado en el Catálogo Público (${syncColMeta.label}: $${syncedVal.toLocaleString('es-AR')}).`
       );
     } else if (activatedCount > 0) {
-      notify(`"${item.code}" reactivado en el Catálogo Público con Precio Lista actualizado.`);
+      notify(`"${item.code}" reactivado en el Catálogo Público con ${syncColMeta.label} actualizado.`);
     } else if (deactivatedCount > 0) {
       notify(`"${item.code}" desactivado del Catálogo Público (oculto para clientes).`);
     }
@@ -462,7 +491,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     const targets = priceItems.filter((it) => selectedIds.has(it.id));
     if (targets.length === 0) return;
     const { updatedProducts, createdCount, activatedCount, deactivatedCount } =
-      applyCatalogActivationToProducts(targets, activate, products);
+      applyCatalogActivationToProducts(targets, activate, products, syncPriceColumn);
     onSyncCatalogProducts(updatedProducts);
     setSelectedIds(new Set());
 
@@ -472,7 +501,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
       if (createdCount > 0) parts.push(`${createdCount} publicados nuevos`);
       notify(
         parts.length > 0
-          ? `Catálogo actualizado: ${parts.join(' y ')} (solo Precio Lista).`
+          ? `Catálogo actualizado: ${parts.join(' y ')} (columna sincronizada: ${syncColMeta.label}).`
           : 'Los artículos seleccionados ya estaban activos en el Catálogo.'
       );
     } else {
@@ -810,7 +839,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
   };
 
   const handleOpenCatalogSync = () => {
-    const matches = buildCatalogPriceSyncPreview(priceItems, products);
+    const matches = buildCatalogPriceSyncPreview(priceItems, products, syncPriceColumn);
     setSyncMatches(matches);
     setShowSyncModal(true);
   };
@@ -819,14 +848,14 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     const changed = syncMatches.filter((m) => m.changed);
     if (changed.length === 0) {
       setShowSyncModal(false);
-      notify('El Catálogo Público ya tiene los mismos Precios Lista que tus listas.');
+      notify(`El Catálogo Público ya tiene los mismos precios (${syncColMeta.label}) que tus listas.`);
       return;
     }
     const updatedProducts = applyListPricesToCatalogProducts(changed, products);
     onSyncCatalogProducts(updatedProducts);
     setShowSyncModal(false);
     notify(
-      `Sincronizado: se actualizó ÚNICAMENTE el Precio Lista de ${changed.length} artículos en el Catálogo Público.`
+      `Sincronizado: se actualizó el precio (${syncColMeta.label}) de ${changed.length} artículos en el Catálogo Público.`
     );
   };
 
@@ -844,27 +873,57 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     selectedSector === 'LIQ_CALZADO' ||
     Boolean(activeSectorRule?.isLiquidacion);
 
+  const getPriceCellClass = (colKey: SyncablePriceColumnKey, fallbackClass: string) =>
+    colKey === syncPriceColumn
+      ? 'bg-emerald-100/85 border-x-2 border-emerald-400/80 font-black text-emerald-950'
+      : fallbackClass;
+
   const renderColumnHeader = (
     colKey: PriceListColumnKey,
     label: string,
     extraClass = ''
-  ) => (
-    <th className={`py-2.5 px-2.5 group whitespace-nowrap ${extraClass}`}>
-      <div className={`inline-flex items-center gap-1 ${extraClass.includes('text-right') ? 'justify-end w-full' : extraClass.includes('text-center') ? 'justify-center w-full' : ''}`}>
-        <span>{label}</span>
-        {canEditPrices && (
-          <button
-            type="button"
-            onClick={() => toggleColumnVisibility(colKey)}
-            title={`Ocultar columna "${label}"`}
-            className="opacity-40 group-hover:opacity-100 hover:text-[#FDB813] transition-opacity cursor-pointer p-0.5"
-          >
-            <EyeOff className="w-3 h-3" />
-          </button>
-        )}
-      </div>
-    </th>
-  );
+  ) => {
+    const isSyncedCol = colKey === syncPriceColumn;
+    return (
+      <th
+        className={`py-2.5 px-2.5 group whitespace-nowrap ${
+          isSyncedCol
+            ? 'bg-emerald-900 text-[#FDB813] border-x-2 border-emerald-400'
+            : ''
+        } ${extraClass}`}
+      >
+        <div
+          className={`flex flex-col ${
+            extraClass.includes('text-right')
+              ? 'items-end'
+              : extraClass.includes('text-center')
+                ? 'items-center'
+                : 'items-start'
+          }`}
+        >
+          <div className="inline-flex items-center gap-1">
+            <span>{label}</span>
+            {canEditPrices && !isSyncedCol && (
+              <button
+                type="button"
+                onClick={() => toggleColumnVisibility(colKey)}
+                title={`Ocultar columna "${label}"`}
+                className="opacity-40 group-hover:opacity-100 hover:text-[#FDB813] transition-opacity cursor-pointer p-0.5"
+              >
+                <EyeOff className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+          {isSyncedCol && (
+            <span className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xs bg-emerald-400/20 border border-emerald-300/60 text-[8px] font-black uppercase tracking-wider text-emerald-100">
+              <RefreshCw className="w-2.5 h-2.5 text-[#FDB813]" />
+              <span>Sincronizada</span>
+            </span>
+          )}
+        </div>
+      </th>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -892,7 +951,8 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
               {hiddenItemsCount > 0 ? ` · ${hiddenItemsCount} ocultos` : ''})
             </h2>
             <p className="text-xs text-[#6F6860]">
-              Fórmulas automáticas por rubro, gestión de hojas y columnas estilo Excel, y sincronización de <strong>PRECIO LISTA</strong> hacia el Catálogo Público.
+              Fórmulas automáticas por rubro, gestión de hojas y columnas estilo Excel, y sincronización de la columna{' '}
+              <strong className="text-emerald-900">{syncColMeta.label}</strong> hacia Catálogo y Ventas.
             </p>
           </div>
 
@@ -940,7 +1000,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   className="px-3 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-400 text-amber-950 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  Sync Precio Lista → Catálogo
+                  Sync {syncColMeta.shortLabel} → Catálogo
                 </button>
 
                 <button
@@ -1174,12 +1234,22 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                 <div className="p-2 max-h-72 overflow-y-auto divide-y divide-[#DCD4C9]/50 text-xs">
                   {availableColumns.map((col) => {
                     const checked = !hiddenColsSet.has(col.key);
+                    const isSyncedCol = col.key === syncPriceColumn;
                     return (
                       <label
                         key={col.key}
-                        className="flex items-center justify-between py-1.5 px-1.5 hover:bg-[#FAF8F5] cursor-pointer"
+                        className={`flex items-center justify-between py-1.5 px-1.5 cursor-pointer ${
+                          isSyncedCol ? 'bg-emerald-50/80' : 'hover:bg-[#FAF8F5]'
+                        }`}
                       >
-                        <span className="font-semibold text-[#18231C]">{col.label}</span>
+                        <span className="font-semibold text-[#18231C] flex items-center gap-1.5">
+                          <span>{col.label}</span>
+                          {isSyncedCol && (
+                            <span className="px-1 py-0.2 bg-emerald-900 text-[#FDB813] rounded-xs text-[9px] font-black uppercase">
+                              Sync
+                            </span>
+                          )}
+                        </span>
                         <input
                           type="checkbox"
                           checked={checked}
@@ -1317,6 +1387,45 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
         style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
         className="rounded-xs border overflow-hidden"
       >
+        {/* Referencia visual y selector de columna sincronizada */}
+        <div className="px-3.5 py-2.5 bg-emerald-50/95 border-b border-emerald-300/80 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-emerald-950">
+            <span
+              aria-hidden="true"
+              className="w-4 h-4 rounded-xs bg-emerald-200 border-2 border-emerald-600 shrink-0 inline-block"
+            />
+            <span className="font-bold">Columna pintada = Precio sincronizado con Catálogo y Ventas:</span>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-emerald-900 text-[#FDB813] text-[10px] font-black uppercase tracking-wider">
+              <RefreshCw className="w-3 h-3" />
+              <span>{syncColMeta.label}</span>
+            </span>
+          </div>
+
+          {canEditPrices && (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="pricing-sync-column-select"
+                className="text-[11px] font-black uppercase tracking-wider text-emerald-900 whitespace-nowrap"
+              >
+                Tomar precio desde:
+              </label>
+              <select
+                id="pricing-sync-column-select"
+                aria-label="Columna de precio sincronizada"
+                value={syncPriceColumn}
+                onChange={(e) => handleChangeSyncPriceColumn(e.target.value as SyncablePriceColumnKey)}
+                className="px-2.5 py-1.5 bg-white border-2 border-emerald-700 rounded-xs text-xs font-black text-emerald-950 cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+              >
+                {SYNCABLE_PRICE_COLUMNS.map((col) => (
+                  <option key={col.key} value={col.key}>
+                    {col.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
         {filteredItems.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <FileSpreadsheet className="w-10 h-10 text-[#B9522F] mx-auto" />
@@ -1384,8 +1493,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   {isTransnetView && isColVisible('transnet_gt250') &&
                     renderColumnHeader('transnet_gt250', 'U$S >250', 'text-right')}
                   {isColVisible('publico') && renderColumnHeader('publico', 'Público', 'text-right')}
-                  {isColVisible('lista') &&
-                    renderColumnHeader('lista', 'Lista (Catálogo)', 'text-right text-[#FDB813]')}
+                  {isColVisible('lista') && renderColumnHeader('lista', 'Lista', 'text-right')}
                   {isColVisible('lista1') && renderColumnHeader('lista1', 'Lista 1 (+8%)', 'text-right')}
                   {isColVisible('empresa') && renderColumnHeader('empresa', 'Empresa', 'text-right')}
                   {isColVisible('empSinIva') && renderColumnHeader('empSinIva', 'Emp s/IVA', 'text-right')}
@@ -1477,32 +1585,62 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                         </td>
                       )}
                       {isColVisible('publico') && (
-                        <td className="py-2 px-2.5 text-right font-mono tabular-nums">
+                        <td
+                          className={`py-2 px-2.5 text-right font-mono tabular-nums ${getPriceCellClass(
+                            'publico',
+                            'text-[#18231C]'
+                          )}`}
+                        >
                           {formatArs(item.publico)}
                         </td>
                       )}
                       {isColVisible('lista') && (
-                        <td className="py-2 px-2.5 text-right font-mono font-black text-[#18231C] tabular-nums bg-emerald-50/40">
+                        <td
+                          className={`py-2 px-2.5 text-right font-mono tabular-nums ${getPriceCellClass(
+                            'lista',
+                            'font-semibold text-[#18231C]'
+                          )}`}
+                        >
                           {formatArs(item.lista)}
                         </td>
                       )}
                       {isColVisible('lista1') && (
-                        <td className="py-2 px-2.5 text-right font-mono text-[#4A453F] tabular-nums">
+                        <td
+                          className={`py-2 px-2.5 text-right font-mono tabular-nums ${getPriceCellClass(
+                            'lista1',
+                            'text-[#4A453F]'
+                          )}`}
+                        >
                           {formatArs(item.lista1)}
                         </td>
                       )}
                       {isColVisible('empresa') && (
-                        <td className="py-2 px-2.5 text-right font-mono tabular-nums">
+                        <td
+                          className={`py-2 px-2.5 text-right font-mono tabular-nums ${getPriceCellClass(
+                            'empresa',
+                            'text-[#18231C]'
+                          )}`}
+                        >
                           {formatArs(item.empresa)}
                         </td>
                       )}
                       {isColVisible('empSinIva') && (
-                        <td className="py-2 px-2.5 text-right font-mono font-bold text-blue-800 tabular-nums">
+                        <td
+                          className={`py-2 px-2.5 text-right font-mono tabular-nums ${getPriceCellClass(
+                            'empSinIva',
+                            'font-bold text-blue-800'
+                          )}`}
+                        >
                           {formatArs(item.empSinIva)}
                         </td>
                       )}
                       {isColVisible('mayorSinIva') && (
-                        <td className="py-2 px-2.5 text-right font-mono text-[#6F6860] tabular-nums">
+                        <td
+                          className={`py-2 px-2.5 text-right font-mono tabular-nums ${getPriceCellClass(
+                            'mayorSinIva',
+                            'text-[#6F6860]'
+                          )}`}
+                        >
                           {formatArs(item.mayorSinIva)}
                         </td>
                       )}
@@ -2081,63 +2219,123 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   </div>
                 )}
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Público ($)</label>
+                  <label
+                    className={`block text-[10px] font-bold uppercase mb-1 ${
+                      syncPriceColumn === 'publico' ? 'text-emerald-800' : 'text-[#6F6860]'
+                    }`}
+                  >
+                    Público ($){syncPriceColumn === 'publico' ? ' · Sincronizada' : ''}
+                  </label>
                   <input
                     type="number"
                     disabled={editingItem.useAutoFormula}
                     value={editingItem.publico}
                     onChange={(e) => handleEditFormChange({ publico: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs font-mono font-bold disabled:opacity-75"
+                    className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-75 ${
+                      syncPriceColumn === 'publico'
+                        ? 'bg-emerald-50 border-2 border-emerald-500 font-black text-emerald-950'
+                        : 'bg-[#FAF8F5] border border-[#DCD4C9] font-bold'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-emerald-800 mb-1">Precio Lista (Catálogo)</label>
+                  <label
+                    className={`block text-[10px] font-bold uppercase mb-1 ${
+                      syncPriceColumn === 'lista' ? 'text-emerald-800' : 'text-[#6F6860]'
+                    }`}
+                  >
+                    Precio Lista{syncPriceColumn === 'lista' ? ' · Sincronizada' : ''}
+                  </label>
                   <input
                     type="number"
                     disabled={editingItem.useAutoFormula}
                     value={editingItem.lista}
                     onChange={(e) => handleEditFormChange({ lista: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-emerald-50 border border-emerald-400 rounded-xs font-mono font-black disabled:opacity-75"
+                    className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-75 ${
+                      syncPriceColumn === 'lista'
+                        ? 'bg-emerald-50 border-2 border-emerald-500 font-black text-emerald-950'
+                        : 'bg-[#FAF8F5] border border-[#DCD4C9] font-bold'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Lista 1 (+8%)</label>
+                  <label
+                    className={`block text-[10px] font-bold uppercase mb-1 ${
+                      syncPriceColumn === 'lista1' ? 'text-emerald-800' : 'text-[#6F6860]'
+                    }`}
+                  >
+                    Lista 1 (+8%){syncPriceColumn === 'lista1' ? ' · Sincronizada' : ''}
+                  </label>
                   <input
                     type="number"
                     disabled={editingItem.useAutoFormula}
                     value={editingItem.lista1}
                     onChange={(e) => handleEditFormChange({ lista1: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs font-mono font-bold disabled:opacity-75"
+                    className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-75 ${
+                      syncPriceColumn === 'lista1'
+                        ? 'bg-emerald-50 border-2 border-emerald-500 font-black text-emerald-950'
+                        : 'bg-[#FAF8F5] border border-[#DCD4C9] font-bold'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Empresa c/IVA</label>
+                  <label
+                    className={`block text-[10px] font-bold uppercase mb-1 ${
+                      syncPriceColumn === 'empresa' ? 'text-emerald-800' : 'text-[#6F6860]'
+                    }`}
+                  >
+                    Empresa c/IVA{syncPriceColumn === 'empresa' ? ' · Sincronizada' : ''}
+                  </label>
                   <input
                     type="number"
                     disabled={editingItem.useAutoFormula}
                     value={editingItem.empresa}
                     onChange={(e) => handleEditFormChange({ empresa: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs font-mono font-bold disabled:opacity-75"
+                    className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-75 ${
+                      syncPriceColumn === 'empresa'
+                        ? 'bg-emerald-50 border-2 border-emerald-500 font-black text-emerald-950'
+                        : 'bg-[#FAF8F5] border border-[#DCD4C9] font-bold'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-blue-800 mb-1">Emp s/IVA</label>
+                  <label
+                    className={`block text-[10px] font-bold uppercase mb-1 ${
+                      syncPriceColumn === 'empSinIva' ? 'text-emerald-800' : 'text-blue-800'
+                    }`}
+                  >
+                    Emp s/IVA{syncPriceColumn === 'empSinIva' ? ' · Sincronizada' : ''}
+                  </label>
                   <input
                     type="number"
                     disabled={editingItem.useAutoFormula}
                     value={editingItem.empSinIva}
                     onChange={(e) => handleEditFormChange({ empSinIva: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-blue-50 border border-blue-200 rounded-xs font-mono font-bold disabled:opacity-75"
+                    className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-75 ${
+                      syncPriceColumn === 'empSinIva'
+                        ? 'bg-emerald-50 border-2 border-emerald-500 font-black text-emerald-950'
+                        : 'bg-blue-50 border border-blue-200 font-bold'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Mayor s/IVA</label>
+                  <label
+                    className={`block text-[10px] font-bold uppercase mb-1 ${
+                      syncPriceColumn === 'mayorSinIva' ? 'text-emerald-800' : 'text-[#6F6860]'
+                    }`}
+                  >
+                    Mayor s/IVA{syncPriceColumn === 'mayorSinIva' ? ' · Sincronizada' : ''}
+                  </label>
                   <input
                     type="number"
                     disabled={editingItem.useAutoFormula}
                     value={editingItem.mayorSinIva}
                     onChange={(e) => handleEditFormChange({ mayorSinIva: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs font-mono font-bold disabled:opacity-75"
+                    className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-75 ${
+                      syncPriceColumn === 'mayorSinIva'
+                        ? 'bg-emerald-50 border-2 border-emerald-500 font-black text-emerald-950'
+                        : 'bg-[#FAF8F5] border border-[#DCD4C9] font-bold'
+                    }`}
                   />
                 </div>
               </div>
@@ -2170,7 +2368,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
               <div className="flex items-center gap-2">
                 <ShoppingBag className="w-4 h-4 text-[#FDB813]" />
                 <span className="text-xs font-black uppercase tracking-wider">
-                  Sincronizar Precio Lista → Catálogo Público
+                  Sincronizar {syncColMeta.label} → Catálogo Público
                 </span>
               </div>
               <button type="button" onClick={() => setShowSyncModal(false)} className="cursor-pointer">
@@ -2179,8 +2377,8 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
             </div>
 
             <div className="p-4 space-y-3 text-xs">
-              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs text-amber-950 font-semibold">
-                Regla de privacidad comercial: al Catálogo Público se envía <strong>ÚNICAMENTE el Precio Lista</strong> (nunca se publican costos, precios empresa, márgenes ni artículos ocultos).
+              <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xs text-emerald-950 font-semibold">
+                Columna sincronizada activa: <strong>{syncColMeta.label}</strong>. Al Catálogo Público se envía únicamente el precio de esa columna (nunca costos internos ni artículos ocultos).
               </div>
 
               {syncMatches.length === 0 ? (
@@ -2194,9 +2392,9 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                       <tr>
                         <th className="p-2">Código</th>
                         <th className="p-2">Producto Catálogo</th>
-                        <th className="p-2 text-right">Lista Actual Catálogo</th>
+                        <th className="p-2 text-right">Precio Actual Catálogo</th>
                         <th className="p-2 text-center"></th>
-                        <th className="p-2 text-right">Nuevo Precio Lista</th>
+                        <th className="p-2 text-right">Nuevo ({syncColMeta.shortLabel})</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#DCD4C9]">
@@ -2231,7 +2429,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
 
             <div className="p-4 bg-[#FAF8F5] border-t border-[#DCD4C9] flex items-center justify-between">
               <span className="text-xs text-[#6F6860] font-semibold">
-                {syncMatches.filter((m) => m.changed).length} productos con cambio de Precio Lista (de {syncMatches.length} vinculados).
+                {syncMatches.filter((m) => m.changed).length} productos con cambio en {syncColMeta.label} (de {syncMatches.length} vinculados).
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -2247,7 +2445,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   disabled={syncMatches.filter((m) => m.changed).length === 0}
                   className="px-4 py-2 bg-[#18231C] text-[#FDB813] rounded-xs text-xs font-black uppercase cursor-pointer disabled:opacity-40"
                 >
-                  Sincronizar Precio Lista Ahora
+                  Sincronizar {syncColMeta.shortLabel} Ahora
                 </button>
               </div>
             </div>

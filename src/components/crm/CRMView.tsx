@@ -132,6 +132,11 @@ import {
   resolveActorDisplayName,
 } from '../../utils/staffHelpers';
 import { formatOperatorIdleTimeoutLabel } from '../../utils/branchOperatorTimeout';
+import {
+  AdminManagementNotifMode,
+  isArrivedAtBranchColumn,
+  isCompletedOrderColumn,
+} from '../../utils/hubNotifications';
 
 interface CRMTabErrorBoundaryProps {
   tabKey: string;
@@ -574,6 +579,29 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const [boardSubTab, setBoardSubTab] = useState<'active' | 'history'>('active');
   const [showNewOrderModal, setShowNewOrderModal] = useState(false);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
+  const [adminNotifMode, setAdminNotifMode] = useState<AdminManagementNotifMode>(() => {
+    try {
+      const saved = localStorage.getItem('pampero_hub_admin_notif_mode');
+      return saved === 'all' ? 'all' : 'smart';
+    } catch {
+      return 'smart';
+    }
+  });
+  const isCrmAdminUser =
+    userSession.role === 'admin' ||
+    (userSession as { type?: string }).type === 'admin' ||
+    userSession.sellerRole === 'admin';
+  const handleToggleAdminNotifMode = () => {
+    setAdminNotifMode((prev) => {
+      const next: AdminManagementNotifMode = prev === 'smart' ? 'all' : 'smart';
+      try {
+        localStorage.setItem('pampero_hub_admin_notif_mode', next);
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [viewingOrder, setViewingOrder] = useState<CRMOrder | null>(null);
   const [quickPaidChecked, setQuickPaidChecked] = useState(false);
@@ -1075,9 +1103,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
     return scopedOrdersForNotif.filter((o) => Boolean(o.blockReason) && !o.archivedToHistory && !isDeliveredArchiveCol(resolveOrderColumnId(o))).length;
   }, [scopedOrdersForNotif, notifSettings, resolveOrderColumnId, isDeliveredArchiveCol]);
 
-  const crmNotifications: CRMNotificationItem[] = React.useMemo(() => {
+  const { crmNotifications, filteredOutRoutineCount } = React.useMemo(() => {
     const todayIso = new Date().toISOString().split('T')[0];
     const items: CRMNotificationItem[] = [];
+    const useSmartAdminFilter = isCrmAdminUser && adminNotifMode === 'smart';
+    let routineHidden = 0;
+    const nowMs = Date.now();
+    const DAY_MS = 24 * 60 * 60 * 1000;
 
     // 1. Recordatorios de observaciones (Seguimiento Empresas)
     scopedOrdersForNotif
@@ -1142,18 +1174,55 @@ export const CRMView: React.FC<CRMViewProps> = ({
         });
     }
 
+    // 3B. Hitos clave: Llegó al local / En local & Completados recientes (últimos 3 días)
+    scopedOrdersForNotif.forEach((o) => {
+      if (o.archivedToHistory) return;
+      const colId = resolveOrderColumnId(o);
+      if (colId === 'cancelado') return;
+      const colLabel = fixUtf8Encoding(companyColumns.find((c) => c.id === colId)?.label || colId);
+      const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
+      const branchLabel = fixUtf8Encoding(resolveConfiguredBranch(o.branch, false));
+
+      if (isArrivedAtBranchColumn(colId, colLabel)) {
+        items.push({
+          id: `arrived-branch-${o.id}-${colId}`,
+          category: 'arrived_branch',
+          title: `${fixUtf8Encoding(o.clientName)} (${code})`,
+          subtitle: `Ya llegó a ${branchLabel} ("${colLabel}")`,
+          meta: `${o.totalUnits || 0} prendas · Vendedor: ${o.seller || 'Sin asignar'}`,
+          badgeText: 'En local',
+          badgeClass: 'bg-teal-50 border-teal-300 text-teal-900',
+          order: o,
+        });
+      } else if (isCompletedOrderColumn(colId, colLabel)) {
+        const refTs = new Date(o.updatedAt || o.date || 0).getTime();
+        const ageDays = Number.isFinite(refTs) ? (nowMs - refTs) / DAY_MS : 99;
+        if (ageDays <= 3) {
+          items.push({
+            id: `completed-order-${o.id}-${colId}`,
+            category: 'completed',
+            title: `${fixUtf8Encoding(o.clientName)} (${code})`,
+            subtitle: `Pedido completado en "${colLabel}"`,
+            meta: `${branchLabel} · Vendedor: ${o.seller || 'Sin asignar'}`,
+            badgeText: 'Completado',
+            badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+            order: o,
+          });
+        }
+      }
+    });
+
     // 4. Pedidos Demorados
     if (notifSettings.notifyStaleOrders) {
       scopedOrdersForNotif
         .filter((o) => {
           const colId = resolveOrderColumnId(o);
           if (o.archivedToHistory || isDeliveredArchiveCol(colId)) return false;
-          const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
-          const colNorm = normalizeColKey(colId);
-          return daysOld >= notifSettings.staleQuoteDays && (colNorm === 'cotizacion' || colNorm === 'sena_50');
+          const daysOld = Math.floor((nowMs - new Date(o.updatedAt || o.date).getTime()) / DAY_MS);
+          return daysOld >= notifSettings.staleQuoteDays && colId !== 'cancelado';
         })
         .forEach((o) => {
-          const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
+          const daysOld = Math.floor((nowMs - new Date(o.updatedAt || o.date).getTime()) / DAY_MS);
           const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
           const colId = resolveOrderColumnId(o);
           const stageLabel = fixUtf8Encoding(companyColumns.find((c) => c.id === colId)?.label || (o.status === 'cotizacion' ? 'Cotización' : 'Seña 50%'));
@@ -1172,11 +1241,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
         });
     }
 
-    // 5. Visitas pendientes de seguimiento
+    // 5. Visitas pendientes de seguimiento (en modo smart del Admin se ocultan las de rutina)
     if (notifSettings.notifyPendingVisits) {
       scopedVisitsForNotif
         .filter((v) => !v.archivedToHistory && (v.status === 'programada' || v.status === 'presupuesto_enviado'))
         .forEach((v) => {
+          if (useSmartAdminFilter) {
+            routineHidden += 1;
+            return;
+          }
           items.push({
             id: `visit-pending-${v.id}-${v.status}`,
             category: 'visit',
@@ -1259,7 +1332,6 @@ export const CRMView: React.FC<CRMViewProps> = ({
     });
 
     // 7. Pedidos aprobados (desde Seña 50% inclusive en adelante) sin monto cargado ($ 0)
-    // Solo se notifica a la sucursal encargada del pedido (o administración general sin sucursal fija)
     if (notifSettings.notifyMissingOrderAmounts !== false) {
       scopedOrdersForNotif.forEach((o) => {
         if (o.archivedToHistory) return;
@@ -1284,11 +1356,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
       });
     }
 
-    // 8. Nuevas cotizaciones recibidas (en la campanita, solo para la sucursal encargada del pedido)
+    // 8. Nuevas cotizaciones recibidas (en modo smart del Admin se filtran como ruido de rutina)
     if (notifSettings.notifyNewQuotes) {
       scopedOrdersForNotif
         .filter((o) => !o.archivedToHistory && normalizeColKey(resolveOrderColumnId(o)) === 'cotizacion')
         .forEach((o) => {
+          if (useSmartAdminFilter) {
+            routineHidden += 1;
+            return;
+          }
           const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
           items.push({
             id: `new-quote-${o.id}`,
@@ -1303,8 +1379,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
         });
     }
 
-    return items;
-  }, [scopedOrdersForNotif, scopedVisitsForNotif, notifSettings, unreadChatThreads, userSession, companyColumns, approvedStartIndex, resolveOrderColumnId, resolveConfiguredBranch, isDeliveredArchiveCol]);
+    return { crmNotifications: items, filteredOutRoutineCount: routineHidden };
+  }, [scopedOrdersForNotif, scopedVisitsForNotif, notifSettings, unreadChatThreads, userSession, companyColumns, approvedStartIndex, resolveOrderColumnId, resolveConfiguredBranch, isDeliveredArchiveCol, isCrmAdminUser, adminNotifMode]);
 
   const readNotifSet = React.useMemo(() => new Set(readNotifIds), [readNotifIds]);
   const unreadNotificationsCount = React.useMemo(
@@ -3158,6 +3234,10 @@ export const CRMView: React.FC<CRMViewProps> = ({
         onGoToVisits={() => setActiveTab('visits')}
         onOpenChat={onOpenChat}
         theme={theme}
+        isAdmin={isCrmAdminUser}
+        adminManagementMode={adminNotifMode}
+        onToggleAdminMode={handleToggleAdminNotifMode}
+        filteredOutRoutineCount={filteredOutRoutineCount}
       />
 
       {/* Read-Only Order Ficha Modal (with internal Editar Ficha button) */}

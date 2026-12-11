@@ -12,8 +12,26 @@ import {
   PricingSupplier,
   Product,
   QuoteSizeMatrixType,
+  SyncablePriceColumnKey,
 } from '../types';
 import { inferDefaultRangeForSuffix, normalizeSpecialSuffix, resolveSpecialRangeSizes } from './sizeUtils';
+import {
+  DEFAULT_SYNC_PRICE_COLUMN,
+  getSyncedItemPrice,
+  getSyncPriceColumnMeta,
+  isSyncablePriceColumn,
+  resolveSyncPriceColumn,
+  SYNCABLE_PRICE_COLUMNS,
+} from './pricingSyncColumn';
+
+export {
+  DEFAULT_SYNC_PRICE_COLUMN,
+  getSyncedItemPrice,
+  getSyncPriceColumnMeta,
+  isSyncablePriceColumn,
+  resolveSyncPriceColumn,
+  SYNCABLE_PRICE_COLUMNS,
+};
 
 export const DEFAULT_PRICING_APPEARANCE: PricingModuleAppearanceConfig = {
   moduleTitle: 'PRECIOS, PROVEEDORES & COTIZADOR',
@@ -262,7 +280,7 @@ export const PRICE_LIST_COLUMN_DEFS: Array<{
   { key: 'transnet_lt250', label: 'U$S <250 (Transnet)' },
   { key: 'transnet_gt250', label: 'U$S >250 (Transnet)' },
   { key: 'publico', label: 'Público' },
-  { key: 'lista', label: 'Lista (Catálogo)' },
+  { key: 'lista', label: 'Lista' },
   { key: 'lista1', label: 'Lista 1 (+8%)' },
   { key: 'empresa', label: 'Empresa' },
   { key: 'empSinIva', label: 'Emp s/IVA' },
@@ -302,6 +320,7 @@ export const DEFAULT_PRICING_MODULE_CONFIG: PricingModuleConfig = {
   sectorOrder: [...ALL_PRICE_SECTORS],
   hiddenSectors: [],
   hiddenColumns: [],
+  syncPriceColumn: DEFAULT_SYNC_PRICE_COLUMN,
   appearance: DEFAULT_PRICING_APPEARANCE,
 };
 
@@ -758,9 +777,12 @@ export function inferSectorFromCatalogProduct(p: Product): PriceSectorKey {
 
 /**
  * Construye un Product listo para mostrarse en el Catálogo Público a partir de un artículo de Lista de Precios.
- * Regla estricta de privacidad: solo traslada el Precio Lista (`item.lista`), nunca costos ni precios internos.
+ * Regla estricta de privacidad: solo traslada el precio de la columna sincronizada configurada (`syncColumn`), nunca costos internos.
  */
-export function buildCatalogProductFromPriceItem(item: PriceListItem): Product {
+export function buildCatalogProductFromPriceItem(
+  item: PriceListItem,
+  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+): Product {
   const sec = String(item.sector || '').toUpperCase();
   const lowName = String(item.name || '').toLowerCase();
 
@@ -828,7 +850,7 @@ export function buildCatalogProductFromPriceItem(item: PriceListItem): Product {
     subCategory,
     description: `${item.name.trim()} — Línea oficial Pampero Mendoza.`,
     features: [],
-    price: Math.max(0, Math.round(Number(item.lista || 0))),
+    price: Math.max(0, getSyncedItemPrice(item, syncColumn)),
     discountPercentage: item.discountPct ? Math.round(item.discountPct) : 0,
     promotionTag: item.discountPct ? `Liquidación -${item.discountPct}%` : undefined,
     image: '',
@@ -849,7 +871,8 @@ export function buildCatalogProductFromPriceItem(item: PriceListItem): Product {
 export function applyCatalogActivationToProducts(
   targetItems: PriceListItem[],
   activate: boolean,
-  products: Product[]
+  products: Product[],
+  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
 ): {
   updatedProducts: Product[];
   activatedCount: number;
@@ -871,7 +894,7 @@ export function applyCatalogActivationToProducts(
     const codeKey = (item.code || '').trim().toUpperCase();
     if (!codeKey) return;
     const existingIdx = codeToIndex.get(codeKey);
-    const lista = Math.max(0, Math.round(Number(item.lista || 0)));
+    const syncedPrice = Math.max(0, getSyncedItemPrice(item, syncColumn));
 
     if (existingIdx !== undefined) {
       const current = next[existingIdx];
@@ -879,7 +902,7 @@ export function applyCatalogActivationToProducts(
         next[existingIdx] = {
           ...current,
           inStock: true,
-          price: lista > 0 ? lista : current.price,
+          price: syncedPrice > 0 ? syncedPrice : current.price,
         };
         activatedCount += 1;
       } else {
@@ -892,7 +915,7 @@ export function applyCatalogActivationToProducts(
         }
       }
     } else if (activate) {
-      const created = buildCatalogProductFromPriceItem(item);
+      const created = buildCatalogProductFromPriceItem(item, syncColumn);
       codeToIndex.set(codeKey, next.length);
       next.push(created);
       createdCount += 1;
@@ -1154,12 +1177,13 @@ export interface CatalogSyncMatch {
 
 /**
  * Compara la lista de precios interna contra el Catálogo Público y prepara la sincronización.
- * REGLA ESTRICTA: Al Catálogo Público ÚNICAMENTE se sincroniza el PRECIO LISTA (`product.price`).
- * Nunca se expone Costo, Mayorista, ni Empresa s/IVA al catálogo.
+ * REGLA ESTRICTA: Al Catálogo Público ÚNICAMENTE se sincroniza el precio de la columna configurada (`syncColumn`).
+ * Nunca se expone Costo ni márgenes internos al catálogo.
  */
 export function buildCatalogPriceSyncPreview(
   priceItems: PriceListItem[],
-  products: Product[]
+  products: Product[],
+  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
 ): CatalogSyncMatch[] {
   const matches: CatalogSyncMatch[] = [];
   const seenKeys = new Set<string>();
@@ -1171,7 +1195,7 @@ export function buildCatalogPriceSyncPreview(
     // No pisar el catálogo regular con ítems de liquidación temporal salvo que se use explícitamente
     if (rule?.isLiquidacion) return;
 
-    const targetLista = Math.round(Number(item.lista || 0));
+    const targetLista = getSyncedItemPrice(item, syncColumn);
     if (targetLista <= 0) return;
 
     const rawCode = normalizePriceCode(item.code);

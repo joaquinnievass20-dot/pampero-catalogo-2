@@ -1,0 +1,237 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CRMOrder,
+  CRMTask,
+  SalesCashWithdrawalRecord,
+  UserSession,
+} from '../types';
+import {
+  buildHubNotifications,
+  isArrivedAtBranchColumn,
+  isCompletedOrderColumn,
+} from './hubNotifications';
+
+const adminSession: UserSession = {
+  id: 'admin-master',
+  name: 'Joaquín Nievas',
+  email: 'joaquinnievass20@gmail.com',
+  role: 'admin',
+};
+
+const sellerSession: UserSession = {
+  id: 'emp-1',
+  name: 'Lucas Pérez',
+  email: 'lucas@pampero.com',
+  role: 'employee',
+  sellerRole: 'vendedor',
+  branch: 'Pampero Maipú',
+};
+
+const sampleColumns = [
+  { id: 'cotizacion', label: '1. Cotización', color: '#666', order: 0 },
+  { id: 'en_local', label: '5. En local / Listo para retirar', color: '#0d9488', order: 4 },
+  { id: 'entregado', label: '6. Entregado / Completado', color: '#10b981', order: 5 },
+];
+
+const now = new Date('2026-12-11T12:00:00.000Z');
+
+const sampleOrders: CRMOrder[] = [
+  {
+    id: 'ord-new',
+    orderNumber: 'P-100',
+    clientName: 'Constructora Nueva SA',
+    clientType: 'empresa',
+    date: '2026-12-10T12:00:00.000Z',
+    updatedAt: '2026-12-10T12:00:00.000Z',
+    status: 'cotizacion',
+    columnId: 'cotizacion',
+    branch: 'Pampero Maipú',
+    seller: 'Lucas Pérez',
+    totalUnits: 12,
+    totalEstimated: 0,
+    items: [],
+  },
+  {
+    id: 'ord-delayed',
+    orderNumber: 'P-101',
+    clientName: 'Bodega Demorada',
+    clientType: 'empresa',
+    date: '2026-12-01T12:00:00.000Z',
+    updatedAt: '2026-12-02T12:00:00.000Z',
+    status: 'cotizacion',
+    columnId: 'cotizacion',
+    branch: 'Pampero Maipú',
+    seller: 'Lucas Pérez',
+    totalUnits: 20,
+    totalEstimated: 0,
+    items: [],
+  },
+  {
+    id: 'ord-arrived',
+    orderNumber: 'P-102',
+    clientName: 'Transporte Sur',
+    clientType: 'empresa',
+    date: '2026-12-05T12:00:00.000Z',
+    updatedAt: '2026-12-10T15:00:00.000Z',
+    status: 'listo',
+    columnId: 'en_local',
+    branch: 'Pampero Luján de Cuyo',
+    seller: 'Sofía Gómez',
+    totalUnits: 15,
+    totalEstimated: 0,
+    items: [],
+  },
+  {
+    id: 'ord-done',
+    orderNumber: 'P-103',
+    clientName: 'Finca del Sol',
+    clientType: 'empresa',
+    date: '2026-12-01T12:00:00.000Z',
+    updatedAt: '2026-12-10T18:00:00.000Z',
+    status: 'entregado',
+    columnId: 'entregado',
+    branch: 'Pampero Ciudad de Mendoza',
+    seller: 'Sofía Gómez',
+    totalUnits: 8,
+    totalEstimated: 0,
+    items: [],
+  },
+];
+
+const sampleTasks: CRMTask[] = [
+  {
+    id: 'task-today',
+    title: 'Llamar a proveedor',
+    importance: 'media',
+    columnId: 'pendiente',
+    dueDate: '2026-12-11',
+    branch: 'Pampero Maipú',
+    assignedTo: 'Lucas Pérez',
+    createdBy: 'Joaquín Nievas',
+    progressPercent: 0,
+    createdAt: '2026-12-10T12:00:00.000Z',
+    updatedAt: '2026-12-10T12:00:00.000Z',
+  },
+  {
+    id: 'task-overdue',
+    title: 'Revisar entrega urgente',
+    importance: 'alta',
+    columnId: 'pendiente',
+    dueDate: '2026-12-08',
+    branch: 'Pampero Maipú',
+    assignedTo: 'Lucas Pérez',
+    createdBy: 'Joaquín Nievas',
+    progressPercent: 0,
+    createdAt: '2026-12-05T12:00:00.000Z',
+    updatedAt: '2026-12-05T12:00:00.000Z',
+  },
+];
+
+const sampleWithdrawal: SalesCashWithdrawalRecord = {
+  id: 'ret-99',
+  dateIso: '2026-12-11',
+  fecha: '11/12/2026',
+  hora: '10:30',
+  local: 'Pampero Maipú',
+  amount: 240000,
+  responsible: 'Lucas Pérez',
+  concept: 'Cierre de caja turno mañana',
+  status: 'entregado',
+  deliveredBy: 'Lucas Pérez',
+  deliveredTo: 'Joaquín Nievas',
+  deliveredToEmail: 'joaquinnievass20@gmail.com',
+  createdBy: 'Lucas Pérez',
+  createdAt: '2026-12-11T10:30:00.000Z',
+  updatedAt: '2026-12-11T10:30:00.000Z',
+};
+
+test('column classifiers recognize arrived-at-branch and completed stages', () => {
+  assert.equal(isArrivedAtBranchColumn('en_local', 'En local'), true);
+  assert.equal(isArrivedAtBranchColumn('col-5', 'Listo para retirar en sucursal'), true);
+  assert.equal(isArrivedAtBranchColumn('cotizacion', 'Cotización'), false);
+
+  assert.equal(isCompletedOrderColumn('entregado', 'Entregado'), true);
+  assert.equal(isCompletedOrderColumn('col-9', 'Pedido completado'), true);
+  assert.equal(isCompletedOrderColumn('en_local', 'En local'), false);
+});
+
+test('smart admin mode surfaces withdrawals, delayed, arrived-at-branch, completed & overdue tasks while filtering routine noise', () => {
+  const res = buildHubNotifications({
+    userSession: adminSession,
+    activeOperator: null,
+    employees: [],
+    pendingWithdrawals: [sampleWithdrawal],
+    pendingApprovalQuotes: [],
+    unreadChatThreads: [],
+    crmOrders: sampleOrders,
+    crmTasks: sampleTasks,
+    companyColumns: sampleColumns,
+    canSeeCRM: true,
+    canSeePricing: true,
+    isQuoteApprover: true,
+    adminManagementMode: 'smart',
+    staleDays: 4,
+    now,
+  });
+
+  // Retiro aparece primero
+  assert.equal(res.items[0].group, 'retiros');
+  assert.equal(res.items[0].badgeText, 'Confirmar retiro');
+
+  const ids = res.items.map((i) => i.id);
+  assert.ok(ids.some((id) => id.includes('ord-delayed')), 'delayed order must be included');
+  assert.ok(ids.some((id) => id.includes('ord-arrived')), 'arrived-at-branch order must be included');
+  assert.ok(ids.some((id) => id.includes('ord-done')), 'recent completed order must be included');
+  assert.ok(ids.some((id) => id.includes('task-overdue')), 'overdue task must be included');
+
+  // Ruido rutinario filtrado (nueva cotización + tarea para hoy)
+  assert.ok(!ids.some((id) => id.includes('hub-crm-new-ord-new')), 'new routine quote should be filtered in smart mode');
+  assert.ok(!ids.some((id) => id.includes('task-today')), 'due-today routine task should be filtered in smart mode');
+  assert.equal(res.filteredOutRoutineCount, 2);
+});
+
+test('admin all mode shows routine items too and non-admin sees their own branch routine items', () => {
+  const adminAll = buildHubNotifications({
+    userSession: adminSession,
+    activeOperator: null,
+    employees: [],
+    pendingWithdrawals: [],
+    pendingApprovalQuotes: [],
+    unreadChatThreads: [],
+    crmOrders: sampleOrders,
+    crmTasks: sampleTasks,
+    companyColumns: sampleColumns,
+    canSeeCRM: true,
+    canSeePricing: true,
+    isQuoteApprover: true,
+    adminManagementMode: 'all',
+    staleDays: 4,
+    now,
+  });
+  assert.equal(adminAll.filteredOutRoutineCount, 0);
+  assert.ok(adminAll.items.some((i) => i.id === 'hub-crm-new-ord-new'));
+  assert.ok(adminAll.items.some((i) => i.id.includes('task-today')));
+
+  const sellerRes = buildHubNotifications({
+    userSession: sellerSession,
+    activeOperator: null,
+    employees: [],
+    pendingWithdrawals: [],
+    pendingApprovalQuotes: [],
+    unreadChatThreads: [],
+    crmOrders: sampleOrders,
+    crmTasks: sampleTasks,
+    companyColumns: sampleColumns,
+    canSeeCRM: true,
+    canSeePricing: false,
+    isQuoteApprover: false,
+    adminManagementMode: 'smart',
+    staleDays: 4,
+    now,
+  });
+  // Seller solo ve su sucursal (Maipú), incluyendo nueva cotización y tarea de hoy
+  assert.equal(sellerRes.filteredOutRoutineCount, 0);
+  assert.ok(sellerRes.items.some((i) => i.id === 'hub-crm-new-ord-new'));
+  assert.ok(!sellerRes.items.some((i) => i.id.includes('ord-arrived')));
+});

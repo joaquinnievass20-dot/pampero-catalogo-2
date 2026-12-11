@@ -14,11 +14,23 @@ import {
   ArrowRight,
   DollarSign,
   Sparkles,
+  MapPin,
+  Filter,
 } from 'lucide-react';
+import { AdminManagementNotifMode } from '../../utils/hubNotifications';
 
 export interface CRMNotificationItem {
   id: string;
-  category: 'reminder' | 'blocked' | 'delayed' | 'visit' | 'chat' | 'missing_amount' | 'new_quote';
+  category:
+    | 'reminder'
+    | 'blocked'
+    | 'delayed'
+    | 'visit'
+    | 'chat'
+    | 'missing_amount'
+    | 'new_quote'
+    | 'arrived_branch'
+    | 'completed';
   title: string;
   subtitle: string;
   meta: string;
@@ -42,6 +54,10 @@ interface CRMNotificationsModalProps {
   onGoToVisits?: () => void;
   onOpenChat?: (threadId?: string) => void;
   theme?: ThemeConfig;
+  isAdmin?: boolean;
+  adminManagementMode?: AdminManagementNotifMode;
+  onToggleAdminMode?: () => void;
+  filteredOutRoutineCount?: number;
 }
 
 export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
@@ -55,6 +71,10 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
   onGoToVisits,
   onOpenChat,
   theme,
+  isAdmin = false,
+  adminManagementMode = 'smart',
+  onToggleAdminMode,
+  filteredOutRoutineCount = 0,
 }) => {
   const st = theme?.siteTexts;
   const readSet = useMemo(() => new Set(readIds), [readIds]);
@@ -94,6 +114,10 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
         return <DollarSign className="w-4 h-4 text-emerald-700 shrink-0" />;
       case 'new_quote':
         return <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />;
+      case 'arrived_branch':
+        return <MapPin className="w-4 h-4 text-teal-700 shrink-0" />;
+      case 'completed':
+        return <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />;
     }
   };
 
@@ -132,6 +156,31 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Smart Admin Filter Bar */}
+        {isAdmin && onToggleAdminMode && (
+          <div className="px-4 py-2 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-1.5 text-[#18231C] min-w-0">
+              <Filter className="w-3.5 h-3.5 text-[#B9522F] shrink-0" />
+              <span className="truncate font-medium">
+                {adminManagementMode === 'smart'
+                  ? 'Solo demoras, llegadas a local y completas'
+                  : 'Mostrando todos los avisos de gestión'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleAdminMode}
+              className="shrink-0 px-2.5 py-0.5 bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] font-bold rounded-xs cursor-pointer"
+            >
+              {adminManagementMode === 'smart'
+                ? filteredOutRoutineCount > 0
+                  ? `Ver todo (+${filteredOutRoutineCount})`
+                  : 'Ver todo'
+                : 'Filtrar ruido'}
+            </button>
+          </div>
+        )}
 
         {/* Filter Tabs + Mark All Read */}
         <div className="px-4 py-2.5 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between gap-2">

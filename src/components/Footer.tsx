@@ -215,7 +215,7 @@ export const Footer: React.FC<FooterProps> = ({
                   </p>
                   <p className="text-neutral-500 text-[10px] mt-0.5 flex items-center gap-1.5">
                     <Clock className="w-3 h-3 text-neutral-600 shrink-0" />
-                    {b.hours || b.openingHours || 'Lun a Vie 8:30 a 19:30 | Sáb 9:00 a 13:30'}
+                    {b.openingHours || b.hours || 'Lun a Vie 8:30 a 19:30 | Sáb 9:00 a 13:30'}
                   </p>
                 </div>
               ))}

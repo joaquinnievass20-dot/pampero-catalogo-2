@@ -18,6 +18,10 @@ import {
   recalculatePriceListItem,
 } from '../../utils/pricingEngine';
 import {
+  getSyncPriceColumnMeta,
+  resolveSyncPriceColumn,
+} from '../../utils/pricingSyncColumn';
+import {
   deletePriceSupplier,
   savePriceListItemsBatch,
   savePriceSupplier,
@@ -347,13 +351,15 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
       }
 
       if (alsoSyncCatalog && products.length > 0) {
-        const previewCatalog = buildCatalogPriceSyncPreview(updatedItems, products);
+        const syncCol = resolveSyncPriceColumn(config);
+        const syncColLabel = getSyncPriceColumnMeta(syncCol).label;
+        const previewCatalog = buildCatalogPriceSyncPreview(updatedItems, products, syncCol);
         const changed = previewCatalog.filter((m) => m.changed);
         if (changed.length > 0) {
           const nextCatalog = applyListPricesToCatalogProducts(changed, products);
           onSyncCatalogProducts(nextCatalog);
           notify(
-            `Actualizados ${res.count} artículos del proveedor y sincronizados ${changed.length} Precios Lista en el Catálogo.`
+            `Actualizados ${res.count} artículos del proveedor y sincronizados ${changed.length} precios (${syncColLabel}) en el Catálogo.`
           );
         } else {
           notify(`Actualizados ${res.count} artículos del proveedor (sin diferencias nuevas en Catálogo).`);

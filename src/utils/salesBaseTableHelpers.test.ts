@@ -1,0 +1,315 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseDragonfishReport,
+  sanitizeDragonfishClientName,
+} from './salesHelpers';
+import {
+  applyBaseGeneralCellEdit,
+  applyBaseNoVentaCellEdit,
+  applyBaseProductoCellEdit,
+  applyColumnFiltersAndSort,
+  EMPTY_FILTER_TOKEN,
+  getColumnUniqueValues,
+} from './salesBaseTableHelpers';
+import {
+  SalesBaseProductoItem,
+  SalesGeneralRow,
+  SalesNoVentaRecord,
+} from '../types';
+
+test('Dragonfish Day 9 regression: empty CLIENTE DESC never falls back to column L timestamps or CAMBIO notes', () => {
+  // Simulates a Dragonfish sheet where col 4 is CLIENTE DESC (empty on Consumidor Final)
+  // and col 11 contains HORA ("20:37:33") or OBSERVACIONES ("CAMBIO" / "CAMBIO- TALLE").
+  const matrix: unknown[][] = [
+    ['FECHA', 'COMPROBANTE', 'CLIENTE', 'CLIENTE DESC.', '', '', '', '', '', '', '', 'OBSERVACIONES'],
+    ['09/12/2026', 'FCV B 0001-00005873', '', '', '', '', '', '', '', '', '', 'CAMBIO'],
+    ['ARTICULO', 'DESCRIPCION', 'CANT.', 'PRECIO'],
+    ['312106019', 'BERMUDA CARGO RIPSTOP', 1, 78000],
+    ['VALOR', 'RECIBIDO'],
+    ['EFECTIVO', 78000],
+    ['09/12/2026', 'FCV B 0001-00007190', '', '', '', '', '', '', '', '', '', '20:37:33'],
+    ['ARTICULO', 'DESCRIPCION', 'CANT.', 'PRECIO'],
+    ['223321F', 'FAJA LUMBAR PAMPERO AMARILLA', 1, 26600],
+    ['VALOR', 'RECIBIDO'],
+    ['EFECTIVO', 26600],
+    ['09/12/2026', 'FEN B 0006-00002904', '20123456789', 'CARRIZO RUBEN', '', '', '', '', '', '', '', '20:40:00'],
+    ['ARTICULO', 'DESCRIPCION', 'CANT.', 'PRECIO'],
+    ['212280101', 'BOMBACHA DE CAMPO', 1, 57800],
+    ['VALOR', 'RECIBIDO'],
+    ['EFECTIVO', 57800],
+    ['09/12/2026', 'FCV B 0001-00007189', '', '', '', '', '', '', '', '', '', 'CAMBIO- TALLE'],
+    ['ARTICULO', 'DESCRIPCION', 'CANT.', 'PRECIO'],
+    ['143513002', 'MEDIA ALGODON', 1, 20200],
+    ['VALOR', 'RECIBIDO'],
+    ['EFECTIVO', 20200],
+  ];
+
+  const parsed = parseDragonfishReport(matrix, {
+    batchId: 'batch-day9',
+    local: 'MAIPU',
+    vendedor: 'General',
+    fallbackDateIso: '2026-12-09',
+  });
+
+  assert.equal(parsed.rows.length, 4);
+  assert.equal(parsed.rows[0].cliente, 'Consumidor Final');
+  assert.equal(parsed.rows[1].cliente, 'Consumidor Final');
+  assert.equal(parsed.rows[2].cliente, 'CARRIZO RUBEN');
+  assert.equal(parsed.rows[3].cliente, 'Consumidor Final');
+});
+
+test('sanitizeDragonfishClientName rejects timestamps, dates, numbers, and fallback exchange notes', () => {
+  assert.equal(sanitizeDragonfishClientName('20:37:33'), 'Consumidor Final');
+  assert.equal(sanitizeDragonfishClientName('09/12/2026'), 'Consumidor Final');
+  assert.equal(sanitizeDragonfishClientName(new Date('2026-12-09')), 'Consumidor Final');
+  assert.equal(sanitizeDragonfishClientName('CAMBIO- TALLE', { strictFallback: true }), 'Consumidor Final');
+  assert.equal(sanitizeDragonfishClientName('CAMBIO', { strictFallback: true }), 'Consumidor Final');
+  assert.equal(sanitizeDragonfishClientName('Carlos Ortiz'), 'Carlos Ortiz');
+});
+
+test('Excel column filters cascade across columns, handle empty values, and sort accurately', () => {
+  const rows = [
+    { local: 'Pampero Maipú', cliente: 'CARRIZO RUBEN', total: '57800', fecha: '09/12/2026' },
+    { local: 'Pampero Maipú', cliente: '', total: '26600', fecha: '10/12/2026' },
+    { local: 'Pampero Ciudad', cliente: 'Carlos Ortiz', total: '120000', fecha: '08/12/2026' },
+  ];
+  const getters = {
+    local: (r: (typeof rows)[number]) => r.local,
+    cliente: (r: (typeof rows)[number]) => r.cliente,
+    total: (r: (typeof rows)[number]) => r.total,
+    fecha: (r: (typeof rows)[number]) => r.fecha,
+  };
+
+  // Filter local = Pampero Maipú -> cliente options should only show CARRIZO RUBEN and (Vacío)
+  const activeFilters = { local: new Set(['Pampero Maipú']) };
+  const clientOpts = getColumnUniqueValues(rows, 'cliente', activeFilters, getters);
+  assert.deepEqual(
+    clientOpts.map((o) => [o.value, o.count]),
+    [
+      ['CARRIZO RUBEN', 1],
+      [EMPTY_FILTER_TOKEN, 1],
+    ]
+  );
+
+  // Local options itself should still show BOTH branches so user can change local filter
+  const localOpts = getColumnUniqueValues(rows, 'local', activeFilters, getters);
+  assert.equal(localOpts.length, 2);
+
+  // Sorting numerically by total desc across all rows
+  const sorted = applyColumnFiltersAndSort(
+    rows,
+    {},
+    { key: 'total', direction: 'desc' },
+    getters,
+    { numericKeys: new Set(['total']) }
+  );
+  assert.deepEqual(
+    sorted.map((r) => r.total),
+    ['120000', '57800', '26600']
+  );
+
+  // Sorting chronologically by fecha asc
+  const byDate = applyColumnFiltersAndSort(
+    rows,
+    {},
+    { key: 'fecha', direction: 'asc' },
+    getters,
+    { dateKeys: new Set(['fecha']) }
+  );
+  assert.deepEqual(
+    byDate.map((r) => r.fecha),
+    ['08/12/2026', '09/12/2026', '10/12/2026']
+  );
+});
+
+test('Inline cell edit helpers update derived fields cleanly across all 3 bases', () => {
+  const baseRow: SalesGeneralRow = {
+    id: 'r-1',
+    batchId: 'b-1',
+    dateIso: '2026-12-09',
+    fecha: '09/12/2026',
+    local: 'MAIPU',
+    vendedor: 'General',
+    factura: 'FCV B 0001-00007190',
+    tipoCliente: 'Salón',
+    cliente: '20:37:33',
+    codigo: '223321F',
+    detalle: 'FAJA LUMBAR',
+    cantidad: 1,
+    precioUnitario: 26600,
+    efectivo: 26600,
+    debito: 0,
+    credito: 0,
+    mercadoPago: 0,
+    modo: 0,
+    cuentaCorriente: 0,
+    cheque: 0,
+    tipoEmpresa: '',
+    fechaPago: '09/12/2026',
+    mesAnioPago: '12/2026',
+    mesAnio: '12/2026',
+    dia: 'Miércoles',
+    total: 26600,
+    hora: '20:37:33',
+    horaGraf: '20',
+  };
+
+  const editedClient = applyBaseGeneralCellEdit(baseRow, 'cliente', 'Consumidor Final');
+  assert.equal(editedClient.cliente, 'Consumidor Final');
+
+  const editedPayment = applyBaseGeneralCellEdit(editedClient, 'debito', '10000');
+  assert.equal(editedPayment.debito, 10000);
+  assert.equal(editedPayment.total, 36600);
+
+  const editedDate = applyBaseGeneralCellEdit(editedPayment, 'fecha', '15/01/2027');
+  assert.equal(editedDate.dateIso, '2027-01-15');
+  assert.equal(editedDate.fecha, '15/1/2027');
+  assert.equal(editedDate.mesAnio, 'enero 2027');
+
+  const nv: SalesNoVentaRecord = {
+    id: 'nv-1',
+    dateIso: '2026-12-09',
+    fecha: '09/12/2026',
+    hora: '10:15',
+    horaGraf: 10,
+    local: 'CIUDAD',
+    vendedor: 'Lucas',
+    codigo: '',
+    articulo: '',
+    sector: 'GENERAL',
+    razon: 'SOLO MIRABA',
+    createdAt: '2026-12-09T10:15:00.000Z',
+  };
+  const dict = new Map<string, SalesBaseProductoItem>([
+    ['412541013', { code: '412541013', name: 'PANTALON ALVARO', sector: 'AVENTURA' }],
+  ]);
+  const editedNv = applyBaseNoVentaCellEdit(nv, 'codigo', '412541013', dict);
+  assert.equal(editedNv.codigo, '412541013');
+  assert.equal(editedNv.articulo, 'PANTALON ALVARO');
+  assert.equal(editedNv.sector, 'AVENTURA');
+
+  const editedNvHora = applyBaseNoVentaCellEdit(editedNv, 'hora', '18:45');
+  assert.equal(editedNvHora.hora, '18:45');
+  assert.equal(editedNvHora.horaGraf, 18);
+
+  const bp: SalesBaseProductoItem = {
+    code: '101',
+    name: 'CAMISA',
+    sector: 'INDUSTRIA',
+    price: 50000,
+  };
+  const editedBp = applyBaseProductoCellEdit(bp, 'price', '55.500,00');
+  assert.equal(editedBp.price, 55500);
+});
+
+test('isDragonfishComprobante rejects product descriptions containing hyphens and FE/NC substrings', async () => {
+  const { isDragonfishComprobante, DEFAULT_DRAGONFISH_PARSER_CONFIG, findDuplicateInvoiceBatchIds } =
+    await import('./salesHelpers');
+  const { planBatchUpdatesForRowDeletion } = await import('./salesBaseTableHelpers');
+  const prefixes = DEFAULT_DRAGONFISH_PARSER_CONFIG.comprobantePrefixes;
+
+  // Real comprobantes MUST match
+  assert.equal(isDragonfishComprobante('FCV B 0001-00007190', prefixes), true);
+  assert.equal(isDragonfishComprobante('FEN B 0006-00002904', prefixes), true);
+  assert.equal(isDragonfishComprobante('NC B 0001-00000012', prefixes), true);
+  assert.equal(isDragonfishComprobante('TK B 0001-00004421', prefixes), true);
+  assert.equal(isDragonfishComprobante('FAC A 0001-00000900', prefixes), true);
+
+  // Product names with hyphens + FE / NC substrings MUST NOT match
+  assert.equal(isDragonfishComprobante('FERCHU-ZAPATILLA FANTASIA NIÑO CORDON', prefixes), false);
+  assert.equal(isDragonfishComprobante('CARTERA LA ESTANCIA - CHICA', prefixes), false);
+  assert.equal(isDragonfishComprobante('2026-12-09', prefixes), false);
+
+  // Duplicate check ignores DEV / DEVOLUCIÓN return rows
+  const fakeReturnBatches = [
+    {
+      id: 'b-1',
+      source: 'publico' as const,
+      branch: 'MAIPU',
+      dateIso: '2026-12-09',
+      createdAt: '2026-12-09T10:00:00.000Z',
+      updatedAt: '2026-12-09T10:00:00.000Z',
+      rows: [
+        {
+          id: 'r1',
+          batchId: 'b-1',
+          dateIso: '2026-12-09',
+          fecha: '09/12/2026',
+          local: 'MAIPU',
+          vendedor: 'General',
+          factura: 'FCV B 0001-00009999',
+          tipoCliente: 'Salón' as const,
+          cliente: 'Consumidor Final',
+          codigo: '811147008',
+          detalle: 'MUSCULOSA ALUMINE',
+          cantidad: 1,
+          precioUnitario: 35300,
+          efectivo: 0,
+          debito: 0,
+          credito: 35300,
+          mercadoPago: 0,
+          modo: 0,
+          cuentaCorriente: 0,
+          cheque: 0,
+          tipoEmpresa: '' as const,
+          fechaPago: '09/12/2026',
+          mesAnioPago: '2026-12',
+          mesAnio: 'diciembre 2026',
+          dia: '3-Miércoles',
+          total: 35300,
+          hora: '',
+          horaGraf: '',
+        },
+        {
+          id: 'r2',
+          batchId: 'b-1',
+          dateIso: '2026-12-09',
+          fecha: '09/12/2026',
+          local: 'MAIPU',
+          vendedor: 'General',
+          factura: 'FCV B 0001-00009999',
+          tipoCliente: 'Salón' as const,
+          cliente: 'Consumidor Final',
+          codigo: 'DEV',
+          detalle: 'DEVOLUCIÓN / SALDO A FAVOR',
+          cantidad: 1,
+          precioUnitario: 0,
+          efectivo: 0,
+          debito: 0,
+          credito: 22000,
+          mercadoPago: 0,
+          modo: 0,
+          cuentaCorriente: 0,
+          cheque: 0,
+          tipoEmpresa: '' as const,
+          fechaPago: '09/12/2026',
+          mesAnioPago: '2026-12',
+          mesAnio: 'diciembre 2026',
+          dia: '3-Miércoles',
+          total: 22000,
+          hora: '',
+          horaGraf: '',
+        },
+      ],
+    },
+  ];
+
+  const dupRes = findDuplicateInvoiceBatchIds(fakeReturnBatches, true);
+  assert.equal(dupRes.duplicateRowCount, 0);
+
+  // Partial row deletion updates batch instead of deleting the whole batch
+  const partialPlan = planBatchUpdatesForRowDeletion(fakeReturnBatches, new Set(['r2']));
+  assert.equal(partialPlan.deletedRowCount, 1);
+  assert.equal(partialPlan.batchIdsToDelete.length, 0);
+  assert.equal(partialPlan.batchesToUpdate.length, 1);
+  assert.equal(partialPlan.batchesToUpdate[0].rows.length, 1);
+  assert.equal(partialPlan.batchesToUpdate[0].rows[0].id, 'r1');
+
+  // Full batch row deletion deletes batch entirely
+  const fullPlan = planBatchUpdatesForRowDeletion(fakeReturnBatches, new Set(['r1', 'r2']));
+  assert.equal(fullPlan.deletedRowCount, 2);
+  assert.deepEqual(fullPlan.batchIdsToDelete, ['b-1']);
+  assert.equal(fullPlan.batchesToUpdate.length, 0);
+});
+

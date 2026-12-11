@@ -6,6 +6,12 @@ import {
 } from '../../types';
 import { DEFAULT_SECTOR_RULES, formatArs } from '../../utils/pricingEngine';
 import {
+  getSyncedItemPrice,
+  getSyncPriceColumnMeta,
+  resolveSyncPriceColumn,
+  SYNCABLE_PRICE_COLUMNS,
+} from '../../utils/pricingSyncColumn';
+import {
   DEFAULT_MAX_QUICK_HISTORY,
   pushQuickPriceHistory,
   QUICK_PRICE_HISTORY_STORAGE_KEY,
@@ -64,6 +70,8 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const appearance = config.appearance;
+  const syncPriceColumn = resolveSyncPriceColumn(config);
+  const syncColMeta = getSyncPriceColumnMeta(syncPriceColumn);
 
   useEffect(() => {
     try {
@@ -140,7 +148,8 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
   };
 
   const handleCopyPrice = async (item: PriceListItem) => {
-    const text = `${item.code} - ${item.name} · Precio Lista: ${formatArs(item.lista)}`;
+    const syncedPrice = getSyncedItemPrice(item, syncPriceColumn);
+    const text = `${item.code} - ${item.name} · ${syncColMeta.label}: ${formatArs(syncedPrice)}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(item.id);
@@ -245,11 +254,11 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <span className="font-mono font-black text-sm text-[#18231C] tabular-nums block">
-                          {formatArs(item.lista)}
+                        <span className="font-mono font-black text-sm text-emerald-950 tabular-nums block">
+                          {formatArs(getSyncedItemPrice(item, syncPriceColumn))}
                         </span>
-                        <span className="text-[9px] uppercase font-bold text-[#6F6860]">
-                          Precio Lista
+                        <span className="text-[9px] uppercase font-black text-emerald-800">
+                          {syncColMeta.shortLabel} · Sync
                         </span>
                       </div>
                     </button>
@@ -314,73 +323,49 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                 </h4>
               </div>
 
-              {/* Cuadritos de precios */}
+              {/* Cuadritos de precios (la columna sincronizada aparece destacada en verde) */}
               <div className="grid grid-cols-[repeat(auto-fit,minmax(175px,1fr))] gap-2.5">
-                {isColVisible('lista') && (
-                  <div className="p-3.5 bg-amber-50 border-2 border-[#FDB813] rounded-xs">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-950 block">
-                      Precio Lista
-                    </span>
-                    <span className="text-2xl font-mono font-black text-[#18231C] tabular-nums block mt-0.5">
-                      {formatArs(selectedItem.lista)}
-                    </span>
-                  </div>
-                )}
-
-                {isColVisible('publico') && Number(selectedItem.publico) > 0 && (
-                  <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
-                      Público
-                    </span>
-                    <span className="text-lg font-mono font-black text-[#18231C] tabular-nums block mt-0.5">
-                      {formatArs(selectedItem.publico)}
-                    </span>
-                  </div>
-                )}
-
-                {isColVisible('lista1') && Number(selectedItem.lista1) > 0 && (
-                  <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
-                      Lista 1 (+8%)
-                    </span>
-                    <span className="text-lg font-mono font-black text-[#18231C] tabular-nums block mt-0.5">
-                      {formatArs(selectedItem.lista1)}
-                    </span>
-                  </div>
-                )}
-
-                {isColVisible('empresa') && Number(selectedItem.empresa) > 0 && (
-                  <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
-                      Empresa
-                    </span>
-                    <span className="text-lg font-mono font-black text-[#18231C] tabular-nums block mt-0.5">
-                      {formatArs(selectedItem.empresa)}
-                    </span>
-                  </div>
-                )}
-
-                {isColVisible('empSinIva') && Number(selectedItem.empSinIva) > 0 && (
-                  <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
-                      Emp s/IVA
-                    </span>
-                    <span className="text-base font-mono font-bold text-[#18231C] tabular-nums block mt-0.5">
-                      {formatArs(selectedItem.empSinIva)}
-                    </span>
-                  </div>
-                )}
-
-                {isColVisible('mayorSinIva') && Number(selectedItem.mayorSinIva) > 0 && (
-                  <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] block">
-                      Mayor s/IVA
-                    </span>
-                    <span className="text-base font-mono font-bold text-[#18231C] tabular-nums block mt-0.5">
-                      {formatArs(selectedItem.mayorSinIva)}
-                    </span>
-                  </div>
-                )}
+                {[
+                  ...SYNCABLE_PRICE_COLUMNS.filter((c) => c.key === syncPriceColumn),
+                  ...SYNCABLE_PRICE_COLUMNS.filter((c) => c.key !== syncPriceColumn),
+                ].map((col) => {
+                  const isSynced = col.key === syncPriceColumn;
+                  const val = getSyncedItemPrice(selectedItem, col.key);
+                  if (!isColVisible(col.key)) return null;
+                  if (!isSynced && val <= 0) return null;
+                  return (
+                    <div
+                      key={col.key}
+                      className={
+                        isSynced
+                          ? 'p-3.5 bg-emerald-50 border-2 border-emerald-500 rounded-xs'
+                          : 'p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs'
+                      }
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className={`text-[10px] font-black uppercase tracking-wider block ${
+                            isSynced ? 'text-emerald-950' : 'text-[#6F6860]'
+                          }`}
+                        >
+                          {col.label}
+                        </span>
+                        {isSynced && (
+                          <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-emerald-700 text-white">
+                            Sincronizada
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`${
+                          isSynced ? 'text-2xl text-emerald-950' : 'text-lg text-[#18231C]'
+                        } font-mono font-black tabular-nums block mt-0.5`}
+                      >
+                        {formatArs(val)}
+                      </span>
+                    </div>
+                  );
+                })}
 
                 {canSeeCosts && isColVisible('costo') && Number(selectedItem.costo) > 0 && (
                   <div className="p-3.5 bg-neutral-900 text-white border border-neutral-800 rounded-xs">
@@ -442,7 +427,9 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
           <div className="divide-y divide-[#ECE5DC] max-h-[460px] overflow-y-auto">
             {recentHistory.map((entry) => {
               const liveItem = itemById.get(entry.itemId);
-              const displayLista = liveItem ? liveItem.lista : entry.lista;
+              const displaySyncedPrice = liveItem
+                ? getSyncedItemPrice(liveItem, syncPriceColumn)
+                : entry.lista;
               const isSelected = selectedItem?.id === entry.itemId;
               return (
                 <div
@@ -475,11 +462,11 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
 
                   <div className="flex items-center gap-2 shrink-0">
                     <div className="text-right">
-                      <span className="font-mono font-black text-sm text-[#18231C] tabular-nums block">
-                        {formatArs(displayLista)}
+                      <span className="font-mono font-black text-sm text-emerald-950 tabular-nums block">
+                        {formatArs(displaySyncedPrice)}
                       </span>
-                      <span className="text-[9px] uppercase font-bold text-[#6F6860]">
-                        Lista
+                      <span className="text-[9px] uppercase font-bold text-emerald-800">
+                        {syncColMeta.shortLabel}
                       </span>
                     </div>
                     <button

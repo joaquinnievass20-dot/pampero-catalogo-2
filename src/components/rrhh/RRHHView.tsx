@@ -26,9 +26,13 @@ import {
   RRHHScheduleCalendar,
 } from './RRHHScheduleCalendar';
 import {
+  buildWeeklyScheduleFromBranch,
+  calcScheduleEntryMinutes,
   findConfiguredBranch,
+  formatHoursLabel,
+  formatLegajoBaseScheduleSummary,
+  formatScheduleEntryTimeRange,
   getConfiguredBranchList,
-  parseBranchOpeningHours,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
 import {
@@ -226,18 +230,21 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
     }
     const defaultB = resolveConfiguredBranchName(userSession.branch, configuredBranches, true);
     const bObj = findConfiguredBranch(defaultB, configuredBranches);
-    const parsed = bObj ? parseBranchOpeningHours(bObj) : null;
+    const built = bObj ? buildWeeklyScheduleFromBranch(bObj, 'full') : null;
     return {
       id: `legajo-${userSession.id || cleanEmail || 'staff'}`,
       employeeId: userSession.id,
       fullName: displayName,
       email: userSession.email,
       assignedBranch: defaultB,
-      scheduledStart: parsed?.fullShift.start || '08:30',
-      scheduledEnd: parsed?.fullShift.end || '17:30',
-      workDays: parsed?.openDays || ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'],
+      scheduledStart: built?.scheduledStart || '08:30',
+      scheduledEnd: built?.scheduledEnd || '17:30',
+      scheduledSecondStart: built?.scheduledSecondStart,
+      scheduledSecondEnd: built?.scheduledSecondEnd,
+      dailyHours: built?.dailyHours,
+      workDays: built?.workDays || ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'],
       customFieldValues: {},
-      weeklySchedule: {},
+      weeklySchedule: built?.weeklySchedule || {},
       dateSchedules: {},
       vacations: [],
     };
@@ -429,7 +436,12 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
           ? daySched.entry.branch
           : effectiveLegajo.assignedBranch || userSession.branch || selectedBranch;
       const expectedStart = daySched.entry.startTime || effectiveLegajo.scheduledStart || '08:30';
-      const expectedEnd = daySched.entry.endTime || effectiveLegajo.scheduledEnd || '17:30';
+      const expectedEnd =
+        daySched.entry.secondEndTime ||
+        daySched.entry.endTime ||
+        effectiveLegajo.scheduledSecondEnd ||
+        effectiveLegajo.scheduledEnd ||
+        '17:30';
 
       const actualMins = now.getHours() * 60 + now.getMinutes();
       const tolerance = rrhhConfig.lateToleranceMinutes ?? 10;
@@ -899,15 +911,29 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                         <span>{bName}</span>
                       </span>
                     </div>
-                    {todaySchedule.source !== 'vacation' && !todaySchedule.entry.isOffDay && (
-                      <div className="flex items-center justify-between">
-                        <span className="text-[#6F6860]">Horario previsto:</span>
-                        <strong className="font-mono tabular-nums text-[#18231C]">
-                          {todaySchedule.entry.startTime || effectiveLegajo.scheduledStart || '08:30'} -{' '}
-                          {todaySchedule.entry.endTime || effectiveLegajo.scheduledEnd || '17:30'} hs
-                        </strong>
-                      </div>
-                    )}
+                    {todaySchedule.source !== 'vacation' && !todaySchedule.entry.isOffDay && (() => {
+                      const bObjToday = findConfiguredBranch(bName, configuredBranches);
+                      const dayKeyToday = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][nowDate.getDay()] || 'Lun';
+                      const rangeLabel =
+                        formatScheduleEntryTimeRange(todaySchedule.entry, bObjToday, dayKeyToday) ||
+                        `${todaySchedule.entry.startTime || effectiveLegajo.scheduledStart || '08:30'}–${
+                          todaySchedule.entry.endTime || effectiveLegajo.scheduledEnd || '17:30'
+                        }`;
+                      const dayMins = calcScheduleEntryMinutes(
+                        todaySchedule.entry,
+                        bObjToday,
+                        effectiveLegajo.dailyHours,
+                        dayKeyToday
+                      );
+                      return (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[#6F6860]">Horario previsto:</span>
+                          <strong className="font-mono tabular-nums text-[#18231C] text-right">
+                            {rangeLabel} ({formatHoursLabel(dayMins)})
+                          </strong>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center justify-between">
                       <span className="text-[#6F6860]">Tolerancia llegada:</span>
                       <span className="font-mono text-[#18231C]">
@@ -1332,11 +1358,18 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                     <span className="text-[10px] uppercase font-bold text-[#6F6860] block">
                       Local Base & Horario
                     </span>
-                    <strong className="text-[#B9522F] font-mono tabular-nums">
-                      {effectiveLegajo.assignedBranch || branchOptions[0] || ''} ·{' '}
-                      {effectiveLegajo.scheduledStart || '08:30'}-
-                      {effectiveLegajo.scheduledEnd || '17:30'}
-                    </strong>
+                    {(() => {
+                      const baseSummary = formatLegajoBaseScheduleSummary(
+                        effectiveLegajo,
+                        configuredBranches
+                      );
+                      return (
+                        <strong className="text-[#B9522F] font-mono tabular-nums">
+                          {effectiveLegajo.assignedBranch || branchOptions[0] || ''} ·{' '}
+                          {baseSummary.rangeLabel} ({baseSummary.hoursLabel}/día)
+                        </strong>
+                      );
+                    })()}
                   </div>
                 </div>
 

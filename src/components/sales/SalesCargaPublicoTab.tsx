@@ -53,6 +53,8 @@ import {
 } from './WithdrawalEditModal';
 import {
   ensureBranchOperatorSession,
+  isBranchAccountSession,
+  requestBranchOperatorUnlock,
   resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
@@ -1378,7 +1380,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                                 </span>
                               </div>
                             </div>
-                            {canConfirm && (
+                            {canConfirm ? (
                               <button
                                 type="button"
                                 onClick={() => setWithdrawalActionModal({ record: w, mode: 'confirm' })}
@@ -1387,6 +1389,22 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                                 <CheckCircle2 className="w-3 h-3" />
                                 <span>Revisar y Confirmar</span>
                               </button>
+                            ) : (
+                              isBranchAccountSession(userSession, employees) &&
+                              Boolean(w.deliveredTo) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    requestBranchOperatorUnlock({
+                                      preferredCollaborator: w.deliveredTo,
+                                      reason: `Ingresá la contraseña de ${w.deliveredTo} para habilitar el botón de confirmación de este retiro.`,
+                                    })
+                                  }
+                                  className="px-2 py-1 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+                                >
+                                  Soy {w.deliveredTo} · Validar
+                                </button>
+                              )
                             )}
                           </div>
                         ) : (

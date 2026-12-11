@@ -203,6 +203,27 @@ test('confirmation is strictly restricted to the recipient (deliveredTo), blocki
   assert.equal(canUserConfirmWithdrawalCore(legacyDeliveredToJoaquin, gustavoSession, null, employees), false);
 });
 
+test('recipient matching succeeds across alternate email and branch PC unlock, but blocks unvalidated branch PC', () => {
+  // Caso real: al entregar, el dropdown tomó un email distinto (ej. de registeredUsers) al session.email de empleados
+  const deliveredWithAltEmail = baseWithdrawal({
+    status: 'entregado',
+    deliveredBy: 'Lucas Pérez',
+    deliveredTo: 'Carolina Gómez',
+    deliveredToEmail: 'carolina.personal@gmail.com',
+  });
+  assert.equal(canUserConfirmWithdrawalCore(deliveredWithAltEmail, carolinaSession, null, employees), true);
+  // Otros admins siguen estrictamente bloqueados
+  assert.equal(canUserConfirmWithdrawalCore(deliveredWithAltEmail, adminSession, null, employees), false);
+  assert.equal(canUserConfirmWithdrawalCore(deliveredWithAltEmail, gustavoSession, null, employees), false);
+
+  // Caso real: el receptor se valida desde la PC de sucursal (branchSession + activeOperator)
+  assert.equal(canUserConfirmWithdrawalCore(deliveredWithAltEmail, branchSession, 'Carolina Gómez', employees), true);
+  // PC de sucursal SIN operador validado nunca puede confirmar aunque coincida algo en session
+  assert.equal(canUserConfirmWithdrawalCore(deliveredWithAltEmail, branchSession, null, employees), false);
+  // PC de sucursal validada con el entregador NO puede confirmar
+  assert.equal(canUserConfirmWithdrawalCore(deliveredWithAltEmail, branchSession, 'Lucas Pérez', employees), false);
+});
+
 test('edit permissions follow stage rules: local can edit only before delivery, assigned recipient during entregado, admin on confirmado', () => {
   const pending = baseWithdrawal({ status: 'pendiente_entrega' });
   const deliveredToSofia = baseWithdrawal({

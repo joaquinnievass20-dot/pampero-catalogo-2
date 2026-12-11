@@ -4,6 +4,7 @@ import {
   CRMExpense,
   DragonfishParserConfig,
   PriceListItem,
+  PricingModuleConfig,
   Product,
   SalesBaseProductoItem,
   SalesBatchRecord,
@@ -30,7 +31,12 @@ import {
   subscribeToSalesNoVentas,
   subscribeToSalesParserConfig,
 } from '../../services/firebase';
-import { subscribeToPriceListItems } from '../../services/pricingFirebase';
+import {
+  subscribeToPriceListItems,
+  subscribeToPricingModuleConfig,
+} from '../../services/pricingFirebase';
+import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
+import { resolveSyncPriceColumn } from '../../utils/pricingSyncColumn';
 import {
   buildProductDictionary,
   DEFAULT_DRAGONFISH_PARSER_CONFIG,
@@ -143,6 +149,9 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   const [historialCobros, setHistorialCobros] = useState<SalesHistorialCobroRecord[]>([]);
   const [baseProducto, setBaseProducto] = useState<SalesBaseProductoItem[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(
+    DEFAULT_PRICING_MODULE_CONFIG
+  );
   const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
   const [liqProfiles, setLiqProfiles] = useState<SalesLiqColaboradorProfile[]>([]);
   const [crmExpenses, setCrmExpenses] = useState<CRMExpense[]>([]);
@@ -161,6 +170,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     const unsubHist = subscribeToSalesHistorialCobros(setHistorialCobros);
     const unsubProd = subscribeToSalesBaseProducto(setBaseProducto);
     const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);
+    const unsubPricingConfig = subscribeToPricingModuleConfig(setPricingConfig);
     const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
     const unsubLiq = subscribeToSalesLiqColaborador(setLiqProfiles);
     const unsubExpenses = subscribeToCRMExpenses(setCrmExpenses);
@@ -203,6 +213,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       unsubHist();
       unsubProd();
       unsubPriceItems();
+      unsubPricingConfig();
       unsubWithdrawals();
       unsubLiq();
       unsubExpenses();
@@ -235,9 +246,14 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     });
   }, [batches]);
 
+  const syncPriceColumn = useMemo(
+    () => resolveSyncPriceColumn(pricingConfig),
+    [pricingConfig]
+  );
+
   const productDict = useMemo(
-    () => buildProductDictionary(baseProducto, products, priceListItems),
-    [baseProducto, products, priceListItems]
+    () => buildProductDictionary(baseProducto, products, priceListItems, syncPriceColumn),
+    [baseProducto, products, priceListItems, syncPriceColumn]
   );
 
   interface SalesNavItem {
@@ -730,6 +746,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 baseProducto={baseProducto}
                 priceListItems={priceListItems}
                 productDict={productDict}
+                syncPriceColumn={syncPriceColumn}
                 userSession={userSession}
                 branchDisplayNames={configuredBranchDisplayNames}
                 ignoreCreditNotesInDuplicateCheck={parserConfig.ignoreCreditNotesInDuplicateCheck}

@@ -4,6 +4,7 @@ import {
   PriceSectorKey,
   PricingModuleConfig,
   PricingSectorRule,
+  SyncablePriceColumnKey,
   UserSession,
 } from '../../types';
 import {
@@ -13,10 +14,16 @@ import {
   recalculatePriceListItem,
 } from '../../utils/pricingEngine';
 import {
+  getSyncPriceColumnMeta,
+  resolveSyncPriceColumn,
+  SYNCABLE_PRICE_COLUMNS,
+} from '../../utils/pricingSyncColumn';
+import {
   savePriceListItemsBatch,
   savePricingModuleConfig,
+  syncPriceListItemsToSalesBase,
 } from '../../services/pricingFirebase';
-import { Check, RefreshCw, RotateCcw, Save, Sliders } from 'lucide-react';
+import { Check, Link2, RefreshCw, RotateCcw, Save, Sliders } from 'lucide-react';
 
 interface PricingRulesTabProps {
   config: PricingModuleConfig;
@@ -69,9 +76,19 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
   const handleSaveRules = async () => {
     setSaving(true);
     try {
+      const prevSyncCol = resolveSyncPriceColumn(config);
+      const nextSyncCol = resolveSyncPriceColumn(draft);
       const res = await savePricingModuleConfig(draft);
       if (res.success) {
-        notify('Reglas comerciales y multiplicadores guardados correctamente.');
+        if (prevSyncCol !== nextSyncCol && priceItems.length > 0) {
+          await syncPriceListItemsToSalesBase(priceItems, nextSyncCol);
+          const colMeta = getSyncPriceColumnMeta(nextSyncCol);
+          notify(
+            `Reglas guardadas. Columna sincronizada cambiada a "${colMeta.label}" y actualizada en Ventas.`
+          );
+        } else {
+          notify('Reglas comerciales y multiplicadores guardados correctamente.');
+        }
       } else {
         notify(`Error guardando reglas: ${res.error}`);
       }
@@ -129,6 +146,7 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
         defaultAdvancePct: DEFAULT_PRICING_MODULE_CONFIG.defaultAdvancePct,
         defaultValidityText: DEFAULT_PRICING_MODULE_CONFIG.defaultValidityText,
         defaultConditionsText: DEFAULT_PRICING_MODULE_CONFIG.defaultConditionsText,
+        syncPriceColumn: DEFAULT_PRICING_MODULE_CONFIG.syncPriceColumn,
         sectorRules: {
           ...DEFAULT_SECTOR_RULES,
           ...preservedCustom,
@@ -268,6 +286,44 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
               className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs text-xs font-bold bg-white"
             />
           </div>
+        </div>
+
+        {/* Columna de precio sincronizada con Catálogo Público y Ventas */}
+        <div className="p-3 rounded-xs bg-emerald-50/90 border border-emerald-300 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="w-7 h-7 rounded-xs bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+              <Link2 className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <label
+                htmlFor="rules-sync-price-column"
+                className="text-[11px] font-black uppercase tracking-wider text-emerald-950 block"
+              >
+                Columna de Precio Sincronizada (Catálogo Público y Ventas)
+              </label>
+              <p className="text-[11px] text-emerald-900/90">
+                Elegí qué columna de la Lista de Precios se pinta en verde como referencia y alimenta el precio del Catálogo, Buscador Rápido y Base de Productos.
+              </p>
+            </div>
+          </div>
+          <select
+            id="rules-sync-price-column"
+            aria-label="Columna de precio sincronizada con Catálogo y Ventas"
+            value={resolveSyncPriceColumn(draft)}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                syncPriceColumn: e.target.value as SyncablePriceColumnKey,
+              })
+            }
+            className="px-3 py-2 border-2 border-emerald-500 rounded-xs text-xs font-black text-emerald-950 bg-white outline-none focus:border-emerald-700 cursor-pointer shrink-0"
+          >
+            {SYNCABLE_PRICE_COLUMNS.map((col) => (
+              <option key={col.key} value={col.key}>
+                {col.label} — {col.description}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div>

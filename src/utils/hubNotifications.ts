@@ -1,0 +1,408 @@
+import {
+  CRMOrder,
+  CRMTask,
+  EmployeeAccount,
+  InternalChatThread,
+  PriceQuoteRecord,
+  SalesCashWithdrawalRecord,
+  UserSession,
+} from '../types';
+import { KanbanColumnConfig } from '../services/firebase';
+import { fixUtf8Encoding } from './encodingUtils';
+import { formatARS } from './salesHelpers';
+import { branchMatches } from './rrhhBranches';
+
+export type HubNotificationGroup = 'retiros' | 'gestion' | 'cotizaciones' | 'chat';
+export type HubNotificationSignal = 'critical' | 'milestone' | 'routine';
+export type AdminManagementNotifMode = 'smart' | 'all';
+
+export interface HubNotificationItem {
+  id: string;
+  group: HubNotificationGroup;
+  signal: HubNotificationSignal;
+  title: string;
+  subtitle: string;
+  meta: string;
+  badgeText: string;
+  badgeClass: string;
+  actionType: 'confirm_withdrawal' | 'open_crm' | 'open_pricing_approvals' | 'open_chat';
+  chatThreadId?: string;
+}
+
+const normalizeKey = (raw?: string): string =>
+  String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+export const isArrivedAtBranchColumn = (colId?: string, colLabel?: string): boolean => {
+  const combined = `${normalizeKey(colId)} ${normalizeKey(colLabel)}`;
+  return (
+    combined.includes('en_local') ||
+    combined.includes('en local') ||
+    combined.includes('llego') ||
+    combined.includes('listo para retirar') ||
+    combined.includes('listo_retirar') ||
+    combined.includes('en sucursal') ||
+    combined.includes('retiro en local')
+  );
+};
+
+export const isCompletedOrderColumn = (colId?: string, colLabel?: string): boolean => {
+  const combined = `${normalizeKey(colId)} ${normalizeKey(colLabel)}`;
+  return (
+    combined.includes('entregad') ||
+    combined.includes('completad') ||
+    combined.includes('finalizad') ||
+    combined.includes('cerrad')
+  );
+};
+
+export const isCancelledOrderColumn = (colId?: string, colLabel?: string): boolean => {
+  const combined = `${normalizeKey(colId)} ${normalizeKey(colLabel)}`;
+  return combined.includes('cancelad') || combined.includes('anulad');
+};
+
+export interface BuildHubNotificationsParams {
+  userSession: UserSession;
+  activeOperator: string | null;
+  employees: EmployeeAccount[];
+  pendingWithdrawals: SalesCashWithdrawalRecord[];
+  pendingApprovalQuotes: PriceQuoteRecord[];
+  unreadChatThreads: InternalChatThread[];
+  chatParticipantKey?: string;
+  crmOrders: CRMOrder[];
+  crmTasks: CRMTask[];
+  companyColumns: KanbanColumnConfig[];
+  canSeeCRM: boolean;
+  canSeePricing: boolean;
+  isQuoteApprover: boolean;
+  adminManagementMode?: AdminManagementNotifMode;
+  staleDays?: number;
+  now?: Date;
+}
+
+export function buildHubNotifications(params: BuildHubNotificationsParams): {
+  items: HubNotificationItem[];
+  filteredOutRoutineCount: number;
+} {
+  const {
+    userSession,
+    pendingWithdrawals,
+    pendingApprovalQuotes,
+    unreadChatThreads,
+    chatParticipantKey = '',
+    crmOrders,
+    crmTasks,
+    companyColumns,
+    canSeeCRM,
+    canSeePricing,
+    isQuoteApprover,
+    adminManagementMode = 'smart',
+    staleDays = 4,
+    now = new Date(),
+  } = params;
+
+  const isAdmin =
+    userSession.role === 'admin' ||
+    (userSession as { type?: string }).type === 'admin' ||
+    userSession.sellerRole === 'admin';
+  const useSmartAdminFilter = isAdmin && adminManagementMode === 'smart';
+
+  const items: HubNotificationItem[] = [];
+  let filteredOutRoutineCount = 0;
+
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const nowMs = now.getTime();
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  // 1. RETIROS DE EFECTIVO PENDIENTES DE TU CONFIRMACIÓN (Máxima prioridad siempre)
+  if (pendingWithdrawals.length > 0) {
+    const groupedByBatch = new Map<string, SalesCashWithdrawalRecord[]>();
+    pendingWithdrawals.forEach((w) => {
+      const k = w.handoverBatchId || w.id;
+      const arr = groupedByBatch.get(k) || [];
+      arr.push(w);
+      groupedByBatch.set(k, arr);
+    });
+
+    groupedByBatch.forEach((list, key) => {
+      const total = list.reduce((s, w) => s + (Number(w.amount) || 0), 0);
+      const locals = Array.from(new Set(list.map((w) => w.local).filter(Boolean))).join(', ');
+      const first = list[0];
+      items.push({
+        id: `hub-retiro-${key}-${list.length}`,
+        group: 'retiros',
+        signal: 'critical',
+        title: `Confirmar retiro de efectivo (${formatARS(total)})`,
+        subtitle:
+          list.length === 1
+            ? `${first.concept || 'Retiro de caja'} · Entregado por ${first.deliveredBy || 'Local'}`
+            : `${list.length} retiros entregados por ${first.deliveredBy || 'Local'}`,
+        meta: `${locals || 'Sucursal'} · ${first.deliveredFecha || first.fecha} ${first.deliveredHora || first.hora}`,
+        badgeText: 'Confirmar retiro',
+        badgeClass: 'bg-emerald-100 border-emerald-400 text-emerald-950',
+        actionType: 'confirm_withdrawal',
+      });
+    });
+  }
+
+  // 2. COTIZACIONES ESPERANDO APROBACIÓN (Admin / Encargados)
+  if (canSeePricing && isQuoteApprover && pendingApprovalQuotes.length > 0) {
+    pendingApprovalQuotes.forEach((q) => {
+      items.push({
+        id: `hub-quote-approve-${q.id}-${q.updatedAt || q.createdAt}`,
+        group: 'cotizaciones',
+        signal: 'critical',
+        title: `Cotización #${q.quoteNumber} · ${fixUtf8Encoding(q.companyName || 'Sin empresa')}`,
+        subtitle: `Esperando control y aprobación · Cargada por ${q.createdBySeller || 'Vendedor'}`,
+        meta: `Total: ${formatARS(Number(q.total) || 0)}`,
+        badgeText: 'Aprobar cotiz.',
+        badgeClass: 'bg-amber-100 border-amber-400 text-amber-950',
+        actionType: 'open_pricing_approvals',
+      });
+    });
+  }
+
+  // 3. CHAT INTERNO SIN LEER
+  if (unreadChatThreads.length > 0 && chatParticipantKey) {
+    unreadChatThreads.forEach((thread) => {
+      const unread = Number(
+        thread.unreadCounts?.[chatParticipantKey] ||
+          (thread as unknown as { unreadBy?: Record<string, number> }).unreadBy?.[
+            chatParticipantKey
+          ] ||
+          0
+      );
+      if (unread <= 0) return;
+      const other = Array.isArray(thread.participants)
+        ? thread.participants.find((p) => p.id !== chatParticipantKey)
+        : undefined;
+      const sender = other?.name || thread.lastSenderName || 'Contacto';
+      items.push({
+        id: `hub-chat-${thread.id}-${thread.lastMessageAt || unread}`,
+        group: 'chat',
+        signal: 'critical',
+        title: `Chat · ${sender}`,
+        subtitle: (thread.lastMessageText || 'Nuevo mensaje sin leer').slice(0, 90),
+        meta: `${unread} mensaje${unread === 1 ? '' : 's'} sin leer`,
+        badgeText: `Chat (${unread})`,
+        badgeClass: 'bg-blue-50 border-blue-300 text-blue-900',
+        actionType: 'open_chat',
+        chatThreadId: thread.id,
+      });
+    });
+  }
+
+  // 4. GESTIÓN / CRM (con filtro inteligente para Administradores)
+  if (canSeeCRM) {
+    const userBranch =
+      !isAdmin && userSession.sellerRole !== 'encargado' ? userSession.branch || '' : '';
+
+    const colLabelMap = new Map<string, string>();
+    companyColumns.forEach((c) => colLabelMap.set(c.id, fixUtf8Encoding(c.label || c.id)));
+
+    const scopedOrders = crmOrders.filter((o) => {
+      if (!o || o.archivedToHistory) return false;
+      if (userBranch && !branchMatches(o.branch, userBranch)) return false;
+      return true;
+    });
+
+    scopedOrders.forEach((o) => {
+      const colId = o.columnId || o.status || 'cotizacion';
+      const colLabel = colLabelMap.get(colId) || colId;
+      const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
+      const client = fixUtf8Encoding(o.clientName || 'Cliente');
+      const branchLabel = fixUtf8Encoding(o.branch || 'Mendoza');
+      const sellerLabel = o.seller || 'Sin asignar';
+
+      if (isCancelledOrderColumn(colId, colLabel)) return;
+
+      const isCompleted = isCompletedOrderColumn(colId, colLabel);
+      const isArrivedBranch = isArrivedAtBranchColumn(colId, colLabel);
+
+      // 4A. Completados / Entregados recientes (hito clave para Admin: últimos 3 días)
+      if (isCompleted) {
+        const refTs = new Date(o.updatedAt || o.date || 0).getTime();
+        const ageDays = Number.isFinite(refTs) ? (nowMs - refTs) / DAY_MS : 99;
+        if (ageDays <= 3) {
+          items.push({
+            id: `hub-crm-completed-${o.id}-${colId}`,
+            group: 'gestion',
+            signal: 'milestone',
+            title: `${client} (${code})`,
+            subtitle: `Pedido completado en "${colLabel}"`,
+            meta: `${branchLabel} · ${sellerLabel}`,
+            badgeText: 'Completado',
+            badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+            actionType: 'open_crm',
+          });
+        }
+        return;
+      }
+
+      // 4B. Llegó al local / Listo para retirar (hito clave!)
+      if (isArrivedBranch) {
+        items.push({
+          id: `hub-crm-local-${o.id}-${colId}`,
+          group: 'gestion',
+          signal: 'milestone',
+          title: `${client} (${code})`,
+          subtitle: `Ya llegó a ${branchLabel} ("${colLabel}")`,
+          meta: `${o.totalUnits || 0} prendas · ${sellerLabel}`,
+          badgeText: 'En local',
+          badgeClass: 'bg-teal-50 border-teal-300 text-teal-900',
+          actionType: 'open_crm',
+        });
+      }
+
+      // 4C. Bloqueados o rechazados por el cliente (crítico)
+      if (o.blockReason) {
+        items.push({
+          id: `hub-crm-blocked-${o.id}-${String(o.blockReason).slice(0, 20)}`,
+          group: 'gestion',
+          signal: 'critical',
+          title: `${client} (${code})`,
+          subtitle: `Bloqueado: ${fixUtf8Encoding(String(o.blockReason))}`,
+          meta: `${branchLabel} · ${sellerLabel}`,
+          badgeText: 'Bloqueado',
+          badgeClass: 'bg-red-50 border-red-300 text-red-900',
+          actionType: 'open_crm',
+        });
+      } else if (normalizeKey(o.clientApprovalStatus) === 'rechazada') {
+        items.push({
+          id: `hub-crm-rejected-${o.id}-${o.clientRejectionDate || o.updatedAt || ''}`,
+          group: 'gestion',
+          signal: 'critical',
+          title: `${client} (${code})`,
+          subtitle: `Cotización rechazada por el cliente${o.clientRejectionReason ? `: "${fixUtf8Encoding(o.clientRejectionReason)}"` : ''}`,
+          meta: `${branchLabel} · ${sellerLabel}`,
+          badgeText: 'Rechazada',
+          badgeClass: 'bg-rose-50 border-rose-300 text-rose-900',
+          actionType: 'open_crm',
+        });
+      }
+
+      // 4D. Pedidos demorados (crítico)
+      const lastTouchMs = new Date(o.updatedAt || o.date || 0).getTime();
+      const daysStale = Number.isFinite(lastTouchMs)
+        ? Math.floor((nowMs - lastTouchMs) / DAY_MS)
+        : 0;
+      if (daysStale >= staleDays) {
+        items.push({
+          id: `hub-crm-delayed-${o.id}-${colId}`,
+          group: 'gestion',
+          signal: 'critical',
+          title: `${client} (${code})`,
+          subtitle: `Demorado hace ${daysStale} días en "${colLabel}"`,
+          meta: `${branchLabel} · ${sellerLabel}`,
+          badgeText: `${daysStale}d demora`,
+          badgeClass: 'bg-amber-50 border-amber-300 text-amber-900',
+          actionType: 'open_crm',
+        });
+      }
+
+      // 4E. Recordatorios vencidos / de hoy (crítico)
+      if (o.reminderDate && o.reminderDate <= todayIso) {
+        items.push({
+          id: `hub-crm-rem-${o.id}-${o.reminderDate}`,
+          group: 'gestion',
+          signal: 'critical',
+          title: `Recordatorio · ${client} (${code})`,
+          subtitle: fixUtf8Encoding(o.reminderNote || o.observations || 'Seguimiento programado'),
+          meta: `${o.reminderDate}${o.reminderTime ? ` ${o.reminderTime}hs` : ''} · ${branchLabel}`,
+          badgeText: 'Recordatorio',
+          badgeClass: 'bg-purple-50 border-purple-300 text-purple-900',
+          actionType: 'open_crm',
+        });
+      }
+
+      // 4F. Avances / Cotizaciones nuevas de rutina (se ocultan por defecto al Admin en modo 'smart')
+      const isNewQuote = normalizeKey(colId) === 'cotizacion' && daysStale < staleDays;
+      if (isNewQuote) {
+        if (useSmartAdminFilter) {
+          filteredOutRoutineCount += 1;
+        } else {
+          items.push({
+            id: `hub-crm-new-${o.id}`,
+            group: 'gestion',
+            signal: 'routine',
+            title: `${client} (${code})`,
+            subtitle: 'Nueva cotización ingresada en gestión.',
+            meta: `${branchLabel} · ${sellerLabel}`,
+            badgeText: 'Nueva cotiz.',
+            badgeClass: 'bg-stone-100 border-stone-300 text-stone-800',
+            actionType: 'open_crm',
+          });
+        }
+      }
+    });
+
+    // 4G. Tareas internas vencidas o completadas recientes
+    const scopedTasks = crmTasks.filter((t) => {
+      if (!t) return false;
+      if (userBranch && t.branch && !branchMatches(t.branch, userBranch)) return false;
+      return true;
+    });
+
+    scopedTasks.forEach((t) => {
+      const colNorm = normalizeKey(t.columnId);
+      const isDone =
+        colNorm.includes('complet') || colNorm.includes('finaliz') || colNorm.includes('hech') || colNorm === 'done';
+
+      if (isDone) {
+        const refMs = new Date(t.updatedAt || t.createdAt || 0).getTime();
+        const ageDays = Number.isFinite(refMs) ? (nowMs - refMs) / DAY_MS : 99;
+        if (ageDays <= 2) {
+          items.push({
+            id: `hub-task-done-${t.id}`,
+            group: 'gestion',
+            signal: 'milestone',
+            title: `Tarea completada: ${fixUtf8Encoding(t.title)}`,
+            subtitle: t.assignedTo ? `Realizada por ${t.assignedTo}` : 'Finalizada en Gestión',
+            meta: fixUtf8Encoding(t.branch || 'General'),
+            badgeText: 'Tarea lista',
+            badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+            actionType: 'open_crm',
+          });
+        }
+        return;
+      }
+
+      if (t.dueDate && t.dueDate < todayIso) {
+        items.push({
+          id: `hub-task-overdue-${t.id}-${t.dueDate}`,
+          group: 'gestion',
+          signal: 'critical',
+          title: `Tarea demorada: ${fixUtf8Encoding(t.title)}`,
+          subtitle: `Venció el ${t.dueDate}${t.assignedTo ? ` · Resp: ${t.assignedTo}` : ''}`,
+          meta: fixUtf8Encoding(t.branch || 'General'),
+          badgeText: 'Demorada',
+          badgeClass: 'bg-red-50 border-red-300 text-red-900',
+          actionType: 'open_crm',
+        });
+      } else if (t.dueDate && t.dueDate === todayIso) {
+        if (useSmartAdminFilter) {
+          filteredOutRoutineCount += 1;
+        } else {
+          items.push({
+            id: `hub-task-today-${t.id}-${t.dueDate}`,
+            group: 'gestion',
+            signal: 'routine',
+            title: `Tarea para hoy: ${fixUtf8Encoding(t.title)}`,
+            subtitle: t.assignedTo ? `Resp: ${t.assignedTo}` : 'Vence hoy',
+            meta: fixUtf8Encoding(t.branch || 'General'),
+            badgeText: 'Vence hoy',
+            badgeClass: 'bg-amber-50 border-amber-300 text-amber-900',
+            actionType: 'open_crm',
+          });
+        }
+      }
+    });
+  }
+
+  return { items, filteredOutRoutineCount };
+}

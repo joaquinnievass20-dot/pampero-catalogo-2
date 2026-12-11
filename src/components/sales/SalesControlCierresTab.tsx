@@ -21,6 +21,8 @@ import {
   WithdrawalHistoryTimeline,
 } from './WithdrawalEditModal';
 import {
+  isBranchAccountSession,
+  requestBranchOperatorUnlock,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import { groupWithdrawalsByDayBranch } from '../../utils/salesCostsSync';
@@ -504,7 +506,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                                   ? 'Pendiente de tu confirmación'
                                   : `Solo confirma ${w.deliveredTo || 'el receptor'}`}
                               </span>
-                              {canConfirm && (
+                              {canConfirm ? (
                                 <button
                                   type="button"
                                   onClick={() => setWithdrawalActionModal({ record: w, mode: 'confirm' })}
@@ -512,6 +514,23 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                                 >
                                   Revisar / Confirmar
                                 </button>
+                              ) : (
+                                userSession &&
+                                isBranchAccountSession(userSession, employees) &&
+                                Boolean(w.deliveredTo) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      requestBranchOperatorUnlock({
+                                        preferredCollaborator: w.deliveredTo,
+                                        reason: `Ingresá la contraseña de ${w.deliveredTo} para confirmar la recepción de este retiro.`,
+                                      })
+                                    }
+                                    className="px-2 py-0.5 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                  >
+                                    Soy {w.deliveredTo} · Validar
+                                  </button>
+                                )
                               )}
                             </>
                           ) : (

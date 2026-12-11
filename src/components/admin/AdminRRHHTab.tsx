@@ -26,7 +26,11 @@ import {
 } from '../rrhh/RRHHScheduleCalendar';
 import {
   buildWeeklyScheduleFromBranch,
+  calcScheduleEntryMinutes,
   findConfiguredBranch,
+  formatHoursLabel,
+  formatLegajoBaseScheduleSummary,
+  formatScheduleEntryTimeRange,
   getConfiguredBranchList,
   parseBranchOpeningHours,
   resolveConfiguredBranchName,
@@ -199,6 +203,8 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       const branchObj = findConfiguredBranch(resolvedBranch, configuredBranches);
       const parsedBranch = branchObj ? parseBranchOpeningHours(branchObj) : null;
 
+      const builtDefault = branchObj ? buildWeeklyScheduleFromBranch(branchObj, 'full') : null;
+
       if (existing) {
         matchedLegajoIds.add(existing.id);
         result.push({
@@ -207,8 +213,15 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
           fullName: existing.fullName || emp.name,
           email: existing.email || emp.email,
           assignedBranch: resolvedBranch,
-          scheduledStart: existing.scheduledStart || parsedBranch?.fullShift.start || '08:30',
-          scheduledEnd: existing.scheduledEnd || parsedBranch?.fullShift.end || '17:30',
+          scheduledStart: existing.scheduledStart || builtDefault?.scheduledStart || '08:30',
+          scheduledEnd: existing.scheduledEnd || builtDefault?.scheduledEnd || '17:30',
+          scheduledSecondStart:
+            existing.scheduledSecondStart ??
+            (!existing.scheduledStart ? builtDefault?.scheduledSecondStart : undefined),
+          scheduledSecondEnd:
+            existing.scheduledSecondEnd ??
+            (!existing.scheduledEnd ? builtDefault?.scheduledSecondEnd : undefined),
+          dailyHours: existing.dailyHours,
           workDays:
             Array.isArray(existing.workDays) && existing.workDays.length > 0
               ? existing.workDays
@@ -225,8 +238,11 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
           fullName: emp.name,
           email: emp.email,
           assignedBranch: resolvedBranch,
-          scheduledStart: parsedBranch?.fullShift.start || '08:30',
-          scheduledEnd: parsedBranch?.fullShift.end || '17:30',
+          scheduledStart: builtDefault?.scheduledStart || '08:30',
+          scheduledEnd: builtDefault?.scheduledEnd || '17:30',
+          scheduledSecondStart: builtDefault?.scheduledSecondStart,
+          scheduledSecondEnd: builtDefault?.scheduledSecondEnd,
+          dailyHours: builtDefault?.dailyHours,
           workDays: parsedBranch?.openDays || DEFAULT_WORK_DAYS,
           position:
             emp.sellerRole === 'encargado'
@@ -235,7 +251,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                 ? 'Encargado de Local'
                 : 'Vendedor / Operador',
           customFieldValues: {},
-          weeklySchedule: {},
+          weeklySchedule: builtDefault?.weeklySchedule || {},
           dateSchedules: {},
           vacations: [],
         });
@@ -764,18 +780,21 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                 type="button"
                 onClick={() => {
                   const firstBranch = configuredBranches[0];
-                  const parsed = firstBranch ? parseBranchOpeningHours(firstBranch) : null;
+                  const built = firstBranch ? buildWeeklyScheduleFromBranch(firstBranch, 'full') : null;
                   setLegajoModalTab('datos');
                   setEditingLegajo({
                     id: `legajo-custom-${Date.now()}`,
                     fullName: '',
                     email: '',
                     assignedBranch: firstBranch?.name || 'Pampero Maipú',
-                    scheduledStart: parsed?.fullShift.start || '08:30',
-                    scheduledEnd: parsed?.fullShift.end || '17:30',
-                    workDays: parsed?.openDays || DEFAULT_WORK_DAYS,
+                    scheduledStart: built?.scheduledStart || '08:30',
+                    scheduledEnd: built?.scheduledEnd || '17:30',
+                    scheduledSecondStart: built?.scheduledSecondStart,
+                    scheduledSecondEnd: built?.scheduledSecondEnd,
+                    dailyHours: built?.dailyHours || 8,
+                    workDays: built?.workDays || DEFAULT_WORK_DAYS,
                     customFieldValues: {},
-                    weeklySchedule: {},
+                    weeklySchedule: built?.weeklySchedule || {},
                     dateSchedules: {},
                     vacations: [],
                   });
@@ -1074,15 +1093,27 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                           </span>
                         </td>
                         <td className="py-3 px-3">
-                          <div className="font-mono font-bold text-[#18231C] tabular-nums flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-[#B9522F]" />
-                            <span>
-                              {rec.scheduledStart || '08:30'} - {rec.scheduledEnd || '17:30'}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-[#6F6860] mt-0.5">
-                            {(rec.workDays || DEFAULT_WORK_DAYS).join(', ')}
-                          </div>
+                          {(() => {
+                            const schedSummary = formatLegajoBaseScheduleSummary(
+                              rec,
+                              configuredBranches
+                            );
+                            return (
+                              <>
+                                <div className="font-mono font-bold text-[#18231C] tabular-nums flex items-center gap-1 flex-wrap">
+                                  <Clock className="w-3 h-3 text-[#B9522F] shrink-0" />
+                                  <span>{schedSummary.rangeLabel}</span>
+                                  <span className="px-1.5 py-0.2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-bold text-[#5C534A]">
+                                    {schedSummary.hoursLabel}/día
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-[#6F6860] mt-0.5">
+                                  {(rec.workDays || DEFAULT_WORK_DAYS).join(', ')}
+                                  {schedSummary.isSplit ? ' · Horario cortado' : ''}
+                                </div>
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 px-3">
                           {activeVac ? (
@@ -1462,31 +1493,43 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                   Sin personal asignado para esta fecha.
                                 </div>
                               ) : (
-                                staffInBranch.map(({ rec, res }) => (
-                                  <div
-                                    key={rec.id}
-                                    className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#FAF8F5]"
-                                  >
-                                    <div className="min-w-0">
-                                      <div className="font-bold text-[#18231C] truncate">
-                                        {rec.fullName}
-                                      </div>
-                                      <div className="font-mono text-[10px] text-[#B9522F] font-semibold tabular-nums">
-                                        {res.entry.startTime} - {res.entry.endTime} hs
-                                      </div>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setCalendarEmployeeId(rec.id);
-                                        setCalendarViewMode('employee');
-                                      }}
-                                      className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#18231C] hover:text-[#FDB813] border border-[#DCD4C9] rounded-xs text-[10px] font-bold uppercase cursor-pointer transition-colors shrink-0"
+                                staffInBranch.map(({ rec, res }) => {
+                                  const dt = new Date(`${teamRosterDate}T12:00:00`);
+                                  const dKey = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][dt.getDay()] || 'Lun';
+                                  const rangeStr = formatScheduleEntryTimeRange(res.entry, branchObj, dKey);
+                                  const dayMins = calcScheduleEntryMinutes(
+                                    res.entry,
+                                    branchObj,
+                                    rec.dailyHours,
+                                    dKey
+                                  );
+                                  return (
+                                    <div
+                                      key={rec.id}
+                                      className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#FAF8F5]"
                                     >
-                                      Editar
-                                    </button>
-                                  </div>
-                                ))
+                                      <div className="min-w-0">
+                                        <div className="font-bold text-[#18231C] truncate">
+                                          {rec.fullName}
+                                        </div>
+                                        <div className="font-mono text-[10px] text-[#B9522F] font-semibold tabular-nums">
+                                          {rangeStr || `${res.entry.startTime} - ${res.entry.endTime}`} ·{' '}
+                                          {formatHoursLabel(dayMins)}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setCalendarEmployeeId(rec.id);
+                                          setCalendarViewMode('employee');
+                                        }}
+                                        className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#18231C] hover:text-[#FDB813] border border-[#DCD4C9] rounded-xs text-[10px] font-bold uppercase cursor-pointer transition-colors shrink-0"
+                                      >
+                                        Editar
+                                      </button>
+                                    </div>
+                                  );
+                                })
                               )}
                             </div>
                           </div>
@@ -2430,6 +2473,9 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                   assignedBranch: selectedBranchObj.name,
                                   scheduledStart: built.scheduledStart,
                                   scheduledEnd: built.scheduledEnd,
+                                  scheduledSecondStart: built.scheduledSecondStart,
+                                  scheduledSecondEnd: built.scheduledSecondEnd,
+                                  dailyHours: built.dailyHours,
                                   workDays: built.workDays,
                                   weeklySchedule: built.weeklySchedule,
                                 });
@@ -2437,20 +2483,29 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[10px] font-bold uppercase flex items-center gap-1 cursor-pointer"
                             >
                               <Wand2 className="w-3 h-3" />
-                              <span>Cargar horarios de {selectedBranchObj.name}</span>
+                              <span>Sincronizar horarios de {selectedBranchObj.name}</span>
                             </button>
                           )}
                         </div>
 
                         {parsedBranchHours && (
-                          <div className="p-2 bg-white border border-[#DCD4C9] rounded-xs text-[11px] text-[#4A453F]">
-                            <strong className="text-[#18231C]">Horario configurado en Sucursales: </strong>
-                            <span>{parsedBranchHours.rawText}</span>
+                          <div className="p-2 bg-white border border-[#DCD4C9] rounded-xs text-[11px] text-[#4A453F] flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <strong className="text-[#18231C]">Horario configurado en Sucursales: </strong>
+                              <span>{parsedBranchHours.rawText}</span>
+                            </div>
+                            <span className="font-mono font-bold text-[#18231C] bg-[#FAF8F5] border border-[#DCD4C9] px-2 py-0.5 rounded-xs">
+                              {parsedBranchHours.isSplitShift ? 'Horario cortado · ' : ''}
+                              {formatHoursLabel(parsedBranchHours.effectiveWeekdayMinutes)}/día
+                              {parsedBranchHours.effectiveSaturdayMinutes > 0
+                                ? ` · Sáb ${formatHoursLabel(parsedBranchHours.effectiveSaturdayMinutes)}`
+                                : ''}
+                            </span>
                           </div>
                         )}
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          <div>
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                          <div className="sm:col-span-2">
                             <label className="block font-semibold text-[#4A453F] mb-1">
                               Sucursal Asignada *
                             </label>
@@ -2459,15 +2514,21 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               onChange={(e) => {
                                 const nextBranchName = e.target.value;
                                 const bObj = findConfiguredBranch(nextBranchName, configuredBranches);
-                                const parsed = bObj ? parseBranchOpeningHours(bObj) : null;
+                                const built = bObj ? buildWeeklyScheduleFromBranch(bObj, 'full') : null;
                                 setEditingLegajo({
                                   ...editingLegajo,
                                   assignedBranch: nextBranchName,
-                                  ...(parsed
+                                  ...(built
                                     ? {
-                                        scheduledStart: parsed.fullShift.start,
-                                        scheduledEnd: parsed.fullShift.end,
-                                        workDays: parsed.openDays,
+                                        scheduledStart: built.scheduledStart,
+                                        scheduledEnd: built.scheduledEnd,
+                                        scheduledSecondStart: built.scheduledSecondStart,
+                                        scheduledSecondEnd: built.scheduledSecondEnd,
+                                        dailyHours:
+                                          editingLegajo.dailyHours && editingLegajo.dailyHours > 0
+                                            ? editingLegajo.dailyHours
+                                            : built.dailyHours,
+                                        workDays: built.workDays,
                                       }
                                     : {}),
                                 });
@@ -2483,9 +2544,37 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               <option value="Todas">Todas (Encargado General)</option>
                             </select>
                           </div>
+
+                          <div className="sm:col-span-2">
+                            <label className="block font-semibold text-[#4A453F] mb-1">
+                              Horas diarias que trabaja (hs/día)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="1"
+                              max="16"
+                              value={editingLegajo.dailyHours ?? ''}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                const num = Number(v);
+                                setEditingLegajo({
+                                  ...editingLegajo,
+                                  dailyHours: v === '' || !Number.isFinite(num) || num <= 0 ? undefined : num,
+                                });
+                              }}
+                              placeholder={
+                                parsedBranchHours
+                                  ? `Auto (${parsedBranchHours.effectiveWeekdayHours} hs)`
+                                  : 'Ej: 8'
+                              }
+                              className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono font-bold tabular-nums"
+                            />
+                          </div>
+
                           <div>
                             <label className="block font-semibold text-[#4A453F] mb-1">
-                              Hora de Ingreso
+                              {editingLegajo.scheduledSecondStart ? '1er Turno · Ingreso' : 'Hora de Ingreso'}
                             </label>
                             <input
                               type="time"
@@ -2498,7 +2587,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                           </div>
                           <div>
                             <label className="block font-semibold text-[#4A453F] mb-1">
-                              Hora de Salida
+                              {editingLegajo.scheduledSecondStart ? '1er Turno · Salida' : 'Hora de Salida'}
                             </label>
                             <input
                               type="time"
@@ -2508,6 +2597,66 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               }
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
                             />
+                          </div>
+
+                          <div className="sm:col-span-2 flex flex-col justify-end">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer mb-1.5 select-none">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(
+                                  editingLegajo.scheduledSecondStart && editingLegajo.scheduledSecondEnd
+                                )}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setEditingLegajo({
+                                      ...editingLegajo,
+                                      scheduledEnd:
+                                        parsedBranchHours?.morningShift?.end || editingLegajo.scheduledEnd || '12:30',
+                                      scheduledSecondStart:
+                                        parsedBranchHours?.afternoonShift?.start || '16:30',
+                                      scheduledSecondEnd:
+                                        parsedBranchHours?.afternoonShift?.end || '20:30',
+                                    });
+                                  } else {
+                                    setEditingLegajo({
+                                      ...editingLegajo,
+                                      scheduledSecondStart: undefined,
+                                      scheduledSecondEnd: undefined,
+                                    });
+                                  }
+                                }}
+                                className="accent-[#18231C]"
+                              />
+                              <span>Horario cortado (2do turno)</span>
+                            </label>
+                            {editingLegajo.scheduledSecondStart && editingLegajo.scheduledSecondEnd && (
+                              <div className="grid grid-cols-2 gap-2">
+                                <input
+                                  type="time"
+                                  value={editingLegajo.scheduledSecondStart}
+                                  onChange={(e) =>
+                                    setEditingLegajo({
+                                      ...editingLegajo,
+                                      scheduledSecondStart: e.target.value,
+                                    })
+                                  }
+                                  aria-label="2do turno ingreso"
+                                  className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
+                                />
+                                <input
+                                  type="time"
+                                  value={editingLegajo.scheduledSecondEnd}
+                                  onChange={(e) =>
+                                    setEditingLegajo({
+                                      ...editingLegajo,
+                                      scheduledSecondEnd: e.target.value,
+                                    })
+                                  }
+                                  aria-label="2do turno salida"
+                                  className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
+                                />
+                              </div>
+                            )}
                           </div>
                         </div>
 
