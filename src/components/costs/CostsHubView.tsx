@@ -18,6 +18,7 @@ import {
   ExpenseInvoiceType,
   ExpenseType,
   PriceListItem,
+  PricingModuleConfig,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
 } from '../../types';
@@ -49,8 +50,26 @@ import {
   KanbanColumnConfig,
 } from '../../services/firebase';
 import { mergeSalesWithVentaBatches } from '../../utils/salesCostsSync';
-import { subscribeToPriceListItems } from '../../services/pricingFirebase';
-import { computeGrossMarginPct } from '../../utils/pricingEngine';
+import {
+  subscribeToPriceListItems,
+  subscribeToPricingModuleConfig,
+} from '../../services/pricingFirebase';
+import {
+  computeGrossMarginPct,
+  DEFAULT_PRICING_MODULE_CONFIG,
+} from '../../utils/pricingEngine';
+import {
+  buildDirectCostAllocation,
+  inferDefaultNatureForCategory,
+  resolveExpenseCostNature,
+  validateDirectAllocationInput,
+} from '../../utils/directCostingEngine';
+import {
+  DirectCostAllocationPanel,
+  DirectAllocationDraftState,
+  createEmptyDirectAllocationDraft,
+  draftFromDirectAllocation,
+} from './DirectCostAllocationPanel';
 import { CRMCostsTab } from '../crm/CRMCostsTab';
 import { PamperoLogo } from '../PamperoLogo';
 import { isColorDark } from '../../context/ThemeContext';
@@ -211,6 +230,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [pettyCash, setPettyCash] = useState<PettyCashMovement[]>([]);
   const [invoices, setInvoices] = useState<ExpenseInvoiceRecord[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(DEFAULT_PRICING_MODULE_CONFIG);
   const [remoteBranches, setRemoteBranches] = useState<BranchLocation[]>(propBranches || []);
   const [companyColumns, setCompanyColumns] = useState<KanbanColumnConfig[]>(() => {
     try {
@@ -269,6 +289,9 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [invSyncExpense, setInvSyncExpense] = useState(true);
   const [invSyncCalendar, setInvSyncCalendar] = useState(true);
   const [invNotes, setInvNotes] = useState('');
+  const [invDirectDraft, setInvDirectDraft] = useState<DirectAllocationDraftState>(() =>
+    createEmptyDirectAllocationDraft('indirecto')
+  );
   const [isSavingInvoice, setIsSavingInvoice] = useState(false);
 
   // Pay Invoice Modal State
@@ -355,6 +378,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     });
     const unsubReads = subscribeToReadNotifications(notifUserKey, setReadNotifIds);
     const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);
+    const unsubPricingCfg = subscribeToPricingModuleConfig(setPricingConfig);
     return () => {
       unsubExp();
       unsubSales();
@@ -369,6 +393,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       unsubKanban();
       unsubReads();
       unsubPriceItems();
+      unsubPricingCfg();
     };
   }, [notifUserKey]);
 
@@ -828,10 +853,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         costCategories.find((c) => c.name.toLowerCase().includes('compra'))?.name || 'Costo de compra';
       setInvCategory(purchaseCat);
       setInvCostType('Variable');
+      setInvDirectDraft(createEmptyDirectAllocationDraft('directo'));
     } else {
       const firstCat = costCategories[0]?.name || 'Alquiler y expensas';
       setInvCategory(firstCat);
       setInvCostType(costCategories[0]?.defaultType || 'Fijo');
+      setInvDirectDraft(
+        createEmptyDirectAllocationDraft(inferDefaultNatureForCategory(firstCat, costCategories))
+      );
     }
     setInvBranch(branchOptions[0] || 'Pampero Maipú');
     setInvIssueDate(todayIso);
@@ -870,6 +899,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     setInvSyncExpense(Boolean(inv.linkedExpenseId));
     setInvSyncCalendar(inv.syncToCalendar !== false);
     setInvNotes(inv.notes || '');
+    setInvDirectDraft(draftFromDirectAllocation(inv.costNature, inv.directAllocation));
     setShowInvoiceModal(true);
   };
 
@@ -879,6 +909,11 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     if (matched) {
       setInvCostType(matched.defaultType);
     }
+    const suggestedNature = inferDefaultNatureForCategory(catName, costCategories);
+    setInvDirectDraft((prev) => ({
+      ...prev,
+      costNature: suggestedNature,
+    }));
   };
 
   const handleInvoiceAttachmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -901,6 +936,21 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invNumber.trim() || !invSupplier.trim() || !(Number(invAmount) > 0)) return;
+    const parsedAmount = Math.max(0, Number(invAmount) || 0);
+    const directValidation = validateDirectAllocationInput({
+      costNature: invDirectDraft.costNature,
+      amount: parsedAmount,
+      scope: invDirectDraft.scope,
+      products: invDirectDraft.products,
+      supplierName: invDirectDraft.supplierName,
+      sector: invDirectDraft.sector,
+      totalUnits: Number(invDirectDraft.totalUnits) || 0,
+    });
+    if (!directValidation.ok) {
+      showToast(directValidation.error || 'Completá la imputación directa de la factura.');
+      return;
+    }
+
     const auth = await ensureBranchOperatorSession(
       userSession,
       staffEmployees,
@@ -912,17 +962,32 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     setIsSavingInvoice(true);
     try {
       const invId = editingInvoice?.id || `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const parsedAmount = Math.max(0, Number(invAmount) || 0);
+      const signedAmount = invType === 'Nota de Crédito' ? -parsedAmount : parsedAmount;
+      const directAllocation =
+        invDirectDraft.costNature === 'directo'
+          ? buildDirectCostAllocation({
+              amount: Math.abs(signedAmount),
+              scope: invDirectDraft.scope,
+              transportOrConcept: invDirectDraft.transportOrConcept || invSupplier.trim() || invCategory,
+              supplierName: invDirectDraft.supplierName,
+              sector: invDirectDraft.sector,
+              products: invDirectDraft.products,
+              totalUnits: Number(invDirectDraft.totalUnits) || 0,
+              excludeVat21: invDirectDraft.excludeVat21,
+            })
+          : undefined;
+
       let linkedExpenseId = editingInvoice?.linkedExpenseId;
 
       if (invSyncExpense && invStatus !== 'anulada') {
         const expId = linkedExpenseId || `exp-inv-${invId}`;
-        const signedAmount = invType === 'Nota de Crédito' ? -parsedAmount : parsedAmount;
         const expRecord: CRMExpense = sanitizeObjectEncoding({
           id: expId,
           date: invStatus === 'pagada' ? (invPaidDate || todayIso) : (invIssueDate || todayIso),
           branch: invBranch,
           type: invCostType,
+          costNature: invDirectDraft.costNature,
+          directAllocation,
           category: invCategory,
           amount: signedAmount,
           detail: `${invType} #${invNumber.trim()} · ${invSupplier.trim()}`,
@@ -945,6 +1010,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         cuit: invCuit.trim() || undefined,
         category: invCategory,
         costType: invCostType,
+        costNature: invDirectDraft.costNature,
+        directAllocation,
         branch: invBranch,
         issueDate: invIssueDate || todayIso,
         dueDate: invDueDate || invIssueDate || todayIso,
@@ -1003,6 +1070,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           date: payDate || todayIso,
           branch: payInvoiceTarget.branch,
           type: payInvoiceTarget.costType,
+          costNature: payInvoiceTarget.costNature,
+          directAllocation: payInvoiceTarget.directAllocation,
           category: payInvoiceTarget.category,
           amount: Number(payInvoiceTarget.amount) || 0,
           detail: `${payInvoiceTarget.invoiceType} #${payInvoiceTarget.invoiceNumber} · ${payInvoiceTarget.supplierOrEntity}`,
@@ -2309,11 +2378,17 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           />
         )}
 
-        {/* === SUB-TAB 3: RENTABILIDAD & MÁRGENES (LISTAS DE PRECIOS) === */}
+        {/* === SUB-TAB 3: RENTABILIDAD & MÁRGENES (COSTOS DIRECTOS + INDIRECTOS) === */}
         {activeTab === 'margins' && (
           <CostsMarginAnalysisTab
             cardBg={costsCardBg}
             cardBorder={costsCardBorder}
+            expenses={expenses}
+            invoices={invoices}
+            salesBatches={salesBatches}
+            priceItems={priceListItems}
+            pricingConfig={pricingConfig}
+            branches={branchOptions}
           />
         )}
 
@@ -2499,10 +2574,29 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                               <div className="font-semibold text-[#18231C]">{fixUtf8Encoding(inv.category)}</div>
                               <div className="text-[10px] font-bold uppercase text-[#6F6860] flex items-center gap-1.5">
                                 <span>Costo {inv.costType}</span>
+                                <span
+                                  className={
+                                    resolveExpenseCostNature(inv) === 'directo'
+                                      ? 'text-[#B9522F]'
+                                      : 'text-[#6F6860]'
+                                  }
+                                >
+                                  · {resolveExpenseCostNature(inv) === 'directo' ? 'Directo' : 'Indirecto'}
+                                </span>
                                 {inv.linkedExpenseId && (
                                   <span className="text-emerald-700 font-semibold">· En Costos</span>
                                 )}
                               </div>
+                              {inv.directAllocation && inv.directAllocation.totalUnits > 0 && (
+                                <div className="text-[10px] font-mono text-[#6F6860]">
+                                  {inv.directAllocation.transportOrConcept || 'Directo'} ·{' '}
+                                  {inv.directAllocation.totalUnits} u. (+$
+                                  {Number(inv.directAllocation.unitCost || 0).toLocaleString('es-AR', {
+                                    maximumFractionDigits: 2,
+                                  })}
+                                  /u{inv.directAllocation.excludeVat21 ? ' s/IVA' : ''})
+                                </div>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-[#4A453F] whitespace-nowrap">
                               {fixUtf8Encoding(inv.branch)}
@@ -3486,6 +3580,18 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                   </select>
                 </div>
               </div>
+
+              {/* Imputación de Costo Directo vs Indirecto */}
+              <DirectCostAllocationPanel
+                draft={invDirectDraft}
+                onChange={setInvDirectDraft}
+                amount={Number(invAmount) || 0}
+                priceItems={priceListItems}
+                pricingConfig={pricingConfig}
+                extraSuppliers={directorySuppliers.map((s) => s.name)}
+                compact={true}
+                idPrefix="invoice-direct"
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>

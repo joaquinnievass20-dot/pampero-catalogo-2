@@ -6,6 +6,8 @@ import {
   CostCategoryConfig,
   CRMSale,
   CRMOrder,
+  PriceListItem,
+  PricingModuleConfig,
   SalesBatchRecord,
   UserSession,
 } from '../../types';
@@ -20,6 +22,23 @@ import {
   saveCRMSale,
   deleteCRMSale,
 } from '../../services/firebase';
+import {
+  subscribeToPriceListItems,
+  subscribeToPricingModuleConfig,
+} from '../../services/pricingFirebase';
+import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
+import {
+  buildDirectCostAllocation,
+  inferDefaultNatureForCategory,
+  resolveExpenseCostNature,
+  validateDirectAllocationInput,
+} from '../../utils/directCostingEngine';
+import {
+  DirectCostAllocationPanel,
+  DirectAllocationDraftState,
+  createEmptyDirectAllocationDraft,
+  draftFromDirectAllocation,
+} from '../costs/DirectCostAllocationPanel';
 import { mergeSalesWithVentaBatches } from '../../utils/salesCostsSync';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
@@ -29,6 +48,7 @@ import {
   isBranchAccountSession,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
+import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
 import { 
   DollarSign, 
   Building2, 
@@ -78,10 +98,13 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
 
   const { branchNames: dynamicBranches, resolveBranch } = useConfiguredBranches();
   const { employees: staffEmployees, activeOperator: activePcOperator } = useIndividualCollaborators();
+  const { suppliers: directorySuppliers } = useUnifiedDirectory();
   const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
 
   // Dynamic Cost Categories from Firestore
   const [costCategories, setCostCategories] = useState<CostCategoryConfig[]>(DEFAULT_COST_CATEGORIES);
+  const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(DEFAULT_PRICING_MODULE_CONFIG);
 
   // State for expenses (Admin only)
   const [expenses, setExpenses] = useState<CRMExpense[]>([]);
@@ -191,6 +214,9 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
   const [formCategory, setFormCategory] = useState<string>('Alquiler y expensas');
   const [formAmount, setFormAmount] = useState<string>('');
   const [formDetail, setFormDetail] = useState('');
+  const [directDraft, setDirectDraft] = useState<DirectAllocationDraftState>(() =>
+    createEmptyDirectAllocationDraft('indirecto')
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [feedbackNotice, setFeedbackNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -205,7 +231,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     }
   }, [dynamicBranches, resolveBranch]);
 
-  // 2. Subscribe to dynamic cost categories from Firestore
+  // 2. Subscribe to dynamic cost categories + price lists (read-only) for direct cost allocation
   useEffect(() => {
     const unsub = subscribeToCostCategories((remoteCats) => {
       if (Array.isArray(remoteCats) && remoteCats.length > 0) {
@@ -213,7 +239,13 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
         setCostCategories(sanitized);
       }
     });
-    return () => unsub();
+    const unsubPrices = subscribeToPriceListItems(setPriceListItems);
+    const unsubPricingCfg = subscribeToPricingModuleConfig(setPricingConfig);
+    return () => {
+      unsub();
+      unsubPrices();
+      unsubPricingCfg();
+    };
   }, []);
 
   // 1. RBAC Subscription: Admin subscribes to crm_expenses via onSnapshot; Employees are write-only
@@ -554,6 +586,11 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
         setFormType('Variable');
       }
     }
+    const suggestedNature = inferDefaultNatureForCategory(newCat, costCategories);
+    setDirectDraft((prev) => ({
+      ...prev,
+      costNature: suggestedNature,
+    }));
   };
 
   // Form submit: Save in Firestore (AddDoc / SetDoc)
@@ -566,6 +603,20 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     }
     if (!formDetail.trim()) {
       setFeedbackNotice({ type: 'error', message: 'Ingresá un detalle o descripción del gasto.' });
+      return;
+    }
+
+    const directValidation = validateDirectAllocationInput({
+      costNature: directDraft.costNature,
+      amount: numAmount,
+      scope: directDraft.scope,
+      products: directDraft.products,
+      supplierName: directDraft.supplierName,
+      sector: directDraft.sector,
+      totalUnits: Number(directDraft.totalUnits) || 0,
+    });
+    if (!directValidation.ok) {
+      setFeedbackNotice({ type: 'error', message: directValidation.error || 'Completá la imputación del costo directo.' });
       return;
     }
 
@@ -583,11 +634,27 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     setFeedbackNotice(null);
 
     try {
+      const directAllocation =
+        directDraft.costNature === 'directo'
+          ? buildDirectCostAllocation({
+              amount: numAmount,
+              scope: directDraft.scope,
+              transportOrConcept: directDraft.transportOrConcept || formCategory,
+              supplierName: directDraft.supplierName,
+              sector: directDraft.sector,
+              products: directDraft.products,
+              totalUnits: Number(directDraft.totalUnits) || 0,
+              excludeVat21: directDraft.excludeVat21,
+            })
+          : undefined;
+
       const expenseData: CRMExpense = sanitizeObjectEncoding({
         id: isEditingId || `exp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         date: formDate,
         branch: formBranch,
         type: formType,
+        costNature: directDraft.costNature,
+        directAllocation,
         category: formCategory,
         amount: numAmount,
         detail: formDetail.trim(),
@@ -613,6 +680,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
       setFormDetail('');
       setFormAmount('');
       setFormDate(new Date().toISOString().split('T')[0]);
+      setDirectDraft(createEmptyDirectAllocationDraft(inferDefaultNatureForCategory(formCategory, costCategories)));
 
       if (isEditingId) {
         setIsEditingId(null);
@@ -639,6 +707,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     setFormCategory(item.category as ExpenseCategory || 'Alquiler');
     setFormAmount(String(item.amount || ''));
     setFormDetail(item.detail || '');
+    setDirectDraft(draftFromDirectAllocation(item.costNature, item.directAllocation));
     window.scrollTo({ top: 200, behavior: 'smooth' });
   };
 
@@ -647,6 +716,7 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
     setFormDetail('');
     setFormAmount('');
     setFormDate(new Date().toISOString().split('T')[0]);
+    setDirectDraft(createEmptyDirectAllocationDraft(inferDefaultNatureForCategory(formCategory, costCategories)));
   };
 
   // Delete with strict error handling: force local update to unblock UI
@@ -1359,6 +1429,17 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
             </div>
           </div>
 
+          {/* Naturaleza Directo / Indirecto e Imputación por Unidades */}
+          <DirectCostAllocationPanel
+            draft={directDraft}
+            onChange={setDirectDraft}
+            amount={parseFloat(formAmount) || 0}
+            priceItems={priceListItems}
+            pricingConfig={pricingConfig}
+            extraSuppliers={directorySuppliers.map((s) => s.name)}
+            idPrefix="expense-direct"
+          />
+
           <div className="flex flex-col sm:flex-row gap-3 items-end">
             <div className="flex-1 w-full">
               <label className="block font-bold text-neutral-700 mb-1">Detalle / Concepto del Gasto *</label>
@@ -1455,21 +1536,45 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
                         </span>
                       </td>
                       <td className="py-2 px-3 whitespace-nowrap">
-                        <span className={`px-1.5 py-0.5 rounded-xs text-[10px] font-black uppercase ${
-                          exp.type === 'Fijo' 
-                            ? 'bg-blue-100 text-blue-900 border border-blue-200' 
-                            : 'bg-amber-100 text-amber-900 border border-amber-200'
-                        }`}>
-                          {exp.type}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`px-1.5 py-0.5 rounded-xs text-[10px] font-black uppercase ${
+                            exp.type === 'Fijo' 
+                              ? 'bg-blue-100 text-blue-900 border border-blue-200' 
+                              : 'bg-amber-100 text-amber-900 border border-amber-200'
+                          }`}>
+                            {exp.type}
+                          </span>
+                          <span className={`text-[10px] font-bold uppercase ${
+                            resolveExpenseCostNature(exp) === 'directo'
+                              ? 'text-[#B9522F]'
+                              : 'text-[#6F6860]'
+                          }`}>
+                            · {resolveExpenseCostNature(exp) === 'directo' ? 'Directo' : 'Indirecto'}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-2 px-3 font-semibold text-neutral-800 whitespace-nowrap">
                         {fixUtf8Encoding(exp.category)}
                       </td>
-                      <td className="py-2 px-3 text-neutral-700 max-w-xs truncate" title={exp.detail}>
-                        {fixUtf8Encoding(exp.detail)}
+                      <td className="py-2 px-3 text-neutral-700 max-w-xs" title={exp.detail}>
+                        <div className="truncate">{fixUtf8Encoding(exp.detail)}</div>
+                        {exp.directAllocation && exp.directAllocation.totalUnits > 0 && (
+                          <div className="text-[10px] font-mono text-[#6F6860] truncate">
+                            {exp.directAllocation.transportOrConcept || 'Directo'} ·{' '}
+                            {exp.directAllocation.scope === 'supplier'
+                              ? `Prov: ${exp.directAllocation.supplierName}`
+                              : exp.directAllocation.scope === 'sector'
+                                ? `Rubro: ${exp.directAllocation.sector}`
+                                : `${exp.directAllocation.products?.length || 0} prod.`}{' '}
+                            · {exp.directAllocation.totalUnits} u. (+$
+                            {Number(exp.directAllocation.unitCost || 0).toLocaleString('es-AR', {
+                              maximumFractionDigits: 2,
+                            })}
+                            /u{exp.directAllocation.excludeVat21 ? ' neto s/IVA' : ''})
+                          </div>
+                        )}
                       </td>
-                      <td className="py-2 px-3 text-right font-black text-[#18231C] whitespace-nowrap">
+                      <td className="py-2 px-3 text-right font-black text-[#18231C] whitespace-nowrap font-mono tabular-nums">
                         ${Number(exp.amount || 0).toLocaleString('es-AR')}
                       </td>
                       <td className="py-2 px-3 text-center whitespace-nowrap">

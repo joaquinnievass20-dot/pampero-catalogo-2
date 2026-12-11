@@ -71,6 +71,7 @@ import {
   RRHHEmployeeRecord,
   RRHHCheckInRecord,
   RRHHModuleConfig,
+  RRHHPayrollRecord,
   CRMOrderShortageItem,
   FinancialCheckRecord,
   PettyCashMovement,
@@ -4441,16 +4442,16 @@ export async function getNextCorrelativeOrderNumber(): Promise<{ number: number;
 // ==========================================
 
 export const DEFAULT_COST_CATEGORIES: CostCategoryConfig[] = [
-  // Costos Fijos
-  { id: 'cat-alquiler-expensas', name: 'Alquiler y expensas', defaultType: 'Fijo', isSystem: true },
-  { id: 'cat-servicios-basicos', name: 'Servicios Básicos', defaultType: 'Fijo', isSystem: true },
-  { id: 'cat-sueldos-cargas', name: 'Sueldos y cargas sociales', defaultType: 'Fijo', isSystem: true },
-  { id: 'cat-seguros-honorarios', name: 'Seguros y honorarios', defaultType: 'Fijo', isSystem: true },
-  // Costos Variables
-  { id: 'cat-costo-compra', name: 'Costo de compra', defaultType: 'Variable', isSystem: true },
-  { id: 'cat-embalaje', name: 'Embalaje por prenda', defaultType: 'Variable', isSystem: true },
-  { id: 'cat-comisiones-ventas', name: 'Comisiones por ventas', defaultType: 'Variable', isSystem: true },
-  { id: 'cat-fletes-logistica', name: 'Fletes y Logística', defaultType: 'Variable', isSystem: true },
+  // Costos Fijos (Indirectos de estructura)
+  { id: 'cat-alquiler-expensas', name: 'Alquiler y expensas', defaultType: 'Fijo', defaultNature: 'indirecto', isSystem: true },
+  { id: 'cat-servicios-basicos', name: 'Servicios Básicos', defaultType: 'Fijo', defaultNature: 'indirecto', isSystem: true },
+  { id: 'cat-sueldos-cargas', name: 'Sueldos y cargas sociales', defaultType: 'Fijo', defaultNature: 'indirecto', isSystem: true },
+  { id: 'cat-seguros-honorarios', name: 'Seguros y honorarios', defaultType: 'Fijo', defaultNature: 'indirecto', isSystem: true },
+  // Costos Variables (Directos imputables al producto e Indirectos comerciales)
+  { id: 'cat-costo-compra', name: 'Costo de compra', defaultType: 'Variable', defaultNature: 'directo', isSystem: true },
+  { id: 'cat-embalaje', name: 'Embalaje por prenda', defaultType: 'Variable', defaultNature: 'directo', isSystem: true },
+  { id: 'cat-comisiones-ventas', name: 'Comisiones por ventas', defaultType: 'Variable', defaultNature: 'indirecto', isSystem: true },
+  { id: 'cat-fletes-logistica', name: 'Fletes y Logística', defaultType: 'Variable', defaultNature: 'directo', isSystem: true },
 ];
 
 export async function fetchCostCategories(): Promise<CostCategoryConfig[]> {
@@ -6407,6 +6408,114 @@ export async function saveRRHHConfig(config: RRHHModuleConfig): Promise<{ succes
     return { success: true };
   } catch (err: any) {
     console.warn('[FIREBASE RRHH] Error guardando config RRHH:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+// ==========================================
+// RRHH — LIQUIDACIONES DE SUELDOS Y RECIBOS (SOLO ADMIN)
+// ==========================================
+const RRHH_PAYROLLS_LS_KEY = 'pampero_rrhh_payrolls';
+
+const sortRRHHPayrolls = (list: RRHHPayrollRecord[]): RRHHPayrollRecord[] =>
+  [...list].sort((a, b) => (b.periodKey || '').localeCompare(a.periodKey || ''));
+
+export function subscribeToRRHHPayrolls(
+  onUpdate: (records: RRHHPayrollRecord[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(RRHH_PAYROLLS_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(sortRRHHPayrolls(parsed));
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    const colRef = collection(firestoreDb, 'rrhh_payrolls');
+    return onSnapshot(
+      colRef,
+      (snap) => {
+        const list: RRHHPayrollRecord[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as RRHHPayrollRecord;
+          list.push({
+            ...data,
+            id: data.id || docSnap.id,
+            rows: Array.isArray(data.rows) ? data.rows : [],
+          });
+        });
+        const sorted = sortRRHHPayrolls(list);
+        scheduleSafeLocalStorageWrite(RRHH_PAYROLLS_LS_KEY, sorted);
+        onUpdate(sorted);
+      },
+      (err) => {
+        console.warn('[FIREBASE RRHH] Error escuchando rrhh_payrolls:', err?.message || err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveRRHHPayroll(
+  record: RRHHPayrollRecord
+): Promise<{ success: boolean; error?: string }> {
+  const nowIso = new Date().toISOString();
+  const payload: RRHHPayrollRecord = {
+    ...record,
+    id: record.id || `payroll-${record.periodKey}`,
+    rows: Array.isArray(record.rows) ? record.rows : [],
+    createdAt: record.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  try {
+    const raw = localStorage.getItem(RRHH_PAYROLLS_LS_KEY);
+    const existing: RRHHPayrollRecord[] = raw ? JSON.parse(raw) : [];
+    const next = sortRRHHPayrolls([
+      payload,
+      ...existing.filter((item) => item.id !== payload.id && item.periodKey !== payload.periodKey),
+    ]);
+    localStorage.setItem(RRHH_PAYROLLS_LS_KEY, JSON.stringify(next));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'rrhh_payrolls', payload.id), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE RRHH] Error guardando liquidación:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteRRHHPayroll(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const raw = localStorage.getItem(RRHH_PAYROLLS_LS_KEY);
+    if (raw) {
+      const existing: RRHHPayrollRecord[] = JSON.parse(raw);
+      const next = existing.filter((item) => item.id !== id);
+      localStorage.setItem(RRHH_PAYROLLS_LS_KEY, JSON.stringify(next));
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await deleteDoc(doc(firestoreDb, 'rrhh_payrolls', id));
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE RRHH] Error eliminando liquidación:', err?.message || err);
     return { success: false, error: err?.message || String(err) };
   }
 }

@@ -65,7 +65,9 @@ import {
   ChevronRight,
   LogIn,
   LogOut,
+  DollarSign,
 } from 'lucide-react';
+import { RRHHPayrollTab } from '../rrhh/RRHHPayrollTab';
 
 interface AdminRRHHTabProps {
   userSession?: UserSession | null;
@@ -97,11 +99,20 @@ function slugifyFieldKey(label: string): string {
 }
 
 export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
+  userSession,
   branches = [],
   triggerSaveNotice,
   embeddedInHub = false,
 }) => {
-  const [subTab, setSubTab] = useState<'legajos' | 'calendar' | 'vacations' | 'checkins' | 'settings'>('legajos');
+  const isStrictAdmin = userSession?.role === 'admin';
+  const [subTab, setSubTab] = useState<
+    'legajos' | 'calendar' | 'vacations' | 'checkins' | 'payroll' | 'settings'
+  >('legajos');
+  useEffect(() => {
+    if (!isStrictAdmin && subTab === 'payroll') {
+      setSubTab('legajos');
+    }
+  }, [isStrictAdmin, subTab]);
   const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
   const [legajos, setLegajos] = useState<RRHHEmployeeRecord[]>([]);
   const [checkIns, setCheckIns] = useState<RRHHCheckInRecord[]>([]);
@@ -700,11 +711,11 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       {/* Sub-Tabs & Filter Bar */}
       <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
         <div className="px-4 pt-3 border-b border-[#DCD4C9] flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-[#FAF8F5]">
-          <div className="flex items-center gap-1 overflow-x-auto">
+          <div className="flex flex-wrap items-center gap-0.5">
             <button
               type="button"
               onClick={() => setSubTab('legajos')}
-              className={`px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                 subTab === 'legajos'
                   ? 'border-[#B9522F] text-[#18231C] bg-white'
                   : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
@@ -716,7 +727,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
             <button
               type="button"
               onClick={() => setSubTab('calendar')}
-              className={`px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                 subTab === 'calendar'
                   ? 'border-[#B9522F] text-[#18231C] bg-white'
                   : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
@@ -728,7 +739,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
             <button
               type="button"
               onClick={() => setSubTab('vacations')}
-              className={`px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                 subTab === 'vacations'
                   ? 'border-[#B9522F] text-[#18231C] bg-white'
                   : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
@@ -740,7 +751,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
             <button
               type="button"
               onClick={() => setSubTab('checkins')}
-              className={`px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                 subTab === 'checkins'
                   ? 'border-[#B9522F] text-[#18231C] bg-white'
                   : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
@@ -749,10 +760,24 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
               <MapPin className="w-3.5 h-3.5" />
               <span>Fichajes GPS ({checkIns.length})</span>
             </button>
+            {isStrictAdmin && (
+              <button
+                type="button"
+                onClick={() => setSubTab('payroll')}
+                className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                  subTab === 'payroll'
+                    ? 'border-[#B9522F] text-[#18231C] bg-white'
+                    : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <DollarSign className="w-3.5 h-3.5" />
+                <span>Sueldos y Recibos</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSubTab('settings')}
-              className={`px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
                 subTab === 'settings'
                   ? 'border-[#B9522F] text-[#18231C] bg-white'
                   : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
@@ -809,7 +834,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
         </div>
 
         {/* Barra de Filtros Color-Coded (unificada en Legajos, Calendario, Vacaciones y Fichajes) */}
-        {subTab !== 'settings' && (
+        {subTab !== 'settings' && subTab !== 'payroll' && (
           <div className="px-4 py-3 border-b border-[#DCD4C9] bg-white flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             {/* Color-coded Branch Filter Chips */}
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -2258,6 +2283,22 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                 ))}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* SUB-TAB: SUELDOS Y RECIBOS (ESTRICTAMENTE SOLO ADMIN) */}
+        {subTab === 'payroll' && isStrictAdmin && userSession && (
+          <div className="p-4 sm:p-5">
+            <RRHHPayrollTab
+              userSession={userSession}
+              branches={branches}
+              legajos={legajos}
+              employees={employees}
+              onSaveNotice={(msg) => {
+                setFeedback(msg);
+                triggerSaveNotice?.();
+              }}
+            />
           </div>
         )}
       </div>

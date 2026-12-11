@@ -57,7 +57,9 @@ import {
   PanelLeftOpen,
   LogIn,
   LogOut,
+  DollarSign,
 } from 'lucide-react';
+import { RRHHPayrollTab } from './RRHHPayrollTab';
 
 interface RRHHViewProps {
   userSession: UserSession;
@@ -108,7 +110,12 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   const canOpenAdminRRHH =
     canManageRRHH(userSession) && hasAdminPanelAccess(userSession) && Boolean(onOpenAdminPanel);
 
-  const [activeSection, setActiveSection] = useState<'checkin' | 'my_legajo'>('checkin');
+  const [activeSection, setActiveSection] = useState<'checkin' | 'my_legajo' | 'payroll'>('checkin');
+  useEffect(() => {
+    if (!isAdmin && activeSection === 'payroll') {
+      setActiveSection('checkin');
+    }
+  }, [isAdmin, activeSection]);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
 
@@ -552,9 +559,24 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   );
 
   const st = theme?.siteTexts;
-  const rawRrhhSections: Array<{ key: 'checkin' | 'my_legajo'; label: string; category: string; icon: any }> = [
+  const rawRrhhSections: Array<{
+    key: 'checkin' | 'my_legajo' | 'payroll';
+    label: string;
+    category: string;
+    icon: any;
+  }> = [
     { key: 'checkin', label: st?.rrhhFichajeTabText || 'Fichaje Entrada / Salida', category: 'Asistencia & GPS', icon: Navigation },
     { key: 'my_legajo', label: st?.rrhhLegajoTabText || 'Mi Legajo, Calendario y Vacaciones', category: 'Legajo Personal', icon: FileText },
+    ...(isAdmin
+      ? [
+          {
+            key: 'payroll' as const,
+            label: 'Sueldos y Recibos',
+            category: 'Liquidación · Solo Admin',
+            icon: DollarSign,
+          },
+        ]
+      : []),
   ];
   const rrhhSections = applyOrderedFilter(rawRrhhSections, (s) => s.key, theme?.rrhhTabOrder);
   const activeSectionMeta = rrhhSections.find((s) => s.key === activeSection) || rrhhSections[0];
@@ -1523,6 +1545,14 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {activeSection === 'payroll' && isAdmin && (
+          <RRHHPayrollTab
+            userSession={userSession}
+            branches={branches}
+            legajos={legajos}
+          />
         )}
           </div>
         </div>

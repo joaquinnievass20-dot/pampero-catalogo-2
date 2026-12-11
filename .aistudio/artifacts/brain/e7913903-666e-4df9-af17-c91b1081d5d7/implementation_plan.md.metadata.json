@@ -1,0 +1,6 @@
+{
+  "summary":  "Plan revisado y cerrado incorporando las 3 definiciones adicionales confirmadas: cruce con ventas reales aislando artículos \"Sin vincular\", acumulación aditiva de capas de costos directos (Rubro + Proveedor + Producto) y tilde opcional \"Descontar 21% IVA (usar monto neto)\" en gastos directos.",
+  "updatedAt":  "2026-12-11T14:56:21.677024804Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

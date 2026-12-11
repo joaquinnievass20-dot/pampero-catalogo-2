@@ -1184,11 +1184,36 @@ export type ExpenseCategory =
   | 'Marketing y Publicidad' 
   | 'Otros Gastos';
 
+export type ExpenseCostNature = 'directo' | 'indirecto';
+
+export type DirectCostAllocationScope = 'products' | 'supplier' | 'sector';
+
+export interface DirectCostProductAllocation {
+  priceItemId: string;
+  code: string;
+  name: string;
+  units: number;
+}
+
+export interface DirectCostAllocation {
+  scope: DirectCostAllocationScope;
+  transportOrConcept?: string;
+  supplierName?: string;
+  sector?: PriceSectorKey;
+  products?: DirectCostProductAllocation[];
+  totalUnits: number;
+  excludeVat21?: boolean;
+  computableAmount: number;
+  unitCost: number;
+}
+
 export interface CRMExpense {
   id: string;
   date: string; // YYYY-MM-DD
   branch: 'Maipú' | 'Ciudad' | 'Luján' | string;
   type: ExpenseType; // 'Fijo' | 'Variable'
+  costNature?: ExpenseCostNature; // 'directo' | 'indirecto' (legacy sin campo = indirecto)
+  directAllocation?: DirectCostAllocation;
   category: ExpenseCategory | string;
   amount: number;
   detail: string;
@@ -1201,6 +1226,7 @@ export interface CostCategoryConfig {
   id: string;
   name: string;
   defaultType: ExpenseType; // 'Fijo' | 'Variable'
+  defaultNature?: ExpenseCostNature;
   isSystem?: boolean;
   createdAt?: string;
 }
@@ -1295,6 +1321,8 @@ export interface ExpenseInvoiceRecord {
   cuit?: string;
   category: string;
   costType: ExpenseType;
+  costNature?: ExpenseCostNature;
+  directAllocation?: DirectCostAllocation;
   branch: string;
   issueDate: string; // YYYY-MM-DD
   dueDate: string; // YYYY-MM-DD
@@ -1566,6 +1594,42 @@ export interface RRHHCheckInRecord {
   location?: RRHHCheckInLocation;
   locationError?: string;
   note?: string;
+}
+
+// --- RRHH LIQUIDACIÓN DE SUELDOS Y RECIBOS (SOLO ADMIN) ---
+export interface RRHHPayrollBranchSplit {
+  branch: string;
+  percent: number;
+  shiftDays?: number;
+}
+
+export interface RRHHPayrollRow {
+  id: string;
+  employeeId?: string;
+  legajoId?: string;
+  fullName: string;
+  basico: number;
+  bono: number;
+  horasExtras: number;
+  compras: number;
+  adelantos: number;
+  transferencias: number;
+  branchSplits: RRHHPayrollBranchSplit[];
+  isManualSplit?: boolean;
+}
+
+export interface RRHHPayrollRecord {
+  id: string; // Determinístico: payroll-${periodKey}
+  periodKey: string; // YYYY-MM (ej. '2026-12')
+  periodLabel: string; // Texto imprimible en recibo (ej. 'Diciembre 2026')
+  companyName: string; // Razón Social / Empresa
+  rows: RRHHPayrollRow[];
+  lastSyncedToCostsAt?: string;
+  lastSyncedBy?: string;
+  syncedExpenseIds?: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+  createdAt?: string;
 }
 
 // --- CHAT INTERNO EN TIEMPO REAL ---
