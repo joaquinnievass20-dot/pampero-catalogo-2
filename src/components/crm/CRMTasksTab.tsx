@@ -46,9 +46,18 @@ import {
   getTodayLocalIsoDate,
   isBranchResponsibleName,
   resolveBranchShiftCollaboratorsForDate,
+  resolveDefaultTaskAssignees,
   resolveFixedBranchShiftSnapshot,
   sanitizeTaskSecondaryCollaborators,
 } from '../../utils/taskResponsibles';
+import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
+import {
+  isTaskBlocked,
+  matchesTaskFilters,
+  TaskBlockFilter,
+  TaskDelayFilter,
+  TaskProgressFilter,
+} from '../../utils/crmFilterHelpers';
 import {
   AlertTriangle,
   ArrowRight,
@@ -425,6 +434,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   });
   const [importanceFilter, setImportanceFilter] = useState<'todas' | CRMTaskImportance>('todas');
   const [tagFilter, setTagFilter] = useState<string>('todas');
+  const [delayFilter, setDelayFilter] = useState<TaskDelayFilter>('all');
+  const [blockFilter, setBlockFilter] = useState<TaskBlockFilter>('all');
+  const [progressFilter, setProgressFilter] = useState<TaskProgressFilter>('all');
   const [scheduleViewFilter, setScheduleViewFilter] = useState<'active' | 'scheduled' | 'all'>('active');
   const [onlyOverdueOrUrgent, setOnlyOverdueOrUrgent] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -457,6 +469,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
   const [requiredAdvance, setRequiredAdvance] = useState('');
+  const [blockReason, setBlockReason] = useState('');
   const [targetProgressPercent, setTargetProgressPercent] = useState(100);
   const [progressPercent, setProgressPercent] = useState(0);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -642,16 +655,20 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         return false;
       }
 
-      const q = searchQuery.trim().toLowerCase();
-      const matchesQuery =
-        !q ||
-        (t.title || '').toLowerCase().includes(q) ||
-        (t.description || '').toLowerCase().includes(q) ||
-        assignees.join(' ').includes(q) ||
-        (t.requiredAdvance || '').toLowerCase().includes(q) ||
-        (t.tags || []).join(' ').toLowerCase().includes(q);
+      if (
+        !matchesTaskFilters(t, {
+          search: searchQuery,
+          tag: tagFilter === 'todas' ? 'todos' : tagFilter,
+          delay: delayFilter,
+          blocked: blockFilter,
+          progress: progressFilter,
+          importance: importanceFilter,
+        })
+      ) {
+        return false;
+      }
 
-      return matchesAssignee && matchesBranch && matchesImportance && matchesTag && matchesQuery;
+      return matchesAssignee && matchesBranch && matchesImportance && matchesTag;
     });
   }, [
     roleScopedTasks,
@@ -660,6 +677,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     branchFilter,
     importanceFilter,
     tagFilter,
+    delayFilter,
+    blockFilter,
+    progressFilter,
     onlyOverdueOrUrgent,
     searchQuery,
     lastColId,
@@ -697,12 +717,13 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     setDescription('');
     setColumnId(defaultColId || columns[0]?.id || 'pendiente');
     setImportance('media');
-    const defaultAssignee =
-      (isBranchPC && resolvedActiveOperator && teamMembers.find((m) => m.toLowerCase() === resolvedActiveOperator.toLowerCase())) ||
-      teamMembers.find((m) => m.toLowerCase() === currentUserLabel.toLowerCase()) ||
-      teamMembers[0] ||
-      '';
-    setAssignedToList(defaultAssignee ? [defaultAssignee] : []);
+    const defaultAssignees = resolveDefaultTaskAssignees({
+      isBranchPC,
+      resolvedActiveOperator,
+      currentUserLabel,
+      teamMembers,
+    });
+    setAssignedToList(defaultAssignees);
     setSecondaryCollaborators(isBranchPC && resolvedActiveOperator ? [resolvedActiveOperator] : []);
     setEditingFixedShiftResponsibles([]);
     setEditingFixedShiftDate('');
@@ -718,6 +739,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     setDueDate('');
     setDueTime('');
     setRequiredAdvance('');
+    setBlockReason('');
     setTargetProgressPercent(100);
     setProgressPercent(0);
     setSelectedTags([]);
@@ -751,7 +773,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           .filter(Boolean)
       )
     );
-    setAssignedToList(initialList.length > 0 ? initialList : teamMembers[0] ? [teamMembers[0]] : []);
+    setAssignedToList(initialList);
     setSecondaryCollaborators(getTaskRegisteredByBranchList(task));
     setEditingFixedShiftResponsibles(
       Array.isArray(task.fixedBranchShiftResponsibles)
@@ -770,6 +792,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     setDueDate(task.dueDate || '');
     setDueTime(task.dueTime || '');
     setRequiredAdvance(fixUtf8Encoding(task.requiredAdvance || ''));
+    setBlockReason(fixUtf8Encoding(task.blockReason || ''));
     setTargetProgressPercent(task.targetProgressPercent ?? 100);
     setProgressPercent(Number(task.progressPercent) || 0);
     setSelectedTags(Array.isArray(task.tags) ? task.tags : []);
@@ -793,7 +816,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       const exists = prev.some((p) => p.toLowerCase() === clean.toLowerCase());
       let next: string[];
       if (exists) {
-        if (prev.length <= 1) return prev; // mantener al menos 1 responsable (persona o sucursal)
         next = prev.filter((p) => p.toLowerCase() !== clean.toLowerCase());
       } else {
         next = [...prev, clean];
@@ -1041,7 +1063,11 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       ? Math.max(1, Math.min(100, Number(targetProgressPercent) || 100))
       : (editingTask?.targetProgressPercent ?? 100);
 
-    const finalAssignees = assignedToList.length > 0 ? assignedToList : [currentUserLabel];
+    if (assignedToList.length === 0) {
+      showPermissionAlert('Seleccioná al menos un responsable (colaborador o sucursal) antes de guardar la tarea.');
+      return;
+    }
+    const finalAssignees = [...assignedToList];
     const allCollabPool = Array.from(new Set([...teamMembers, ...individualCollaborators]));
     const sanitizedSecondary = sanitizeTaskSecondaryCollaborators({
       isNewTask: !editingTask,
@@ -1099,6 +1125,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           dueDate: effectiveDueDate,
           dueTime: effectiveDueTime,
           requiredAdvance: effectiveRequiredAdvance,
+          blockReason: blockReason.trim() || undefined,
           targetProgressPercent: effectiveTargetPct,
           progressPercent: basePct,
           tags: selectedTags,
@@ -1236,6 +1263,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       dueDate: effectiveDueDate,
       dueTime: effectiveDueTime,
       requiredAdvance: effectiveRequiredAdvance,
+      blockReason: blockReason.trim() || undefined,
       targetProgressPercent: effectiveTargetPct,
       progressPercent: isSharedMulti ? avgSharedPct : basePct,
       tags: selectedTags,
@@ -1592,106 +1620,248 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         </div>
       )}
 
-      {/* Filters Bar */}
-      <div className="flex flex-wrap items-center gap-2.5 bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs">
-        <Filter className="w-4 h-4 text-[#8C827A]" />
+      {/* Compact Collapsible Filters Bar */}
+      {(() => {
+        const blockedTasksCount = roleScopedTasks.filter((t) => isTaskBlocked(t)).length;
+        const taskChips: ActiveFilterChip[] = [];
+        if (assigneeFilter !== 'todos') {
+          taskChips.push({ key: 'assignee', label: `Resp.: ${assigneeFilter}`, onRemove: () => setAssigneeFilter('todos') });
+        }
+        if (tagFilter !== 'todas') {
+          taskChips.push({ key: 'tag', label: `Etiqueta: ${tagFilter}`, onRemove: () => setTagFilter('todas') });
+        }
+        if (delayFilter !== 'all') {
+          const dMap: Record<TaskDelayFilter, string> = {
+            all: '',
+            overdue: 'Con demora / Vencidas',
+            due_today: 'Vencen hoy',
+            due_3d: 'Próximos 3 días',
+            no_due: 'Sin fecha límite',
+          };
+          taskChips.push({ key: 'delay', label: `Demora: ${dMap[delayFilter]}`, onRemove: () => setDelayFilter('all') });
+        }
+        if (blockFilter !== 'all') {
+          taskChips.push({
+            key: 'blocked',
+            label: blockFilter === 'blocked' ? 'Solo bloqueadas' : 'Sin bloqueo',
+            onRemove: () => setBlockFilter('all'),
+          });
+        }
+        if (progressFilter !== 'all') {
+          const pMap: Record<TaskProgressFilter, string> = {
+            all: '',
+            not_started: 'Sin iniciar (0%)',
+            in_progress: 'En progreso (1–99%)',
+            completed: 'Completadas (100%)',
+          };
+          taskChips.push({ key: 'progress', label: pMap[progressFilter], onRemove: () => setProgressFilter('all') });
+        }
+        if (importanceFilter !== 'todas') {
+          taskChips.push({ key: 'imp', label: `Prioridad: ${importanceFilter}`, onRemove: () => setImportanceFilter('todas') });
+        }
+        if (onlyOverdueOrUrgent) {
+          taskChips.push({ key: 'urgent', label: 'Urgentes / Vencidas', onRemove: () => setOnlyOverdueOrUrgent(false) });
+        }
+        if (scheduleViewFilter !== 'active') {
+          taskChips.push({
+            key: 'sched',
+            label: scheduleViewFilter === 'scheduled' ? 'Programadas' : 'Activas + Programadas',
+            onRemove: () => setScheduleViewFilter('active'),
+          });
+        }
+        if (userSession?.role === 'admin' && branchFilter !== 'todos') {
+          taskChips.push({
+            key: 'branch',
+            label: `Local: ${branchFilter === 'todas' ? 'Todos los locales' : branchFilter}`,
+            onRemove: () => setBranchFilter('todos'),
+          });
+        }
 
-        <select
-          value={assigneeFilter}
-          onChange={(e) => setAssigneeFilter(e.target.value)}
-          className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C] cursor-pointer"
-        >
-          <option value="todos">Responsable: Todos</option>
-          {teamMembers.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
+        const clearAllTaskFilters = () => {
+          setSearchQuery('');
+          setAssigneeFilter('todos');
+          setTagFilter('todas');
+          setDelayFilter('all');
+          setBlockFilter('all');
+          setProgressFilter('all');
+          setImportanceFilter('todas');
+          setOnlyOverdueOrUrgent(false);
+          setScheduleViewFilter('active');
+          if (userSession?.role === 'admin') setBranchFilter('todos');
+        };
 
-        <select
-          value={tagFilter}
-          onChange={(e) => setTagFilter(e.target.value)}
-          className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C] cursor-pointer"
-        >
-          <option value="todas">Etiqueta: Todas</option>
-          {taskTags.map((tg) => (
-            <option key={tg.id} value={tg.name}>
-              {tg.name}
-            </option>
-          ))}
-        </select>
+        return (
+          <CompactFilterBar
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Buscar tarea, etiqueta, responsable o bloqueo..."
+            activeChips={taskChips}
+            onClearAll={clearAllTaskFilters}
+            quickActions={
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDelayFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'))}
+                  className={`px-2 py-1.5 text-xs font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1 ${
+                    delayFilter === 'overdue'
+                      ? 'bg-red-100 border-red-300 text-red-800'
+                      : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C]'
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
+                  <span>Con demora ({managerOverview.overdueCount})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBlockFilter((prev) => (prev === 'blocked' ? 'all' : 'blocked'))}
+                  className={`px-2 py-1.5 text-xs font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1 ${
+                    blockFilter === 'blocked'
+                      ? 'bg-amber-100 border-amber-400 text-amber-950'
+                      : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C]'
+                  }`}
+                >
+                  <Lock className="w-3 h-3 text-amber-700" />
+                  <span>Bloqueadas ({blockedTasksCount})</span>
+                </button>
+              </>
+            }
+            rightActions={
+              <span className="text-[10px] font-bold text-[#8C827A] uppercase tabular-nums px-1">
+                {filteredTasks.length} {filteredTasks.length === 1 ? 'tarea' : 'tareas'}
+              </span>
+            }
+          >
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Etiqueta</label>
+              <select
+                value={tagFilter}
+                onChange={(e) => setTagFilter(e.target.value)}
+                className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+              >
+                <option value="todas">Todas las etiquetas</option>
+                {taskTags.map((tg) => (
+                  <option key={tg.id} value={tg.name}>
+                    {tg.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <select
-          value={branchFilter}
-          disabled={userSession?.role !== 'admin' && Boolean(assignedBranch) && assignedBranch !== 'Todas'}
-          onChange={(e) => setBranchFilter(e.target.value)}
-          className={`text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium text-[#18231C] ${
-            userSession?.role !== 'admin' && assignedBranch && assignedBranch !== 'Todas'
-              ? 'bg-neutral-100 cursor-not-allowed opacity-80'
-              : 'bg-white cursor-pointer'
-          }`}
-          title="'Local: Todos' muestra todas las tareas (locales + personales). 'Todos los locales' muestra solo tareas de locales."
-        >
-          <option value="todos">Local: Todos</option>
-          {configuredBranchNames.map((b) => (
-            <option key={b} value={b}>
-              {b}
-            </option>
-          ))}
-          <option value="todas">Todos los locales</option>
-        </select>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Demora / Plazo</label>
+              <select
+                value={delayFilter}
+                onChange={(e) => setDelayFilter(e.target.value as TaskDelayFilter)}
+                className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+              >
+                <option value="all">Todos los plazos</option>
+                <option value="overdue">Con demora / Vencidas</option>
+                <option value="due_today">Vencen hoy</option>
+                <option value="due_3d">Próximos 3 días</option>
+                <option value="no_due">Sin fecha límite</option>
+              </select>
+            </div>
 
-        <select
-          value={importanceFilter}
-          onChange={(e) => setImportanceFilter(e.target.value as any)}
-          className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C] cursor-pointer"
-        >
-          <option value="todas">Importancia: Todas</option>
-          <option value="urgente">Urgente</option>
-          <option value="alta">Alta</option>
-          <option value="media">Media</option>
-          <option value="baja">Baja</option>
-        </select>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Bloqueo</label>
+              <select
+                value={blockFilter}
+                onChange={(e) => setBlockFilter(e.target.value as TaskBlockFilter)}
+                className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+              >
+                <option value="all">Todas</option>
+                <option value="blocked">Solo bloqueadas / trabadas</option>
+                <option value="unblocked">Solo sin bloqueo</option>
+              </select>
+            </div>
 
-        <select
-          value={scheduleViewFilter}
-          onChange={(e) => setScheduleViewFilter(e.target.value as any)}
-          className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-bold bg-[#FAF8F5] text-[#18231C] cursor-pointer"
-        >
-          <option value="active">Activas ahora</option>
-          <option value="scheduled">Programadas / Futuras ({scheduledFutureCount})</option>
-          <option value="all">Ver Todas</option>
-        </select>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Avance</label>
+              <select
+                value={progressFilter}
+                onChange={(e) => setProgressFilter(e.target.value as TaskProgressFilter)}
+                className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+              >
+                <option value="all">Todo estado</option>
+                <option value="not_started">Sin iniciar (0%)</option>
+                <option value="in_progress">En progreso (1–99%)</option>
+                <option value="completed">Completadas (100%)</option>
+              </select>
+            </div>
 
-        <button
-          type="button"
-          onClick={() => setOnlyOverdueOrUrgent((prev) => !prev)}
-          className={`px-2.5 py-1.5 text-xs font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1 ${
-            onlyOverdueOrUrgent
-              ? 'bg-red-100 border-red-300 text-red-800'
-              : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C]'
-          }`}
-        >
-          <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
-          <span>Urgentes / Vencidas</span>
-        </button>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Responsable</label>
+              <select
+                value={assigneeFilter}
+                onChange={(e) => setAssigneeFilter(e.target.value)}
+                className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+              >
+                <option value="todos">Todos los responsables</option>
+                {teamMembers.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+                {configuredBranchNames.map((b) => (
+                  <option key={`br-${b}`} value={b}>
+                    Sucursal: {b}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div className="relative flex-1 min-w-[180px]">
-          <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar tarea, etiqueta o responsable..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
-          />
-        </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Local / Sucursal</label>
+              <select
+                value={branchFilter}
+                disabled={userSession?.role !== 'admin' && Boolean(assignedBranch) && assignedBranch !== 'Todas'}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                className={`w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 font-medium text-[#18231C] ${
+                  userSession?.role !== 'admin' && assignedBranch && assignedBranch !== 'Todas'
+                    ? 'bg-neutral-100 cursor-not-allowed opacity-80'
+                    : 'bg-white'
+                }`}
+              >
+                <option value="todos">Local: Todos</option>
+                {configuredBranchNames.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+                <option value="todas">Solo tareas de locales</option>
+              </select>
+            </div>
 
-        <div className="ml-auto text-[10px] font-bold text-[#8C827A] uppercase">
-          {filteredTasks.length} {filteredTasks.length === 1 ? 'tarea' : 'tareas'}
-        </div>
-      </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Importancia</label>
+              <select
+                value={importanceFilter}
+                onChange={(e) => setImportanceFilter(e.target.value as any)}
+                className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+              >
+                <option value="todas">Todas</option>
+                <option value="urgente">Urgente</option>
+                <option value="alta">Alta</option>
+                <option value="media">Media</option>
+                <option value="baja">Baja</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Programación</label>
+              <select
+                value={scheduleViewFilter}
+                onChange={(e) => setScheduleViewFilter(e.target.value as any)}
+                className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+              >
+                <option value="active">Activas ahora</option>
+                <option value="scheduled">Programadas / Futuras ({scheduledFutureCount})</option>
+                <option value="all">Ver Todas</option>
+              </select>
+            </div>
+          </CompactFilterBar>
+        );
+      })()}
 
       {/* Kanban Board */}
       <div className="flex-1 overflow-x-auto pb-4">
@@ -2826,6 +2996,20 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                     onChange={(e) => setRequiredAdvance(e.target.value)}
                     placeholder="Ej: Confirmar stock con depósito, adjuntar foto de muestra..."
                     className="w-full px-3 py-1.5 border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#B9522F] disabled:bg-neutral-100 disabled:text-neutral-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-rose-800 mb-1 flex items-center gap-1">
+                    <Lock className="w-3 h-3" />
+                    <span>Motivo de bloqueo / traba (opcional — permite filtrar tareas bloqueadas)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={blockReason}
+                    onChange={(e) => setBlockReason(e.target.value)}
+                    placeholder="Dejar vacío si no está bloqueada. Ej: Esperando confirmación de proveedor..."
+                    className="w-full px-3 py-1.5 border border-rose-200 rounded-xs bg-white outline-none focus:border-rose-500 text-xs"
                   />
                 </div>
               </div>

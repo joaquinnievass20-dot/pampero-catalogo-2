@@ -9,6 +9,7 @@ import {
   createFirebaseAuthAndFirestoreUser,
   sendUserPasswordResetEmail,
   syncAllRegisteredUsersToFirebase,
+  isMasterAdminSession,
 } from '../../services/firebase';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
@@ -83,7 +84,7 @@ export const INITIAL_REGISTERED_USERS: RegisteredUser[] = [
   },
 ];
 
-export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice, branches }) => {
+export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice, branches, userSession }) => {
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
   const idleTimeoutShort = formatOperatorIdleTimeoutShort(useBranchOperatorIdleTimeoutSeconds());
   const branchOptions = useMemo(
@@ -897,6 +898,8 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                     u.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com' ||
                     u.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase() ||
                     (u.email || '').toLowerCase().includes('joaquinnievass20');
+                  const viewerIsMaster = isMasterAdminSession(userSession);
+                  const hideMasterPrivateDetails = isMasterAdmin && !viewerIsMaster;
                   const isMsgCopied = copiedId === `msg-${u.id}`;
 
                   return (
@@ -1017,16 +1020,25 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
 
                       {/* Contacto Directo */}
                       <td className="py-3 px-4 space-y-1">
-                        <div className="flex items-center gap-1.5 text-[#18231C]">
-                          <Mail className="w-3.5 h-3.5 text-[#B9522F]" />
-                          <a href={`mailto:${u.email}`} className="hover:underline font-mono text-[11px]">
-                            {u.email}
-                          </a>
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[#18231C]">
-                          <Phone className="w-3.5 h-3.5 text-emerald-600" />
-                          <span className="font-mono text-[11px]">{u.phone}</span>
-                        </div>
+                        {hideMasterPrivateDetails ? (
+                          <div className="flex items-center gap-1.5 text-[#6F6860] italic text-[11px]">
+                            <ShieldCheck className="w-3.5 h-3.5 text-amber-700" />
+                            <span>Correo protegido · Solo Administrador Maestro</span>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-1.5 text-[#18231C]">
+                              <Mail className="w-3.5 h-3.5 text-[#B9522F]" />
+                              <a href={`mailto:${u.email}`} className="hover:underline font-mono text-[11px]">
+                                {u.email}
+                              </a>
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[#18231C]">
+                              <Phone className="w-3.5 h-3.5 text-emerald-600" />
+                              <span className="font-mono text-[11px]">{u.phone}</span>
+                            </div>
+                          </>
+                        )}
                       </td>
 
                       {/* Identificación & Ubicación */}
@@ -1103,31 +1115,35 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                       {/* Acciones */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          {/* Copiar mensaje WhatsApp completo */}
-                          <button
-                            type="button"
-                            onClick={() => handleCopyCredentialsMessage(u)}
-                            className={`p-1.5 rounded-xs transition-colors cursor-pointer ${
-                              isMsgCopied ? 'bg-emerald-700 text-white' : 'text-emerald-700 hover:bg-emerald-50'
-                            }`}
-                            title="Copiar mensaje con usuario para WhatsApp"
-                          >
-                            <MessageCircle className="w-4 h-4" />
-                          </button>
+                          {!hideMasterPrivateDetails && (
+                            <>
+                              {/* Copiar mensaje WhatsApp completo */}
+                              <button
+                                type="button"
+                                onClick={() => handleCopyCredentialsMessage(u)}
+                                className={`p-1.5 rounded-xs transition-colors cursor-pointer ${
+                                  isMsgCopied ? 'bg-emerald-700 text-white' : 'text-emerald-700 hover:bg-emerald-50'
+                                }`}
+                                title="Copiar mensaje con usuario para WhatsApp"
+                              >
+                                <MessageCircle className="w-4 h-4" />
+                              </button>
 
-                          {/* Botón WhatsApp directo */}
-                          {u.phone && (
-                            <a
-                              href={`https://wa.me/549${u.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                                `¡Hola ${u.name}! Tu cuenta en Pampero Catálogo está activa. Usuario: ${u.email}. Ingresá con tu clave desde este acceso limpio: ${window.location.origin}/?acceso=login`
-                              )}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-xs transition-colors"
-                              title="Abrir chat de WhatsApp"
-                            >
-                              <Phone className="w-3.5 h-3.5" />
-                            </a>
+                              {/* Botón WhatsApp directo */}
+                              {u.phone && (
+                                <a
+                                  href={`https://wa.me/549${u.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                                    `¡Hola ${u.name}! Tu cuenta en Pampero Catálogo está activa. Usuario: ${u.email}. Ingresá con tu clave desde este acceso limpio: ${window.location.origin}/?acceso=login`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-xs transition-colors"
+                                  title="Abrir chat de WhatsApp"
+                                >
+                                  <Phone className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </>
                           )}
 
                           {/* Eliminar cuenta */}

@@ -40,6 +40,7 @@ import { AdminSalesStudioTab } from './admin/AdminSalesStudioTab';
 import { AdminDataResetTab } from './admin/AdminDataResetTab';
 import { ProductImageBgModal } from './admin/ProductImageBgModal';
 import { getEmployeePanelTabs } from '../utils/permissions';
+import { resolveHeadquartersBranch, setHeadquartersBranch } from '../utils/headquartersHelpers';
 import { compressImage } from '../utils/imageCompressor';
 import { parseImageFileName } from '../utils/imageNamingParser';
 import { fetchImageUrlAsFile } from '../utils/productBackgroundRemover';
@@ -224,7 +225,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const isMasterOwner = isMasterAdminSession(userSession);
 
   const isTabVisible = React.useCallback((tabKey: AdminTabKey) => {
-    if (tabKey === 'data_reset') return isMasterOwner;
+    if (tabKey === 'data_reset' || tabKey === 'security') return isMasterOwner;
     if (!isEmployee) return true;
     return employeePermissions.includes(tabKey);
   }, [isEmployee, employeePermissions, isMasterOwner]);
@@ -235,7 +236,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const resolvedStartTab: AdminTabKey =
     requestedInitialTab &&
-    (requestedInitialTab !== 'data_reset' || isMasterOwner) &&
+    ((requestedInitialTab !== 'data_reset' && requestedInitialTab !== 'security') || isMasterOwner) &&
     (!isEmployee || employeePermissions.includes(requestedInitialTab))
       ? requestedInitialTab
       : defaultTab;
@@ -844,6 +845,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       updated = [...branches, newBranch];
     }
 
+    // Garantizar exclusividad mutua de Casa Central si se marcó isPrimary
+    if (branchForm.isPrimary) {
+      const targetId = editingBranch ? editingBranch.id : updated[updated.length - 1]?.id;
+      if (targetId) {
+        updated = setHeadquartersBranch(updated, targetId);
+      }
+    }
+
     onUpdateBranches(updated);
     if (typeof window !== 'undefined') {
       localStorage.setItem('pampero_catalog_branches', JSON.stringify(updated));
@@ -852,6 +861,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     saveFirestoreBranches(updated);
     setEditingBranch(null);
     setIsCreatingBranch(false);
+    triggerSaveNotice();
+  };
+
+  const handleSetAsHeadquarters = (branchId: string) => {
+    const updated = setHeadquartersBranch(branches, branchId);
+    onUpdateBranches(updated);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('pampero_catalog_branches', JSON.stringify(updated));
+    }
+    saveFirestoreBranches(updated);
     triggerSaveNotice();
   };
 
@@ -2652,7 +2671,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     PUNTOS DE VENTA & SUCURSALES ({branches.length})
                   </h3>
                   <p className="text-xs text-[#6F6860] mt-0.5">
-                    Administrá locales en Gran Mendoza. Mostrados a los clientes en el pie de página y al cotizar por WhatsApp.
+                    Administrá locales en Gran Mendoza y elegí cuál es la <strong>Casa Central</strong>. La sucursal marcada como Casa Central (por defecto <strong>Ciudad de Mendoza</strong>) tiene acceso global a todos los Seguimientos y Visitas del CRM.
                   </p>
                 </div>
 
@@ -2843,90 +2862,108 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
               {/* Branches Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {branches.map((b) => (
-                  <div 
-                    key={b.id} 
-                    style={{ borderColor: theme.cardBorderColor || '#DCD4C9' }}
-                    className="bg-white p-5 rounded-xs border space-y-3 shadow-xs hover:shadow-md transition-shadow"
-                  >
-                    <div className="flex items-center justify-between border-b border-[#DCD4C9] pb-2.5">
-                      <div className="flex items-center gap-2">
-                        <Building2 className="w-4 h-4" style={{ color: theme.iconColor || theme.accentColor || '#FDB813' }} />
-                        <h4 className="font-bold text-sm text-[#18231C] uppercase tracking-wider">{b.name}</h4>
+                {(() => {
+                  const activeHq = resolveHeadquartersBranch(branches);
+                  return branches.map((b) => {
+                    const isCurrentHq = activeHq?.id === b.id || activeHq?.name === b.name;
+                    return (
+                      <div
+                        key={b.id}
+                        style={{ borderColor: isCurrentHq ? '#18231C' : (theme.cardBorderColor || '#DCD4C9') }}
+                        className={`bg-white p-5 rounded-xs border space-y-3 shadow-xs hover:shadow-md transition-shadow ${
+                          isCurrentHq ? 'ring-1 ring-[#FDB813]' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-[#DCD4C9] pb-2.5 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <Building2 className="w-4 h-4" style={{ color: theme.iconColor || theme.accentColor || '#FDB813' }} />
+                            <h4 className="font-bold text-sm text-[#18231C] uppercase tracking-wider">{b.name}</h4>
+                          </div>
+                          {isCurrentHq ? (
+                            <span
+                              style={{ backgroundColor: theme.primaryColor || '#18231C' }}
+                              className="text-[10px] uppercase font-bold text-[#FDB813] px-2.5 py-0.5 rounded-xs tracking-wider"
+                            >
+                              ★ Casa Central · Vista Global CRM
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleSetAsHeadquarters(b.id)}
+                              className="text-[10px] uppercase font-bold text-[#18231C] bg-[#FAF8F5] hover:bg-[#FDB813] border border-[#DCD4C9] hover:border-[#18231C] px-2.5 py-0.5 rounded-xs tracking-wider transition-colors cursor-pointer"
+                              title="Designar esta sucursal como Casa Central con acceso global en Seguimientos y Visitas"
+                            >
+                              Designar Casa Central
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-2 text-xs text-[#6F6860]">
+                          <p className="flex items-center gap-2 text-[#18231C] font-semibold">
+                            <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor || theme.accentColor || '#FDB813' }} />
+                            {b.address}, {b.city}
+                          </p>
+                          {b.phone && (
+                            <p className="flex items-center gap-2">
+                              <Phone className="w-3.5 h-3.5 text-[#6F6860] shrink-0" />
+                              Tel: <strong>{b.phone}</strong>
+                            </p>
+                          )}
+                          {b.whatsappNumber && (
+                            <p className="flex items-center gap-2">
+                              <MessageCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              WhatsApp: <strong>{b.whatsappNumber}</strong>
+                            </p>
+                          )}
+                          <p className="flex items-start gap-2">
+                            <Clock className="w-3.5 h-3.5 text-[#6F6860] shrink-0 mt-0.5" />
+                            <span>Horario: {b.openingHours || b.hours || 'Sin definir'}</span>
+                          </p>
+                        </div>
+
+                        <div className="pt-3 border-t border-[#DCD4C9] flex items-center justify-between">
+                          {b.mapUrl ? (
+                            <a
+                              href={b.mapUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-[11px] font-bold text-neutral-600 hover:text-neutral-900 flex items-center gap-1 uppercase tracking-wider underline"
+                            >
+                              <ExternalLink className="w-3 h-3" /> Ver Mapa
+                            </a>
+                          ) : <span />}
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBranch(b);
+                                setBranchForm({
+                                  ...b,
+                                  isPrimary: isCurrentHq,
+                                  openingHours: b.openingHours || b.hours || '',
+                                });
+                                setIsCreatingBranch(false);
+                              }}
+                              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1 cursor-pointer border border-[#DCD4C9]"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" style={{ color: theme.accentColor || '#FDB813' }} />
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBranch(b.id)}
+                              className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1 cursor-pointer border border-red-200"
+                              title="Eliminar sucursal"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                      {b.isPrimary && (
-                        <span 
-                          style={{ backgroundColor: theme.primaryColor || '#18231C' }}
-                          className="text-[10px] uppercase font-bold text-[#F5F2EC] px-2.5 py-0.5 rounded-xs tracking-wider"
-                        >
-                          Casa Central
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="space-y-2 text-xs text-[#6F6860]">
-                      <p className="flex items-center gap-2 text-[#18231C] font-semibold">
-                        <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor || theme.accentColor || '#FDB813' }} />
-                        {b.address}, {b.city}
-                      </p>
-                      {b.phone && (
-                        <p className="flex items-center gap-2">
-                          <Phone className="w-3.5 h-3.5 text-[#6F6860] shrink-0" />
-                          Tel: <strong>{b.phone}</strong>
-                        </p>
-                      )}
-                      {b.whatsappNumber && (
-                        <p className="flex items-center gap-2">
-                          <MessageCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          WhatsApp: <strong>{b.whatsappNumber}</strong>
-                        </p>
-                      )}
-                      <p className="flex items-start gap-2">
-                        <Clock className="w-3.5 h-3.5 text-[#6F6860] shrink-0 mt-0.5" />
-                        <span>Horario: {b.openingHours || b.hours || 'Sin definir'}</span>
-                      </p>
-                    </div>
-
-                    <div className="pt-3 border-t border-[#DCD4C9] flex items-center justify-between">
-                      {b.mapUrl ? (
-                        <a
-                          href={b.mapUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] font-bold text-neutral-600 hover:text-neutral-900 flex items-center gap-1 uppercase tracking-wider underline"
-                        >
-                          <ExternalLink className="w-3 h-3" /> Ver Mapa
-                        </a>
-                      ) : <span />}
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingBranch(b);
-                            setBranchForm({
-                              ...b,
-                              openingHours: b.openingHours || b.hours || '',
-                            });
-                            setIsCreatingBranch(false);
-                          }}
-                          className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1 cursor-pointer border border-[#DCD4C9]"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" style={{ color: theme.accentColor || '#FDB813' }} />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBranch(b.id)}
-                          className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1 cursor-pointer border border-red-200"
-                          title="Eliminar sucursal"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
+                    );
+                  });
+                })()}
               </div>
             </div>
           )}
@@ -3018,8 +3055,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <AdminQuotesTab />
           )}
 
-          {/* TAB 11: SEGURIDAD & CLAVES */}
-          {activeTab === 'security' && (
+          {/* TAB 11: SEGURIDAD & CLAVES (EXCLUSIVO ADMINISTRADOR MAESTRO) */}
+          {activeTab === 'security' && isMasterOwner && (
             <AdminSecurityTab
               triggerSaveNotice={triggerSaveNotice}
               userSession={userSession}

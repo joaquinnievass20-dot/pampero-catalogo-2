@@ -406,3 +406,33 @@ export function canCollaboratorModifyTask(params: {
 
   return false;
 }
+
+/**
+ * Resuelve los responsables preseleccionados al abrir el formulario de Nueva Tarea.
+ * REGLA ESTRICTA: NUNCA hace fallback a `teamMembers[0]` (que suele ser el Administrador Maestro
+ * "Joaquín Nievas"). Solo preselecciona a la persona si coincide explícitamente con el operador
+ * activo desbloqueado o el usuario individual logueado. En PCs de sucursal sin operador
+ * desbloqueado, devuelve `[]` para que el usuario elija deliberadamente a quién asignar la tarea.
+ */
+export function resolveDefaultTaskAssignees(params: {
+  isBranchPC: boolean;
+  resolvedActiveOperator?: string;
+  currentUserLabel?: string;
+  teamMembers: string[];
+}): string[] {
+  const { isBranchPC, resolvedActiveOperator, currentUserLabel, teamMembers } = params;
+  const members = Array.isArray(teamMembers) ? teamMembers : [];
+
+  if (isBranchPC) {
+    const op = String(resolvedActiveOperator || '').trim();
+    if (!op) return [];
+    const matchedOp = members.find((m) => m.toLowerCase() === op.toLowerCase());
+    return matchedOp ? [matchedOp] : [];
+  }
+
+  const label = String(currentUserLabel || '').trim();
+  if (!label) return [];
+  const matchedUser = members.find((m) => m.toLowerCase() === label.toLowerCase());
+  return matchedUser ? [matchedUser] : [];
+}
+

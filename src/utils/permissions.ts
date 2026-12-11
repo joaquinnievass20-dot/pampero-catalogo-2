@@ -5,6 +5,7 @@ export interface AdminPanelTabDefinition {
   label: string;
   category: string;
   description: string;
+  masterOnly?: boolean;
 }
 
 export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
@@ -41,7 +42,7 @@ export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
   // Usuarios & Seguridad
   { key: 'users', label: 'Usuarios & Clientes', category: 'Usuarios & Seguridad', description: 'Cuentas registradas, clientes y vendedores' },
   { key: 'permissions', label: 'Permisos & Roles', category: 'Usuarios & Seguridad', description: 'Matriz de acceso a CRM, RRHH y Panel de Control' },
-  { key: 'security', label: 'Seguridad & 2FA', category: 'Usuarios & Seguridad', description: 'Configuración de autenticación y claves' },
+  { key: 'security', label: 'Seguridad & 2FA', category: 'Usuarios & Seguridad', description: 'Configuración de autenticación y claves (Solo Administrador Maestro)', masterOnly: true },
 
   // Auditoría & Analítica
   { key: 'audit_logs', label: 'Registro de Auditoría', category: 'Auditoría & Analítica', description: 'Historial completo de acciones del sistema' },
@@ -87,7 +88,8 @@ export function getEmployeePanelTabs(userSession: UserSession | null | undefined
   }
 
   if (!Array.isArray(rawTabs)) return [];
-  return rawTabs.filter((t) => ADMIN_PANEL_TAB_KEYS.has(t));
+  // Seguridad & 2FA es estrictamente exclusivo del Administrador Maestro (nunca delegable a colaboradores)
+  return rawTabs.filter((t) => ADMIN_PANEL_TAB_KEYS.has(t) && t !== 'security' && t !== 'data_reset');
 }
 
 export function hasAdminPanelAccess(userSession: UserSession | null | undefined): boolean {

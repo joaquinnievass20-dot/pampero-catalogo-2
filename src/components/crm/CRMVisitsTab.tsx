@@ -46,10 +46,20 @@ import {
   Lock,
   Archive,
   RotateCcw,
+  Star,
+  AlertTriangle,
+  Tag,
 } from 'lucide-react';
 import { exportVisitsToExcel, importVisitsFromExcel } from '../../utils/kanbanExcelUtils';
 import { normalizeLeadVisit } from '../../utils/crmNormalizers';
 import { CRMObservationsModal } from './CRMObservationsModal';
+import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
+import {
+  matchesVisitFilters,
+  VisitDelayFilter,
+  VisitBlockFilter,
+  VisitContactFilter,
+} from '../../utils/crmFilterHelpers';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches, formatCompactBranchLabel } from '../../utils/rrhhBranches';
 import {
@@ -65,6 +75,7 @@ interface CRMVisitsTabProps {
   accentColor: string;
   userSession?: UserSession | null;
   crmScope?: 'all' | 'branch_only' | 'own_only';
+  isHeadquartersUser?: boolean;
   assignedBranch?: string;
   assignedSellerName?: string;
   activeOperatorName?: string;
@@ -112,6 +123,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   accentColor,
   userSession = null,
   crmScope = 'all',
+  isHeadquartersUser = false,
   assignedBranch = '',
   assignedSellerName = '',
   activeOperatorName = '',
@@ -220,6 +232,11 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [sellerFilter, setSellerFilter] = useState('todos');
   const [branchFilter, setBranchFilter] = useState('todos');
   const [searchQuery, setSearchQuery] = useState('');
+  const [visitTagFilter, setVisitTagFilter] = useState('todos');
+  const [visitDelayFilter, setVisitDelayFilter] = useState<VisitDelayFilter>('all');
+  const [visitBlockFilter, setVisitBlockFilter] = useState<VisitBlockFilter>('all');
+  const [visitStageFilter, setVisitStageFilter] = useState('todas');
+  const [visitContactFilter, setVisitContactFilter] = useState<VisitContactFilter>('all');
   const [compactView, setCompactView] = useState(false);
   const [visitSubTab, setVisitSubTab] = useState<'active' | 'history'>('active');
   const [showModal, setShowModal] = useState(false);
@@ -344,6 +361,8 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [nextStepDate, setNextStepDate] = useState('');
   const [estimatedUnits, setEstimatedUnits] = useState('');
   const [notes, setNotes] = useState('');
+  const [visitBlockReason, setVisitBlockReason] = useState('');
+  const [visitTagsInput, setVisitTagsInput] = useState('');
   const [observationDate, setObservationDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [reminderDate, setReminderDate] = useState('');
   const [reminderTime, setReminderTime] = useState('');
@@ -391,6 +410,8 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     setNextStepDate('');
     setEstimatedUnits('');
     setNotes('');
+    setVisitBlockReason('');
+    setVisitTagsInput('');
     setObservationDate(todayIso);
     setReminderDate('');
     setReminderTime('');
@@ -417,6 +438,8 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     setNextStepDate(v.nextStepDate || '');
     setEstimatedUnits(v.estimatedUnits ? String(v.estimatedUnits) : '');
     setNotes(v.notes || '');
+    setVisitBlockReason(v.blockReason || '');
+    setVisitTagsInput(Array.isArray(v.tags) ? v.tags.join(', ') : '');
     setObservationDate(v.observationDate || new Date().toISOString().split('T')[0]);
     setReminderDate(v.reminderDate || '');
     setReminderTime(v.reminderTime || '');
@@ -501,6 +524,11 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       nextStepDate: nextStepDate.trim() || undefined,
       estimatedUnits: estimatedUnits ? Number(estimatedUnits) : undefined,
       notes: cleanNotes,
+      blockReason: visitBlockReason.trim() || undefined,
+      tags: visitTagsInput
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean),
       observationDate: cleanNotes || activeReminderDate ? (observationDate || new Date().toISOString().split('T')[0]) : undefined,
       reminderDate: activeReminderDate,
       reminderTime: activeReminderTime,
@@ -674,6 +702,21 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     }
   };
 
+  const availableVisitTags = React.useMemo(() => {
+    const map = new Map<string, string>();
+    localVisits.forEach((v) => {
+      if (Array.isArray(v.tags)) {
+        v.tags.forEach((t) => {
+          const clean = fixUtf8Encoding(String(t || '').trim());
+          if (clean && !map.has(clean.toLowerCase())) {
+            map.set(clean.toLowerCase(), clean);
+          }
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+  }, [localVisits]);
+
   // Filter visits from localVisits (con coerción segura a string y alcance RBAC)
   const filteredVisits = localVisits.filter((v) => {
     if (crmScope === 'branch_only' && assignedBranch && !branchMatches(v.branch, assignedBranch)) {
@@ -687,24 +730,103 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     ) {
       return false;
     }
-    const q = searchQuery.toLowerCase();
     const matchesSeller =
       sellerFilter === 'todos' ||
       String(v.seller ?? '').toLowerCase() === sellerFilter.toLowerCase() ||
       String(v.secondaryCollaborator ?? '').toLowerCase() === sellerFilter.toLowerCase();
     const matchesBranch = branchFilter === 'todos' || branchMatches(v.branch, branchFilter);
-    const matchesQuery =
-      !q.trim() ||
-      String(v.companyName ?? '').toLowerCase().includes(q) ||
-      String(v.contactName ?? '').toLowerCase().includes(q) ||
-      String(v.phone ?? '').toLowerCase().includes(q) ||
-      String(v.trackingCode ?? '').toLowerCase().includes(q) ||
-      String(v.companyLocation ?? '').toLowerCase().includes(q) ||
-      String(v.seller ?? '').toLowerCase().includes(q) ||
-      String(v.secondaryCollaborator ?? '').toLowerCase().includes(q) ||
-      String(v.notes ?? '').toLowerCase().includes(q);
-    return matchesSeller && matchesBranch && matchesQuery;
+    if (!matchesSeller || !matchesBranch) return false;
+
+    return matchesVisitFilters(
+      v,
+      {
+        search: searchQuery,
+        tag: visitTagFilter,
+        delay: visitDelayFilter,
+        blocked: visitBlockFilter,
+        stage: visitStageFilter,
+        contact: visitContactFilter,
+      },
+      getVisitStep(v)
+    );
   });
+
+  const visitActiveChips: ActiveFilterChip[] = [];
+  if (visitTagFilter !== 'todos') {
+    visitActiveChips.push({
+      key: 'tag',
+      label: `Etiqueta: ${visitTagFilter}`,
+      onRemove: () => setVisitTagFilter('todos'),
+    });
+  }
+  if (visitDelayFilter !== 'all') {
+    const delayLabels: Record<VisitDelayFilter, string> = {
+      all: '',
+      stale_7d: 'Sin movimiento (+7d)',
+      reminder_due: 'Recordatorio / paso vencido',
+      upcoming_next_step: 'Próximo paso (7d)',
+    };
+    visitActiveChips.push({
+      key: 'delay',
+      label: `Demora: ${delayLabels[visitDelayFilter]}`,
+      onRemove: () => setVisitDelayFilter('all'),
+    });
+  }
+  if (visitBlockFilter !== 'all') {
+    visitActiveChips.push({
+      key: 'blocked',
+      label: visitBlockFilter === 'blocked' ? 'Solo bloqueadas' : 'Sin bloqueo',
+      onRemove: () => setVisitBlockFilter('all'),
+    });
+  }
+  if (visitStageFilter !== 'todas') {
+    const colLabel = columns.find((c) => c.id === visitStageFilter)?.label || visitStageFilter;
+    visitActiveChips.push({
+      key: 'stage',
+      label: `Etapa: ${colLabel}`,
+      onRemove: () => setVisitStageFilter('todas'),
+    });
+  }
+  if (visitContactFilter !== 'all') {
+    const contactLabels: Record<VisitContactFilter, string> = {
+      all: '',
+      with_phone: 'Con teléfono',
+      missing_phone: 'Sin teléfono',
+      with_location: 'Con ubicación',
+    };
+    visitActiveChips.push({
+      key: 'contact',
+      label: `Contacto: ${contactLabels[visitContactFilter]}`,
+      onRemove: () => setVisitContactFilter('all'),
+    });
+  }
+  if (sellerFilter !== 'todos') {
+    visitActiveChips.push({
+      key: 'seller',
+      label: `Vendedor: ${sellerFilter}`,
+      onRemove: () => setSellerFilter('todos'),
+    });
+  }
+  if (branchFilter !== 'todos') {
+    visitActiveChips.push({
+      key: 'branch',
+      label: `Sucursal: ${formatCompactBranchLabel(branchFilter)}`,
+      onRemove: () => setBranchFilter('todos'),
+    });
+  }
+
+  const clearAllVisitFilters = () => {
+    setSearchQuery('');
+    setVisitTagFilter('todos');
+    setVisitDelayFilter('all');
+    setVisitBlockFilter('all');
+    setVisitStageFilter('todas');
+    setVisitContactFilter('all');
+    setSellerFilter('todos');
+    if (crmScope === 'all') {
+      setBranchFilter('todos');
+    }
+  };
 
   const activeFilteredVisits = filteredVisits.filter((v) => !v.archivedToHistory);
   const historyFilteredVisits = filteredVisits
@@ -871,17 +993,159 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
         </span>
       </div>
 
-      {/* Filters Bar */}
-      <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs">
-        <Filter className="w-4 h-4 text-[#8C827A]" />
+      {/* Compact Filters Bar */}
+      <CompactFilterBar
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Buscar empresa, código, etiqueta, contacto o ubicación..."
+        activeChips={visitActiveChips}
+        onClearAll={clearAllVisitFilters}
+        quickActions={
+          <>
+            {isHeadquartersUser && (
+              <span
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-xs bg-[#18231C] text-[#FDB813] text-[10px] font-bold uppercase tracking-wider"
+                title="Esta sucursal es Casa Central y tiene visibilidad global de visitas y seguimientos"
+              >
+                <Star className="w-3 h-3 fill-[#FDB813] text-[#FDB813]" />
+                <span>Casa Central · Vista Global</span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setVisitDelayFilter((prev) => (prev === 'stale_7d' ? 'all' : 'stale_7d'))}
+              className={`px-2 py-1.5 rounded-xs border text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                visitDelayFilter === 'stale_7d'
+                  ? 'bg-amber-600 text-white border-amber-700'
+                  : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+              }`}
+              title="Visitas sin movimiento hace más de 7 días"
+            >
+              <Clock className="w-3 h-3" />
+              <span>Demoradas (+7d)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisitBlockFilter((prev) => (prev === 'blocked' ? 'all' : 'blocked'))}
+              className={`px-2 py-1.5 rounded-xs border text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                visitBlockFilter === 'blocked'
+                  ? 'bg-rose-700 text-white border-rose-800'
+                  : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+              }`}
+              title="Ver visitas con bloqueo registrado"
+            >
+              <AlertTriangle className="w-3 h-3" />
+              <span>Bloqueadas</span>
+            </button>
+          </>
+        }
+        rightActions={
+          <>
+            {visitSubTab === 'active' && (
+              <label
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs border text-[11px] font-bold cursor-pointer select-none transition-colors ${
+                  compactView
+                    ? 'bg-[#18231C] text-white border-[#18231C]'
+                    : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                }`}
+                title="Achicar tarjetas para ver solo los nombres de las empresas"
+              >
+                <input
+                  type="checkbox"
+                  checked={compactView}
+                  onChange={(e) => setCompactView(e.target.checked)}
+                  className="accent-[#FDB813] w-3.5 h-3.5 cursor-pointer"
+                />
+                <span>Solo nombres</span>
+              </label>
+            )}
+            <span className="text-[11px] font-semibold text-[#6F6860] tabular-nums px-1">
+              {visitSubTab === 'active' ? activeFilteredVisits.length : historyFilteredVisits.length} visibles
+            </span>
+          </>
+        }
+      >
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Etiqueta</label>
+          <select
+            value={visitTagFilter}
+            onChange={(e) => setVisitTagFilter(e.target.value)}
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
+          >
+            <option value="todos">Todas las etiquetas</option>
+            {availableVisitTags.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
 
-        <div className="flex items-center gap-1.5">
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Demora / Seguimiento</label>
+          <select
+            value={visitDelayFilter}
+            onChange={(e) => setVisitDelayFilter(e.target.value as VisitDelayFilter)}
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
+          >
+            <option value="all">Cualquier estado</option>
+            <option value="stale_7d">Sin movimiento (+7 días)</option>
+            <option value="reminder_due">Recordatorio o próximo paso vencido</option>
+            <option value="upcoming_next_step">Próximo paso en los próximos 7 días</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Bloqueo</label>
+          <select
+            value={visitBlockFilter}
+            onChange={(e) => setVisitBlockFilter(e.target.value as VisitBlockFilter)}
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
+          >
+            <option value="all">Todas (con y sin bloqueo)</option>
+            <option value="blocked">Solo bloqueadas</option>
+            <option value="unblocked">Solo sin bloqueo</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Etapa del Tablero</label>
+          <select
+            value={visitStageFilter}
+            onChange={(e) => setVisitStageFilter(e.target.value)}
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
+          >
+            <option value="todas">Todas las etapas</option>
+            {columns.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Contacto / Ubicación</label>
+          <select
+            value={visitContactFilter}
+            onChange={(e) => setVisitContactFilter(e.target.value as VisitContactFilter)}
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
+          >
+            <option value="all">Todos</option>
+            <option value="with_phone">Con teléfono cargado</option>
+            <option value="missing_phone">Falta teléfono</option>
+            <option value="with_location">Con ubicación / mapa</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Vendedor</label>
           <select
             value={sellerFilter}
             onChange={(e) => setSellerFilter(e.target.value)}
-            className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
           >
-            <option value="todos">Vendedor: Todos</option>
+            <option value="todos">Todos los vendedores</option>
             {sellerOptions.map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -890,13 +1154,15 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div>
+          <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Sucursal</label>
           <select
             value={branchFilter}
             onChange={(e) => setBranchFilter(e.target.value)}
-            className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C]"
+            disabled={crmScope === 'branch_only'}
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C] disabled:bg-neutral-100 disabled:text-neutral-500"
           >
-            <option value="todos">Local: Todos</option>
+            <option value="todos">Todas las sucursales</option>
             {configuredBranchNames.map((b) => (
               <option key={b} value={b}>
                 {b}
@@ -904,37 +1170,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
             ))}
           </select>
         </div>
-
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar empresa, código, contacto o ubicación..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
-          />
-        </div>
-
-        {visitSubTab === 'active' && (
-          <label
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-xs border text-xs font-bold cursor-pointer select-none transition-colors ${
-              compactView
-                ? 'bg-[#18231C] text-white border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
-            }`}
-            title="Achicar tarjetas para ver solo los nombres de las empresas"
-          >
-            <input
-              type="checkbox"
-              checked={compactView}
-              onChange={(e) => setCompactView(e.target.checked)}
-              className="accent-[#FDB813] w-3.5 h-3.5 cursor-pointer"
-            />
-            <span>Solo nombres de empresas</span>
-          </label>
-        )}
-      </div>
+      </CompactFilterBar>
 
       {visitSubTab === 'history' ? (
         <div className="bg-white border border-[#DCD4C9] rounded-xs shadow-2xs overflow-hidden">
@@ -1967,6 +2203,35 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                     onChange={(e) => setEstimatedUnits(e.target.value)}
                     placeholder="40"
                     className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-neutral-700 mb-1 flex items-center gap-1">
+                    <Tag className="w-3 h-3 text-[#6F6860]" />
+                    <span>Etiquetas (separadas por coma)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={visitTagsInput}
+                    onChange={(e) => setVisitTagsInput(e.target.value)}
+                    placeholder="Ej: Minería, Urgente, Bordado"
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-rose-800 mb-1 flex items-center gap-1">
+                    <AlertTriangle className="w-3 h-3 text-rose-600" />
+                    <span>Motivo de Bloqueo (opcional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={visitBlockReason}
+                    onChange={(e) => setVisitBlockReason(e.target.value)}
+                    placeholder="Ej: Esperando definición de talles o CUIT"
+                    className="w-full px-3 py-2 border border-rose-200 bg-rose-50/40 rounded-xs outline-none focus:border-rose-500"
                   />
                 </div>
               </div>

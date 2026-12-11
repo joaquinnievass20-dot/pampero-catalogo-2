@@ -117,7 +117,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
 
   const panelTabsByCategory = useMemo(() => {
     const groups: Array<{ category: string; tabs: typeof ADMIN_PANEL_TAB_DEFINITIONS }> = [];
-    ADMIN_PANEL_TAB_DEFINITIONS.forEach((tab) => {
+    ADMIN_PANEL_TAB_DEFINITIONS.filter((tab) => !tab.masterOnly).forEach((tab) => {
       const existing = groups.find((g) => g.category === tab.category);
       if (existing) existing.tabs.push(tab);
       else groups.push({ category: tab.category, tabs: [tab] });
@@ -524,7 +524,9 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     if (!target) return;
 
     const nonPanelTabs = (target.allowedTabs || []).filter((k) => !ADMIN_PANEL_TAB_KEYS.has(k));
-    const nextPanelTabs = grant ? ADMIN_PANEL_TAB_DEFINITIONS.map((t) => t.key) : [];
+    const nextPanelTabs = grant
+      ? ADMIN_PANEL_TAB_DEFINITIONS.filter((t) => !t.masterOnly).map((t) => t.key)
+      : [];
     const nextAllowedTabs = Array.from(new Set([...nonPanelTabs, ...nextPanelTabs]));
 
     const updatedEmp: EmployeeAccount = {

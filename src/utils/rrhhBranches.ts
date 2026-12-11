@@ -14,6 +14,7 @@ const FALLBACK_BRANCHES: BranchLocation[] = [
     zone: 'Ciudad de Mendoza',
     phone: '261 527-6713',
     openingHours: 'Lunes a Viernes 08:30 a 13:00 y 16:30 a 20:30, Sábados 09:00 a 13:30',
+    isPrimary: true,
   },
   {
     id: 'mza-lujan',

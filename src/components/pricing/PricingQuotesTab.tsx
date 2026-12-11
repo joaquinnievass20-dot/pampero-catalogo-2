@@ -37,6 +37,11 @@ import {
 import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
 import { generateQuoteExcelPdfDataUrl } from '../../utils/pdfGenerators';
 import {
+  buildUpdatedQuoteWithRevision,
+  syncCRMOrderFromRevisedQuote,
+} from '../../utils/quoteRevisionEngine';
+import { QuoteRevisionTimeline } from './QuoteRevisionTimeline';
+import {
   AlertTriangle,
   Building2,
   Calculator,
@@ -473,6 +478,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const [saving, setSaving] = useState(false);
   const [sendingToCrm, setSendingToCrm] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [showBuilderRevisions, setShowBuilderRevisions] = useState(false);
+  const [revisionReasonNote, setRevisionReasonNote] = useState('');
+  const [expandedHistoryRevQuoteId, setExpandedHistoryRevQuoteId] = useState<string | null>(null);
 
   // Live CRM orders for attaching printed quotation directly to a Seguimiento Empresas ficha
   const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
@@ -873,15 +881,60 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
     setSaving(true);
     try {
-      const toSave: PriceQuoteRecord = {
-        ...calculatedQuote,
-        status: nextStatus,
-        createdBy: calculatedQuote.createdBy || actorName,
-      };
+      const existingSaved = quotes.find((q) => q.id === calculatedQuote.id);
+      const nowIso = new Date().toISOString();
+      let toSave: PriceQuoteRecord;
+      let revisionEntry: ReturnType<typeof buildUpdatedQuoteWithRevision>['revisionEntry'] = null;
+
+      if (existingSaved) {
+        const rev = buildUpdatedQuoteWithRevision({
+          previousQuote: existingSaved,
+          updatedDraft: {
+            ...calculatedQuote,
+            createdBy: calculatedQuote.createdBy || actorName,
+          },
+          sectorRules: config.sectorRules,
+          editedBy: actorName,
+          source: 'cotizador',
+          reason: revisionReasonNote,
+          isApprover,
+          overrideStatus: nextStatus,
+          nowIso,
+        });
+        toSave = rev.quote;
+        revisionEntry = rev.revisionEntry;
+      } else {
+        toSave = {
+          ...calculatedQuote,
+          status: nextStatus,
+          revisionNumber: Math.max(1, Number(calculatedQuote.revisionNumber) || 1),
+          createdBy: calculatedQuote.createdBy || actorName,
+        };
+      }
+
       const res = await persistQuoteWithSeq(toSave);
       if (res.success) {
+        // Si ya estaba vinculado a una Ficha de Empresa y hubo revisión, sincronizar también la ficha CRM
+        if (revisionEntry && toSave.linkedCrmOrderId) {
+          const targetOrder = crmOrders.find((o) => o.id === toSave.linkedCrmOrderId);
+          if (targetOrder) {
+            const syncedOrder = syncCRMOrderFromRevisedQuote(
+              targetOrder,
+              toSave,
+              revisionEntry,
+              actorName,
+              nowIso
+            );
+            saveCRMOrder(syncedOrder).catch(() => {});
+          }
+        }
         setQuote(toSave);
-        notify(`Presupuesto #${toSave.quoteNumber} guardado correctamente.`);
+        setRevisionReasonNote('');
+        notify(
+          revisionEntry
+            ? `Presupuesto #${toSave.quoteNumber} actualizado a v${toSave.revisionNumber} (historial registrado).`
+            : `Presupuesto #${toSave.quoteNumber} guardado correctamente.`
+        );
       } else {
         notify(`Error al guardar: ${res.error || 'Desconocido'}`);
       }
@@ -910,20 +963,55 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
     setSaving(true);
     try {
-      const toSave: PriceQuoteRecord = {
-        ...calculatedQuote,
-        status: 'pendiente_aprobacion',
-        createdBy: calculatedQuote.createdBy || actorName,
-        approvalRequestedAt: nowIso,
-        approvalRequestedBy: actorName,
-        rejectedAt: undefined,
-        rejectedBy: undefined,
-      };
+      const existingSaved = quotes.find((q) => q.id === calculatedQuote.id);
+      let toSave: PriceQuoteRecord;
+
+      if (existingSaved) {
+        const rev = buildUpdatedQuoteWithRevision({
+          previousQuote: existingSaved,
+          updatedDraft: {
+            ...calculatedQuote,
+            createdBy: calculatedQuote.createdBy || actorName,
+            approvalRequestedAt: nowIso,
+            approvalRequestedBy: actorName,
+            rejectedAt: undefined,
+            rejectedBy: undefined,
+          },
+          sectorRules: config.sectorRules,
+          editedBy: actorName,
+          source: 'cotizador',
+          reason: revisionReasonNote,
+          isApprover: false,
+          overrideStatus: 'pendiente_aprobacion',
+          nowIso,
+        });
+        toSave = {
+          ...rev.quote,
+          status: 'pendiente_aprobacion',
+          approvalRequestedAt: nowIso,
+          approvalRequestedBy: actorName,
+          rejectedAt: undefined,
+          rejectedBy: undefined,
+        };
+      } else {
+        toSave = {
+          ...calculatedQuote,
+          status: 'pendiente_aprobacion',
+          revisionNumber: Math.max(1, Number(calculatedQuote.revisionNumber) || 1),
+          createdBy: calculatedQuote.createdBy || actorName,
+          approvalRequestedAt: nowIso,
+          approvalRequestedBy: actorName,
+          rejectedAt: undefined,
+          rejectedBy: undefined,
+        };
+      }
+
       const res = await persistQuoteWithSeq(toSave);
       if (res.success) {
         setQuote(toSave);
+        setRevisionReasonNote('');
         notify(
-          `Presupuesto #${toSave.quoteNumber} enviado a Control. Un Administrador o Encargado debe aprobarlo antes de emitirlo.`
+          `Presupuesto #${toSave.quoteNumber} (v${toSave.revisionNumber || 1}) enviado a Control. Un Administrador o Encargado debe aprobarlo antes de emitirlo.`
         );
       } else {
         notify(`Error al enviar a Control: ${res.error || 'Desconocido'}`);
@@ -1991,94 +2079,147 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 <tbody className="divide-y divide-[#DCD4C9]">
                   {filteredHistory.map((item) => {
                     const stMeta = STATUS_LABEL_MAP[item.status] || STATUS_LABEL_MAP.borrador;
+                    const itemRevCount = Array.isArray(item.revisionHistory) ? item.revisionHistory.length : 0;
+                    const itemVer = Math.max(1, Number(item.revisionNumber) || 1);
+                    const isRevOpen = expandedHistoryRevQuoteId === item.id;
                     return (
-                      <tr key={item.id} className="hover:bg-[#FAF8F5]">
-                        <td className="py-2.5 px-3 font-mono font-black text-[#18231C]">#{item.quoteNumber}</td>
-                        <td className="py-2.5 px-3 font-mono text-[#6F6860] tabular-nums">{item.dateIso}</td>
-                        <td className="py-2.5 px-3">
-                          <div className="font-bold text-[#18231C]">{item.companyName || 'Sin empresa'}</div>
-                          {item.buyerName && <div className="text-[11px] text-[#6F6860]">{item.buyerName}</div>}
-                        </td>
-                        <td className="py-2.5 px-3 font-semibold text-[#18231C]">{item.createdBySeller}</td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">{item.totalUnits}</td>
-                        <td className="py-2.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums">
-                          {formatArs(item.total)}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          <span className={`inline-block px-2 py-0.5 border rounded-xs text-[10px] font-bold uppercase ${stMeta.cls}`}>
-                            {stMeta.label}
-                          </span>
-                          {item.approvedBy && (
-                            <span className="block text-[10px] text-emerald-700 mt-0.5">
-                              OK: {item.approvedBy}
+                      <React.Fragment key={item.id}>
+                        <tr className="hover:bg-[#FAF8F5]">
+                          <td className="py-2.5 px-3 font-mono font-black text-[#18231C]">
+                            <div className="flex items-center gap-1.5">
+                              <span>#{item.quoteNumber}</span>
+                              <span className="px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] text-[9px] font-black">
+                                v{itemVer}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[#6F6860] tabular-nums">{item.dateIso}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-[#18231C]">{item.companyName || 'Sin empresa'}</div>
+                            {item.buyerName && <div className="text-[11px] text-[#6F6860]">{item.buyerName}</div>}
+                          </td>
+                          <td className="py-2.5 px-3 font-semibold text-[#18231C]">{item.createdBySeller}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">{item.totalUnits}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums">
+                            {formatArs(item.total)}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className={`inline-block px-2 py-0.5 border rounded-xs text-[10px] font-bold uppercase ${stMeta.cls}`}>
+                              {stMeta.label}
                             </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            {item.status === 'pendiente_aprobacion' && isApprover && (
+                            {item.approvedBy && (
+                              <span className="block text-[10px] text-emerald-700 mt-0.5">
+                                OK: {item.approvedBy}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setSelectedControlQuoteId(item.id);
-                                  setApprovalsFilter('pending');
-                                  setSubView('approvals');
-                                }}
-                                className="px-2.5 py-1 bg-[#FDB813] text-[#18231C] rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                                onClick={() =>
+                                  setExpandedHistoryRevQuoteId((prev) => (prev === item.id ? null : item.id))
+                                }
+                                className={`px-2 py-1 border rounded-xs text-[10px] font-bold uppercase cursor-pointer inline-flex items-center gap-1 ${
+                                  isRevOpen
+                                    ? 'bg-indigo-700 text-white border-indigo-700'
+                                    : itemRevCount > 0
+                                      ? 'bg-indigo-50 text-indigo-900 border-indigo-300 hover:bg-indigo-100'
+                                      : 'bg-white text-[#6F6860] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                                }`}
+                                title="Ver historial de modificaciones de esta cotización"
                               >
-                                Controlar
+                                <History className="w-3 h-3" />
+                                <span>Cambios ({itemRevCount})</span>
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuote(item);
-                                setSubView('builder');
-                              }}
-                              className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                            >
-                              Abrir
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDuplicateQuote(item)}
-                              className="px-2.5 py-1 bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                            >
-                              Duplicar
-                            </button>
-                            {confirmDeleteQuoteId === item.id ? (
-                              <span className="inline-flex items-center gap-1">
+                              {item.status === 'pendiente_aprobacion' && isApprover && (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    deletePriceQuote(item.id);
-                                    setConfirmDeleteQuoteId(null);
+                                    setSelectedControlQuoteId(item.id);
+                                    setApprovalsFilter('pending');
+                                    setSubView('approvals');
                                   }}
-                                  className="px-2 py-1 bg-red-600 text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                  className="px-2.5 py-1 bg-[#FDB813] text-[#18231C] rounded-xs text-[10px] font-black uppercase cursor-pointer"
                                 >
-                                  Confirmar
+                                  Controlar
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteQuoteId(null)}
-                                  className="px-1.5 py-1 bg-neutral-200 text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                                >
-                                  No
-                                </button>
-                              </span>
-                            ) : (
+                              )}
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteQuoteId(item.id)}
-                                className="p-1 text-red-600 hover:text-red-800 cursor-pointer"
-                                title="Eliminar"
+                                onClick={() => {
+                                  setQuote(item);
+                                  setSubView('builder');
+                                }}
+                                className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                Abrir
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateQuote(item)}
+                                className="px-2.5 py-1 bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                              >
+                                Duplicar
+                              </button>
+                              {confirmDeleteQuoteId === item.id ? (
+                                <span className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      deletePriceQuote(item.id);
+                                      setConfirmDeleteQuoteId(null);
+                                    }}
+                                    className="px-2 py-1 bg-red-600 text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                  >
+                                    Confirmar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteQuoteId(null)}
+                                    className="px-1.5 py-1 bg-neutral-200 text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                  >
+                                    No
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteQuoteId(item.id)}
+                                  className="p-1 text-red-600 hover:text-red-800 cursor-pointer"
+                                  title="Eliminar"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {isRevOpen && (
+                          <tr className="bg-indigo-50/40">
+                            <td colSpan={8} className="p-3 border-t border-indigo-200">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between text-[11px]">
+                                  <span className="font-black uppercase tracking-wider text-indigo-950">
+                                    Historial de Modificaciones · Presupuesto #{item.quoteNumber} (v{itemVer})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedHistoryRevQuoteId(null)}
+                                    className="text-indigo-800 hover:underline font-bold cursor-pointer"
+                                  >
+                                    Ocultar
+                                  </button>
+                                </div>
+                                <QuoteRevisionTimeline
+                                  revisions={item.revisionHistory}
+                                  currentVersion={itemVer}
+                                />
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -2088,6 +2229,54 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
+          {/* Barra compacta de Versión & Historial de Modificaciones del Presupuesto Activo */}
+          <div className="bg-white border border-[#DCD4C9] rounded-xs px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="px-2 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] font-mono font-black text-[11px]">
+                v{Math.max(1, Number(calculatedQuote.revisionNumber) || 1)}
+              </span>
+              <span className="font-bold text-[#18231C]">
+                Control de Revisiones · Presupuesto #{calculatedQuote.quoteNumber}
+              </span>
+              <span className="text-[11px] text-[#6F6860]">
+                ({Array.isArray(calculatedQuote.revisionHistory) ? calculatedQuote.revisionHistory.length : 0} modificaciones registradas)
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[220px]">
+              {quotes.some((q) => q.id === calculatedQuote.id) && (
+                <input
+                  type="text"
+                  value={revisionReasonNote}
+                  onChange={(e) => setRevisionReasonNote(e.target.value)}
+                  placeholder="Motivo del cambio (opcional, se guarda en historial)..."
+                  className="flex-1 max-w-xs px-2.5 py-1 text-xs bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => setShowBuilderRevisions((prev) => !prev)}
+                className={`px-2.5 py-1 rounded-xs border text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  showBuilderRevisions
+                    ? 'bg-indigo-700 text-white border-indigo-700'
+                    : 'bg-indigo-50 text-indigo-950 border-indigo-200 hover:bg-indigo-100'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>{showBuilderRevisions ? 'Ocultar Historial' : 'Ver Historial de Cambios'}</span>
+              </button>
+            </div>
+          </div>
+
+          {showBuilderRevisions && (
+            <div className="bg-indigo-50/40 border border-indigo-200 rounded-xs p-3">
+              <QuoteRevisionTimeline
+                revisions={calculatedQuote.revisionHistory}
+                currentVersion={Math.max(1, Number(calculatedQuote.revisionNumber) || 1)}
+              />
+            </div>
+          )}
+
           {/* Mandatory Approval Workflow Status Banner */}
           {calculatedQuote.status === 'observada' ? (
             <div className="p-3.5 bg-red-50 border-2 border-red-400 rounded-xs flex flex-wrap items-center justify-between gap-3">

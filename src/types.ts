@@ -1005,6 +1005,7 @@ export interface CRMOrder {
   observationHistory?: ObservationHistoryEntry[];
   shortages?: CRMOrderShortageItem[];
   blockReason?: string;
+  tags?: string[];
   items?: any[];
   updatedAt: string;
   userId?: string;
@@ -1103,6 +1104,8 @@ export interface LeadVisit {
   reminderTime?: string; // HH:mm opcional
   reminderNote?: string;
   observationHistory?: ObservationHistoryEntry[];
+  blockReason?: string;
+  tags?: string[];
   archivedToHistory?: boolean;
   archivedAt?: string;
   promotedOrderId?: string;
@@ -1436,6 +1439,7 @@ export interface CRMTask {
   requiredAdvance?: string; // Qué se necesita de avance (definido/editable por Encargado del Local o Admin)
   targetProgressPercent?: number; // % mínimo requerido por Encargado del Local (default 100)
   progressPercent: number; // 0 - 100
+  blockReason?: string;
   tags?: string[]; // Etiquetas (Stock, Control de pedidos, Salón, etc.)
   templateId?: string;
   advanceLogs?: CRMTaskAdvanceLog[];
@@ -2201,6 +2205,33 @@ export type PriceQuoteStatus =
   | 'crm_enviada'
   | 'vencida';
 
+export interface PriceQuoteRevisionChange {
+  type: 'added' | 'removed' | 'qty_changed' | 'price_changed' | 'conditions_changed';
+  code?: string;
+  name?: string;
+  oldQty?: number;
+  newQty?: number;
+  oldUnitPrice?: number;
+  newUnitPrice?: number;
+  summary: string;
+}
+
+export interface PriceQuoteRevisionEntry {
+  id: string;
+  version: number;
+  editedAt: string;
+  editedBy: string;
+  source: 'cotizador' | 'ficha_empresa';
+  reason?: string;
+  previousStatus?: PriceQuoteStatus;
+  newStatus?: PriceQuoteStatus;
+  previousUnits: number;
+  newUnits: number;
+  previousTotal: number;
+  newTotal: number;
+  changes: PriceQuoteRevisionChange[];
+}
+
 export interface PriceQuoteRecord {
   id: string;
   quoteNumber: string; // e.g. "000142"
@@ -2238,6 +2269,8 @@ export interface PriceQuoteRecord {
   rejectedAt?: string;
   rejectedBy?: string;
   linkedCrmOrderId?: string;
+  revisionNumber?: number;
+  revisionHistory?: PriceQuoteRevisionEntry[];
   createdBy?: string;
   createdAt: string;
   updatedAt: string;

@@ -56,14 +56,30 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const isAdminUser = userSession?.role === 'admin';
+  const isMasterOwner = isMasterAdminSession(userSession);
+  const [revealAdminEmail, setRevealAdminEmail] = useState(false);
+  const [confirmResetDefaults, setConfirmResetDefaults] = useState(false);
+  const [confirmDisableMfa, setConfirmDisableMfa] = useState(false);
 
-  // Load saved admin credentials and MFA status
+  const maskEmailDisplay = (email: string) => {
+    const clean = String(email || '').trim();
+    const parts = clean.split('@');
+    if (parts.length !== 2) return '••••••••';
+    const [local, domain] = parts;
+    const prefix = local.slice(0, Math.min(3, local.length));
+    return `${prefix}${'•'.repeat(Math.max(4, local.length - prefix.length))}@${domain}`;
+  };
+
+  // Load saved admin credentials and MFA status ONLY for Master Admin
   useEffect(() => {
+    if (!isMasterOwner) return;
     try {
       const stored = localStorage.getItem('pampero_admin_credentials');
       if (stored) {
         const parsed = JSON.parse(stored);
         if (parsed.email) setAdminEmail(parsed.email);
+      } else if (userSession?.email) {
+        setAdminEmail(userSession.email);
       }
       const adminMfa = localStorage.getItem('pampero_admin_mfa_enrolled');
       const adminSecret = localStorage.getItem('pampero_admin_totp_secret');
@@ -73,10 +89,14 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
     } catch {
       // ignore
     }
-  }, []);
+  }, [isMasterOwner, userSession?.email]);
 
   const handleSaveCredentials = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isMasterOwner) {
+      setErrorMessage('Solo el Administrador Maestro puede modificar las credenciales de acceso.');
+      return;
+    }
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -138,24 +158,25 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
   };
 
   const handleResetDefaults = () => {
-    if (confirm('¿Restablecer credenciales de administración?')) {
-      localStorage.setItem('pampero_admin_credentials', JSON.stringify({
-        email: DEFAULT_ADMIN_EMAIL,
-        password: DEFAULT_ADMIN_PASSWORD,
-        updatedAt: new Date().toISOString(),
-      }));
-      localStorage.removeItem('pampero_admin_custom_password');
-      localStorage.removeItem('pampero_admin_pass');
-      setAdminEmail(DEFAULT_ADMIN_EMAIL);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setSuccessMessage('Credenciales restablecidas.');
-      triggerSaveNotice();
-    }
+    if (!isMasterOwner) return;
+    localStorage.setItem('pampero_admin_credentials', JSON.stringify({
+      email: DEFAULT_ADMIN_EMAIL,
+      password: DEFAULT_ADMIN_PASSWORD,
+      updatedAt: new Date().toISOString(),
+    }));
+    localStorage.removeItem('pampero_admin_custom_password');
+    localStorage.removeItem('pampero_admin_pass');
+    setAdminEmail(DEFAULT_ADMIN_EMAIL);
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setConfirmResetDefaults(false);
+    setSuccessMessage('Credenciales restablecidas.');
+    triggerSaveNotice();
   };
 
   const handleStartEnrollment = () => {
+    if (!isMasterOwner) return;
     const newSecret = generateRandomBase32Secret(16);
     const accountLabel = adminEmail || 'admin@pampero.com';
     const uri = buildTotpUri(accountLabel, newSecret, 'Pampero Gran Mendoza');
@@ -205,9 +226,7 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
   };
 
   const handleDisableMfa = async () => {
-    if (!window.confirm('¿Deseás desvincular el autenticador para la cuenta de administración?')) {
-      return;
-    }
+    if (!isMasterOwner) return;
     const sessionObj: UserSession = userSession || {
       id: 'admin-master',
       email: adminEmail,
@@ -217,6 +236,7 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
       await disableUserTotp(sessionObj);
       setIsMfaEnrolled(false);
       setIsMfaEnrolling(false);
+      setConfirmDisableMfa(false);
       setMfaSecret('');
       setMfaUri('');
       setMfaCode('');
@@ -226,6 +246,24 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
       setMfaError(err?.message || 'Error al desvincular autenticador.');
     }
   };
+
+  if (!isMasterOwner) {
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <div className="bg-white p-6 rounded-xs border-2 border-red-200 shadow-xs space-y-3 text-center">
+          <div className="w-12 h-12 mx-auto rounded-full bg-red-50 border border-red-200 flex items-center justify-center">
+            <Lock className="w-6 h-6 text-red-700" />
+          </div>
+          <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider">
+            Sección Protegida — Solo Administrador Maestro
+          </h3>
+          <p className="text-xs text-[#6F6860] leading-relaxed">
+            La configuración de correo administrador, contraseñas maestras, doble factor (2FA) y respaldos del sistema está restringida exclusivamente a la cuenta titular.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-4xl mx-auto">
@@ -246,29 +284,57 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleResetDefaults}
-            className="self-start sm:self-auto px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[11px] font-bold uppercase tracking-wider text-[#18231C] rounded-xs flex items-center gap-1.5 transition-colors"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-[#B9522F]" />
-            Restablecer Valores
-          </button>
+          {confirmResetDefaults ? (
+            <div className="self-start sm:self-auto flex items-center gap-1.5 bg-red-50 border border-red-300 px-2.5 py-1.5 rounded-xs">
+              <span className="text-[11px] font-bold text-red-900">¿Restablecer?</span>
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                className="px-2 py-0.5 bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+              >
+                Sí
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmResetDefaults(false)}
+                className="px-2 py-0.5 bg-white border border-[#DCD4C9] text-[#18231C] text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+              >
+                No
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmResetDefaults(true)}
+              className="self-start sm:self-auto px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[11px] font-bold uppercase tracking-wider text-[#18231C] rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#B9522F]" />
+              Restablecer Valores
+            </button>
+          )}
         </div>
 
         {/* Current Status Badge */}
         <div className="mt-4 p-3.5 bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="size-2 rounded-full bg-emerald-500 animate-pulse"></span>
             <span className="text-xs font-bold text-[#18231C]">
-              Administrador Principal Activo:
+              Administrador Maestro Activo:
             </span>
             <span className="text-xs font-mono font-semibold text-[#B9522F] bg-white px-2 py-0.5 rounded-xs border border-[#DCD4C9]">
-              {adminEmail}
+              {revealAdminEmail ? adminEmail : maskEmailDisplay(adminEmail)}
             </span>
+            <button
+              type="button"
+              onClick={() => setRevealAdminEmail((prev) => !prev)}
+              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#4A453F] hover:text-[#18231C] px-2 py-0.5 bg-white border border-[#DCD4C9] rounded-xs cursor-pointer"
+            >
+              {revealAdminEmail ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+              {revealAdminEmail ? 'Ocultar' : 'Ver correo'}
+            </button>
           </div>
           <span className="text-[11px] text-[#6F6860] flex items-center gap-1">
-            <KeyRound className="w-3 h-3 text-[#B9522F]" /> Clave de acceso encriptada y protegida localmente
+            <KeyRound className="w-3 h-3 text-[#B9522F]" /> Acceso exclusivo del titular · oculto para el resto del personal
           </span>
         </div>
       </div>
@@ -307,7 +373,7 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
           </p>
           <div className="max-w-md">
             <input
-              type="email"
+              type={revealAdminEmail ? 'email' : 'password'}
               required
               value={adminEmail}
               onChange={(e) => setAdminEmail(e.target.value)}
@@ -315,7 +381,7 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
               className="w-full px-3.5 py-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-medium text-[#18231C] focus:outline-none focus:border-[#B9522F] focus:bg-white transition-colors"
             />
             <p className="text-[10px] text-[#6F6860] mt-1">
-              Tu mail configurado: <strong className="text-[#18231C]">{adminEmail || 'admin@pampero.com'}</strong>
+              Tu mail configurado: <strong className="text-[#18231C]">{revealAdminEmail ? (adminEmail || DEFAULT_ADMIN_EMAIL) : maskEmailDisplay(adminEmail)}</strong>
             </p>
           </div>
         </div>
@@ -470,13 +536,33 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
                 <RefreshCw className="w-3.5 h-3.5 text-[#B9522F]" />
                 Re-vincular / Generar Nuevo QR
               </button>
-              <button
-                type="button"
-                onClick={handleDisableMfa}
-                className="px-4 py-2.5 bg-white border border-red-200 hover:bg-red-50 text-xs font-bold uppercase tracking-wider text-red-600 rounded-xs transition-colors cursor-pointer"
-              >
-                Desvincular 2FA
-              </button>
+              {confirmDisableMfa ? (
+                <div className="inline-flex items-center gap-2 px-3 py-2 bg-red-50 border border-red-300 rounded-xs text-xs">
+                  <span className="font-bold text-red-900">¿Desvincular 2FA?</span>
+                  <button
+                    type="button"
+                    onClick={handleDisableMfa}
+                    className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                  >
+                    Confirmar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDisableMfa(false)}
+                    className="px-2.5 py-1 bg-white border border-[#DCD4C9] text-[#18231C] text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDisableMfa(true)}
+                  className="px-4 py-2.5 bg-white border border-red-200 hover:bg-red-50 text-xs font-bold uppercase tracking-wider text-red-600 rounded-xs transition-colors cursor-pointer"
+                >
+                  Desvincular 2FA
+                </button>
+              )}
             </div>
           </div>
         )}

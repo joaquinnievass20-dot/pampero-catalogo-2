@@ -15,7 +15,10 @@ import {
   CRMOrderShortageItem,
   CategoryHierarchyItem,
   InternalChatThread,
-  CRMTask
+  CRMTask,
+  PriceListItem,
+  PriceQuoteRecord,
+  PricingModuleConfig,
 } from '../../types';
 import { 
   subscribeToCRMOrders, 
@@ -117,8 +120,25 @@ import { CRMCalendarTab } from './CRMCalendarTab';
 import { CRMSupplierOrdersTab } from './CRMSupplierOrdersTab';
 import { CRMObservationsModal } from './CRMObservationsModal';
 import { CRMOrderShortagesModal } from './CRMOrderShortagesModal';
+import { CompanyQuoteRevisionCard } from './CompanyQuoteRevisionCard';
+import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
+import { shouldGrantHeadquartersCrmScope } from '../../utils/headquartersHelpers';
+import { findLinkedQuoteForOrder } from '../../utils/quoteRevisionEngine';
+import {
+  getOrderAllTags,
+  matchesOrderFilters,
+  OrderBlockFilter,
+  OrderDelayFilter,
+  OrderQuoteFilter,
+} from '../../utils/crmFilterHelpers';
+import {
+  subscribeToPriceListItems,
+  subscribeToPriceQuotes,
+  subscribeToPricingModuleConfig,
+} from '../../services/pricingFirebase';
+import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
 import {
   DashboardHubSectionKey,
   hasDashboardsAccess,
@@ -331,7 +351,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const hasCrmPermission = userSession?.role === 'admin' || (currentEmployee?.allowedTabs ? currentEmployee.allowedTabs.includes('crm') : true);
   const canAccess = Boolean(isStaff && hasCrmPermission);
 
-  const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
+  const {
+    branches: configuredBranches,
+    branchNames: configuredBranchNames,
+    resolveBranch: resolveConfiguredBranch,
+  } = useConfiguredBranches();
 
   const rawAssignedBranch = String((userSession as any)?.branch || currentEmployee?.branch || '').trim();
   const isAllBranchesUser =
@@ -346,13 +370,27 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const assignedBranch = isAllBranchesUser ? '' : resolveConfiguredBranch(rawAssignedBranch, false);
   const effectiveSellerRole = (userSession as any)?.sellerRole || currentEmployee?.sellerRole;
 
-  // CRM Visibility Scope: 'admin' o empleado con rol 'encargado' o crmScope === 'all' ven tablero completo
+  // La sucursal designada como Casa Central (por defecto Ciudad de Mendoza) ve TODOS los Seguimientos y Visitas
+  const isHeadquartersUser = React.useMemo(
+    () =>
+      userSession?.role !== 'admin' &&
+      shouldGrantHeadquartersCrmScope({
+        userSession,
+        employeeRecord: currentEmployee,
+        assignedBranch,
+        branches: configuredBranches,
+      }),
+    [userSession, currentEmployee, assignedBranch, configuredBranches]
+  );
+
+  // CRM Visibility Scope: 'admin', 'encargado', 'all' o usuario de Casa Central ven tablero completo
   const crmScope: 'all' | 'branch_only' | 'own_only' =
     userSession?.role === 'admin' ||
     effectiveSellerRole === 'encargado' ||
     (userSession as any)?.crmScope === 'all' ||
     currentEmployee?.crmScope === 'all' ||
-    isAllBranchesUser
+    isAllBranchesUser ||
+    isHeadquartersUser
       ? 'all'
       : ((userSession as any)?.crmScope || currentEmployee?.crmScope || 'branch_only');
 
@@ -573,10 +611,37 @@ export const CRMView: React.FC<CRMViewProps> = ({
     if (crmScope !== 'all' && assignedBranch) return assignedBranch;
     return 'todos';
   });
+  useEffect(() => {
+    if (crmScope === 'all' && isHeadquartersUser && assignedBranch && branchFilter === assignedBranch) {
+      setBranchFilter('todos');
+    }
+  }, [crmScope, isHeadquartersUser, assignedBranch, branchFilter]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDelayedOnly, setFilterDelayedOnly] = useState(false);
+  const [orderTagFilter, setOrderTagFilter] = useState('todos');
+  const [orderDelayFilter, setOrderDelayFilter] = useState<OrderDelayFilter>('all');
+  const [orderBlockFilter, setOrderBlockFilter] = useState<OrderBlockFilter>('all');
+  const [orderStageFilter, setOrderStageFilter] = useState('todas');
+  const [orderQuoteFilter, setOrderQuoteFilter] = useState<OrderQuoteFilter>('all');
+  const [orderClientTypeFilter, setOrderClientTypeFilter] = useState('todos');
   const [compactView, setCompactView] = useState(false);
   const [boardSubTab, setBoardSubTab] = useState<'active' | 'history'>('active');
+
+  // Cotizaciones y lista de precios para actualizar cotización vinculada desde Ficha de Empresa
+  const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
+  const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(DEFAULT_PRICING_MODULE_CONFIG);
+
+  useEffect(() => {
+    const u1 = subscribeToPriceQuotes((list) => setPriceQuotes(Array.isArray(list) ? list : []));
+    const u2 = subscribeToPriceListItems((list) => setPriceListItems(Array.isArray(list) ? list : []));
+    const u3 = subscribeToPricingModuleConfig((cfg) => setPricingConfig(cfg));
+    return () => {
+      u1();
+      u2();
+      u3();
+    };
+  }, []);
   const [showNewOrderModal, setShowNewOrderModal] = useState(false);
   const [showNotificationsModal, setShowNotificationsModal] = useState(false);
   const [adminNotifMode, setAdminNotifMode] = useState<AdminManagementNotifMode>(() => {
@@ -1057,7 +1122,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
   const scopedOrdersForNotif = React.useMemo(() => {
     return orders.filter((o) => {
-      if (assignedBranch && effectiveSellerRole !== 'encargado' && !branchMatches(o.branch, assignedBranch)) {
+      if (assignedBranch && effectiveSellerRole !== 'encargado' && !isHeadquartersUser && !branchMatches(o.branch, assignedBranch)) {
         return false;
       }
       if (crmScope === 'own_only' && assignedSellerName) {
@@ -1069,11 +1134,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
       }
       return true;
     });
-  }, [orders, crmScope, assignedBranch, effectiveSellerRole, assignedSellerName]);
+  }, [orders, crmScope, assignedBranch, effectiveSellerRole, isHeadquartersUser, assignedSellerName]);
 
   const scopedVisitsForNotif = React.useMemo(() => {
     return visits.filter((v) => {
-      if (assignedBranch && effectiveSellerRole !== 'encargado' && !branchMatches(v.branch, assignedBranch)) {
+      if (assignedBranch && effectiveSellerRole !== 'encargado' && !isHeadquartersUser && !branchMatches(v.branch, assignedBranch)) {
         return false;
       }
       if (crmScope === 'own_only' && assignedSellerName) {
@@ -1085,7 +1150,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
       }
       return true;
     });
-  }, [visits, crmScope, assignedBranch, effectiveSellerRole, assignedSellerName]);
+  }, [visits, crmScope, assignedBranch, effectiveSellerRole, isHeadquartersUser, assignedSellerName]);
 
   const delayedOrdersCount = React.useMemo(() => {
     if (!notifSettings.notifyStaleOrders) return 0;
@@ -1402,6 +1467,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
   const totalAlertsCount = unreadNotificationsCount;
 
+  // Etiquetas disponibles para filtro en Seguimientos Empresas
+  const availableOrderTagOptions = React.useMemo(() => {
+    const set = new Set<string>(['En Taller', 'En Bordados', 'Esperando Pedido']);
+    orders.forEach((o) => {
+      getOrderAllTags(o).forEach((t) => set.add(t));
+    });
+    return Array.from(set);
+  }, [orders]);
+
   // Filtered orders with strict multi-role and local permissions enforcement
   const filteredOrders = orders.filter((o) => {
     // 1. RBAC Branch & Seller Scope Enforcements
@@ -1425,22 +1499,31 @@ export const CRMView: React.FC<CRMViewProps> = ({
       (o.seller || '').toLowerCase().includes(sellerFilter.toLowerCase()) ||
       (o.secondaryCollaborator || '').toLowerCase().includes(sellerFilter.toLowerCase());
     const matchesBranch = branchFilter === 'todos' || branchMatches(o.branch, branchFilter);
-    const matchesSearch =
-      !searchQuery ||
-      (o.clientName || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.trackingCode || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.orderNumber || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.companyLocation || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.secondaryCollaborator || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.id || '').toLowerCase().includes(searchQuery.toLowerCase());
+    if (!matchesSeller || !matchesBranch) return false;
 
-    const daysOld = Math.floor((Date.now() - new Date(o.date).getTime()) / (1000 * 60 * 60 * 24));
-    const colNorm = normalizeColKey(resolveOrderColumnId(o));
-    const isDelayed = daysOld > 7 && (colNorm === 'cotizacion' || colNorm === 'sena_50');
+    const resolvedColId = resolveOrderColumnId(o);
+    const hasPendingShortages = getOrderShortagesList(o).some((s) => s.status !== 'recibido');
 
-    if (filterDelayedOnly && !isDelayed && !o.blockReason) return false;
+    if (
+      !matchesOrderFilters(
+        o,
+        {
+          search: searchQuery,
+          tag: orderTagFilter,
+          delay: filterDelayedOnly ? 'delayed_7d' : orderDelayFilter,
+          blocked: orderBlockFilter,
+          stage: orderStageFilter,
+          quoteState: orderQuoteFilter,
+          clientType: orderClientTypeFilter,
+        },
+        resolvedColId,
+        hasPendingShortages
+      )
+    ) {
+      return false;
+    }
 
-    return matchesSeller && matchesBranch && matchesSearch;
+    return true;
   });
 
   const activeKanbanOrders = filteredOrders.filter(
@@ -1670,14 +1753,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
     }
   });
 
-  const getOrderShortagesList = (ord: CRMOrder): CRMOrderShortageItem[] => {
+  function getOrderShortagesList(ord: CRMOrder): CRMOrderShortageItem[] {
     const map = new Map<string, CRMOrderShortageItem>();
     (Array.isArray(ord.shortages) ? ord.shortages : []).forEach((s) => map.set(s.id, s));
     allShortages
       .filter((s) => s.orderId === ord.id)
       .forEach((s) => map.set(s.id, s));
     return Array.from(map.values());
-  };
+  }
 
   const isOrderStage2OrLater = (ord: CRMOrder): boolean => {
     const colId = resolveOrderColumnId(ord);
@@ -2227,135 +2310,335 @@ export const CRMView: React.FC<CRMViewProps> = ({
               </span>
             </div>
 
-            {/* Filters Bar */}
-            <div className="flex flex-wrap items-center gap-3 bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-xs">
-              <Filter className="w-4 h-4 text-[#8C827A]" />
+            {/* Compact Collapsible Filters Bar */}
+            {(() => {
+              const orderFilterChips: ActiveFilterChip[] = [];
+              if (crmScope !== 'own_only' && sellerFilter !== 'todos') {
+                orderFilterChips.push({
+                  key: 'seller',
+                  label: `Vendedor: ${sellerFilter}`,
+                  onRemove: () => setSellerFilter('todos'),
+                });
+              }
+              if (crmScope === 'all' && branchFilter !== 'todos') {
+                orderFilterChips.push({
+                  key: 'branch',
+                  label: `Sucursal: ${branchFilter}`,
+                  onRemove: () => setBranchFilter('todos'),
+                });
+              }
+              if (orderTagFilter !== 'todos') {
+                orderFilterChips.push({
+                  key: 'tag',
+                  label: `Etiqueta: ${orderTagFilter}`,
+                  onRemove: () => setOrderTagFilter('todos'),
+                });
+              }
+              if (filterDelayedOnly || orderDelayFilter !== 'all') {
+                const lbl =
+                  filterDelayedOnly || orderDelayFilter === 'delayed_7d'
+                    ? 'Con demora (>7d)'
+                    : orderDelayFilter === 'stale_7d'
+                      ? 'Sin movimiento (>7d)'
+                      : 'Recordatorio vencido';
+                orderFilterChips.push({
+                  key: 'delay',
+                  label: `Demora: ${lbl}`,
+                  onRemove: () => {
+                    setFilterDelayedOnly(false);
+                    setOrderDelayFilter('all');
+                  },
+                });
+              }
+              if (orderBlockFilter !== 'all') {
+                orderFilterChips.push({
+                  key: 'blocked',
+                  label: orderBlockFilter === 'blocked' ? 'Solo bloqueados' : 'Sin bloqueo',
+                  onRemove: () => setOrderBlockFilter('all'),
+                });
+              }
+              if (orderStageFilter !== 'todas') {
+                const colLabel = companyColumns.find((c) => c.id === orderStageFilter)?.label || orderStageFilter;
+                orderFilterChips.push({
+                  key: 'stage',
+                  label: `Etapa: ${colLabel}`,
+                  onRemove: () => setOrderStageFilter('todas'),
+                });
+              }
+              if (orderQuoteFilter !== 'all') {
+                const qLabels: Record<string, string> = {
+                  with_quote: 'Con cotización',
+                  without_quote: 'Sin cotización',
+                  client_approved: 'Aprobada por cliente',
+                  with_shortages: 'Con faltantes',
+                };
+                orderFilterChips.push({
+                  key: 'quote',
+                  label: qLabels[orderQuoteFilter] || orderQuoteFilter,
+                  onRemove: () => setOrderQuoteFilter('all'),
+                });
+              }
+              if (orderClientTypeFilter !== 'todos') {
+                orderFilterChips.push({
+                  key: 'clientType',
+                  label: orderClientTypeFilter === 'empresa' ? 'Solo Empresas' : 'Consumidor Final',
+                  onRemove: () => setOrderClientTypeFilter('todos'),
+                });
+              }
 
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={sellerFilter}
-                  disabled={crmScope === 'own_only'}
-                  onChange={(e) => setSellerFilter(e.target.value)}
-                  className={`text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium text-[#18231C] ${
-                    crmScope === 'own_only' ? 'bg-neutral-100 cursor-not-allowed opacity-80' : 'bg-white cursor-pointer'
-                  }`}
-                  title={crmScope === 'own_only' ? 'Restringido a tus pedidos asignados' : 'Filtrar por vendedor'}
+              const clearAllOrderFilters = () => {
+                setSearchQuery('');
+                if (crmScope !== 'own_only') setSellerFilter('todos');
+                if (crmScope === 'all') setBranchFilter('todos');
+                setFilterDelayedOnly(false);
+                setOrderTagFilter('todos');
+                setOrderDelayFilter('all');
+                setOrderBlockFilter('all');
+                setOrderStageFilter('todas');
+                setOrderQuoteFilter('all');
+                setOrderClientTypeFilter('todos');
+              };
+
+              return (
+                <CompactFilterBar
+                  searchValue={searchQuery}
+                  onSearchChange={setSearchQuery}
+                  searchPlaceholder="Buscar empresa, código, etiqueta, bloqueo..."
+                  activeChips={orderFilterChips}
+                  onClearAll={clearAllOrderFilters}
+                  quickActions={
+                    <>
+                      {isHeadquartersUser && (
+                        <span
+                          className="px-2 py-1 text-[10px] font-black uppercase tracking-wider rounded-xs bg-[#18231C] text-[#FDB813] border border-[#18231C]"
+                          title="Sucursal designada como Casa Central: acceso global a todos los seguimientos"
+                        >
+                          ★ Casa Central · Vista Global
+                        </span>
+                      )}
+                      {crmScope === 'branch_only' && (
+                        <span className="px-2 py-1 text-[10px] bg-blue-100 text-blue-900 font-bold rounded-xs border border-blue-300">
+                          Sucursal: {assignedBranch}
+                        </span>
+                      )}
+                      {crmScope === 'own_only' && (
+                        <span className="px-2 py-1 text-[10px] bg-amber-100 text-amber-900 font-bold rounded-xs border border-amber-300">
+                          Solo mis pedidos
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterDelayedOnly((prev) => !prev);
+                          setOrderDelayFilter('all');
+                        }}
+                        className={`px-2 py-1.5 text-xs font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1 ${
+                          filterDelayedOnly || orderDelayFilter === 'delayed_7d'
+                            ? 'bg-red-100 border-red-300 text-red-800'
+                            : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C]'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
+                        <span>Demorados ({delayedOrdersCount})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOrderBlockFilter((prev) => (prev === 'blocked' ? 'all' : 'blocked'))
+                        }
+                        className={`px-2 py-1.5 text-xs font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1 ${
+                          orderBlockFilter === 'blocked'
+                            ? 'bg-amber-100 border-amber-400 text-amber-950'
+                            : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C]'
+                        }`}
+                      >
+                        <Lock className="w-3 h-3 text-amber-700" />
+                        <span>Bloqueados ({blockedOrdersCount})</span>
+                      </button>
+                    </>
+                  }
+                  rightActions={
+                    <>
+                      <label
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs border text-xs font-bold cursor-pointer select-none transition-colors ${
+                          compactView
+                            ? 'bg-[#18231C] text-white border-[#18231C]'
+                            : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                        }`}
+                        title="Achicar tarjetas para ver solo los nombres de las empresas"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={compactView}
+                          onChange={(e) => setCompactView(e.target.checked)}
+                          className="accent-[#FDB813] w-3.5 h-3.5 cursor-pointer"
+                        />
+                        <span>Solo nombres</span>
+                      </label>
+                      <input
+                        type="file"
+                        ref={fileInputOrdersRef}
+                        onChange={handleImportOrders}
+                        accept=".xlsx,.xls,.csv"
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleExportOrders}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold transition-colors cursor-pointer"
+                        title="Descargar tarjetas actuales en Excel"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span className="hidden xl:inline">Excel</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExcelProcessing}
+                        onClick={() => fileInputOrdersRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        title="Subir archivo Excel para actualizar tarjetas"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span className="hidden xl:inline">{isExcelProcessing ? '...' : 'Subir'}</span>
+                      </button>
+                      <span className="text-[10px] font-bold text-[#8C827A] uppercase tabular-nums pl-1">
+                        {boardSubTab === 'history'
+                          ? `${historyOrders.length} hist.`
+                          : `${activeKanbanOrders.length} activos`}
+                      </span>
+                    </>
+                  }
                 >
-                  {crmScope !== 'own_only' && <option value="todos">Vendedor: Todos</option>}
-                  {allOrderSellerNames.map((name) => (
-                    <option key={name} value={name.toLowerCase()}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                {crmScope === 'own_only' && (
-                  <span className="text-[10px] bg-amber-100 text-amber-900 font-bold px-1.5 py-0.5 rounded-xs border border-amber-300">
-                    Solo mis pedidos
-                  </span>
-                )}
-              </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Etiqueta</label>
+                    <select
+                      value={orderTagFilter}
+                      onChange={(e) => setOrderTagFilter(e.target.value)}
+                      className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+                    >
+                      <option value="todos">Todas las etiquetas</option>
+                      {availableOrderTagOptions.map((tg) => (
+                        <option key={tg} value={tg}>
+                          {tg}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={branchFilter}
-                  disabled={crmScope === 'branch_only' || crmScope === 'own_only'}
-                  onChange={(e) => setBranchFilter(e.target.value)}
-                  className={`text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium text-[#18231C] ${
-                    crmScope !== 'all' ? 'bg-neutral-100 cursor-not-allowed opacity-80' : 'bg-white cursor-pointer'
-                  }`}
-                  title={crmScope !== 'all' ? `Restringido a sucursal ${assignedBranch}` : 'Filtrar por sucursal'}
-                >
-                  {crmScope === 'all' && <option value="todos">Sucursal: Todas</option>}
-                  {configuredBranchNames.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-                {crmScope === 'branch_only' && (
-                  <span className="text-[10px] bg-blue-100 text-blue-900 font-bold px-1.5 py-0.5 rounded-xs border border-blue-300">
-                    Sucursal: {assignedBranch}
-                  </span>
-                )}
-              </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Demora / Seguimiento</label>
+                    <select
+                      value={filterDelayedOnly ? 'delayed_7d' : orderDelayFilter}
+                      onChange={(e) => {
+                        setFilterDelayedOnly(false);
+                        setOrderDelayFilter(e.target.value as OrderDelayFilter);
+                      }}
+                      className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+                    >
+                      <option value="all">Todas las demoras</option>
+                      <option value="delayed_7d">Con demora (&gt;7 días en cotiz./seña)</option>
+                      <option value="stale_7d">Sin movimiento (&gt;7 días)</option>
+                      <option value="reminder_due">Recordatorio vencido / hoy</option>
+                    </select>
+                  </div>
 
-              <button
-                type="button"
-                onClick={() => setFilterDelayedOnly((prev) => !prev)}
-                className={`px-2.5 py-1 text-xs font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1 ${
-                  filterDelayedOnly
-                    ? 'bg-red-100 border-red-300 text-red-800'
-                    : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:text-[#18231C]'
-                }`}
-              >
-                <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
-                <span>Solo Demorados ({delayedOrdersCount})</span>
-              </button>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Bloqueo</label>
+                    <select
+                      value={orderBlockFilter}
+                      onChange={(e) => setOrderBlockFilter(e.target.value as OrderBlockFilter)}
+                      className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+                    >
+                      <option value="all">Todos</option>
+                      <option value="blocked">Solo bloqueados / trabados</option>
+                      <option value="unblocked">Solo sin bloqueo</option>
+                    </select>
+                  </div>
 
-              <div className="relative flex-1 max-w-xs">
-                <Search className="w-3.5 h-3.5 text-[#8C827A] absolute left-2.5 top-2" />
-                <input
-                  type="text"
-                  placeholder="Buscar empresa, código..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none bg-white font-medium"
-                />
-              </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Cotización / Faltantes</label>
+                    <select
+                      value={orderQuoteFilter}
+                      onChange={(e) => setOrderQuoteFilter(e.target.value as OrderQuoteFilter)}
+                      className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+                    >
+                      <option value="all">Todos los estados</option>
+                      <option value="with_quote">Con cotización vinculada/PDF</option>
+                      <option value="without_quote">Sin cotización</option>
+                      <option value="client_approved">Aprobada por cliente</option>
+                      <option value="with_shortages">Con faltantes pendientes</option>
+                    </select>
+                  </div>
 
-              <label
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xs border text-xs font-bold cursor-pointer select-none transition-colors ${
-                  compactView
-                    ? 'bg-[#18231C] text-white border-[#18231C]'
-                    : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
-                }`}
-                title="Achicar tarjetas para ver solo los nombres de las empresas"
-              >
-                <input
-                  type="checkbox"
-                  checked={compactView}
-                  onChange={(e) => setCompactView(e.target.checked)}
-                  className="accent-[#FDB813] w-3.5 h-3.5 cursor-pointer"
-                />
-                <span>Solo nombres de empresas</span>
-              </label>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Vendedor</label>
+                    <select
+                      value={sellerFilter}
+                      disabled={crmScope === 'own_only'}
+                      onChange={(e) => setSellerFilter(e.target.value)}
+                      className={`w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 font-medium text-[#18231C] ${
+                        crmScope === 'own_only' ? 'bg-neutral-100 cursor-not-allowed opacity-80' : 'bg-white'
+                      }`}
+                    >
+                      {crmScope !== 'own_only' && <option value="todos">Todos los vendedores</option>}
+                      {allOrderSellerNames.map((name) => (
+                        <option key={name} value={name.toLowerCase()}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              {/* Excel Bulk Export & Import Tools */}
-              <div className="flex items-center gap-2">
-                <input
-                  type="file"
-                  ref={fileInputOrdersRef}
-                  onChange={handleImportOrders}
-                  accept=".xlsx,.xls,.csv"
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={handleExportOrders}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold transition-colors cursor-pointer"
-                  title="Descargar todas las tarjetas actuales en archivo Excel"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#18231C]" />
-                  <span>Descargar Excel</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isExcelProcessing}
-                  onClick={() => fileInputOrdersRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                  title="Subir archivo Excel para actualizar estados y datos de las tarjetas masivamente en Firestore"
-                >
-                  <Upload className="w-3.5 h-3.5 text-[#18231C]" />
-                  <span>{isExcelProcessing ? 'Procesando...' : 'Subir Excel'}</span>
-                </button>
-              </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Sucursal</label>
+                    <select
+                      value={branchFilter}
+                      disabled={crmScope !== 'all'}
+                      onChange={(e) => setBranchFilter(e.target.value)}
+                      className={`w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 font-medium text-[#18231C] ${
+                        crmScope !== 'all' ? 'bg-neutral-100 cursor-not-allowed opacity-80' : 'bg-white'
+                      }`}
+                    >
+                      {crmScope === 'all' && <option value="todos">Todas las sucursales</option>}
+                      {configuredBranchNames.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div className="ml-auto text-[10px] font-bold text-[#8C827A] uppercase tabular-nums">
-                {boardSubTab === 'history'
-                  ? `${historyOrders.length} en historial`
-                  : `${activeKanbanOrders.length} pedidos activos`}
-              </div>
-            </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Etapa Kanban</label>
+                    <select
+                      value={orderStageFilter}
+                      onChange={(e) => setOrderStageFilter(e.target.value)}
+                      className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+                    >
+                      <option value="todas">Todas las etapas</option>
+                      {companyColumns.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Tipo de Cliente</label>
+                    <select
+                      value={orderClientTypeFilter}
+                      onChange={(e) => setOrderClientTypeFilter(e.target.value)}
+                      className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+                    >
+                      <option value="todos">Todos</option>
+                      <option value="empresa">Empresas</option>
+                      <option value="consumidor_final">Consumidor Final</option>
+                    </select>
+                  </div>
+                </CompactFilterBar>
+              );
+            })()}
 
             {/* Excel Notification Banner */}
             {excelNotice && (
@@ -3147,6 +3430,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
               accentColor={accent}
               userSession={userSession}
               crmScope={crmScope}
+              isHeadquartersUser={isHeadquartersUser}
               assignedBranch={assignedBranch}
               assignedSellerName={assignedSellerName}
               activeOperatorName={activeOperator}
@@ -3608,6 +3892,27 @@ export const CRMView: React.FC<CRMViewProps> = ({
                   );
                 }
                 return null;
+              })()}
+
+              {(() => {
+                const linkedQuote = findLinkedQuoteForOrder(viewingOrder, priceQuotes);
+                if (!linkedQuote) return null;
+                return (
+                  <CompanyQuoteRevisionCard
+                    order={viewingOrder}
+                    linkedQuote={linkedQuote}
+                    priceItems={priceListItems}
+                    pricingConfig={pricingConfig}
+                    userSession={userSession}
+                    employees={allStaffEmployees}
+                    activeOperator={isCurrentBranchAccount ? activeOperator : ''}
+                    onUpdated={(updatedOrder, updatedQuote) => {
+                      setViewingOrder(updatedOrder);
+                      setOrders((prev) => [updatedOrder, ...prev.filter((o) => o.id !== updatedOrder.id)]);
+                      setPriceQuotes((prev) => [updatedQuote, ...prev.filter((q) => q.id !== updatedQuote.id)]);
+                    }}
+                  />
+                );
               })()}
 
               {viewingOrder.quotePdfUrl && (
