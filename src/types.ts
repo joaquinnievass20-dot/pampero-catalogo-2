@@ -1372,6 +1372,16 @@ export interface CRMTaskTemplate {
   defaultRecurrenceDays?: number;
 }
 
+export interface CRMTaskActivityEntry {
+  id: string;
+  actor: string;
+  viaBranchPC?: boolean;
+  branch?: string;
+  action: 'created' | 'edited' | 'moved' | 'progress' | 'comment' | 'advance';
+  summary: string;
+  createdAt: string;
+}
+
 export interface CRMTask {
   id: string;
   title: string;
@@ -1379,9 +1389,12 @@ export interface CRMTask {
   columnId: string;
   importance: CRMTaskImportance;
   assignedTo: string;
-  assignedToList?: string[]; // Múltiples responsables
+  assignedToList?: string[]; // Múltiples responsables (personas y/o sucursales)
+  fixedBranchShiftResponsibles?: string[]; // Snapshot fijo de colaboradores de turno diario al crear la tarea
+  fixedBranchShiftDate?: string; // Fecha YYYY-MM-DD usada para fijar el turno al crear
   secondaryCollaborator?: string;
   secondaryCollaborators?: string[];
+  activityLog?: CRMTaskActivityEntry[]; // Historial inmutable y transparente de quién creó, movió o modificó la tarea
   assignedToEmail?: string;
   createdBy: string;
   createdByEmail?: string;

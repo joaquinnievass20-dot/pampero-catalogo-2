@@ -27,6 +27,7 @@ import {
   hasDashboardsAccess,
 } from '../../utils/permissions';
 import { isColorDark } from '../../context/ThemeContext';
+import { resolveUnifiedSidebarPalette } from '../../utils/sidebarTheme';
 import { PamperoLogo } from '../PamperoLogo';
 import { applyOrderedFilter } from '../../utils/customOrderHelpers';
 import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
@@ -419,11 +420,12 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
 
   const st = theme?.siteTexts;
   const pageBg = theme?.contactsPageBgColor || '#F5F2EC';
-  const sidebarBg = theme?.contactsHeaderBgColor || theme?.sidebarBgColor || '#18231C';
-  const isSidebarDark = isColorDark(sidebarBg);
-  const sidebarText = isSidebarDark ? '#F5F2EC' : '#18231C';
-  const sidebarAccent = theme?.contactsHeaderTextColor || theme?.accentColor || '#FDB813';
-  const sidebarActiveBg = isSidebarDark ? '#24352A' : '#ECE5DC';
+  const sb = resolveUnifiedSidebarPalette(theme);
+  const sidebarBg = sb.bg;
+  const isSidebarDark = sb.isDark;
+  const sidebarText = sb.text;
+  const sidebarAccent = sb.accent;
+  const sidebarActiveBg = sb.activeBg;
   const cardBg = theme?.contactsCardBgColor || '#FFFFFF';
   const cardBorder = theme?.contactsCardBorderColor || '#DCD4C9';
   const btnBg = theme?.contactsButtonBg || '#18231C';
@@ -511,14 +513,14 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
         />
       )}
 
-      {/* UNIFIED COLLAPSIBLE DARK LEFT SIDEBAR */}
+      {/* UNIFIED COLLAPSIBLE LEFT SIDEBAR */}
       <aside
         style={{ backgroundColor: sidebarBg, color: sidebarText }}
-        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r border-black/20 shadow-xl md:shadow-none transition-all duration-200 ${
+        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
         } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
       >
-        <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+        <div className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0`}>
           <div className="flex items-center gap-2.5 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
@@ -687,8 +689,8 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
         </nav>
 
         {/* Sidebar Footer */}
-        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
-          <div className="px-2 py-1.5 rounded-xs bg-white/5 border border-white/10">
+        <div className={`p-3 border-t ${sb.borderClass} space-y-2 shrink-0`}>
+          <div className={`px-2 py-1.5 rounded-xs ${sb.subtleBgClass} border ${sb.borderClass}`}>
             <span className="text-[9px] uppercase tracking-widest opacity-60 block">
               Colaborador Activo
             </span>
@@ -698,7 +700,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
           <button
             type="button"
             onClick={onClose}
-            style={{ backgroundColor: sidebarActiveBg, color: isSidebarDark ? '#FAF8F5' : '#18231C' }}
+            style={{ backgroundColor: sidebarActiveBg, color: sb.activeButtonText }}
             className="w-full py-2 px-3 hover:opacity-90 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />

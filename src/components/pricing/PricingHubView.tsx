@@ -24,6 +24,7 @@ import {
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import { isColorDark } from '../../context/ThemeContext';
+import { resolveUnifiedSidebarPalette } from '../../utils/sidebarTheme';
 import { PamperoLogo } from '../PamperoLogo';
 import { applyOrderedFilter } from '../../utils/customOrderHelpers';
 import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
@@ -204,12 +205,13 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
     };
   const ActiveTabIcon = activeTabMeta.icon;
 
-  // Unified Sidebar & Header palette identical to CRM, Costos, Ventas, Contactos & Tableros
-  const sidebarBg = appearance.headerBgColor || theme?.sidebarBgColor || '#18231C';
-  const isSidebarDark = isColorDark(sidebarBg);
-  const sidebarText = isSidebarDark ? '#F5F2EC' : '#18231C';
-  const sidebarAccent = appearance.accentColor || theme?.accentColor || '#FDB813';
-  const sidebarActiveBg = isSidebarDark ? '#24352A' : '#ECE5DC';
+  // Barra lateral sincronizada globalmente con todos los módulos del sistema
+  const sb = resolveUnifiedSidebarPalette(theme);
+  const sidebarBg = sb.bg;
+  const isSidebarDark = sb.isDark;
+  const sidebarText = sb.text;
+  const sidebarAccent = sb.accent;
+  const sidebarActiveBg = sb.activeBg;
   const pageBg = appearance.pageBgColor || '#F5F2EC';
 
   return (
@@ -225,15 +227,15 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
         />
       )}
 
-      {/* UNIFIED COLLAPSIBLE DARK LEFT SIDEBAR */}
+      {/* UNIFIED COLLAPSIBLE LEFT SIDEBAR */}
       <aside
         style={{ backgroundColor: sidebarBg, color: sidebarText }}
-        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r border-black/20 shadow-xl md:shadow-none transition-all duration-200 ${
+        className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
         } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
       >
         {/* Sidebar Header */}
-        <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+        <div className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0`}>
           <div className="flex items-center gap-2.5 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
@@ -336,8 +338,8 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
             })}
           </div>
 
-          <div className="pt-3 border-t border-white/10 px-2.5">
-            <div className="p-2.5 rounded-xs bg-white/5 border border-white/10 text-[11px] opacity-85 space-y-1.5">
+          <div className={`pt-3 border-t ${sb.borderClass} px-2.5`}>
+            <div className={`p-2.5 rounded-xs ${sb.subtleBgClass} border ${sb.borderClass} text-[11px] opacity-85 space-y-1.5`}>
               <div className="flex items-center gap-1.5 font-bold" style={{ color: sidebarAccent }}>
                 <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>Listas Protegidas</span>
@@ -352,7 +354,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
                     setIsMobileSidebarOpen(false);
                     onOpenAdminPricing();
                   }}
-                  className="mt-1 w-full py-1.5 px-2.5 rounded-xs bg-white/10 hover:bg-white/20 text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  className={`mt-1 w-full py-1.5 px-2.5 rounded-xs ${sb.subtleBgClass} ${sb.hoverBgClass} text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-colors`}
                 >
                   <Settings className="w-3 h-3" style={{ color: sidebarAccent }} />
                   <span>Editar en Panel</span>
@@ -363,8 +365,8 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
         </nav>
 
         {/* Sidebar Footer */}
-        <div className="p-3 border-t border-white/10 space-y-2 shrink-0">
-          <div className="px-2.5 py-1.5 rounded-xs bg-white/5 border border-white/10">
+        <div className={`p-3 border-t ${sb.borderClass} space-y-2 shrink-0`}>
+          <div className={`px-2.5 py-1.5 rounded-xs ${sb.subtleBgClass} border ${sb.borderClass}`}>
             <span className="text-[9px] uppercase tracking-widest opacity-60 block">
               Colaborador Activo
             </span>
@@ -374,7 +376,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
           <button
             type="button"
             onClick={onClose}
-            style={{ backgroundColor: sidebarActiveBg, color: isSidebarDark ? '#FAF8F5' : '#18231C' }}
+            style={{ backgroundColor: sidebarActiveBg, color: sb.activeButtonText }}
             className="w-full py-2 px-3 hover:opacity-90 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-opacity cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" style={{ color: sidebarAccent }} />

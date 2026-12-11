@@ -175,7 +175,7 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
   },
   {
     id: 'sidebar',
-    name: '10. Barra Lateral Interna (CRM, Panel, RRHH, Costos)',
+    name: '10. Barra Lateral Interna (Todos los Módulos)',
     shortLabel: 'Barra Lateral',
     icon: PanelLeft,
     description: 'Personalizá el color de fondo, textos, ítem activo y acento de la barra lateral izquierda en todos los módulos internos.',
@@ -2625,9 +2625,12 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
               </>
             )}
 
-            {/* 10. BARRA LATERAL INTERNA */}
+            {/* 10. BARRA LATERAL INTERNA (SINCRONIZADA EN TODOS LOS MÓDULOS) */}
             {selectedSection === 'sidebar' && (
               <>
+                <p className="text-[11px] text-[#6F6860] bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-2.5">
+                  Estos colores se aplican en simultáneo a la barra lateral de <strong>todos los módulos</strong>: Panel de Control, Gestión/CRM, Ventas, Precios, Costos, RRHH, Contactos y Centro de Tableros.
+                </p>
                 {renderColorField('Color de Fondo de la Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
                 {renderColorField('Color de Textos en la Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
                 {renderColorField('Color de Fondo del Ítem Activo', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
@@ -2650,7 +2653,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
 
                 <div className="pt-2 border-t border-[#DCD4C9] space-y-3">
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
-                    Barra Lateral Compartida (Sidebar RRHH / CRM / Panel)
+                    Barra Lateral Compartida (Sincronizada en todos los módulos)
                   </span>
                   {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
                   {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
@@ -2691,7 +2694,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
 
                 <div className="pt-2 border-t border-[#DCD4C9] space-y-3">
                   <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
-                    Barra Lateral Compartida (Sidebar Costos / CRM / Panel)
+                    Barra Lateral Compartida (Sincronizada en todos los módulos)
                   </span>
                   {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
                   {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
@@ -2751,6 +2754,16 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderColorField('Color Botón Nuevo Contacto', 'contactsButtonBg', theme.contactsButtonBg, '#FDB813')}
                 {renderColorField('Color Texto Botón Nuevo Contacto', 'contactsButtonTextColor', theme.contactsButtonTextColor, '#18231C')}
 
+                <div className="pt-2 border-t border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Barra Lateral Compartida (Sincronizada en todos los módulos)
+                  </span>
+                  {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
+                  {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
+                  {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
+                  {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
+                </div>
+
                 {renderTabOrderEditor(
                   'Orden y Visibilidad de Filtros del Directorio',
                   'Elegí el orden de las categorías de contactos en la barra lateral.',
@@ -2777,13 +2790,19 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             {/* 15. MÓDULO VENTA, TABLEROS & CIERRES */}
             {selectedSection === 'sales' && (
               <>
-                {renderCustomColorControl('Fondo Cabecera Módulo Venta', salesAppearance.headerBgColor, (v) =>
-                  scheduleSalesSave({ ...salesAppearance, headerBgColor: v })
-                )}
+                <div className="pb-2 border-b border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Barra Lateral Compartida (Sincronizada en todos los módulos)
+                  </span>
+                  {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
+                  {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
+                  {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
+                  {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
+                </div>
                 {renderCustomColorControl('Fondo Barra de Pestañas', salesAppearance.navBarBgColor, (v) =>
                   scheduleSalesSave({ ...salesAppearance, navBarBgColor: v })
                 )}
-                {renderCustomColorControl('Color de Acento / Pestaña Activa', salesAppearance.accentColor, (v) =>
+                {renderCustomColorControl('Color de Acento Interno (Venta)', salesAppearance.accentColor, (v) =>
                   scheduleSalesSave({ ...salesAppearance, accentColor: v })
                 )}
                 {renderCustomColorControl('Fondo Lienzo de Tableros', salesAppearance.dashboardBgColor, (v) =>
@@ -2890,13 +2909,19 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             {/* 16. MÓDULO PRECIOS, PROVEEDORES & COTIZADOR */}
             {selectedSection === 'pricing' && (
               <>
-                {renderCustomColorControl('Fondo Cabecera Módulo Precios', pricingAppearance.headerBgColor, (v) =>
-                  schedulePricingAppearanceSave({ ...pricingAppearance, headerBgColor: v })
-                )}
+                <div className="pb-2 border-b border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Barra Lateral Compartida (Sincronizada en todos los módulos)
+                  </span>
+                  {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
+                  {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
+                  {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
+                  {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
+                </div>
                 {renderCustomColorControl('Fondo Barra de Pestañas', pricingAppearance.navBarBgColor, (v) =>
                   schedulePricingAppearanceSave({ ...pricingAppearance, navBarBgColor: v })
                 )}
-                {renderCustomColorControl('Color de Acento / Pestaña Activa', pricingAppearance.accentColor, (v) =>
+                {renderCustomColorControl('Color de Acento Interno (Precios)', pricingAppearance.accentColor, (v) =>
                   schedulePricingAppearanceSave({ ...pricingAppearance, accentColor: v })
                 )}
                 {renderCustomColorControl('Fondo General de Página', pricingAppearance.pageBgColor, (v) =>
@@ -2947,14 +2972,22 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             {selectedSection === 'dashboards' && (
               <>
                 {renderColorField('Fondo General de Página Tableros', 'dashboardsPageBgColor', theme.dashboardsPageBgColor, '#F5F2EC')}
-                {renderColorField('Fondo Barra Lateral Tableros', 'dashboardsSidebarBgColor', theme.dashboardsSidebarBgColor, theme.sidebarBgColor || '#18231C')}
                 {renderColorField('Fondo Cabecera Superior Tableros', 'dashboardsHeaderBgColor', theme.dashboardsHeaderBgColor, '#FFFFFF')}
                 {renderColorField('Color Texto Cabecera Tableros', 'dashboardsHeaderTextColor', theme.dashboardsHeaderTextColor, '#18231C')}
                 {renderColorField('Fondo Tarjetas KPI Tableros', 'dashboardsCardBgColor', theme.dashboardsCardBgColor, '#FFFFFF')}
                 {renderColorField('Borde Tarjetas KPI Tableros', 'dashboardsCardBorderColor', theme.dashboardsCardBorderColor, '#DCD4C9')}
-                {renderColorField('Color de Acento / Ítem Activo Tableros', 'dashboardsAccentColor', theme.dashboardsAccentColor, theme.accentColor || '#FDB813')}
                 {renderColorField('Color Botón Acceso Directo Tableros', 'dashboardsButtonBg', theme.dashboardsButtonBg, '#18231C')}
                 {renderColorField('Texto Botón Acceso Directo Tableros', 'dashboardsButtonTextColor', theme.dashboardsButtonTextColor, '#FDB813')}
+
+                <div className="pt-2 border-t border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Barra Lateral Compartida (Sincronizada en todos los módulos)
+                  </span>
+                  {renderColorField('Fondo Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
+                  {renderColorField('Texto Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
+                  {renderColorField('Ítem Activo Barra Lateral', 'sidebarActiveBgColor', theme.sidebarActiveBgColor, '#2B3B30')}
+                  {renderColorField('Acento Barra Lateral', 'sidebarAccentColor', theme.sidebarAccentColor, theme.accentColor || '#FDB813')}
+                </div>
 
                 {renderTabOrderEditor(
                   'Orden y Visibilidad de Tableros en Centro de Tableros',
@@ -3573,13 +3606,19 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
           >
             <div
               className="px-4 py-3 flex items-center justify-between border-b border-white/10"
-              style={{ backgroundColor: salesAppearance.headerBgColor || '#18231C' }}
+              style={{
+                backgroundColor: theme.sidebarBgColor || theme.primaryColor || '#18231C',
+                color: theme.sidebarTextColor || '#DCD4C9',
+              }}
             >
               <div>
-                <span className="text-xs font-extrabold uppercase tracking-wider text-white block">
+                <span
+                  className="text-xs font-extrabold uppercase tracking-wider block"
+                  style={{ color: theme.sidebarAccentColor || theme.accentColor || '#FDB813' }}
+                >
                   {salesAppearance.moduleTitle || 'MÓDULO VENTA'}
                 </span>
-                <span className="text-[10px] text-white/70">
+                <span className="text-[10px] opacity-80">
                   {salesAppearance.moduleSubtitle || 'Cierres Dragonfish, Empresas, No Venta & Tableros'}
                 </span>
               </div>
@@ -3663,16 +3702,19 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
           >
             <div
               className="px-4 py-3 flex items-center justify-between border-b border-black/20"
-              style={{ backgroundColor: pricingAppearance.headerBgColor || '#18231C' }}
+              style={{
+                backgroundColor: theme.sidebarBgColor || theme.primaryColor || '#18231C',
+                color: theme.sidebarTextColor || '#DCD4C9',
+              }}
             >
               <div>
                 <span
                   className="text-xs font-extrabold uppercase tracking-wider block"
-                  style={{ color: pricingAppearance.accentColor || '#FDB813' }}
+                  style={{ color: theme.sidebarAccentColor || theme.accentColor || '#FDB813' }}
                 >
                   {pricingAppearance.moduleTitle || 'PRECIOS, PROVEEDORES & COTIZADOR'}
                 </span>
-                <span className="text-[10px] text-[#DCD4C9]">
+                <span className="text-[10px] opacity-80">
                   {pricingAppearance.moduleSubtitle ||
                     'Listas por rubro, proveedores, costos y presupuestos'}
                 </span>
@@ -3819,22 +3861,31 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
           >
             <div
               className="w-40 p-3 space-y-2 shrink-0"
-              style={{ backgroundColor: theme.dashboardsSidebarBgColor || theme.sidebarBgColor || '#18231C' }}
+              style={{
+                backgroundColor: theme.sidebarBgColor || theme.primaryColor || '#18231C',
+                color: theme.sidebarTextColor || '#DCD4C9',
+              }}
             >
               <span
                 className="text-[10px] font-black uppercase tracking-wider block"
-                style={{ color: theme.dashboardsAccentColor || theme.accentColor || '#FDB813' }}
+                style={{ color: theme.sidebarAccentColor || theme.accentColor || '#FDB813' }}
               >
                 {siteTexts.dashboardsTitle || 'CENTRO DE TABLEROS'}
               </span>
               <div className="space-y-1">
-                <div className="px-2 py-1 rounded-xs bg-white/10 text-[10px] font-bold text-white">
+                <div
+                  className="px-2 py-1 rounded-xs text-[10px] font-bold"
+                  style={{
+                    backgroundColor: theme.sidebarActiveBgColor || '#2B3B30',
+                    color: theme.sidebarAccentColor || theme.accentColor || '#FDB813',
+                  }}
+                >
                   {siteTexts.dashboardsTabResumenText || 'Resumen General'}
                 </div>
-                <div className="px-2 py-1 rounded-xs text-[10px] font-semibold text-white/75">
+                <div className="px-2 py-1 rounded-xs text-[10px] font-semibold opacity-80">
                   {siteTexts.dashboardsTabVentasText || 'Ventas & Cierres'}
                 </div>
-                <div className="px-2 py-1 rounded-xs text-[10px] font-semibold text-white/75">
+                <div className="px-2 py-1 rounded-xs text-[10px] font-semibold opacity-80">
                   {siteTexts.dashboardsTabCostosText || 'Costos & Liquidez'}
                 </div>
               </div>

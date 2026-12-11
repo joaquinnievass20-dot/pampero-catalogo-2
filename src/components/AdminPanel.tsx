@@ -1020,8 +1020,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {/* SIDEBAR DASHBOARD NAVIGATION */}
-      <aside 
-        style={{ backgroundColor: sidebarBg, color: isSidebarDark ? '#FFFFFF' : '#18231C' }}
+      <aside
+        style={{ backgroundColor: sidebarBg, color: sidebarText }}
         className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col h-full transition-all duration-200 ease-in-out shrink-0 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
         } ${
