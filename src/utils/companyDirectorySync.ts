@@ -409,7 +409,7 @@ export function buildCrmOrderPayloadFromQuote(params: {
       name: it.name,
       quantity: it.quantity,
       size: sizeEntries.length > 0 ? sizeEntries.map(([s, c]) => `${s}(${c})`).join(', ') : 'A confirmar',
-      color: 'Estándar',
+      color: String(it.color || '').trim() || 'Estándar',
       unitPrice: Math.round((it.unitPrice || 0) + (it.logoUnitCost || 0)),
     };
   });

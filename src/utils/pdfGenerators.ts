@@ -13,9 +13,12 @@ import {
 import {
   buildVerticalSpineChars,
   formatCompactQuoteNumber,
+  formatQuoteColorText,
   formatQuoteDateShort,
+  formatQuoteHeaderMaker,
   formatQuoteMoneyExcel,
   getPopulatedQuoteItems,
+  resolveQuoteConditionsText,
 } from './quotePdfHelpers';
 
 const fmtMoney = (n: number): string => {
@@ -24,8 +27,25 @@ const fmtMoney = (n: number): string => {
 };
 
 /**
+ * Trunca texto de forma segura para que nunca exceda maxW (en mm) en la fuente actual del doc.
+ */
+function fitTextToWidth(doc: jsPDF, text: string, maxW: number): string {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  // Factor de seguridad (0.89) para cubrir fuentes más anchas que Helvetica estándar (Arial/DejaVu)
+  const safeMax = maxW * 0.89;
+  if (doc.getTextWidth(clean) <= safeMax) return clean;
+  let cut = clean.length;
+  while (cut > 1 && doc.getTextWidth(clean.slice(0, cut).trimEnd() + '…') > safeMax) {
+    cut--;
+  }
+  return clean.slice(0, Math.max(1, cut)).trimEnd() + '…';
+}
+
+/**
  * Dibuja la franja vertical gris oscura (#333333) del borde derecho con el número
- * de presupuesto y nombre de empresa en letras blancas grandes apiladas verticalmente.
+ * de presupuesto y nombre de empresa en letras blancas grandes apiladas verticalmente,
+ * fiel al formato Google Sheets oficial de Pampero Gran Mendoza.
  */
 function drawRightVerticalSpine(
   doc: jsPDF,
@@ -42,12 +62,12 @@ function drawRightVerticalSpine(
   const chars = buildVerticalSpineChars(quoteNumber, companyName, 26);
   if (chars.length === 0) return;
 
-  const usableH = Math.max(20, spineH - 12);
-  // Espacios pesan 0.55 de un carácter visible para mantener un respiro elegante alrededor del guión
-  const totalUnits = chars.reduce((acc, ch) => acc + (ch === ' ' ? 0.55 : 1), 0);
+  const usableH = Math.max(24, spineH - 12);
+  // Espacios pesan 0.65 de un carácter visible para lograr el respiro característico alrededor del guión
+  const totalUnits = chars.reduce((acc, ch) => acc + (ch === ' ' ? 0.65 : 1), 0);
   const rawStep = usableH / Math.max(1, totalUnits);
-  const stepMm = Math.min(8.2, Math.max(3.4, rawStep));
-  const fontPt = Math.min(13.5, Math.max(7.2, stepMm * 2.05));
+  const stepMm = Math.min(7.6, Math.max(3.3, rawStep));
+  const fontPt = Math.min(13.0, Math.max(7.0, stepMm * 1.95));
 
   const stackHeight = totalUnits * stepMm;
   let curY = spineY + (spineH - stackHeight) / 2;
@@ -58,9 +78,8 @@ function drawRightVerticalSpine(
 
   const centerX = spineX + spineW / 2;
   for (const ch of chars) {
-    const h = ch === ' ' ? stepMm * 0.55 : stepMm;
+    const h = ch === ' ' ? stepMm * 0.65 : stepMm;
     if (ch !== ' ') {
-      // Centrar ópticamente el glifo dentro de su celda vertical
       const baselineY = curY + h * 0.5 + fontPt * 0.125;
       doc.text(ch, centerX, baselineY, { align: 'center' });
     }
@@ -69,7 +88,8 @@ function drawRightVerticalSpine(
 }
 
 /**
- * Dibuja los 4 encabezados de tabla (3 filas de talles sobre columnas de talle + fila 4 negra completa).
+ * Dibuja los 4 encabezados de tabla (3 filas de talles sobre columnas de talle + fila 4 negra completa),
+ * incluyendo la columna COLOR (solo código y nombre, sin muestras de color).
  */
 function drawQuoteTableHeader(
   doc: jsPDF,
@@ -91,32 +111,32 @@ function drawQuoteTableHeader(
       if (!lbl) return;
       const cxCell = sizeX0 + cIdx * sizeColW;
       doc.setFillColor(51, 51, 51);
-      doc.setDrawColor(102, 102, 102);
-      doc.setLineWidth(0.15);
+      doc.setDrawColor(112, 112, 112);
+      doc.setLineWidth(0.14);
       doc.rect(cxCell, ry, sizeColW, hdrRowH, 'FD');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(5.7);
+      doc.setFontSize(5.4);
       doc.setTextColor(255, 255, 255);
       doc.text(lbl, cxCell + sizeColW / 2, ry + hdrRowH * 0.72, { align: 'center' });
     });
   });
 
   const row4Y = tableTopY + 3 * hdrRowH;
-  const row4H = hdrRowH + 0.7;
-  const leftHeaders = ['COD.', 'DESCRIPCION', 'CANT.', 'PRECIO', 'LOGO', 'TOTAL'];
+  const row4H = hdrRowH + 0.85;
+  const leftHeaders = ['COD.', 'DESCRIPCION', 'COLOR', 'CANT.', 'PRECIO', 'LOGO', 'TOTAL'];
   let curX = contentX;
   leftHeaders.forEach((lbl, idx) => {
     const w = colWidths[idx];
     doc.setFillColor(17, 17, 17);
-    doc.setDrawColor(55, 55, 55);
-    doc.setLineWidth(0.15);
+    doc.setDrawColor(40, 40, 40);
+    doc.setLineWidth(0.14);
     doc.rect(curX, row4Y, w, row4H, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
+    doc.setFontSize(6.2);
     doc.setTextColor(255, 255, 255);
-    doc.text(lbl, curX + w / 2, row4Y + row4H * 0.7, { align: 'center' });
+    doc.text(lbl, curX + w / 2, row4Y + row4H * 0.71, { align: 'center' });
     curX += w;
   });
 
@@ -124,22 +144,27 @@ function drawQuoteTableHeader(
     const cxCell = sizeX0 + cIdx * sizeColW;
     doc.setFillColor(17, 17, 17);
     doc.setDrawColor(55, 55, 55);
-    doc.setLineWidth(0.15);
+    doc.setLineWidth(0.14);
     doc.rect(cxCell, row4Y, sizeColW, row4H, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(5.5);
+    doc.setFontSize(5.1);
     doc.setTextColor(255, 255, 255);
-    doc.text(lbl, cxCell + sizeColW / 2, row4Y + row4H * 0.7, { align: 'center' });
+    doc.text(lbl, cxCell + sizeColW / 2, row4Y + row4H * 0.71, { align: 'center' });
   });
 
   return row4Y + row4H;
 }
 
 /**
- * Genera el PDF vectorial A4 Apaisado (Landscape) fiel a la planilla Excel oficial de
- * Presupuesto Pampero Gran Mendoza, con logo oficial, sólo filas con contenido y
- * franja derecha con N° de presupuesto + nombre de empresa.
+ * Genera el PDF vectorial A4 Apaisado (Landscape) replicando fielmente la planilla
+ * oficial de Google Sheets de Presupuesto Pampero Gran Mendoza:
+ * - Sin recuadro gris flotante exterior
+ * - Cabecera exacta de 3 bloques alineados (Datos | Logo oficial | Tabla de 4 filas)
+ * - Cuadro de cliente blanco limpio con guías alineadas entre izquierda y derecha
+ * - Columna COLOR sincronizada (código y nombre únicamente, sin bloques de color)
+ * - Sólo filas con contenido real, grilla de talles compacta y totales sin recortes
+ * - Franja vertical derecha (#333333) flush desde el tope hasta la base del pie
  */
 export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
   const doc = new jsPDF({
@@ -151,86 +176,92 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
   // A4 landscape: 297 x 210 mm
   const pageW = 297;
   const pageH = 210;
-  const m = 6; // margen exterior
-  const outerW = pageW - m * 2; // 285mm
-  const maxOuterH = pageH - m * 2; // 198mm
+  const mX = 5.5;
+  const topY = 6.0;
+  const bottomLimitY = pageH - 6.0;
 
-  const barW = 9.5; // franja gris oscura derecha para N° + EMPRESA
-  const contentX = m + 3;
-  const contentRight = m + outerW - barW - 2.8;
-  const contentW = contentRight - contentX; // ~269.7mm
+  const barW = 10.0; // Franja vertical oscura derecha
+  const barGap = 1.8; // Separación limpia entre contenido y franja derecha
+  const contentX = mX;
+  const spineX = pageW - mX - barW;
+  const contentRight = spineX - barGap;
+  const contentW = contentRight - contentX; // 274.2mm
 
-  // === TOP HEADER ===
-  const topY = m + 2.5;
+  // === TOP HEADER (altura unificada 18.8mm: datos izq | logo centro | tabla 4 filas der) ===
+  const headerH = 18.8;
 
   // Izquierda: Datos comerciales Pampero Gran Mendoza
   doc.setTextColor(17, 17, 17);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10.2);
-  doc.text('PAMPERO GRAN MENDOZA', contentX + 0.5, topY + 3.8);
+  doc.setFontSize(10.6);
+  doc.text('PAMPERO GRAN MENDOZA', contentX + 0.3, topY + 3.8);
+
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.4);
-  doc.setTextColor(68, 68, 68);
-  doc.text('San Martín 477, Ciudad - Patricios 384, Lujan de Cuyo.', contentX + 0.5, topY + 8.1);
-  doc.text('0261-4933530 / 2615276713', contentX + 0.5, topY + 12.0);
-  doc.text('ventas@pamperomaipu.com.ar', contentX + 0.5, topY + 15.9);
+  doc.setTextColor(80, 80, 80);
+  doc.text('San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.', contentX + 0.3, topY + 8.6);
+  doc.text('0261-4933530 / 2615276713', contentX + 0.3, topY + 13.0);
+  doc.text('ventas@pamperomaipu.com.ar', contentX + 0.3, topY + 17.4);
 
-  // Centro: Logo Oficial Pampero Gran Mendoza (imagen exacta provista)
-  const logoBoxH = 19.2;
-  const logoBoxW = logoBoxH * PAMPERO_QUOTE_BANNER_ASPECT; // ~45.68mm
-  const logoBoxX = contentX + (contentW - logoBoxW) / 2 - 4;
-  doc.addImage(PAMPERO_QUOTE_BANNER_PNG_DATA_URL, 'PNG', logoBoxX, topY - 0.5, logoBoxW, logoBoxH);
-
-  // Derecha: Tabla de metadatos (4 o 5 filas)
-  const metaW = 76;
-  const metaLabelW = 27;
+  // Derecha: Tabla de metadatos exacta de 4 filas (alineada al ras con el bloque derecho)
+  const metaW = 79.0;
+  const metaLabelW = 27.5;
   const metaValW = metaW - metaLabelW;
   const metaX = contentRight - metaW;
-  const branchCompact = quote.branch ? formatCompactBranchLabel(quote.branch, '').toUpperCase() : '';
+
+  const branchCompact = quote.branch ? formatCompactBranchLabel(quote.branch, '') : '';
   const displayQuoteNum = formatCompactQuoteNumber(quote.quoteNumber);
   const displayDate = formatQuoteDateShort(quote.dateIso);
+  const displayMaker = formatQuoteHeaderMaker(quote.createdBySeller, branchCompact);
 
   const metaRows: Array<[string, string]> = [
     ['PRESUPUESTO N°', displayQuoteNum],
     ['FECHA:', displayDate],
-    ...(branchCompact ? ([['SUCURSAL:', branchCompact]] as Array<[string, string]>) : []),
-    ['HECHO POR:', (quote.createdBySeller || '').toUpperCase()],
+    ['HECHO POR:', displayMaker],
     ['VIGENCIA:', quote.validityText || '15 días'],
   ];
-  const metaRowH = metaRows.length >= 5 ? 3.75 : 4.55;
+  const metaRowH = headerH / 4; // 4.7mm exactos
+
+  // Centro: Logo Oficial Pampero Gran Mendoza centrado ópticamente y al ras vertical con el header
+  const logoBoxH = headerH;
+  const logoBoxW = logoBoxH * PAMPERO_QUOTE_BANNER_ASPECT;
+  const logoCenterZoneLeft = contentX + 76;
+  const logoCenterZoneRight = metaX - 6;
+  const logoBoxX = logoCenterZoneLeft + (logoCenterZoneRight - logoCenterZoneLeft - logoBoxW) / 2;
+  doc.addImage(PAMPERO_QUOTE_BANNER_PNG_DATA_URL, 'PNG', logoBoxX, topY, logoBoxW, logoBoxH);
 
   metaRows.forEach(([lbl, val], idx) => {
     const ry = topY + idx * metaRowH;
-    doc.setFillColor(26, 26, 26);
+    doc.setFillColor(24, 24, 24);
     doc.setDrawColor(255, 255, 255);
-    doc.setLineWidth(0.22);
+    doc.setLineWidth(0.2);
     doc.rect(metaX, ry, metaLabelW, metaRowH, 'FD');
 
     doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(196, 196, 196);
-    doc.setLineWidth(0.2);
+    doc.setDrawColor(200, 200, 200);
+    doc.setLineWidth(0.18);
     doc.rect(metaX + metaLabelW, ry, metaValW, metaRowH, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(metaRows.length >= 5 ? 6.1 : 6.7);
+    doc.setFontSize(6.7);
     doc.setTextColor(255, 255, 255);
-    doc.text(lbl, metaX + metaLabelW / 2, ry + metaRowH * 0.71, { align: 'center' });
+    doc.text(lbl, metaX + metaLabelW / 2, ry + metaRowH * 0.69, { align: 'center' });
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(metaRows.length >= 5 ? 6.7 : 7.3);
+    doc.setFontSize(7.3);
     doc.setTextColor(17, 17, 17);
-    doc.text(String(val).slice(0, 30), metaX + metaLabelW + metaValW / 2, ry + metaRowH * 0.71, {
+    const fittedVal = fitTextToWidth(doc, String(val || ''), metaValW - 3.5);
+    doc.text(fittedVal, metaX + metaLabelW + metaValW / 2, ry + metaRowH * 0.69, {
       align: 'center',
     });
   });
 
-  // === CLIENT INFO BOX (fondo blanco limpio, valores centrados sobre líneas celeste/gris) ===
-  const headerBottomY = Math.max(topY + logoBoxH, topY + metaRows.length * metaRowH);
-  const clientY = headerBottomY + 2.2;
-  const clientH = 18.0;
+  // === CLIENT INFO BOX (blanco puro, filas 1-3 alineadas entre izquierda y derecha como en Sheets) ===
+  const clientY = topY + headerH + 2.4;
+  const clientH = 17.2;
   doc.setFillColor(255, 255, 255);
-  doc.setDrawColor(196, 196, 196);
-  doc.setLineWidth(0.25);
+  doc.setDrawColor(202, 202, 202);
+  doc.setLineWidth(0.22);
   doc.rect(contentX, clientY, contentW, clientH, 'FD');
 
   const leftFields: Array<[string, string]> = [
@@ -246,75 +277,89 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
     ['E-MAIL:', quote.companyEmail || ''],
   ];
 
-  leftFields.forEach(([lbl, val], idx) => {
-    const fy = clientY + 3.8 + idx * 4.15;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.6);
-    doc.setTextColor(17, 17, 17);
-    doc.text(lbl, contentX + 1.8, fy);
+  const clientRowStep = 3.95;
+  const clientRow0Y = clientY + 3.55;
 
-    const lineStartX = contentX + 19;
-    const lineEndX = contentX + 150;
+  leftFields.forEach(([lbl, val], idx) => {
+    const fy = clientRow0Y + idx * clientRowStep;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(17, 17, 17);
+    doc.text(lbl, contentX + 1.6, fy);
+
+    const lineStartX = contentX + 17.8;
+    const lineEndX = contentX + 154.0;
     const lineMidX = (lineStartX + lineEndX) / 2;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
+    doc.setFontSize(7.0);
     doc.setTextColor(17, 17, 17);
     if (String(val).trim()) {
-      doc.text(String(val).trim().slice(0, 66), lineMidX, fy - 0.25, { align: 'center' });
+      doc.text(fitTextToWidth(doc, String(val).trim(), lineEndX - lineStartX - 3), lineMidX, fy - 0.25, {
+        align: 'center',
+      });
     }
-    doc.setDrawColor(194, 208, 228);
-    doc.setLineWidth(0.22);
+    doc.setDrawColor(197, 212, 230);
+    doc.setLineWidth(0.2);
     doc.line(lineStartX, fy + 0.75, lineEndX, fy + 0.75);
   });
 
-  const rightColX = contentX + 162;
+  const rightColX = contentX + 168.5;
   rightFields.forEach(([lbl, val], idx) => {
-    const fy = clientY + 3.8 + idx * 4.55;
+    const fy = clientRow0Y + idx * clientRowStep;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
     doc.setTextColor(17, 17, 17);
     doc.text(lbl, rightColX, fy);
 
-    const lineStartX = rightColX + 36;
-    const lineEndX = contentRight - 3.5;
+    const lineStartX = rightColX + 35.0;
+    const lineEndX = contentRight - 2.4;
     const lineMidX = (lineStartX + lineEndX) / 2;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
+    doc.setFontSize(7.0);
     doc.setTextColor(17, 17, 17);
     if (String(val).trim()) {
-      doc.text(String(val).trim().slice(0, 42), lineMidX, fy - 0.25, { align: 'center' });
+      doc.text(fitTextToWidth(doc, String(val).trim(), lineEndX - lineStartX - 2.5), lineMidX, fy - 0.25, {
+        align: 'center',
+      });
     }
-    doc.setDrawColor(156, 156, 156);
-    doc.setLineWidth(0.22);
+    doc.setDrawColor(174, 174, 174);
+    doc.setLineWidth(0.2);
     doc.line(lineStartX, fy + 0.75, lineEndX, fy + 0.75);
   });
 
-  // === MAIN TABLE (SOLO FILAS CON CONTENIDO — CERO FILAS VACÍAS DE RELLENO) ===
+  // === MAIN TABLE (SOLO FILAS CON CONTENIDO + COLUMNA COLOR SIN BLOQUES VISUALES) ===
   const tableTopY = clientY + clientH + 2.2;
   const colWidths = [
-    18.5, // COD.
-    74.5, // DESCRIPCION
-    12.5, // CANT.
-    20.5, // PRECIO
-    13.5, // LOGO
-    23.0, // TOTAL
+    17.5, // COD.
+    62.5, // DESCRIPCION
+    28.5, // COLOR (código + nombre únicamente)
+    11.0, // CANT.
+    20.0, // PRECIO
+    12.0, // LOGO
+    24.5, // TOTAL (margen holgado antes de la grilla de talles)
   ];
-  const leftColsTotalW = colWidths.reduce((a, b) => a + b, 0); // 162.5mm
-  const sizeColsTotalW = contentW - leftColsTotalW; // ~107.2mm
-  const sizeColW = sizeColsTotalW / 17;
-  const hdrRowH = 3.65;
+  const leftColsTotalW = colWidths.reduce((a, b) => a + b, 0); // 176.0mm (64.2% exacto como Sheets)
+  const sizeColsTotalW = contentW - leftColsTotalW; // 98.2mm (35.8%)
+  const sizeColW = sizeColsTotalW / 17; // ~5.78mm por talle
+  const hdrRowH = 3.45;
   const sizeX0 = contentX + leftColsTotalW;
 
   const populatedItems = getPopulatedQuoteItems(quote.items);
-  const condText = (quote.conditionsText || DEFAULT_QUOTE_CONDITIONS).trim();
-  const condW = 114;
+  const condText = resolveQuoteConditionsText(
+    quote.conditionsText,
+    DEFAULT_QUOTE_CONDITIONS,
+    quote.validityText
+  );
+  const condW = 117.5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(5.7);
-  const splitCond = doc.splitTextToSize(condText, condW - 18);
-  const condLinesCount = Math.min(13, splitCond.length);
-  const neededFooterH = Math.max(31.0, 8.5 + condLinesCount * 2.55);
+  doc.setFontSize(5.75);
+  // Margen de seguridad amplio para evitar desbordes si el visor sustituye Helvetica por Arial/DejaVu
+  const splitCond = doc.splitTextToSize(condText, condW - 20.0);
+  const condLinesCount = Math.min(14, splitCond.length);
+  const condLinePitch = 2.58;
+  const neededFooterH = Math.max(25.5, 7.6 + condLinesCount * condLinePitch + 1.8);
 
-  const totUnitsH = 4.6;
+  const totUnitsH = 4.4;
   const bodyStartY = drawQuoteTableHeader(
     doc,
     tableTopY,
@@ -325,35 +370,34 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
     hdrRowH
   );
 
-  // Calculamos alto de fila cómodo y si entra todo en 1 hoja compacta o requiere paginación
-  const rowsToRender = populatedItems.length > 0 ? populatedItems : [];
-  const availableSinglePageBodyH = m + maxOuterH - neededFooterH - totUnitsH - 5.5 - bodyStartY;
-  const preferredRowH = rowsToRender.length <= 14 ? 5.0 : rowsToRender.length <= 20 ? 4.4 : 3.9;
+  const rowsToRender = populatedItems;
+  const availableSinglePageBodyH = bottomLimitY - neededFooterH - totUnitsH - 2.6 - bodyStartY;
+  const preferredRowH = rowsToRender.length <= 16 ? 4.6 : rowsToRender.length <= 22 ? 4.2 : 3.85;
   const rowH =
     rowsToRender.length > 0 && rowsToRender.length * preferredRowH > availableSinglePageBodyH
-      ? Math.max(3.8, availableSinglePageBodyH / Math.min(rowsToRender.length, 26))
+      ? Math.max(3.75, availableSinglePageBodyH / Math.min(rowsToRender.length, 28))
       : preferredRowH;
 
-  const maxRowsPage1 = Math.max(1, Math.floor((m + maxOuterH - 6 - bodyStartY) / rowH));
+  const maxRowsPage1 = Math.max(1, Math.floor((bottomLimitY - 2 - bodyStartY) / rowH));
   const fitsSinglePage =
     rowsToRender.length === 0 ||
-    bodyStartY + rowsToRender.length * rowH + totUnitsH + neededFooterH + 5.5 <= m + maxOuterH;
+    bodyStartY + rowsToRender.length * rowH + totUnitsH + neededFooterH + 2.6 <= bottomLimitY;
 
   const drawBodyRow = (item: (typeof populatedItems)[number], rIdx: number, ry: number) => {
     const isAlt = rIdx % 2 === 1;
 
-    // Fondo izquierda (6 columnas) con líneas horizontales limpias como Excel
-    doc.setFillColor(isAlt ? 245 : 255, isAlt ? 245 : 255, isAlt ? 245 : 255);
+    // Fondo izquierda (7 columnas): blanco / gris ultra suave, sin divisiones verticales
+    doc.setFillColor(isAlt ? 244 : 255, isAlt ? 244 : 255, isAlt ? 244 : 255);
     doc.rect(contentX, ry, leftColsTotalW, rowH, 'F');
-    doc.setDrawColor(214, 214, 214);
+    doc.setDrawColor(218, 218, 218);
     doc.setLineWidth(0.14);
     doc.line(contentX, ry + rowH, contentX + leftColsTotalW, ry + rowH);
 
-    // Derecha (17 columnas de talles) con grilla nítida
+    // Derecha (17 columnas de talles): gris clarito limpio con grilla fina como Sheets
     for (let s = 0; s < 17; s++) {
       const sx = sizeX0 + s * sizeColW;
-      doc.setFillColor(isAlt ? 223 : 235, isAlt ? 223 : 235, isAlt ? 223 : 235);
-      doc.setDrawColor(198, 198, 198);
+      doc.setFillColor(isAlt ? 229 : 241, isAlt ? 229 : 241, isAlt ? 229 : 241);
+      doc.setDrawColor(202, 202, 202);
       doc.setLineWidth(0.14);
       doc.rect(sx, ry, sizeColW, rowH, 'FD');
     }
@@ -361,55 +405,70 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
     const textY = ry + rowH * 0.68;
     doc.setTextColor(17, 17, 17);
 
-    // COD.
+    // 0: COD.
+    let colX = contentX;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.text(String(item.code || '').slice(0, 12), contentX + 1.0, textY);
+    doc.setFontSize(6.3);
+    doc.text(fitTextToWidth(doc, String(item.code || ''), colWidths[0] - 1.8), colX + 0.9, textY);
+    colX += colWidths[0];
 
-    // DESCRIPCION (negrita mayúscula como en la planilla de referencia)
+    // 1: DESCRIPCION
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.text(String(item.name || '').toUpperCase().slice(0, 52), contentX + colWidths[0] + 1.2, textY);
-
-    // CANT.
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.7);
+    doc.setFontSize(6.3);
     doc.text(
-      String(item.quantity ?? 0),
-      contentX + colWidths[0] + colWidths[1] + colWidths[2] / 2,
-      textY,
-      { align: 'center' }
+      fitTextToWidth(doc, String(item.name || '').toUpperCase(), colWidths[1] - 2.2),
+      colX + 1.1,
+      textY
     );
+    colX += colWidths[1];
 
-    // PRECIO
+    // 2: COLOR (solo código y nombre sincronizado, sin bloque de color)
+    const colorText = formatQuoteColorText(item.color).toUpperCase();
+    if (colorText) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(5.7);
+      doc.setTextColor(38, 38, 38);
+      doc.text(fitTextToWidth(doc, colorText, colWidths[2] - 2.0), colX + 1.0, textY);
+      doc.setTextColor(17, 17, 17);
+    }
+    colX += colWidths[2];
+
+    // 3: CANT.
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.1);
-    const pxX = contentX + colWidths[0] + colWidths[1] + colWidths[2];
-    doc.text(formatQuoteMoneyExcel(item.unitPrice || 0), pxX + colWidths[3] - 2.0, textY, {
+    doc.setFontSize(6.6);
+    doc.text(String(item.quantity ?? 0), colX + colWidths[3] / 2, textY, { align: 'center' });
+    colX += colWidths[3];
+
+    // 4: PRECIO
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.75);
+    doc.text(formatQuoteMoneyExcel(item.unitPrice || 0), colX + colWidths[4] - 2.6, textY, {
       align: 'right',
     });
+    colX += colWidths[4];
 
-    // LOGO (vacío si es 0, sin guión innecesario)
-    const logoX = pxX + colWidths[3];
+    // 5: LOGO (vacío si es 0)
     if (Number(item.logoUnitCost || 0) > 0) {
       doc.setFont('helvetica', 'normal');
-      doc.text(formatQuoteMoneyExcel(item.logoUnitCost), logoX + colWidths[4] - 2.0, textY, {
+      doc.setFontSize(5.75);
+      doc.text(formatQuoteMoneyExcel(item.logoUnitCost), colX + colWidths[5] - 2.0, textY, {
         align: 'right',
       });
     }
+    colX += colWidths[5];
 
-    // TOTAL
-    const totX = logoX + colWidths[4];
+    // 6: TOTAL (margen derecho holgado para separar nítidamente de la grilla de talles)
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.1);
-    doc.text(formatQuoteMoneyExcel(item.totalLine || 0), totX + colWidths[5] - 2.0, textY, {
+    doc.setFontSize(5.75);
+    doc.text(formatQuoteMoneyExcel(item.totalLine || 0), colX + colWidths[6] - 4.0, textY, {
       align: 'right',
     });
 
-    // Talles distribuidos en las 17 columnas exactas
+    // 17 columnas de talles
     const mappedSizes = mapQuoteLineSizesTo17Cols(item);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.3);
+    doc.setFont('helvetica', rIdx === 0 ? 'bold' : 'normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(26, 26, 26);
     mappedSizes.forEach((qty, sIdx) => {
       if (qty && qty > 0) {
         const sx = sizeX0 + sIdx * sizeColW;
@@ -426,23 +485,18 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
       curBodyY += rowH;
     });
   } else {
-    // Paginación segura para presupuestos extensos (>24 ítems)
     const firstChunkCount = Math.min(rowsToRender.length, maxRowsPage1);
     for (let i = 0; i < firstChunkCount; i++) {
       drawBodyRow(rowsToRender[i], i, curBodyY);
       curBodyY += rowH;
     }
 
-    // Cerrar marco y franja derecha de la página 1
-    doc.setDrawColor(168, 168, 168);
-    doc.setLineWidth(0.3);
-    doc.rect(m, m, outerW, maxOuterH);
     drawRightVerticalSpine(
       doc,
-      m + outerW - barW - 1.0,
-      m + 1.5,
+      spineX,
+      topY,
       barW,
-      maxOuterH - 3.0,
+      bottomLimitY - topY,
       quote.quoteNumber || '',
       quote.companyName || ''
     );
@@ -452,7 +506,7 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
       doc.addPage('a4', 'landscape');
       const p2HeaderBottom = drawQuoteTableHeader(
         doc,
-        m + 3,
+        topY,
         contentX,
         colWidths,
         sizeX0,
@@ -462,7 +516,7 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
       curBodyY = p2HeaderBottom;
       const maxRowsThisPage = Math.max(
         1,
-        Math.floor((m + maxOuterH - neededFooterH - totUnitsH - 8 - curBodyY) / rowH)
+        Math.floor((bottomLimitY - neededFooterH - totUnitsH - 4 - curBodyY) / rowH)
       );
       let drawnOnPage = 0;
       while (remainingIdx < rowsToRender.length && drawnOnPage < maxRowsThisPage) {
@@ -473,15 +527,12 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
       }
 
       if (remainingIdx < rowsToRender.length) {
-        doc.setDrawColor(168, 168, 168);
-        doc.setLineWidth(0.3);
-        doc.rect(m, m, outerW, maxOuterH);
         drawRightVerticalSpine(
           doc,
-          m + outerW - barW - 1.0,
-          m + 1.5,
+          spineX,
+          topY,
           barW,
-          maxOuterH - 3.0,
+          bottomLimitY - topY,
           quote.quoteNumber || '',
           quote.companyName || ''
         );
@@ -489,59 +540,59 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
     }
   }
 
-  // === TOTAL UNIDADES BAR (alineado a la derecha junto a CANT., igual a referencia) ===
+  // === TOTAL UNIDADES BAR (fondo blanco limpio, línea superior gris y base negra nítida) ===
   const totUnitsY = curBodyY;
-  doc.setFillColor(250, 250, 250);
+  doc.setFillColor(255, 255, 255);
   doc.rect(contentX, totUnitsY, contentW, totUnitsH, 'F');
-  doc.setDrawColor(110, 110, 110);
-  doc.setLineWidth(0.25);
+  doc.setDrawColor(120, 120, 120);
+  doc.setLineWidth(0.22);
   doc.line(contentX, totUnitsY, contentX + contentW, totUnitsY);
   doc.setDrawColor(17, 17, 17);
-  doc.setLineWidth(0.45);
+  doc.setLineWidth(0.38);
   doc.line(contentX, totUnitsY + totUnitsH, contentX + contentW, totUnitsY + totUnitsH);
 
+  const cantColX = contentX + colWidths[0] + colWidths[1] + colWidths[2];
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
+  doc.setFontSize(6.9);
   doc.setTextColor(17, 17, 17);
-  doc.text('TOTAL UNIDADES', contentX + colWidths[0] + colWidths[1] - 1.8, totUnitsY + 3.25, {
-    align: 'right',
+  doc.text('TOTAL UNIDADES', cantColX - 1.6, totUnitsY + 3.15, { align: 'right' });
+  doc.text(String(quote.totalUnits || 0), cantColX + colWidths[3] / 2, totUnitsY + 3.15, {
+    align: 'center',
   });
-  doc.text(
-    String(quote.totalUnits || 0),
-    contentX + colWidths[0] + colWidths[1] + colWidths[2] / 2,
-    totUnitsY + 3.25,
-    { align: 'center' }
-  );
 
-  // === FOOTER BAND (compacto justo debajo de TOTAL UNIDADES, sin espacio vacío desperdiciado) ===
-  const footerY = totUnitsY + totUnitsH + 2.4;
-  const footerH = Math.min(neededFooterH, Math.max(26, m + maxOuterH - footerY - 2.6));
+  // === FOOTER BAND (CONDICIONES | TABLA 5 FILAS CON TOTAL AMARILLO | FIRMAS) ===
+  const footerY = totUnitsY + totUnitsH + 2.3;
+  const footerH = Math.min(neededFooterH, Math.max(24.5, bottomLimitY - footerY));
 
-  // Izquierda: Caja CONDICIONES
+  // Izquierda: Caja CONDICIONES (#F4F4F4 suave, tipografía regular limpia como Sheets)
   doc.setFillColor(244, 244, 244);
   doc.setDrawColor(204, 204, 204);
-  doc.setLineWidth(0.25);
+  doc.setLineWidth(0.22);
   doc.rect(contentX, footerY, condW, footerH, 'FD');
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.1);
   doc.setTextColor(34, 34, 34);
-  doc.text('CONDICIONES:', contentX + 2.2, footerY + 4.0);
+  doc.text('CONDICIONES:', contentX + 2.4, footerY + 4.0);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(5.7);
-  doc.setTextColor(26, 26, 26);
-  doc.text(splitCond.slice(0, 13), contentX + 2.2, footerY + 7.4, { lineHeightFactor: 1.24 });
+  doc.setFontSize(5.75);
+  doc.setTextColor(34, 34, 34);
+  doc.text(splitCond.slice(0, 14), contentX + 2.4, footerY + 7.2, { lineHeightFactor: 1.32 });
 
-  // Centro: Tabla de 5 filas de totales (con TOTAL en amarillo Pampero #FFDC00)
+  // Centro: Tabla compacta de 5 filas de totales (valores centrados sin desborde jamás)
   const finX = contentX + condW + 6.5;
-  const finLabelW = 27.5;
-  const finValW = 29.0;
-  const finRowH = 4.65;
+  const finLabelW = 28.5;
+  const finValW = 28.5;
+  const finRowH = 4.05;
+  const ivaPct = Math.round((quote.ivaRate ?? 0.21) * 1000) / 10;
+  const ivaLabel =
+    quote.applyIva && ivaPct !== 21 ? `IVA (${ivaPct}%)` : 'IVA';
+
   const finRows: Array<{ label: string; value: string; isTotal?: boolean }> = [
     { label: 'SUB-TOTAL', value: formatQuoteMoneyExcel(quote.subtotal || 0) },
     {
-      label: quote.applyIva ? `IVA (${Math.round((quote.ivaRate ?? 0.21) * 100)}%)` : 'IVA',
+      label: ivaLabel,
       value: quote.applyIva ? formatQuoteMoneyExcel(quote.ivaAmount || 0) : '$ 0',
     },
     { label: 'TOTAL', value: formatQuoteMoneyExcel(quote.total || 0), isTotal: true },
@@ -554,74 +605,70 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
 
   finRows.forEach((row, idx) => {
     const ry = footerY + idx * finRowH;
+    const textMidY = ry + finRowH * 0.69;
     if (row.isTotal) {
-      doc.setFillColor(255, 220, 0);
-      doc.setDrawColor(202, 172, 0);
-      doc.setLineWidth(0.25);
-      doc.rect(finX, ry, finLabelW, finRowH, 'FD');
-      doc.rect(finX + finLabelW, ry, finValW, finRowH, 'FD');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.5);
-      doc.setTextColor(17, 17, 17);
-      doc.text(row.label, finX + finLabelW / 2, ry + 3.25, { align: 'center' });
-      doc.text(row.value, finX + finLabelW + finValW - 2.6, ry + 3.25, { align: 'right' });
-    } else {
-      doc.setFillColor(64, 64, 64);
-      doc.setDrawColor(255, 255, 255);
+      doc.setFillColor(252, 209, 22); // Amarillo oficial Pampero vibrante
+      doc.setDrawColor(218, 182, 0);
       doc.setLineWidth(0.2);
+      doc.rect(finX, ry, finLabelW + finValW, finRowH, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.2);
+      doc.setTextColor(17, 17, 17);
+      doc.text(row.label, finX + finLabelW / 2, textMidY, { align: 'center' });
+      doc.text(row.value, finX + finLabelW + finValW / 2, textMidY, { align: 'center' });
+    } else {
+      doc.setFillColor(67, 67, 67);
+      doc.setDrawColor(255, 255, 255);
+      doc.setLineWidth(0.18);
       doc.rect(finX, ry, finLabelW, finRowH, 'FD');
 
-      doc.setFillColor(249, 249, 249);
-      doc.setDrawColor(200, 200, 200);
+      doc.setFillColor(248, 248, 248);
+      doc.setDrawColor(204, 204, 204);
+      doc.setLineWidth(0.18);
       doc.rect(finX + finLabelW, ry, finValW, finRowH, 'FD');
 
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.3);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.0);
       doc.setTextColor(255, 255, 255);
-      doc.text(row.label, finX + finLabelW / 2, ry + 3.25, { align: 'center' });
+      doc.text(row.label, finX + finLabelW / 2, textMidY, { align: 'center' });
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(6.4);
+      doc.setFontSize(6.1);
       doc.setTextColor(17, 17, 17);
       if (row.value) {
-        doc.text(row.value, finX + finLabelW + finValW - 2.6, ry + 3.25, { align: 'right' });
+        doc.text(row.value, finX + finLabelW + finValW / 2, textMidY, { align: 'center' });
       }
     }
   });
 
-  // Derecha: Líneas de firma alineadas con el cierre de la tabla financiera
-  const sigStartX = finX + finLabelW + finValW + 7.5;
-  const sigAvailW = contentRight - sigStartX - 2;
-  const sigLineW = Math.min(36, (sigAvailW - 6) / 2);
-  const sigY = footerY + finRows.length * finRowH - 3.5;
+  // Derecha: Líneas de firma alineadas con SALDO ENTREGA (exactamente como Google Sheets)
+  const sigStartX = finX + finLabelW + finValW + 8.5;
+  const sigAvailW = contentRight - sigStartX - 2.0;
+  const sigGap = 9.0;
+  const sigLineW = Math.min(39.0, (sigAvailW - sigGap) / 2);
+  const sigY = footerY + finRows.length * finRowH - 4.0;
 
-  doc.setDrawColor(35, 35, 35);
-  doc.setLineWidth(0.32);
+  doc.setDrawColor(40, 40, 40);
+  doc.setLineWidth(0.26);
   doc.line(sigStartX, sigY, sigStartX + sigLineW, sigY);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.6);
+  doc.setFontSize(6.3);
   doc.setTextColor(17, 17, 17);
-  doc.text('FIRMA VENDEDOR', sigStartX + sigLineW / 2, sigY + 3.6, { align: 'center' });
+  doc.text('FIRMA VENDEDOR', sigStartX + sigLineW / 2, sigY + 3.4, { align: 'center' });
 
-  const sig2X = sigStartX + sigLineW + 7;
+  const sig2X = sigStartX + sigLineW + sigGap;
   doc.line(sig2X, sigY, sig2X + sigLineW, sigY);
-  doc.text('FIRMA CLIENTE', sig2X + sigLineW / 2, sigY + 3.6, { align: 'center' });
+  doc.text('FIRMA CLIENTE', sig2X + sigLineW / 2, sigY + 3.4, { align: 'center' });
 
-  // === MARCO EXTERIOR Y FRANJA VERTICAL DERECHA AJUSTADOS EXACTAMENTE AL ALTO REAL ===
-  const sheetBottomY = Math.min(m + maxOuterH, footerY + footerH + 2.6);
-  const finalOuterH = Math.max(92, sheetBottomY - m);
-
-  doc.setDrawColor(168, 168, 168);
-  doc.setLineWidth(0.3);
-  doc.rect(m, m, outerW, finalOuterH);
-
+  // === FRANJA VERTICAL DERECHA AJUSTADA EXACTAMENTE DESDE EL TOPE HASTA LA BASE DEL PIE ===
+  const spineBottomY = Math.max(footerY + footerH, footerY + finRows.length * finRowH);
   drawRightVerticalSpine(
     doc,
-    m + outerW - barW - 1.0,
-    m + 1.5,
+    spineX,
+    topY,
     barW,
-    finalOuterH - 3.0,
+    spineBottomY - topY,
     quote.quoteNumber || '',
     quote.companyName || ''
   );

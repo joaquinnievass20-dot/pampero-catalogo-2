@@ -75,11 +75,15 @@ import {
 } from '../../utils/companyDirectorySync';
 import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
 import {
+  buildSyncedColorOptionsForLine,
   buildVerticalSpineChars,
   formatCompactQuoteNumber,
+  formatQuoteColorText,
   formatQuoteDateShort,
+  formatQuoteHeaderMaker,
   formatQuoteMoneyExcel,
   getPopulatedQuoteItems,
+  resolveQuoteConditionsText,
 } from '../../utils/quotePdfHelpers';
 import {
   buildUpdatedQuoteWithRevision,
@@ -1055,11 +1059,16 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   const handleAddLineFromSearch = (entry: (typeof unifiedSearchResults)[number]) => {
     const matrixType = inferSizeMatrixForSector(entry.sector, entry.name);
+    const productColors = buildSyncedColorOptionsForLine(entry.code, entry.name, products).filter(
+      (o) => o.isProductColor
+    );
+    const defaultColor = productColors.length === 1 ? productColors[0].value : '';
     const newLine: PriceQuoteLineItem = {
       id: `QL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       priceItemId: entry.priceItemId,
       code: entry.code,
       name: entry.name,
+      color: defaultColor,
       sector: entry.sector,
       sectorCode: entry.sectorCode,
       sizeMatrixType: matrixType,
@@ -3291,6 +3300,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     <tr>
                       <th className="py-2.5 px-2.5">Código</th>
                       <th className="py-2.5 px-2.5">Descripción / Rubro</th>
+                      <th className="py-2.5 px-2.5">Color (Cód. y Nombre)</th>
                       <th className="py-2.5 px-2.5 text-center">Curva de Talles</th>
                       <th className="py-2.5 px-2.5 text-right">Cant.</th>
                       <th className="py-2.5 px-2.5 text-right">Precio Unit. s/IVA</th>
@@ -3305,6 +3315,15 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       const matrixMeta =
                         line.sizeMatrixType !== 'none' ? QUOTE_SIZE_MATRICES[line.sizeMatrixType] : null;
                       const activeSizesList = Object.entries(line.sizes || {}).filter(([, c]) => Number(c) > 0);
+                      const colorOptions = buildSyncedColorOptionsForLine(line.code, line.name, products);
+                      const productColorOpts = colorOptions.filter((o) => o.isProductColor);
+                      const globalColorOpts = colorOptions.filter((o) => !o.isProductColor);
+                      const normalizedSelectedColor = formatQuoteColorText(line.color);
+                      const hasCustomValue =
+                        Boolean(normalizedSelectedColor) &&
+                        !colorOptions.some(
+                          (o) => o.value.toLowerCase() === normalizedSelectedColor.toLowerCase()
+                        );
                       return (
                         <React.Fragment key={line.id}>
                           <tr className="hover:bg-[#FAF8F5]">
@@ -3316,7 +3335,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                 className="w-20 px-1.5 py-1 bg-transparent border border-transparent focus:border-[#DCD4C9] focus:bg-white rounded-xs font-mono font-bold uppercase"
                               />
                             </td>
-                            <td className="py-2 px-2.5 min-w-[210px]">
+                            <td className="py-2 px-2.5 min-w-[200px]">
                               <input
                                 type="text"
                                 value={line.name}
@@ -3324,6 +3343,35 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                 className="w-full px-1.5 py-1 bg-transparent border border-transparent focus:border-[#DCD4C9] focus:bg-white rounded-xs font-bold text-[#18231C]"
                               />
                               <span className="text-[10px] text-[#6F6860] px-1.5 block">{line.sector}</span>
+                            </td>
+                            <td className="py-2 px-2.5 min-w-[165px]">
+                              <select
+                                aria-label={`Color para ${line.name || line.code || 'artículo'}`}
+                                value={normalizedSelectedColor}
+                                onChange={(e) => patchLine(line.id, { color: e.target.value })}
+                                className="w-full px-2 py-1.5 bg-white border border-[#DCD4C9] focus:border-[#B9522F] rounded-xs text-[11px] font-bold text-[#18231C] outline-none cursor-pointer"
+                              >
+                                <option value="">Sin especificar</option>
+                                {hasCustomValue && (
+                                  <option value={normalizedSelectedColor}>{normalizedSelectedColor}</option>
+                                )}
+                                {productColorOpts.length > 0 && (
+                                  <optgroup label="Colores de este artículo">
+                                    {productColorOpts.map((opt) => (
+                                      <option key={`prod-${opt.value}`} value={opt.value}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                <optgroup label="Colores sincronizados del sistema">
+                                  {globalColorOpts.map((opt) => (
+                                    <option key={`glob-${opt.value}`} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </select>
                             </td>
                             <td className="py-2 px-2.5 text-center">
                               <div className="flex flex-col items-center gap-1">
@@ -3412,7 +3460,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           {/* Expanded 3-Matrix Size Grid */}
                           {isExpanded && (
                             <tr className="bg-[#FAF8F5]">
-                              <td colSpan={8} className="p-3 border-b border-[#DCD4C9]">
+                              <td colSpan={9} className="p-3 border-b border-[#DCD4C9]">
                                 <div className="bg-white border border-[#DCD4C9] rounded-xs p-3 space-y-2.5">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#18231C]">
@@ -3728,77 +3776,82 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     : spineChars.length <= 18
                       ? 'text-[13px] leading-[1.2]'
                       : 'text-[11px] leading-[1.1]';
+                const branchCompact = calculatedQuote.branch
+                  ? formatCompactBranchLabel(calculatedQuote.branch, '')
+                  : '';
+                const displayMaker = formatQuoteHeaderMaker(
+                  calculatedQuote.createdBySeller,
+                  branchCompact
+                );
+                const resolvedConditions = resolveQuoteConditionsText(
+                  calculatedQuote.conditionsText,
+                  DEFAULT_QUOTE_CONDITIONS,
+                  calculatedQuote.validityText
+                );
+                const ivaPct = Math.round((calculatedQuote.ivaRate ?? 0.21) * 1000) / 10;
+                const ivaLabel =
+                  calculatedQuote.applyIva && ivaPct !== 21 ? `IVA (${ivaPct}%)` : 'IVA';
 
                 return (
                   <div
                     id="pampero-excel-quote-sheet"
-                    className="bg-white text-[#111111] border border-[#A8A8A8] min-w-[1060px] mx-auto flex items-stretch"
+                    className="bg-white text-[#111111] min-w-[1090px] mx-auto p-3 flex items-stretch gap-[7px]"
                     style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
                   >
-                    {/* Main Sheet Content */}
-                    <div className="flex-1 p-3 space-y-2">
-                      {/* Top Header Row: Company Details | Official Pampero Gran Mendoza Banner | Meta Table */}
-                      <div className="grid grid-cols-12 items-start gap-2">
-                        <div className="col-span-4 leading-[1.4] text-[10.5px] text-[#444444]">
-                          <div className="font-bold text-[12.5px] tracking-wide text-[#111111] mb-0.5">
+                    {/* Main Sheet Content (identical geometry to Google Sheets & PDF) */}
+                    <div className="flex-1 space-y-2.5">
+                      {/* Top Header Row: Company Details | Official Pampero Banner | Exact 4-Row Meta Table */}
+                      <div className="grid grid-cols-12 items-stretch gap-2">
+                        <div className="col-span-4 flex flex-col justify-between leading-[1.35] text-[10.5px] text-[#505050] py-0.5">
+                          <div className="font-bold text-[13px] tracking-wide text-[#111111]">
                             PAMPERO GRAN MENDOZA
                           </div>
-                          <div>San Martín 477, Ciudad - Patricios 384, Lujan de Cuyo.</div>
+                          <div>San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.</div>
                           <div>0261-4933530 / 2615276713</div>
                           <div>ventas@pamperomaipu.com.ar</div>
                         </div>
 
-                        <div className="col-span-4 flex justify-center">
+                        <div className="col-span-4 flex items-center justify-center">
                           <img
                             src="/pampero-quote-banner.png"
                             alt="Pampero Gran Mendoza"
-                            className="h-[74px] w-auto object-contain block select-none"
+                            className="h-[76px] w-auto object-contain block select-none"
                           />
                         </div>
 
                         <div className="col-span-4 flex justify-end">
-                          <table className="w-full max-w-[310px] border-collapse text-[10px]">
+                          <table className="w-full max-w-[315px] border-collapse text-[10.5px]">
                             <tbody>
                               <tr>
-                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center w-[42%]">
+                                <td className="bg-[#181818] text-white font-bold px-2 py-0.5 border border-white text-center w-[36%] whitespace-nowrap">
                                   PRESUPUESTO N°
                                 </td>
-                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center">
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C8C8C8] text-center">
                                   {formatCompactQuoteNumber(calculatedQuote.quoteNumber)}
                                 </td>
                               </tr>
                               <tr>
-                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
+                                <td className="bg-[#181818] text-white font-bold px-2 py-0.5 border border-white text-center">
                                   FECHA:
                                 </td>
-                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center">
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C8C8C8] text-center">
                                   {formatQuoteDateShort(calculatedQuote.dateIso)}
                                 </td>
                               </tr>
-                              {calculatedQuote.branch && (
-                                <tr>
-                                  <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
-                                    SUCURSAL:
-                                  </td>
-                                  <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center uppercase">
-                                    {formatCompactBranchLabel(calculatedQuote.branch)}
-                                  </td>
-                                </tr>
-                              )}
                               <tr>
-                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
+                                <td className="bg-[#181818] text-white font-bold px-2 py-0.5 border border-white text-center">
                                   HECHO POR:
                                 </td>
-                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center uppercase">
-                                  {calculatedQuote.createdBySeller}
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C8C8C8] text-center uppercase">
+                                  {displayMaker}
                                 </td>
                               </tr>
                               <tr>
-                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
+                                <td className="bg-[#181818] text-white font-bold px-2 py-0.5 border border-white text-center">
                                   VIGENCIA:
                                 </td>
-                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center">
-                                  {calculatedQuote.validityText}
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C8C8C8] text-center">
+                                  {calculatedQuote.validityText || '15 días'}
                                 </td>
                               </tr>
                             </tbody>
@@ -3806,84 +3859,84 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         </div>
                       </div>
 
-                      {/* Client Box (clean white interior, centered values over thin slate/gray lines) */}
-                      <div className="border border-[#C4C4C4] bg-white px-2.5 py-2 grid grid-cols-12 gap-5 text-[10px]">
+                      {/* Client Box (clean white interior, left & right rows 1-3 horizontally aligned) */}
+                      <div className="border border-[#CACACA] bg-white px-2.5 py-2 grid grid-cols-12 gap-5 text-[10px]">
                         <div className="col-span-7 space-y-1">
-                          <div className="flex items-end gap-1.5">
-                            <span className="font-bold w-[72px] shrink-0">EMPRESA:</span>
-                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-bold text-center min-h-[15px]">
+                          <div className="flex items-end gap-1.5 h-[16px]">
+                            <span className="font-bold w-[68px] shrink-0">EMPRESA:</span>
+                            <span className="flex-1 border-b border-[#C5D4E6] pb-0.5 font-bold text-center min-h-[15px]">
                               {calculatedQuote.companyName}
                             </span>
                           </div>
-                          <div className="flex items-end gap-1.5">
-                            <span className="font-bold w-[72px] shrink-0">DOMICILIO:</span>
-                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-semibold text-center min-h-[15px]">
+                          <div className="flex items-end gap-1.5 h-[16px]">
+                            <span className="font-bold w-[68px] shrink-0">DOMICILIO:</span>
+                            <span className="flex-1 border-b border-[#C5D4E6] pb-0.5 font-semibold text-center min-h-[15px]">
                               {calculatedQuote.companyAddress}
                             </span>
                           </div>
-                          <div className="flex items-end gap-1.5">
-                            <span className="font-bold w-[72px] shrink-0">CUIT:</span>
-                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-semibold font-mono text-center min-h-[15px]">
+                          <div className="flex items-end gap-1.5 h-[16px]">
+                            <span className="font-bold w-[68px] shrink-0">CUIT:</span>
+                            <span className="flex-1 border-b border-[#C5D4E6] pb-0.5 font-semibold font-mono text-center min-h-[15px]">
                               {calculatedQuote.companyCuit}
                             </span>
                           </div>
-                          <div className="flex items-end gap-1.5">
-                            <span className="font-bold w-[72px] shrink-0">TELEFONO:</span>
-                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-bold text-center min-h-[15px]">
+                          <div className="flex items-end gap-1.5 h-[16px]">
+                            <span className="font-bold w-[68px] shrink-0">TELEFONO:</span>
+                            <span className="flex-1 border-b border-[#C5D4E6] pb-0.5 font-bold text-center min-h-[15px]">
                               {calculatedQuote.companyPhone}
                             </span>
                           </div>
                         </div>
 
-                        <div className="col-span-5 space-y-1.5">
-                          <div className="flex items-end gap-1.5">
-                            <span className="font-bold w-[122px] shrink-0">ACTIVIDAD:</span>
-                            <span className="flex-1 border-b border-[#9C9C9C] pb-0.5 font-semibold text-center min-h-[15px]">
+                        <div className="col-span-5 space-y-1">
+                          <div className="flex items-end gap-1.5 h-[16px]">
+                            <span className="font-bold w-[124px] shrink-0">ACTIVIDAD:</span>
+                            <span className="flex-1 border-b border-[#AEAEAE] pb-0.5 font-semibold text-center min-h-[15px]">
                               {calculatedQuote.companyActivity}
                             </span>
                           </div>
-                          <div className="flex items-end gap-1.5">
-                            <span className="font-bold w-[122px] shrink-0">ENCARGADO COMPRAS:</span>
-                            <span className="flex-1 border-b border-[#9C9C9C] pb-0.5 font-bold text-center min-h-[15px]">
+                          <div className="flex items-end gap-1.5 h-[16px]">
+                            <span className="font-bold w-[124px] shrink-0">ENCARGADO COMPRAS:</span>
+                            <span className="flex-1 border-b border-[#AEAEAE] pb-0.5 font-bold text-center min-h-[15px]">
                               {calculatedQuote.buyerName}
                             </span>
                           </div>
-                          <div className="flex items-end gap-1.5">
-                            <span className="font-bold w-[122px] shrink-0">E-MAIL:</span>
-                            <span className="flex-1 border-b border-[#9C9C9C] pb-0.5 font-semibold text-center min-h-[15px]">
+                          <div className="flex items-end gap-1.5 h-[16px]">
+                            <span className="font-bold w-[124px] shrink-0">E-MAIL:</span>
+                            <span className="flex-1 border-b border-[#AEAEAE] pb-0.5 font-semibold text-center min-h-[15px]">
                               {calculatedQuote.companyEmail}
                             </span>
                           </div>
                         </div>
                       </div>
 
-                      {/* Main Table: 4-Row Multi-Size Header + ONLY Populated Body Rows */}
-                      <table className="w-full border-collapse text-[9.5px]">
+                      {/* Main Table: 4-Row Multi-Size Header + Synced Text-Only COLOR Column + ONLY Populated Body Rows */}
+                      <table className="w-full border-collapse text-[9.5px] table-fixed">
                         <thead>
                           {/* Row 1: 17..30 */}
                           <tr>
-                            <th colSpan={6} className="bg-white border-0 p-0" />
+                            <th colSpan={7} className="bg-white border-0 p-0" />
                             {EXCEL_QUOTE_SIZE_ROWS.row1.map((sz, idx) =>
                               sz ? (
                                 <th
                                   key={`r1-${idx}`}
-                                  className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 w-[24px] text-[8.5px]"
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 w-[23px] text-[8px]"
                                 >
                                   {sz}
                                 </th>
                               ) : (
-                                <th key={`r1-${idx}`} className="bg-white border-0 p-0 w-[24px]" />
+                                <th key={`r1-${idx}`} className="bg-white border-0 p-0 w-[23px]" />
                               )
                             )}
                           </tr>
                           {/* Row 2: 33..46 */}
                           <tr>
-                            <th colSpan={6} className="bg-white border-0 p-0" />
+                            <th colSpan={7} className="bg-white border-0 p-0" />
                             {EXCEL_QUOTE_SIZE_ROWS.row2.map((sz, idx) =>
                               sz ? (
                                 <th
                                   key={`r2-${idx}`}
-                                  className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 text-[8.5px]"
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 text-[8px]"
                                 >
                                   {sz}
                                 </th>
@@ -3894,11 +3947,11 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           </tr>
                           {/* Row 3: 36..68 */}
                           <tr>
-                            <th colSpan={6} className="bg-white border-0 p-0" />
+                            <th colSpan={7} className="bg-white border-0 p-0" />
                             {EXCEL_QUOTE_SIZE_ROWS.row3.map((sz, idx) => (
                               <th
                                 key={`r3-${idx}`}
-                                className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 text-[8.5px]"
+                                className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 text-[8px]"
                               >
                                 {sz}
                               </th>
@@ -3906,16 +3959,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           </tr>
                           {/* Row 4: Full solid black header */}
                           <tr className="bg-[#111111] text-white font-bold">
-                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[68px]">COD.</th>
-                            <th className="border border-[#3A3A3A] py-1 px-1.5 text-center">DESCRIPCION</th>
-                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[42px]">CANT.</th>
-                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[72px]">PRECIO</th>
-                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[52px]">LOGO</th>
-                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[80px]">TOTAL</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[66px]">COD.</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1.5 text-center">DESCRIPCION</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[104px]">COLOR</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[42px]">CANT.</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[74px]">PRECIO</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[48px]">LOGO</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[86px]">TOTAL</th>
                             {EXCEL_QUOTE_SIZE_ROWS.row4.map((sz, idx) => (
                               <th
                                 key={`r4-${idx}`}
-                                className="border border-[#3A3A3A] py-1 px-0.5 text-center text-[8px]"
+                                className="border border-[#383838] py-1 px-0 text-center text-[7.5px]"
                               >
                                 {sz}
                               </th>
@@ -3926,33 +3980,37 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           {populatedQuoteItems.map((it, rIdx) => {
                             const isAlt = rIdx % 2 === 1;
                             const mappedSizes = mapQuoteLineSizesTo17Cols(it);
-                            const rowBg = isAlt ? 'bg-[#F5F5F5]' : 'bg-white';
+                            const rowBg = isAlt ? 'bg-[#F4F4F4]' : 'bg-white';
+                            const colorText = formatQuoteColorText(it.color).toUpperCase();
                             return (
-                              <tr key={it.id || `row-${rIdx}`} className="h-[22px]">
-                                <td className={`border-b border-[#D6D6D6] px-1 font-mono font-bold text-[9.5px] ${rowBg}`}>
+                              <tr key={it.id || `row-${rIdx}`} className="h-[20px]">
+                                <td className={`border-b border-[#DADADA] px-1 font-bold text-[9.5px] truncate ${rowBg}`}>
                                   {it.code || ''}
                                 </td>
-                                <td className={`border-b border-[#D6D6D6] px-1.5 font-bold uppercase text-[9.5px] ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1.5 font-bold uppercase text-[9.5px] truncate ${rowBg}`}>
                                   {it.name || ''}
                                 </td>
-                                <td className={`border-b border-[#D6D6D6] px-1 text-center font-bold tabular-nums text-[10px] ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1 uppercase text-[8.5px] text-[#262626] truncate ${rowBg}`}>
+                                  {colorText}
+                                </td>
+                                <td className={`border-b border-[#DADADA] px-1 text-center font-bold tabular-nums text-[9.5px] ${rowBg}`}>
                                   {it.quantity}
                                 </td>
-                                <td className={`border-b border-[#D6D6D6] px-1.5 text-right font-semibold tabular-nums ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1.5 text-right font-bold tabular-nums text-[9px] whitespace-nowrap ${rowBg}`}>
                                   {formatQuoteMoneyExcel(it.unitPrice)}
                                 </td>
-                                <td className={`border-b border-[#D6D6D6] px-1.5 text-right tabular-nums ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1 text-right tabular-nums text-[9px] whitespace-nowrap ${rowBg}`}>
                                   {Number(it.logoUnitCost || 0) > 0 ? formatQuoteMoneyExcel(it.logoUnitCost) : ''}
                                 </td>
-                                <td className={`border-b border-[#D6D6D6] px-1.5 text-right font-bold tabular-nums ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] pr-2.5 pl-1 text-right font-bold tabular-nums text-[9px] whitespace-nowrap ${rowBg}`}>
                                   {formatQuoteMoneyExcel(it.totalLine)}
                                 </td>
                                 {mappedSizes.map((qty, sIdx) => (
                                   <td
                                     key={`sz-${rIdx}-${sIdx}`}
-                                    className={`border border-[#C6C6C6] px-0.5 text-center font-bold tabular-nums text-[9.5px] ${
-                                      isAlt ? 'bg-[#DFDFDF]' : 'bg-[#EBEBEB]'
-                                    }`}
+                                    className={`border border-[#CACACA] px-0 text-center tabular-nums text-[9.5px] ${
+                                      rIdx === 0 ? 'font-bold' : 'font-normal'
+                                    } ${isAlt ? 'bg-[#E5E5E5]' : 'bg-[#F1F1F1]'}`}
                                   >
                                     {qty || ''}
                                   </td>
@@ -3960,12 +4018,12 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               </tr>
                             );
                           })}
-                          {/* TOTAL UNIDADES Bar — right-aligned next to CANT. */}
-                          <tr className="bg-[#FAFAFA] border-t border-[#777777] border-b-2 border-b-[#111111]">
-                            <td colSpan={2} className="py-1 px-2 text-right font-bold text-[10px]">
+                          {/* TOTAL UNIDADES Bar — clean white row, aligned right next to CANT. */}
+                          <tr className="bg-white border-t border-[#787878] border-b-[1.5px] border-b-[#111111]">
+                            <td colSpan={3} className="py-1 px-2 text-right font-bold text-[10px]">
                               TOTAL UNIDADES
                             </td>
-                            <td className="py-1 px-1 text-center font-black text-[10.5px] tabular-nums">
+                            <td className="py-1 px-1 text-center font-bold text-[10px] tabular-nums">
                               {calculatedQuote.totalUnits}
                             </td>
                             <td colSpan={20} />
@@ -3973,59 +4031,55 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         </tbody>
                       </table>
 
-                      {/* Footer Band: CONDICIONES | 5-Row Totals (Yellow TOTAL) | Signatures */}
-                      <div className="grid grid-cols-12 gap-3 items-start pt-1">
-                        <div className="col-span-5 border border-[#CCCCCC] bg-[#F4F4F4] p-2.5 text-[9.5px] leading-[1.38] min-h-[112px]">
-                          <div className="font-bold mb-0.5 text-[#222222]">CONDICIONES:</div>
-                          <div className="whitespace-pre-line text-[#1A1A1A]">
-                            {calculatedQuote.conditionsText || DEFAULT_QUOTE_CONDITIONS}
-                          </div>
+                      {/* Footer Band: CONDICIONES | 5-Row Compact Totals (Pampero Yellow TOTAL) | Signatures */}
+                      <div className="grid grid-cols-12 gap-4 items-start pt-0.5">
+                        <div className="col-span-5 border border-[#CCCCCC] bg-[#F4F4F4] px-2.5 py-2 text-[9px] leading-[1.42] text-[#222222]">
+                          <div className="mb-0.5">CONDICIONES:</div>
+                          <div className="whitespace-pre-line">{resolvedConditions}</div>
                         </div>
 
                         <div className="col-span-3">
-                          <table className="w-full border-collapse text-[10px]">
+                          <table className="w-full border-collapse text-[9.5px]">
                             <tbody>
                               <tr>
-                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white w-[54%]">
+                                <td className="bg-[#434343] text-white font-normal text-center py-0.5 px-2 border border-white w-[50%] whitespace-nowrap">
                                   SUB-TOTAL
                                 </td>
-                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                <td className="bg-[#F8F8F8] text-[#111111] font-bold text-center py-0.5 px-2 border border-[#CCCCCC] tabular-nums whitespace-nowrap">
                                   {formatQuoteMoneyExcel(calculatedQuote.subtotal)}
                                 </td>
                               </tr>
                               <tr>
-                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white">
-                                  {calculatedQuote.applyIva
-                                    ? `IVA (${Math.round(calculatedQuote.ivaRate * 100)}%)`
-                                    : 'IVA'}
+                                <td className="bg-[#434343] text-white font-normal text-center py-0.5 px-2 border border-white whitespace-nowrap">
+                                  {ivaLabel}
                                 </td>
-                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                <td className="bg-[#F8F8F8] text-[#111111] font-bold text-center py-0.5 px-2 border border-[#CCCCCC] tabular-nums whitespace-nowrap">
                                   {calculatedQuote.applyIva ? formatQuoteMoneyExcel(calculatedQuote.ivaAmount) : '$ 0'}
                                 </td>
                               </tr>
-                              <tr style={{ backgroundColor: '#FFDC00' }}>
-                                <td className="text-[#111111] font-black text-center py-1 px-2 border border-[#CAAC00]">
+                              <tr style={{ backgroundColor: '#FCD116' }}>
+                                <td className="text-[#111111] font-bold text-center py-0.5 px-2 border-y border-l border-[#DAB600] whitespace-nowrap">
                                   TOTAL
                                 </td>
-                                <td className="text-[#111111] font-black text-right py-1 px-2 border border-[#CAAC00] tabular-nums">
+                                <td className="text-[#111111] font-bold text-center py-0.5 px-2 border-y border-r border-[#DAB600] tabular-nums whitespace-nowrap">
                                   {formatQuoteMoneyExcel(calculatedQuote.total)}
                                 </td>
                               </tr>
                               <tr>
-                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white">
+                                <td className="bg-[#434343] text-white font-normal text-center py-0.5 px-2 border border-white whitespace-nowrap">
                                   ADELANTO
                                 </td>
-                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                <td className="bg-[#F8F8F8] text-[#111111] font-bold text-center py-0.5 px-2 border border-[#CCCCCC] tabular-nums whitespace-nowrap">
                                   {Number(calculatedQuote.advanceAmount || 0) > 0
                                     ? formatQuoteMoneyExcel(calculatedQuote.advanceAmount)
                                     : ''}
                                 </td>
                               </tr>
                               <tr>
-                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white">
+                                <td className="bg-[#434343] text-white font-normal text-center py-0.5 px-2 border border-white whitespace-nowrap">
                                   SALDO ENTREGA
                                 </td>
-                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                <td className="bg-[#F8F8F8] text-[#111111] font-bold text-center py-0.5 px-2 border border-[#CCCCCC] tabular-nums whitespace-nowrap">
                                   {formatQuoteMoneyExcel(calculatedQuote.balanceAmount)}
                                 </td>
                               </tr>
@@ -4033,18 +4087,18 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           </table>
                         </div>
 
-                        <div className="col-span-4 grid grid-cols-2 gap-5 pt-[88px] px-2 text-center text-[9.5px] font-bold">
-                          <div className="border-t border-[#222222] pt-1">FIRMA VENDEDOR</div>
-                          <div className="border-t border-[#222222] pt-1">FIRMA CLIENTE</div>
+                        <div className="col-span-4 grid grid-cols-2 gap-6 pt-[66px] px-2 text-center text-[9.5px] font-bold">
+                          <div className="border-t border-[#282828] pt-1">FIRMA VENDEDOR</div>
+                          <div className="border-t border-[#282828] pt-1">FIRMA CLIENTE</div>
                         </div>
                       </div>
                     </div>
 
-                    {/* Thick Right Charcoal Vertical Strip (#333333) with Big White Vertical N° - EMPRESA */}
-                    <div className="w-[34px] shrink-0 bg-[#333333] my-1.5 mr-1.5 py-2.5 flex flex-col items-center justify-center select-none overflow-hidden">
+                    {/* Thick Right Charcoal Vertical Strip (#333333) flush from header top to footer bottom */}
+                    <div className="w-[38px] shrink-0 bg-[#333333] py-3 flex flex-col items-center justify-center select-none overflow-hidden">
                       {spineChars.map((ch, idx) =>
                         ch === ' ' ? (
-                          <span key={`sp-${idx}`} className="h-[7px] block" aria-hidden="true" />
+                          <span key={`sp-${idx}`} className="h-[9px] block" aria-hidden="true" />
                         ) : (
                           <span
                             key={`ch-${idx}`}

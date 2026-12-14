@@ -1,12 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildSyncedColorOptionsForLine,
   buildVerticalSpineChars,
   buildVerticalSpineLabel,
   formatCompactQuoteNumber,
+  formatQuoteColorText,
   formatQuoteDateShort,
+  formatQuoteHeaderMaker,
   formatQuoteMoneyExcel,
   getPopulatedQuoteItems,
+  resolveQuoteConditionsText,
 } from './quotePdfHelpers';
 import { PriceQuoteLineItem } from '../types';
 
@@ -91,5 +95,41 @@ describe('quotePdfHelpers', () => {
     assert.equal(formatQuoteDateShort('2026-12-11'), '11/12/26');
     assert.equal(formatQuoteDateShort('2026-01-05'), '05/01/26');
     assert.equal(formatQuoteDateShort(''), '');
+  });
+
+  it('injects validityText into empty Validez de la oferta placeholder and formats maker with branch', () => {
+    const resolved = resolveQuoteConditionsText(
+      'Validez de la oferta: . El precio se congela.',
+      '',
+      '1 día'
+    );
+    assert.equal(resolved, 'Validez de la oferta: 1 día. El precio se congela.');
+
+    assert.equal(formatQuoteHeaderMaker('Guadalupe', 'Ciudad'), 'GUADALUPE · CIUDAD');
+    assert.equal(formatQuoteHeaderMaker('SUC. CIUDAD', 'Ciudad'), 'SUC. CIUDAD');
+    assert.equal(formatQuoteHeaderMaker('Guadalupe', ''), 'GUADALUPE');
+  });
+
+  it('formats synchronized colors strictly as CODE - NAME and prioritizes product colors', () => {
+    assert.equal(formatQuoteColorText('C4'), 'C4 - Azul Francia');
+    assert.equal(formatQuoteColorText('Azul Francia'), 'C4 - Azul Francia');
+    assert.equal(formatQuoteColorText('C3 · Negro'), 'C3 - Negro');
+    assert.equal(formatQuoteColorText(''), '');
+
+    const options = buildSyncedColorOptionsForLine('111138002', 'CHOMBA PIQUE', [
+      {
+        id: 'p1',
+        code: '111138002',
+        name: 'CHOMBA PIQUE',
+        availableColors: ['C8', 'C3'],
+      } as any,
+    ]);
+    assert.equal(options[0].value, 'C8 - Azul Trabajo / Marino');
+    assert.equal(options[0].isProductColor, true);
+    assert.equal(options[1].value, 'C3 - Negro');
+    assert.equal(options[1].isProductColor, true);
+    // Global catalog colors follow without duplicating C8 or C3
+    assert.equal(options.filter((o) => o.value === 'C3 - Negro').length, 1);
+    assert.ok(options.some((o) => o.value === 'C4 - Azul Francia' && !o.isProductColor));
   });
 });

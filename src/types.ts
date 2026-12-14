@@ -2191,6 +2191,7 @@ export interface PriceQuoteLineItem {
   priceItemId?: string;
   code: string;
   name: string;
+  color?: string; // Color sincronizado del sistema (solo código y nombre, ej. "C3 - Negro")
   sector: PriceSectorKey;
   sectorCode: number;
   sizeMatrixType: QuoteSizeMatrixType;
