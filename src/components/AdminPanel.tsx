@@ -67,6 +67,7 @@ import {
   formatStorageErrorMessage,
   saveFirestoreBranches,
   deleteFirestoreBranch,
+  syncRRHHLegajosWithBranches,
   recordAuditLog,
   subscribeToFirestoreEmployees,
   isMasterAdminSession,
@@ -859,6 +860,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     // Sincronización directa en Cloud Firestore (colección 'branches' y store_config)
     saveFirestoreBranches(updated);
+    // Sincronizar automáticamente los horarios de los legajos de RRHH de esa sucursal
+    const savedBranchName = (branchForm.name || editingBranch?.name || '').trim() || undefined;
+    void syncRRHHLegajosWithBranches(updated, savedBranchName);
     setEditingBranch(null);
     setIsCreatingBranch(false);
     triggerSaveNotice();

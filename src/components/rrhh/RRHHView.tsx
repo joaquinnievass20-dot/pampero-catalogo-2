@@ -33,9 +33,9 @@ import {
   formatHoursLabel,
   formatLegajoBaseScheduleSummary,
   formatScheduleEntryTimeRange,
-  getConfiguredBranchList,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
+import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   ArrowLeft,
   Calendar,
@@ -190,11 +190,8 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
     };
   }, []);
 
-  const configuredBranches = useMemo(() => getConfiguredBranchList(branches), [branches]);
-  const branchOptions = useMemo(
-    () => configuredBranches.map((b) => b.name),
-    [configuredBranches]
-  );
+  const { branches: configuredBranches, branchNames: branchOptions } =
+    useConfiguredBranches(branches);
 
   const [selectedBranch, setSelectedBranch] = useState<string>(() =>
     resolveConfiguredBranchName(userSession.branch, configuredBranches, false)

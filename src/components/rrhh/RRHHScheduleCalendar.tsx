@@ -16,6 +16,7 @@ import {
   parseBranchOpeningHours,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
+import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   Calendar as CalendarIcon,
   Check,
@@ -320,8 +321,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     }
   }, [externalBranchFilter]);
 
-  const configuredBranches = useMemo(() => getConfiguredBranchList(branches), [branches]);
-  const branchNames = useMemo(() => configuredBranches.map((b) => b.name), [configuredBranches]);
+  const { branches: configuredBranches, branchNames } = useConfiguredBranches(branches);
 
   const initialBrushBranch = useMemo(() => {
     const resolved = resolveConfiguredBranchName(legajo.assignedBranch, configuredBranches, false);
@@ -541,6 +541,24 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
       const bObj = findConfiguredBranch(nextBranch, configuredBranches);
       if (bObj) {
         const parsed = parseBranchOpeningHours(bObj);
+        const modalDayKey = activeDayModal
+          ? (() => {
+              const dt = new Date(`${activeDayModal}T12:00:00`);
+              return isNaN(dt.getTime()) ? 'Lun' : WEEKDAY_KEYS[dt.getDay()];
+            })()
+          : null;
+        if (modalDayKey === 'Sáb' && parsed.saturdayShift) {
+          setEditStart(parsed.saturdayShift.start);
+          setEditEnd(parsed.saturdayShift.end);
+          if (parsed.isSaturdaySplitShift && parsed.saturdaySecondShift) {
+            setEditIsSplit(true);
+            setEditSecondStart(parsed.saturdaySecondShift.start);
+            setEditSecondEnd(parsed.saturdaySecondShift.end);
+          } else {
+            setEditIsSplit(false);
+          }
+          return;
+        }
         if (parsed.isSplitShift && parsed.morningShift && parsed.afternoonShift) {
           setEditStart(parsed.morningShift.start);
           setEditEnd(parsed.morningShift.end);

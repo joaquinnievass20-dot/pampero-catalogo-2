@@ -31,10 +31,11 @@ import {
   formatHoursLabel,
   formatLegajoBaseScheduleSummary,
   formatScheduleEntryTimeRange,
-  getConfiguredBranchList,
   parseBranchOpeningHours,
   resolveConfiguredBranchName,
+  syncLegajoScheduleWithBranchHours,
 } from '../../utils/rrhhBranches';
+import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   Users,
   Clock,
@@ -66,6 +67,7 @@ import {
   LogIn,
   LogOut,
   DollarSign,
+  RefreshCw,
 } from 'lucide-react';
 import { RRHHPayrollTab } from '../rrhh/RRHHPayrollTab';
 
@@ -197,11 +199,9 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
     };
   }, []);
 
-  const configuredBranches = useMemo(() => getConfiguredBranchList(branches), [branches]);
-  const branchChoices = useMemo(
-    () => configuredBranches.map((b) => b.name),
-    [configuredBranches]
-  );
+  const { branches: configuredBranches, branchNames: branchChoices } =
+    useConfiguredBranches(branches);
+  const [isSyncingBranchHours, setIsSyncingBranchHours] = useState(false);
 
   const colorBranches = useMemo(() => [...branchChoices, 'Franco'], [branchChoices]);
 
@@ -1274,17 +1274,59 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
               )}
 
               {calendarViewMode === 'team' && (
-                <div className="text-[11px] text-[#6F6860]">
-                  Mostrando{' '}
-                  <strong className="text-[#18231C]">
-                    {(filteredRoster.length > 0 || search || branchFilter !== 'Todas'
-                      ? filteredRoster
-                      : mergedRoster
-                    ).length}
-                  </strong>{' '}
-                  colaboradores · Hacé clic en un día para ver la cobertura por sucursal.
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="text-[11px] text-[#6F6860]">
+                    Mostrando{' '}
+                    <strong className="text-[#18231C]">
+                      {(filteredRoster.length > 0 || search || branchFilter !== 'Todas'
+                        ? filteredRoster
+                        : mergedRoster
+                      ).length}
+                    </strong>{' '}
+                    colaboradores · Hacé clic en un día para ver la cobertura por sucursal.
+                  </div>
                 </div>
               )}
+
+              <button
+                type="button"
+                disabled={isSyncingBranchHours}
+                onClick={async () => {
+                  setIsSyncingBranchHours(true);
+                  try {
+                    let synced = 0;
+                    for (const rec of mergedRoster) {
+                      const { updated, changed } = syncLegajoScheduleWithBranchHours(
+                        rec,
+                        configuredBranches
+                      );
+                      if (changed) {
+                        await saveRRHHLegajo(updated);
+                        synced += 1;
+                      }
+                    }
+                    if (synced > 0) {
+                      showToast(
+                        `Horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} sincronizados con Sucursales.`
+                      );
+                      triggerSaveNotice?.();
+                    } else {
+                      showToast('Todos los horarios ya están sincronizados con las sucursales.');
+                    }
+                  } finally {
+                    setIsSyncingBranchHours(false);
+                  }
+                }}
+                title="Actualiza los horarios de todos los colaboradores tomando la configuración vigente en Panel de Control → Sucursales Mendoza"
+                className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-[#B9522F] ${isSyncingBranchHours ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {isSyncingBranchHours ? 'Sincronizando...' : 'Sincronizar con Sucursales'}
+                </span>
+              </button>
             </div>
 
             {calendarViewMode === 'team' ? (

@@ -228,12 +228,34 @@ export function formatHoursLabel(minutes: number): string {
 
 function extractTimeRanges(text: string): Array<{ start: string; end: string }> {
   const ranges: Array<{ start: string; end: string }> = [];
-  const regex = /(\d{1,2})[:.](\d{2})\s*(?:hs?\.?)?\s*(?:a|hasta|-|–)\s*(\d{1,2})[:.](\d{2})/gi;
+  const regex =
+    /\b(\d{1,2})(?:[:.](\d{2}))?\s*(?:hs?\.?)?\s*(?:a|al|hasta|-|–)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(?:hs?\.?)?\b/gi;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
+    const sh = Number(match[1]);
+    const sm = match[2] ? Number(match[2]) : 0;
+    const eh = Number(match[3]);
+    const em = match[4] ? Number(match[4]) : 0;
+    if (
+      !Number.isFinite(sh) ||
+      !Number.isFinite(sm) ||
+      !Number.isFinite(eh) ||
+      !Number.isFinite(em) ||
+      sh < 0 ||
+      sh > 23 ||
+      eh < 0 ||
+      eh > 23 ||
+      sm < 0 ||
+      sm > 59 ||
+      em < 0 ||
+      em > 59
+    ) {
+      continue;
+    }
+    if (eh * 60 + em <= sh * 60 + sm) continue;
     ranges.push({
-      start: padHHMM(match[1], match[2]),
-      end: padHHMM(match[3], match[4]),
+      start: padHHMM(String(sh), String(sm)),
+      end: padHHMM(String(eh), String(em)),
     });
   }
   return ranges;
@@ -618,6 +640,128 @@ export function normalizeLegajoBranch(
     ...legajo,
     assignedBranch: resolvedBase,
   };
+}
+
+const ALL_SYNC_DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
+
+/**
+ * Sincroniza los horarios base y la plantilla semanal de un legajo de RRHH
+ * con los horarios de apertura actuales de las sucursales del Panel de Control.
+ * Respeta días francos/vacaciones y excepciones puntuales por fecha.
+ */
+export function syncLegajoScheduleWithBranchHours(
+  legajo: RRHHEmployeeRecord,
+  branches: BranchLocation[],
+  targetBranchName?: string
+): { updated: RRHHEmployeeRecord; changed: boolean } {
+  const configured = getConfiguredBranchList(branches);
+  const resolvedBase = resolveConfiguredBranchName(legajo.assignedBranch, configured, true);
+  const baseIsConcrete =
+    Boolean(resolvedBase) &&
+    !isRotativeBranch(resolvedBase) &&
+    stripAccents(resolvedBase) !== 'todas' &&
+    stripAccents(resolvedBase) !== 'todos';
+
+  const next: RRHHEmployeeRecord = {
+    ...legajo,
+    assignedBranch: resolvedBase,
+    weeklySchedule: { ...(legajo.weeklySchedule || {}) },
+  };
+
+  let changed = resolvedBase !== legajo.assignedBranch;
+
+  const baseMatchesTarget =
+    baseIsConcrete && (!targetBranchName || branchMatches(resolvedBase, targetBranchName));
+
+  if (baseMatchesTarget) {
+    const baseBranchObj = findConfiguredBranch(resolvedBase, configured);
+    if (baseBranchObj) {
+      const built = buildWeeklyScheduleFromBranch(baseBranchObj, 'full');
+      if (
+        next.scheduledStart !== built.scheduledStart ||
+        next.scheduledEnd !== built.scheduledEnd ||
+        (next.scheduledSecondStart || undefined) !== built.scheduledSecondStart ||
+        (next.scheduledSecondEnd || undefined) !== built.scheduledSecondEnd ||
+        next.dailyHours !== built.dailyHours ||
+        JSON.stringify(next.workDays || []) !== JSON.stringify(built.workDays)
+      ) {
+        next.scheduledStart = built.scheduledStart;
+        next.scheduledEnd = built.scheduledEnd;
+        next.scheduledSecondStart = built.scheduledSecondStart;
+        next.scheduledSecondEnd = built.scheduledSecondEnd;
+        next.dailyHours = built.dailyHours;
+        next.workDays = built.workDays;
+        changed = true;
+      }
+
+      // Si el legajo aún no tenía plantilla semanal guardada, la inicializamos desde la sucursal
+      if (Object.keys(next.weeklySchedule || {}).length === 0) {
+        next.weeklySchedule = { ...built.weeklySchedule };
+        changed = true;
+      }
+    }
+  }
+
+  // Sincronizar cada día laboral de la plantilla semanal con el horario actual de su sucursal
+  const currentWeekly = next.weeklySchedule || {};
+  const syncedWeekly: Record<string, RRHHScheduleEntry> = { ...currentWeekly };
+
+  ALL_SYNC_DAYS.forEach((dayKey) => {
+    const entry = currentWeekly[dayKey];
+    if (!entry) return;
+    const bNorm = stripAccents(entry.branch || '');
+    if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') return;
+
+    const resolvedDayBranch = resolveConfiguredBranchName(entry.branch, configured, true);
+    if (targetBranchName && !branchMatches(resolvedDayBranch, targetBranchName)) return;
+
+    const dayBranchObj = findConfiguredBranch(resolvedDayBranch, configured);
+    if (!dayBranchObj) return;
+
+    const dayBuilt = buildWeeklyScheduleFromBranch(dayBranchObj, 'full').weeklySchedule[dayKey];
+    if (!dayBuilt) return;
+
+    const nextEntry: RRHHScheduleEntry = dayBuilt.isOffDay
+      ? { branch: 'Franco', isOffDay: true }
+      : {
+          branch: dayBranchObj.name,
+          startTime: dayBuilt.startTime,
+          endTime: dayBuilt.endTime,
+          ...(dayBuilt.secondStartTime && dayBuilt.secondEndTime
+            ? {
+                secondStartTime: dayBuilt.secondStartTime,
+                secondEndTime: dayBuilt.secondEndTime,
+              }
+            : {}),
+          isOffDay: false,
+          ...(entry.note ? { note: entry.note } : {}),
+        };
+
+    const prevSig = JSON.stringify({
+      branch: entry.branch,
+      startTime: entry.startTime,
+      endTime: entry.endTime,
+      secondStartTime: entry.secondStartTime || null,
+      secondEndTime: entry.secondEndTime || null,
+      isOffDay: Boolean(entry.isOffDay),
+    });
+    const nextSig = JSON.stringify({
+      branch: nextEntry.branch,
+      startTime: nextEntry.startTime,
+      endTime: nextEntry.endTime,
+      secondStartTime: nextEntry.secondStartTime || null,
+      secondEndTime: nextEntry.secondEndTime || null,
+      isOffDay: Boolean(nextEntry.isOffDay),
+    });
+
+    if (prevSig !== nextSig) {
+      syncedWeekly[dayKey] = nextEntry;
+      changed = true;
+    }
+  });
+
+  next.weeklySchedule = syncedWeekly;
+  return { updated: next, changed };
 }
 
 /**

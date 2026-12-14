@@ -237,6 +237,22 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     }
     return 'todos';
   });
+  const prevCalendarScopeRef = React.useRef(crmScope);
+  useEffect(() => {
+    if (prevCalendarScopeRef.current !== crmScope) {
+      prevCalendarScopeRef.current = crmScope;
+      if (crmScope === 'all') {
+        setBranchFilter('todos');
+      } else if (
+        userSession?.role !== 'admin' &&
+        crmScope === 'branch_only' &&
+        assignedBranch &&
+        assignedBranch.toLowerCase() !== 'todas'
+      ) {
+        setBranchFilter(resolveConfiguredBranch(assignedBranch, false));
+      }
+    }
+  }, [crmScope, userSession?.role, assignedBranch, resolveConfiguredBranch]);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Data from Firestore

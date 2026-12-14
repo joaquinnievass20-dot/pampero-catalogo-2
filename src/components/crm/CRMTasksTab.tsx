@@ -26,11 +26,17 @@ import {
   subscribeToCRMTasks,
   subscribeToFirestoreUsers,
   subscribeToKanbanColumns,
+  uploadImageToStorage,
 } from '../../services/firebase';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { formatDateTime } from '../../utils/dateUtils';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches, formatCompactBranchLabel } from '../../utils/rrhhBranches';
+import {
+  mergeTaskEvidencePhotos,
+  resolvePhotoDisplayBranch,
+  resolveTaskPhotoBranch,
+} from '../../utils/taskPhotos';
 import {
   useIndividualCollaborators,
   isBranchAccountSession,
@@ -81,6 +87,7 @@ import {
   Repeat,
   Search,
   ShieldCheck,
+  Star,
   Tag,
   Target,
   Trash2,
@@ -101,6 +108,7 @@ interface CRMTasksTabProps {
   isManager: boolean;
   canControlTasks?: boolean;
   crmScope: 'all' | 'branch_only' | 'own_only';
+  isHeadquartersUser?: boolean;
   theme?: ThemeConfig;
 }
 
@@ -339,6 +347,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   isManager,
   canControlTasks: canControlProp,
   crmScope,
+  isHeadquartersUser = false,
   theme,
 }) => {
   const {
@@ -424,14 +433,33 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     return (assignedSellerName || activeStaffUser || 'Personal Pampero').trim();
   }, [assignedSellerName, activeStaffUser]);
 
+  const canFilterAnyBranch = Boolean(
+    userSession?.role === 'admin' ||
+      crmScope === 'all' ||
+      isHeadquartersUser ||
+      !assignedBranch ||
+      assignedBranch.toLowerCase() === 'todas'
+  );
+
   // Filtros
   const [assigneeFilter, setAssigneeFilter] = useState('todos');
   const [branchFilter, setBranchFilter] = useState(() => {
-    if (userSession?.role !== 'admin' && assignedBranch && assignedBranch.toLowerCase() !== 'todas') {
+    if (!canFilterAnyBranch && assignedBranch && assignedBranch.toLowerCase() !== 'todas') {
       return resolveConfiguredBranch(assignedBranch, true);
     }
     return 'todos';
   });
+  const prevCanFilterAnyBranchRef = React.useRef(canFilterAnyBranch);
+  useEffect(() => {
+    if (prevCanFilterAnyBranchRef.current !== canFilterAnyBranch) {
+      prevCanFilterAnyBranchRef.current = canFilterAnyBranch;
+      if (canFilterAnyBranch) {
+        setBranchFilter('todos');
+      } else if (assignedBranch && assignedBranch.toLowerCase() !== 'todas') {
+        setBranchFilter(resolveConfiguredBranch(assignedBranch, true));
+      }
+    }
+  }, [canFilterAnyBranch, assignedBranch, resolveConfiguredBranch]);
   const [importanceFilter, setImportanceFilter] = useState<'todas' | CRMTaskImportance>('todas');
   const [tagFilter, setTagFilter] = useState<string>('todas');
   const [delayFilter, setDelayFilter] = useState<TaskDelayFilter>('all');
@@ -449,7 +477,18 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [showModal, setShowModal] = useState(false);
   const [editingTask, setEditingTask] = useState<CRMTask | null>(null);
   const [viewingTask, setViewingTask] = useState<CRMTask | null>(null);
-  const [lightboxPhoto, setLightboxPhoto] = useState<string | null>(null);
+  const [photoUploadBranch, setPhotoUploadBranch] = useState<string>('');
+  const [lightboxPhoto, setLightboxPhoto] = useState<{
+    url: string;
+    branchLabel?: string;
+    uploadedBy?: string;
+    createdAt?: string;
+  } | null>(null);
+
+  const liveViewingTask = useMemo(() => {
+    if (!viewingTask) return null;
+    return tasks.find((t) => t.id === viewingTask.id) || viewingTask;
+  }, [viewingTask, tasks]);
 
   // Form states
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
@@ -503,7 +542,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   // Visibilidad por rol + soporte multi-responsable
   const roleScopedTasks = useMemo(() => {
     return tasks.filter((t) => {
-      if (userSession?.role === 'admin') return true;
+      if (userSession?.role === 'admin' || crmScope === 'all' || isHeadquartersUser) return true;
 
       const taskBranch = (t.branch || '').toLowerCase();
       const myBranch = (assignedBranch || '').toLowerCase();
@@ -515,8 +554,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         if (!myBranch || myBranch === 'todas' || taskBranch === 'todas' || targetBranchesMatch) return true;
         return branchMatches(t.branch, assignedBranch);
       }
-
-      if (crmScope === 'all') return true;
 
       const myEmail = (userSession?.email || '').toLowerCase();
       const myName = currentUserLabel.toLowerCase();
@@ -540,7 +577,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       if (!myBranch || myBranch === 'todas' || taskBranch === 'todas' || targetBranchesMatch) return true;
       return branchMatches(t.branch, assignedBranch) || isMine;
     });
-  }, [tasks, userSession?.role, userSession?.email, isManager, hasControlPermission, assignedBranch, crmScope, currentUserLabel]);
+  }, [tasks, userSession?.role, userSession?.email, isManager, hasControlPermission, assignedBranch, crmScope, isHeadquartersUser, currentUserLabel]);
 
   const scheduledFutureCount = useMemo(
     () => roleScopedTasks.filter((t) => !isTaskActiveForDate(t)).length,
@@ -960,32 +997,148 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     }
   };
 
-  // Subir fotos de respaldo (solo usuarios con permiso Controlador / Encargado / Admin)
-  const handleUploadEvidencePhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0 || !hasControlPermission) return;
+  const canUploadPhotosToTask = (task?: CRMTask | null): boolean => {
+    if (hasControlPermission) return true;
+    if (!task) return true; // Al crear una tarea nueva
+    return canCollaboratorModifyTask({
+      task,
+      actorName: (isBranchPC && resolvedActiveOperator) ? resolvedActiveOperator : currentUserLabel,
+      userSession: userSession || undefined,
+      hasControlPermission,
+      assignedBranch,
+      configuredBranchNames,
+    });
+  };
+
+  // Subir fotos de respaldo (sube a Firebase Storage con nombre del local y persiste de inmediato en tareas existentes)
+  const uploadTaskEvidenceFiles = async (
+    files: FileList | null,
+    targetTask?: CRMTask | null,
+    explicitBranch?: string
+  ) => {
+    if (!files || files.length === 0) return;
+    if (!canUploadPhotosToTask(targetTask ?? editingTask)) {
+      showPermissionAlert('No tenés permisos para cargar fotos en esta tarea.');
+      return;
+    }
+
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para cargar fotos de respaldo.'
+    );
+    if (!auth.ok) return;
+
+    const verifiedActor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
+    const effectiveTask = targetTask ?? editingTask;
+    const isSharedTask = effectiveTask
+      ? effectiveTask.multiBranchMode === 'shared'
+      : taskScope === 'local' && multiBranchMode === 'shared' && selectedBranches.length > 1;
+    const taskTargetBranches = effectiveTask
+      ? (Array.isArray(effectiveTask.targetBranches) ? effectiveTask.targetBranches : [])
+      : selectedBranches;
+    const photoBranch = resolveTaskPhotoBranch({
+      selectedPhotoBranch: explicitBranch || photoUploadBranch,
+      userAssignedBranch: assignedBranch,
+      taskBranch: effectiveTask ? effectiveTask.branch : branch,
+      isSharedTask,
+      targetBranches: taskTargetBranches,
+      branches: configuredBranches,
+    });
+
     setIsUploadingPhoto(true);
     try {
       const added: CRMTaskEvidencePhoto[] = [];
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        const compressedUrl = await compressImageToDataUrl(f, 960, 0.72);
+        let finalUrl = '';
+        try {
+          // Subir directamente a Firebase Storage para que nunca supere el límite de 1 MB de Firestore
+          finalUrl = await uploadImageToStorage(f, 'crm_task_photos');
+        } catch (storageErr) {
+          console.warn('[CRM Tareas] Falló subida directa a Storage, intentando con imagen comprimida:', storageErr);
+          const compressedDataUrl = await compressImageToDataUrl(f, 800, 0.68);
+          try {
+            finalUrl = await uploadImageToStorage(compressedDataUrl, 'crm_task_photos');
+          } catch {
+            // Último recurso muy liviano solo si Storage no está configurado
+            finalUrl = await compressImageToDataUrl(f, 640, 0.52);
+          }
+        }
         added.push({
-          id: `ev-${Date.now()}-${i}`,
-          url: compressedUrl,
+          id: `ev-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          url: finalUrl,
           caption: f.name,
-          uploadedBy: (isBranchPC && resolvedActiveOperator) ? resolvedActiveOperator : currentUserLabel,
+          uploadedBy: verifiedActor,
           uploadedByEmail: userSession?.email,
+          branch: photoBranch,
           createdAt: new Date().toISOString(),
         });
       }
-      setEvidencePhotos((prev) => [...prev, ...added]);
+
+      if (effectiveTask) {
+        const latestInState = tasks.find((t) => t.id === effectiveTask.id) || effectiveTask;
+        const mergedPhotos = mergeTaskEvidencePhotos(
+          [
+            ...(Array.isArray(latestInState.evidencePhotos) ? latestInState.evidencePhotos : []),
+            ...(editingTask?.id === effectiveTask.id ? evidencePhotos : []),
+          ],
+          added
+        );
+        const nowIso = new Date().toISOString();
+        const updatedTask: CRMTask = {
+          ...latestInState,
+          evidencePhotos: mergedPhotos,
+          activityLog: appendTaskActivityEntry(latestInState.activityLog, {
+            actor: verifiedActor,
+            viaBranchPC: isBranchPC,
+            branch: photoBranch,
+            action: 'edited',
+            summary: `Cargó ${added.length} foto${added.length === 1 ? '' : 's'} de respaldo (${formatCompactBranchLabel(photoBranch)})`,
+            createdAt: nowIso,
+          }),
+          updatedAt: nowIso,
+        };
+
+        setTasks((prev) => [updatedTask, ...prev.filter((t) => t.id !== updatedTask.id)]);
+        if (editingTask?.id === updatedTask.id) {
+          setEditingTask(updatedTask);
+          setEvidencePhotos(mergedPhotos);
+        }
+        if (viewingTask?.id === updatedTask.id) {
+          setViewingTask(updatedTask);
+        }
+
+        const saveRes = await saveCRMTask(updatedTask);
+        if (!saveRes.success) {
+          showPermissionAlert(
+            `Las fotos se cargaron localmente pero falló la sincronización en la nube: ${saveRes.error || 'reintentá en unos segundos'}.`
+          );
+        }
+      } else {
+        setEvidencePhotos((prev) => mergeTaskEvidencePhotos(prev, added));
+      }
     } catch (err) {
       console.error('Error subiendo foto de respaldo:', err);
+      showPermissionAlert('No se pudo procesar la foto seleccionada. Intentá con otra imagen.');
     } finally {
       setIsUploadingPhoto(false);
-      e.target.value = '';
     }
+  };
+
+  const handleUploadEvidencePhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    await uploadTaskEvidenceFiles(files, editingTask, photoUploadBranch);
+    e.target.value = '';
+  };
+
+  const handleUploadEvidencePhotosFromViewer = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    task: CRMTask
+  ) => {
+    const files = e.target.files;
+    await uploadTaskEvidenceFiles(files, task, photoUploadBranch);
+    e.target.value = '';
   };
 
   const handleSaveTask = async (e: React.FormEvent) => {
@@ -1270,7 +1423,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       templateId: selectedTemplateId || undefined,
       advanceLogs: nextLogs,
       comments: finalComments,
-      evidencePhotos: hasControlPermission ? evidencePhotos : (editingTask?.evidencePhotos || evidencePhotos),
+      evidencePhotos: editingTask
+        ? mergeTaskEvidencePhotos(
+            tasks.find((t) => t.id === editingTask.id)?.evidencePhotos || editingTask.evidencePhotos || [],
+            evidencePhotos
+          )
+        : evidencePhotos,
       scheduleType,
       activationDate:
         scheduleType === 'specific_date' || scheduleType === 'periodic' || scheduleType === 'weekdays'
@@ -1288,7 +1446,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     setShowModal(false);
 
     try {
-      await saveCRMTask(draftTask);
+      const saveRes = await saveCRMTask(draftTask);
+      if (!saveRes.success) {
+        showPermissionAlert(
+          `Atención: hubo un error al sincronizar la tarea en la nube (${saveRes.error || 'verificá la conexión'}).`
+        );
+      }
       recordAuditLog({
         module: 'CRM / Tareas',
         action: editingTask ? 'Actualizar Tarea' : 'Crear Tarea',
@@ -1669,10 +1832,10 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
             onRemove: () => setScheduleViewFilter('active'),
           });
         }
-        if (userSession?.role === 'admin' && branchFilter !== 'todos') {
+        if (canFilterAnyBranch && branchFilter !== 'todos') {
           taskChips.push({
             key: 'branch',
-            label: `Local: ${branchFilter === 'todas' ? 'Todos los locales' : branchFilter}`,
+            label: `Local: ${branchFilter === 'todas' ? 'Todos los locales' : formatCompactBranchLabel(branchFilter)}`,
             onRemove: () => setBranchFilter('todos'),
           });
         }
@@ -1687,7 +1850,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           setImportanceFilter('todas');
           setOnlyOverdueOrUrgent(false);
           setScheduleViewFilter('active');
-          if (userSession?.role === 'admin') setBranchFilter('todos');
+          if (canFilterAnyBranch) setBranchFilter('todos');
         };
 
         return (
@@ -1699,6 +1862,31 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
             onClearAll={clearAllTaskFilters}
             quickActions={
               <>
+                {isHeadquartersUser && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-xs bg-[#18231C] text-[#FDB813] text-[10px] font-black uppercase tracking-wider"
+                    title="Casa Central: acceso global con filtro libre por sucursal"
+                  >
+                    <Star className="w-3 h-3 fill-[#FDB813] text-[#FDB813]" />
+                    <span>Casa Central · Vista Global</span>
+                  </span>
+                )}
+                {canFilterAnyBranch && (
+                  <select
+                    aria-label="Filtrar tareas por sucursal"
+                    value={branchFilter}
+                    onChange={(e) => setBranchFilter(e.target.value)}
+                    className="px-2 py-1.5 text-xs font-bold rounded-xs border border-[#DCD4C9] bg-white text-[#18231C] cursor-pointer outline-none focus:border-[#18231C]"
+                    title="Filtrar tareas por sucursal"
+                  >
+                    <option value="todos">Sucursal: Todas</option>
+                    {configuredBranchNames.map((b) => (
+                      <option key={b} value={b}>
+                        {formatCompactBranchLabel(b)}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   onClick={() => setDelayFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'))}
@@ -1814,12 +2002,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
               <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Local / Sucursal</label>
               <select
                 value={branchFilter}
-                disabled={userSession?.role !== 'admin' && Boolean(assignedBranch) && assignedBranch !== 'Todas'}
+                disabled={!canFilterAnyBranch}
                 onChange={(e) => setBranchFilter(e.target.value)}
                 className={`w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 font-medium text-[#18231C] ${
-                  userSession?.role !== 'admin' && assignedBranch && assignedBranch !== 'Todas'
+                  !canFilterAnyBranch
                     ? 'bg-neutral-100 cursor-not-allowed opacity-80'
-                    : 'bg-white'
+                    : 'bg-white cursor-pointer'
                 }`}
               >
                 <option value="todos">Local: Todos</option>
@@ -3129,7 +3317,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                 )}
               </div>
 
-              {/* Respaldo Fotográfico del Controlador */}
+              {/* Respaldo Fotográfico (con etiqueta del local que la cargó) */}
               <div className="p-3.5 bg-white border border-[#DCD4C9] rounded-xs space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <span className="text-[11px] font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
@@ -3137,23 +3325,60 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                     <span>Fotos de Respaldo / Control ({evidencePhotos.length})</span>
                   </span>
 
-                  {hasControlPermission ? (
-                    <label className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-[11px] font-bold rounded-xs cursor-pointer inline-flex items-center gap-1.5">
-                      <Camera className="w-3.5 h-3.5 text-[#FDB813]" />
-                      <span>{isUploadingPhoto ? 'Procesando...' : 'Subir Foto de Respaldo'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        disabled={isUploadingPhoto}
-                        onChange={handleUploadEvidencePhotos}
-                        className="hidden"
-                      />
-                    </label>
+                  {canUploadPhotosToTask(editingTask) ? (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {(editingTask?.multiBranchMode === 'shared' ||
+                        (taskScope === 'local' && multiBranchMode === 'shared' && selectedBranches.length > 1)) &&
+                        canFilterAnyBranch && (
+                          <select
+                            aria-label="Local de la foto"
+                            value={photoUploadBranch}
+                            onChange={(e) => setPhotoUploadBranch(e.target.value)}
+                            className="px-2 py-1.5 border border-[#DCD4C9] rounded-xs text-[11px] font-bold bg-[#FAF8F5] text-[#18231C]"
+                            title="Indicá de qué local es la foto que vas a subir"
+                          >
+                            <option value="">
+                              Local:{' '}
+                              {formatCompactBranchLabel(
+                                resolveTaskPhotoBranch({
+                                  userAssignedBranch: assignedBranch,
+                                  taskBranch: editingTask?.branch || branch,
+                                  isSharedTask: true,
+                                  targetBranches: editingTask?.targetBranches || selectedBranches,
+                                  branches: configuredBranches,
+                                })
+                              )}
+                            </option>
+                            {(editingTask?.targetBranches?.length
+                              ? editingTask.targetBranches
+                              : selectedBranches.length > 0
+                                ? selectedBranches
+                                : configuredBranchNames
+                            ).map((tb) => (
+                              <option key={tb} value={tb}>
+                                {formatCompactBranchLabel(tb)}
+                              </option>
+                            ))}
+                            <option value="Administración">Administración</option>
+                          </select>
+                        )}
+                      <label className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-[11px] font-bold rounded-xs cursor-pointer inline-flex items-center gap-1.5">
+                        <Camera className="w-3.5 h-3.5 text-[#FDB813]" />
+                        <span>{isUploadingPhoto ? 'Subiendo...' : 'Subir Foto de Respaldo'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          disabled={isUploadingPhoto}
+                          onChange={handleUploadEvidencePhotos}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
                   ) : (
                     <span className="text-[10px] text-[#6F6860] flex items-center gap-1">
                       <Lock className="w-3 h-3" />
-                      Solo usuarios con permiso Controlador pueden subir fotos
+                      Solo los responsables o controladores pueden subir fotos
                     </span>
                   )}
                 </div>
@@ -3164,27 +3389,57 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {evidencePhotos.map((ph) => (
-                      <div
-                        key={ph.id}
-                        className="border border-[#DCD4C9] rounded-xs overflow-hidden bg-[#FAF8F5] flex flex-col"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setLightboxPhoto(ph.url)}
-                          className="h-24 w-full overflow-hidden bg-neutral-100 cursor-pointer relative group"
+                    {evidencePhotos.map((ph) => {
+                      const branchBadge = resolvePhotoDisplayBranch(
+                        ph,
+                        editingTask || {
+                          branch,
+                          multiBranchMode:
+                            taskScope === 'local' && multiBranchMode === 'shared' && selectedBranches.length > 1
+                              ? 'shared'
+                              : undefined,
+                          targetBranches: selectedBranches,
+                        },
+                        employees,
+                        configuredBranches
+                      );
+                      return (
+                        <div
+                          key={ph.id}
+                          className="border border-[#DCD4C9] rounded-xs overflow-hidden bg-[#FAF8F5] flex flex-col"
                         >
-                          <img src={ph.url} alt={ph.caption || 'Respaldo'} className="w-full h-full object-cover" />
-                          <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-[10px] font-bold transition-opacity">
-                            <ImageIcon className="w-4 h-4 mr-1" /> Ampliar
-                          </span>
-                        </button>
-                        <div className="p-1.5 text-[10px] text-[#6F6860] truncate">
-                          <span className="font-bold text-[#18231C] block truncate">{ph.uploadedBy}</span>
-                          <span>{formatDateTime(ph.createdAt)}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightboxPhoto({
+                                url: ph.url,
+                                branchLabel: branchBadge,
+                                uploadedBy: ph.uploadedBy,
+                                createdAt: ph.createdAt,
+                              })
+                            }
+                            className="h-24 w-full overflow-hidden bg-neutral-100 cursor-pointer relative group"
+                          >
+                            <img src={ph.url} alt={ph.caption || 'Respaldo'} className="w-full h-full object-cover" />
+                            <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-xs bg-[#18231C]/90 text-[#FDB813] text-[9px] font-black uppercase tracking-wider max-w-[90%] truncate shadow-xs">
+                              {branchBadge}
+                            </span>
+                            <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white text-[10px] font-bold transition-opacity">
+                              <ImageIcon className="w-4 h-4 mr-1" /> Ampliar
+                            </span>
+                          </button>
+                          <div className="p-1.5 text-[10px] text-[#6F6860] space-y-0.5">
+                            <span className="font-bold text-[#18231C] block truncate">{ph.uploadedBy}</span>
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[9px] font-bold text-[#B9522F] truncate">
+                                {branchBadge}
+                              </span>
+                              <span className="text-[9px] shrink-0">{formatDateTime(ph.createdAt)}</span>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -3229,8 +3484,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         </div>
       )}
 
-      {/* Modal Ver Ficha Completa (Solo Lectura con botón Editar Ficha adentro) */}
-      {viewingTask && (() => {
+      {/* Modal Ver Ficha Completa (sincronizada en tiempo real con Firestore) */}
+      {liveViewingTask && (() => {
+        const viewingTask = liveViewingTask;
         const imp = IMPORTANCE_META[viewingTask.importance] || IMPORTANCE_META.media;
         const effectiveColId = getEffectiveColumnId(viewingTask);
         const colInfo = columns.find((c) => c.id === effectiveColId);
@@ -3537,27 +3793,116 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                   )}
                 </div>
 
-                {/* Fotos de respaldo */}
-                {taskPhotos.length > 0 && (
-                  <div className="space-y-1.5">
+                {/* Fotos de respaldo (visibles para todos con etiqueta de local en tareas compartidas + carga directa) */}
+                <div className="space-y-2 pt-2 border-t border-[#ECE5DC]">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="text-[10px] font-bold uppercase text-[#8C827A] flex items-center gap-1">
-                      <Camera className="w-3 h-3" />
+                      <Camera className="w-3 h-3 text-[#B9522F]" />
                       Fotos de Respaldo ({taskPhotos.length})
                     </span>
-                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                      {taskPhotos.map((ph) => (
-                        <button
-                          key={ph.id}
-                          type="button"
-                          onClick={() => setLightboxPhoto(ph.url)}
-                          className="h-20 border border-[#DCD4C9] rounded-xs overflow-hidden cursor-pointer hover:opacity-90"
-                        >
-                          <img src={ph.url} alt={ph.caption || 'Respaldo'} className="w-full h-full object-cover" />
-                        </button>
-                      ))}
-                    </div>
+                    {canUploadPhotosToTask(viewingTask) && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {viewingTask.multiBranchMode === 'shared' && canFilterAnyBranch && (
+                          <select
+                            aria-label="Local de la foto en tarea compartida"
+                            value={photoUploadBranch}
+                            onChange={(e) => setPhotoUploadBranch(e.target.value)}
+                            className="px-2 py-1 border border-[#DCD4C9] rounded-xs text-[10px] font-bold bg-[#FAF8F5] text-[#18231C]"
+                            title="Seleccioná qué local cargó esta foto"
+                          >
+                            <option value="">
+                              Local:{' '}
+                              {formatCompactBranchLabel(
+                                resolveTaskPhotoBranch({
+                                  userAssignedBranch: assignedBranch,
+                                  taskBranch: viewingTask.branch,
+                                  isSharedTask: true,
+                                  targetBranches: viewingTask.targetBranches,
+                                  branches: configuredBranches,
+                                })
+                              )}
+                            </option>
+                            {(viewingTask.targetBranches?.length
+                              ? viewingTask.targetBranches
+                              : configuredBranchNames
+                            ).map((tb) => (
+                              <option key={tb} value={tb}>
+                                {formatCompactBranchLabel(tb)}
+                              </option>
+                            ))}
+                            <option value="Administración">Administración</option>
+                          </select>
+                        )}
+                        <label className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-white text-[10px] font-bold rounded-xs cursor-pointer inline-flex items-center gap-1">
+                          <Camera className="w-3 h-3 text-[#FDB813]" />
+                          <span>{isUploadingPhoto ? 'Subiendo...' : 'Agregar Foto'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            disabled={isUploadingPhoto}
+                            onChange={(e) => handleUploadEvidencePhotosFromViewer(e, viewingTask)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                    )}
                   </div>
-                )}
+
+                  {taskPhotos.length === 0 ? (
+                    <p className="text-[11px] text-[#8C827A] italic">
+                      Sin fotos cargadas todavía.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {taskPhotos.map((ph) => {
+                        const branchBadge = resolvePhotoDisplayBranch(
+                          ph,
+                          viewingTask,
+                          employees,
+                          configuredBranches
+                        );
+                        return (
+                          <div
+                            key={ph.id}
+                            className="border border-[#DCD4C9] rounded-xs overflow-hidden bg-[#FAF8F5] flex flex-col"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightboxPhoto({
+                                  url: ph.url,
+                                  branchLabel: branchBadge,
+                                  uploadedBy: ph.uploadedBy,
+                                  createdAt: ph.createdAt,
+                                })
+                              }
+                              className="h-24 w-full overflow-hidden bg-neutral-100 cursor-pointer relative group"
+                            >
+                              <img
+                                src={ph.url}
+                                alt={ph.caption || 'Respaldo'}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-xs bg-[#18231C]/90 text-[#FDB813] text-[9px] font-black uppercase tracking-wider max-w-[92%] truncate shadow-xs">
+                                {branchBadge}
+                              </span>
+                            </button>
+                            <div className="px-2 py-1.5 text-[10px] text-[#6F6860] space-y-0.5 bg-white border-t border-[#ECE5DC]">
+                              <div className="font-bold text-[#18231C] truncate">{ph.uploadedBy}</div>
+                              <div className="flex items-center justify-between gap-1 text-[9px]">
+                                <span className="font-bold text-[#B9522F] truncate">
+                                  Local: {branchBadge}
+                                </span>
+                                <span className="shrink-0">{formatDateTime(ph.createdAt)}</span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="p-4 border-t border-[#DCD4C9] bg-[#FAF8F5] flex items-center justify-between gap-2 flex-wrap">
@@ -3592,7 +3937,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           onClick={() => setLightboxPhoto(null)}
           className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-4 cursor-pointer"
         >
-          <div className="relative max-w-4xl max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
+          <div className="relative max-w-4xl max-h-[90vh] flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => setLightboxPhoto(null)}
@@ -3600,7 +3945,22 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
             >
               <X className="w-5 h-5" />
             </button>
-            <img src={lightboxPhoto} alt="Foto de respaldo ampliada" className="max-h-[85vh] rounded-xs shadow-2xl" />
+            <img src={lightboxPhoto.url} alt="Foto de respaldo ampliada" className="max-h-[80vh] rounded-xs shadow-2xl" />
+            {(lightboxPhoto.branchLabel || lightboxPhoto.uploadedBy) && (
+              <div className="px-3 py-1.5 bg-[#18231C]/95 text-white rounded-xs text-xs flex items-center gap-2.5 flex-wrap justify-center">
+                {lightboxPhoto.branchLabel && (
+                  <span className="px-2 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C] font-black uppercase text-[10px]">
+                    Local: {lightboxPhoto.branchLabel}
+                  </span>
+                )}
+                {lightboxPhoto.uploadedBy && (
+                  <span className="font-bold">Cargó: {lightboxPhoto.uploadedBy}</span>
+                )}
+                {lightboxPhoto.createdAt && (
+                  <span className="text-neutral-300 text-[11px]">{formatDateTime(lightboxPhoto.createdAt)}</span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

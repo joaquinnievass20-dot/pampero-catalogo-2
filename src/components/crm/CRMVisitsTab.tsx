@@ -13,6 +13,7 @@ import {
   upsertObservationReminderCalendarEvent,
 } from '../../services/firebase';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
+import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
 import { 
   Plus, 
   Search, 
@@ -1005,11 +1006,27 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
             {isHeadquartersUser && (
               <span
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-xs bg-[#18231C] text-[#FDB813] text-[10px] font-bold uppercase tracking-wider"
-                title="Esta sucursal es Casa Central y tiene visibilidad global de visitas y seguimientos"
+                title="Esta sucursal es Casa Central y tiene visibilidad global de visitas y seguimientos con filtro por sucursal"
               >
                 <Star className="w-3 h-3 fill-[#FDB813] text-[#FDB813]" />
                 <span>Casa Central · Vista Global</span>
               </span>
+            )}
+            {crmScope === 'all' && (
+              <select
+                aria-label="Filtrar visitas por sucursal"
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                className="px-2 py-1.5 rounded-xs border border-[#DCD4C9] bg-white text-[#18231C] text-xs font-bold cursor-pointer outline-none focus:border-[#18231C]"
+                title="Filtrar visitas por sucursal"
+              >
+                <option value="todos">Sucursal: Todas</option>
+                {configuredBranchNames.map((b) => (
+                  <option key={b} value={b}>
+                    {formatCompactBranchLabel(b)}
+                  </option>
+                ))}
+              </select>
             )}
             <button
               type="button"
@@ -2008,14 +2025,31 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
 
             <form onSubmit={handleSave} className="space-y-3.5 text-xs">
               <div>
-                <label className="block font-bold text-neutral-700 mb-1">Empresa / Razón Social *</label>
-                <input
-                  type="text"
+                <label className="block font-bold text-neutral-700 mb-1">
+                  Empresa / Razón Social * (Sincronizada con Contactos)
+                </label>
+                <CompanyDirectorySelector
                   required
+                  compact
                   value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                  placeholder="Razón Social o Empresa"
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F]"
+                  onChange={setCompanyName}
+                  onSelectCompany={(cand) => {
+                    setCompanyName(cand.companyName);
+                    if (cand.buyerName) setContactName(cand.buyerName);
+                    if (cand.phone || cand.whatsapp) setPhone(cand.phone || cand.whatsapp || '');
+                    if (cand.email) setEmail(cand.email);
+                    if (cand.address) setCompanyLocation(cand.address);
+                  }}
+                  prefill={{
+                    buyerName: contactName,
+                    phone,
+                    email,
+                    address: companyLocation,
+                    branch,
+                  }}
+                  actorName={activeOperatorName || userSession?.name || 'Equipo Pampero'}
+                  placeholder="Buscar empresa o crear en Contactos..."
+                  inputClassName="w-full pl-3 pr-7 py-2 border border-[#DCD4C9] rounded-xs outline-none focus:border-[#B9522F] text-xs font-bold text-[#18231C]"
                 />
               </div>
 

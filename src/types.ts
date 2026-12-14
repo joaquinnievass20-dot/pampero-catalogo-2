@@ -1380,6 +1380,7 @@ export interface CRMTaskEvidencePhoto {
   caption?: string;
   uploadedBy: string;
   uploadedByEmail?: string;
+  branch?: string;
   createdAt: string;
 }
 
@@ -2245,9 +2246,12 @@ export interface PriceQuoteRecord {
   id: string;
   quoteNumber: string; // e.g. "000142"
   dateIso: string; // YYYY-MM-DD
+  branch?: string; // Sucursal desde la que se emite la cotización
   createdBySeller: string;
+  quotedByCollaborators?: string[]; // Nombres de las cuentas personales que cotizan
   validityText: string; // e.g. "1 DÍA", "15 DÍAS"
   companyName: string;
+  companyContactId?: string; // ID del registro canónico en Contactos (crm_contacts)
   companyActivity?: string;
   companyAddress?: string;
   buyerName?: string;

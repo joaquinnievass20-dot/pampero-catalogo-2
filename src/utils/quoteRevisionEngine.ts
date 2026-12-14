@@ -8,6 +8,7 @@ import {
   PricingSectorRule,
 } from '../types';
 import { recalculateQuoteTotals } from './pricingEngine';
+import { normalizeCompanyKey } from './companyDirectorySync';
 
 export function isQuoteStatusApproved(status?: PriceQuoteStatus): boolean {
   return status === 'aprobada' || status === 'enviada' || status === 'crm_enviada';
@@ -305,6 +306,18 @@ export function findLinkedQuoteForOrder(
   if (ordNum) {
     const byNum = quotes.find((q) => String(q.quoteNumber || '').trim() === ordNum);
     if (byNum) return byNum;
+  }
+  const orderCompanyKey = normalizeCompanyKey(order.clientName);
+  if (orderCompanyKey) {
+    const matchingApproved = quotes
+      .filter(
+        (q) =>
+          isQuoteStatusApproved(q.status) &&
+          (!q.linkedCrmOrderId || q.linkedCrmOrderId === order.id) &&
+          normalizeCompanyKey(q.companyName) === orderCompanyKey
+      )
+      .sort((a, b) => (b.updatedAt || b.dateIso || '').localeCompare(a.updatedAt || a.dateIso || ''));
+    if (matchingApproved.length > 0) return matchingApproved[0];
   }
   return null;
 }

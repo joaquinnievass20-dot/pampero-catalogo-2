@@ -92,6 +92,17 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
     }
     return 'todos';
   });
+  const prevScopeRef = React.useRef(crmScope);
+  React.useEffect(() => {
+    if (prevScopeRef.current !== crmScope) {
+      prevScopeRef.current = crmScope;
+      if (crmScope === 'all') {
+        setBranchFilter('todos');
+      } else if (assignedBranch && assignedBranch.toLowerCase() !== 'todas') {
+        setBranchFilter(resolveConfiguredBranch(assignedBranch, false));
+      }
+    }
+  }, [crmScope, assignedBranch, resolveConfiguredBranch]);
 
   const [monthFilter, setMonthFilter] = useState<string>('todos');
   const [fromDate, setFromDate] = useState<string>('');

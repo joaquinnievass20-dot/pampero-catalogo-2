@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   UserSession, 
   ThemeConfig, 
@@ -121,9 +121,10 @@ import { CRMSupplierOrdersTab } from './CRMSupplierOrdersTab';
 import { CRMObservationsModal } from './CRMObservationsModal';
 import { CRMOrderShortagesModal } from './CRMOrderShortagesModal';
 import { CompanyQuoteRevisionCard } from './CompanyQuoteRevisionCard';
+import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
 import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
-import { branchMatches } from '../../utils/rrhhBranches';
+import { branchMatches, formatCompactBranchLabel } from '../../utils/rrhhBranches';
 import { shouldGrantHeadquartersCrmScope } from '../../utils/headquartersHelpers';
 import { findLinkedQuoteForOrder } from '../../utils/quoteRevisionEngine';
 import {
@@ -611,11 +612,22 @@ export const CRMView: React.FC<CRMViewProps> = ({
     if (crmScope !== 'all' && assignedBranch) return assignedBranch;
     return 'todos';
   });
+  const didInitHqScopeRef = useRef(crmScope === 'all');
   useEffect(() => {
-    if (crmScope === 'all' && isHeadquartersUser && assignedBranch && branchFilter === assignedBranch) {
-      setBranchFilter('todos');
+    if (crmScope === 'all') {
+      if (!didInitHqScopeRef.current) {
+        didInitHqScopeRef.current = true;
+        if (isHeadquartersUser && assignedBranch && branchFilter === assignedBranch) {
+          setBranchFilter('todos');
+        }
+      }
+    } else {
+      didInitHqScopeRef.current = false;
+      if (crmScope === 'branch_only' && assignedBranch && branchFilter !== assignedBranch) {
+        setBranchFilter(assignedBranch);
+      }
     }
-  }, [crmScope, isHeadquartersUser, assignedBranch, branchFilter]);
+  }, [crmScope, isHeadquartersUser, assignedBranch]);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDelayedOnly, setFilterDelayedOnly] = useState(false);
   const [orderTagFilter, setOrderTagFilter] = useState('todos');
@@ -1584,6 +1596,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
         trackingCode,
         clientName: formData.clientName,
         clientType: targetClientType,
+        clientPhone: formData.clientPhone?.trim() || undefined,
+        clientEmail: formData.clientEmail?.trim() || undefined,
         companyLocation: formData.companyLocation?.trim() || undefined,
         locationUrl: formData.locationUrl?.trim() || undefined,
         status: (formData.status || firstColId) as CRMOrderStatus,
@@ -2411,10 +2425,26 @@ export const CRMView: React.FC<CRMViewProps> = ({
                       {isHeadquartersUser && (
                         <span
                           className="px-2 py-1 text-[10px] font-black uppercase tracking-wider rounded-xs bg-[#18231C] text-[#FDB813] border border-[#18231C]"
-                          title="Sucursal designada como Casa Central: acceso global a todos los seguimientos"
+                          title="Sucursal designada como Casa Central: acceso global a todos los seguimientos con filtro libre por sucursal"
                         >
                           ★ Casa Central · Vista Global
                         </span>
+                      )}
+                      {crmScope === 'all' && (
+                        <select
+                          aria-label="Filtrar seguimientos por sucursal"
+                          value={branchFilter}
+                          onChange={(e) => setBranchFilter(e.target.value)}
+                          className="px-2 py-1.5 text-xs font-bold rounded-xs border border-[#DCD4C9] bg-white text-[#18231C] cursor-pointer outline-none focus:border-[#18231C]"
+                          title="Filtrar seguimientos por sucursal"
+                        >
+                          <option value="todos">Sucursal: Todas</option>
+                          {configuredBranchNames.map((b) => (
+                            <option key={b} value={b}>
+                              {formatCompactBranchLabel(b)}
+                            </option>
+                          ))}
+                        </select>
                       )}
                       {crmScope === 'branch_only' && (
                         <span className="px-2 py-1 text-[10px] bg-blue-100 text-blue-900 font-bold rounded-xs border border-blue-300">
@@ -3455,6 +3485,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
             isManager={isManager}
             canControlTasks={canControlTasks}
             crmScope={crmScope}
+            isHeadquartersUser={isHeadquartersUser}
             theme={theme}
           />
         )}
@@ -4535,12 +4566,27 @@ const OrderDetailModal: React.FC<{
                 <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
                   Empresa / Cliente *
                 </label>
-                <input
-                  type="text"
+                <CompanyDirectorySelector
                   required
+                  compact
                   value={clientName}
-                  onChange={(e) => setClientName(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold text-[#18231C]"
+                  onChange={setClientName}
+                  onSelectCompany={(cand) => {
+                    setClientName(cand.companyName);
+                    if (cand.phone || cand.whatsapp) setClientPhone(cand.phone || cand.whatsapp || '');
+                    if (cand.email) setClientEmail(cand.email);
+                    if (cand.address) setCompanyLocation(cand.address);
+                  }}
+                  prefill={{
+                    phone: clientPhone,
+                    email: clientEmail,
+                    address: companyLocation,
+                    branch,
+                  }}
+                  actorName={activeOperatorName || seller || 'Equipo Pampero'}
+                  branchOptions={branchOptions}
+                  placeholder="Buscar empresa o crear en Contactos..."
+                  inputClassName="w-full pl-2.5 pr-7 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none font-bold text-[#18231C]"
                 />
               </div>
               <div>
@@ -5323,6 +5369,8 @@ const NewOrderModal: React.FC<{
   collaboratorOptions?: string[];
 }> = ({ onClose, onSave, branchOptions, activeOperatorName = '', isBranchAccount = false, collaboratorOptions = [] }) => {
   const [clientName, setClientName] = useState('');
+  const [clientPhone, setClientPhone] = useState('');
+  const [clientEmail, setClientEmail] = useState('');
   const [clientType, setClientType] = useState<'empresa' | 'consumidor_final'>('empresa');
   const [seller, setSeller] = useState('Itatí');
   const [secondaryCollaborator, setSecondaryCollaborator] = useState(activeOperatorName || '');
@@ -5343,6 +5391,8 @@ const NewOrderModal: React.FC<{
     if (!clientName.trim()) return;
     onSave({
       clientName,
+      clientPhone: clientPhone.trim() || undefined,
+      clientEmail: clientEmail.trim() || undefined,
       clientType,
       seller,
       secondaryCollaborator: secondaryCollaborator.trim() || undefined,
@@ -5372,15 +5422,29 @@ const NewOrderModal: React.FC<{
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           <div>
             <label className="block text-[10px] text-[#6F6860] uppercase font-bold mb-1">
-              Empresa / Cliente *
+              Empresa / Cliente * (Sincronizado con Contactos)
             </label>
-            <input
-              type="text"
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              placeholder="Razón Social o Cliente"
-              className="w-full px-3 py-2 text-xs bg-white rounded-xs border border-[#DCD4C9] outline-none"
+            <CompanyDirectorySelector
               required
+              compact
+              value={clientName}
+              onChange={setClientName}
+              onSelectCompany={(cand) => {
+                setClientName(cand.companyName);
+                if (cand.phone || cand.whatsapp) setClientPhone(cand.phone || cand.whatsapp || '');
+                if (cand.email) setClientEmail(cand.email);
+                if (cand.address) setCompanyLocation(cand.address);
+              }}
+              prefill={{
+                phone: clientPhone,
+                email: clientEmail,
+                address: companyLocation,
+                branch,
+              }}
+              actorName={activeOperatorName || seller || 'Equipo Pampero'}
+              branchOptions={branchOptions}
+              placeholder="Buscar empresa o crear en Contactos..."
+              inputClassName="w-full pl-3 pr-7 py-2 text-xs bg-white rounded-xs border border-[#DCD4C9] outline-none font-bold text-[#18231C]"
             />
           </div>
 

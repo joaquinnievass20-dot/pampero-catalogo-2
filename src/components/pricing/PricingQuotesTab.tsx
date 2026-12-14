@@ -41,6 +41,7 @@ import {
 import { canApprovePriceQuotes } from '../../utils/permissions';
 import { savePriceQuote, deletePriceQuote, savePricingModuleConfig } from '../../services/pricingFirebase';
 import {
+  saveCRMContact,
   saveCRMOrder,
   subscribeToCRMExpenses,
   subscribeToCRMOrders,
@@ -51,8 +52,35 @@ import {
   resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
+import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
+import {
+  formatCompactBranchLabel,
+  resolveBranchSessionLocation,
+} from '../../utils/rrhhBranches';
+import {
+  buildPersonalQuoteSellerOptions,
+  formatQuoteBranchBadge,
+  formatQuoteCollaboratorsLabel,
+  parseQuoteCollaboratorList,
+  validateQuoteAttribution,
+} from '../../utils/quoteAttribution';
 import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
 import { generateQuoteExcelPdfDataUrl } from '../../utils/pdfGenerators';
+import {
+  buildCanonicalCompanyContactPayload,
+  buildCrmOrderPayloadFromQuote,
+  DirectoryCompanyCandidate,
+  findMatchingCrmOrderForQuote,
+  normalizeCompanyKey,
+} from '../../utils/companyDirectorySync';
+import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
+import {
+  buildVerticalSpineChars,
+  formatCompactQuoteNumber,
+  formatQuoteDateShort,
+  formatQuoteMoneyExcel,
+  getPopulatedQuoteItems,
+} from '../../utils/quotePdfHelpers';
 import {
   buildUpdatedQuoteWithRevision,
   syncCRMOrderFromRevisedQuote,
@@ -474,16 +502,23 @@ function analyzeQuoteForControl(
 function createBlankQuote(
   config: PricingModuleConfig,
   userSession: UserSession,
-  nextSeq: number
+  nextSeq: number,
+  defaultBranch = '',
+  defaultPersonalCollaborators: string[] = []
 ): PriceQuoteRecord {
-  const sellerDefault = resolveActorDisplayName(userSession).toUpperCase();
+  const cleanCollaborators = defaultPersonalCollaborators
+    .map((s) => String(s || '').trim().toUpperCase())
+    .filter(Boolean);
+  const sellerDefault = formatQuoteCollaboratorsLabel(cleanCollaborators);
 
   const today = new Date().toISOString().slice(0, 10);
   return {
     id: `PQ-${Date.now()}`,
     quoteNumber: String(nextSeq).padStart(6, '0'),
     dateIso: today,
+    branch: defaultBranch,
     createdBySeller: sellerDefault,
+    quotedByCollaborators: cleanCollaborators,
     validityText: config.defaultValidityText || '15 DÍAS',
     companyName: '',
     companyActivity: '',
@@ -523,7 +558,23 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   subViewTrigger,
 }) => {
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
+  const { branches: configuredBranches, branchNames: configuredBranchNames } =
+    useConfiguredBranches();
   const { clients: directoryClients } = useUnifiedDirectory();
+
+  const resolvedSessionBranch = useMemo(
+    () => resolveBranchSessionLocation(userSession, employees, configuredBranches),
+    [userSession, employees, configuredBranches]
+  );
+
+  const defaultPersonalCollaborators = useMemo(() => {
+    const actor = resolveActorDisplayName(userSession, activeOperator, employees);
+    return parseQuoteCollaboratorList(
+      { createdBySeller: actor },
+      employees,
+      configuredBranches
+    );
+  }, [userSession, activeOperator, employees, configuredBranches]);
 
   const isApprover = useMemo(
     () => canApprovePriceQuotes(userSession, activeOperator, employees),
@@ -822,15 +873,90 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       .slice(0, 25);
   }, [contacts, directoryClients, clientSearch]);
 
-  const sellerOptions = useMemo(() => {
-    const set = new Set<string>();
-    collaborators.forEach((c) => set.add(c.toUpperCase()));
-    KNOWN_QUOTE_SELLERS.forEach((s) => set.add(s));
-    const currentActor = resolveActorDisplayName(userSession, activeOperator, employees);
-    if (currentActor) set.add(currentActor.toUpperCase());
-    if (quote.createdBySeller) set.add(quote.createdBySeller);
-    return Array.from(set);
-  }, [collaborators, userSession, activeOperator, employees, quote.createdBySeller]);
+  const personalSellerOptions = useMemo(
+    () =>
+      buildPersonalQuoteSellerOptions({
+        collaborators,
+        employees,
+        userSession,
+        activeOperator,
+        branches: configuredBranches,
+      }),
+    [collaborators, employees, userSession, activeOperator, configuredBranches]
+  );
+
+  const selectedPersonalCollaborators = useMemo(
+    () => parseQuoteCollaboratorList(quote, employees, configuredBranches),
+    [quote, employees, configuredBranches]
+  );
+
+  const quoteAttributionCheck = useMemo(
+    () =>
+      validateQuoteAttribution({
+        branch: quote.branch,
+        quotedByCollaborators: selectedPersonalCollaborators,
+        createdBySeller: quote.createdBySeller,
+        employees,
+        branches: configuredBranches,
+      }),
+    [quote.branch, selectedPersonalCollaborators, quote.createdBySeller, employees, configuredBranches]
+  );
+
+  // Al iniciar un borrador vacío, autocompletar sucursal del local y cuenta personal (nunca cuenta de sucursal)
+  useEffect(() => {
+    const isAlreadySaved = quotes.some((q) => q.id === quote.id);
+    if (isAlreadySaved) return;
+    const needsBranch = !quote.branch && Boolean(resolvedSessionBranch);
+    const needsPersonal =
+      selectedPersonalCollaborators.length === 0 && defaultPersonalCollaborators.length > 0;
+    if (!needsBranch && !needsPersonal) return;
+    setQuote((prev) => {
+      const nextBranch = prev.branch || resolvedSessionBranch;
+      const prevList = parseQuoteCollaboratorList(prev, employees, configuredBranches);
+      const nextList = prevList.length > 0 ? prevList : defaultPersonalCollaborators;
+      return {
+        ...prev,
+        branch: nextBranch,
+        quotedByCollaborators: nextList,
+        createdBySeller: formatQuoteCollaboratorsLabel(nextList),
+      };
+    });
+  }, [
+    quote.id,
+    quote.branch,
+    quotes,
+    resolvedSessionBranch,
+    selectedPersonalCollaborators.length,
+    defaultPersonalCollaborators,
+    employees,
+    configuredBranches,
+  ]);
+
+  const handleAddPersonalCollaborator = (name: string) => {
+    const clean = String(name || '').trim().toUpperCase();
+    if (!clean) return;
+    setQuote((prev) => {
+      const current = parseQuoteCollaboratorList(prev, employees, configuredBranches);
+      const next = Array.from(new Set([...current, clean]));
+      return {
+        ...prev,
+        quotedByCollaborators: next,
+        createdBySeller: formatQuoteCollaboratorsLabel(next),
+      };
+    });
+  };
+
+  const handleRemovePersonalCollaborator = (name: string) => {
+    setQuote((prev) => {
+      const current = parseQuoteCollaboratorList(prev, employees, configuredBranches);
+      const next = current.filter((n) => n.toLowerCase() !== name.toLowerCase());
+      return {
+        ...prev,
+        quotedByCollaborators: next,
+        createdBySeller: formatQuoteCollaboratorsLabel(next),
+      };
+    });
+  };
 
   const activeScaleBadge = useMemo(() => {
     const u = calculatedQuote.totalUnits;
@@ -867,24 +993,27 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   }, [calculatedQuote.totalUnits, quote.priceMode, quote.customPricePct]);
 
   const matchedCompanyLogoSpec = useMemo(() => {
-    const norm = (quote.companyName || '').trim().toLowerCase();
-    if (!norm) return null;
+    const key = normalizeCompanyKey(quote.companyName);
+    if (!key) return null;
     const hit = contacts.find(
       (c) =>
         c.logoSpec &&
-        ((c.companyOrOrg || '').trim().toLowerCase() === norm ||
-          (c.name || '').trim().toLowerCase() === norm)
+        (normalizeCompanyKey(c.companyOrOrg) === key ||
+          normalizeCompanyKey(c.name) === key)
     );
     return hit?.logoSpec || null;
   }, [contacts, quote.companyName]);
 
   const sortedCrmOrderOptions = useMemo(() => {
+    const qKey = normalizeCompanyKey(quote.companyName);
     const normCompany = (quote.companyName || '').trim().toLowerCase();
     return [...crmOrders].sort((a, b) => {
-      const aMatch =
-        normCompany && (a.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
-      const bMatch =
-        normCompany && (b.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
+      const aCanon = qKey && normalizeCompanyKey(a.clientName) === qKey ? 2 : 0;
+      const bCanon = qKey && normalizeCompanyKey(b.clientName) === qKey ? 2 : 0;
+      const aInc = normCompany && (a.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
+      const bInc = normCompany && (b.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
+      const aMatch = Math.max(aCanon, aInc);
+      const bMatch = Math.max(bCanon, bInc);
       if (aMatch !== bMatch) return bMatch - aMatch;
       return (b.updatedAt || b.date || '').localeCompare(a.updatedAt || a.date || '');
     });
@@ -892,24 +1021,13 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   useEffect(() => {
     if (!showPrintModal) return;
-    if (quote.linkedCrmOrderId && crmOrders.some((o) => o.id === quote.linkedCrmOrderId)) {
-      setSelectedTargetCrmOrderId(quote.linkedCrmOrderId);
+    const matched = findMatchingCrmOrderForQuote(quote, crmOrders);
+    if (matched) {
+      setSelectedTargetCrmOrderId(matched.id);
       return;
     }
-    const norm = (quote.companyName || '').trim().toLowerCase();
-    if (norm) {
-      const match = crmOrders.find(
-        (o) =>
-          (o.clientName || '').trim().toLowerCase() === norm ||
-          (o.clientName || '').trim().toLowerCase().includes(norm)
-      );
-      if (match) {
-        setSelectedTargetCrmOrderId(match.id);
-        return;
-      }
-    }
     setSelectedTargetCrmOrderId('NEW');
-  }, [showPrintModal, quote.linkedCrmOrderId, quote.companyName, crmOrders]);
+  }, [showPrintModal, quote.id, quote.quoteNumber, quote.linkedCrmOrderId, quote.companyName, crmOrders]);
 
   // Si un vendedor modifica condiciones comerciales o ítems de una cotización ya aprobada,
   // se revoca la aprobación automáticamente para que vuelva a pasar por Control.
@@ -1014,15 +1132,76 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     setQuote((prev) => ({
       ...prev,
       companyName: c.companyOrOrg || c.name || '',
-      companyActivity: c.subCategory || '',
-      companyAddress: c.address || '',
-      buyerName: c.name || '',
-      companyCuit: c.cuitOrDni || '',
-      companyEmail: c.email || '',
-      companyPhone: c.phone || '',
+      companyContactId: c.id || prev.companyContactId,
+      companyActivity: c.subCategory || prev.companyActivity || '',
+      companyAddress: c.address || prev.companyAddress || '',
+      buyerName: c.name || prev.buyerName || '',
+      companyCuit: c.cuitOrDni || prev.companyCuit || '',
+      companyEmail: c.email || prev.companyEmail || '',
+      companyPhone: c.phone || prev.companyPhone || '',
     }));
     setShowClientPicker(false);
     setClientSearch('');
+  };
+
+  const handleSelectDirectoryCompany = (cand: DirectoryCompanyCandidate) => {
+    setQuote((prev) => ({
+      ...prev,
+      companyName: cand.companyName,
+      companyContactId: cand.contactId || prev.companyContactId,
+      companyActivity: cand.activity || prev.companyActivity || '',
+      companyAddress: cand.address || prev.companyAddress || '',
+      buyerName: cand.buyerName || prev.buyerName || '',
+      companyCuit: cand.cuit || prev.companyCuit || '',
+      companyEmail: cand.email || prev.companyEmail || '',
+      companyPhone: cand.phone || cand.whatsapp || prev.companyPhone || '',
+    }));
+  };
+
+  /**
+   * Garantiza que la empresa de la cotización exista con nombre canónico en Contactos (`crm_contacts`)
+   * para evitar duplicados o descuadres con Gestión Empresas.
+   */
+  const ensureCompanyInContacts = async (
+    target: PriceQuoteRecord,
+    actorName: string
+  ): Promise<{ canonicalName: string; contactId?: string }> => {
+    const cleanName = (target.companyName || '').trim().replace(/\s+/g, ' ');
+    if (!cleanName) return { canonicalName: '' };
+
+    const targetKey = normalizeCompanyKey(cleanName);
+    const cuitDigits = (target.companyCuit || '').replace(/\D/g, '');
+    const existing = contacts.find(
+      (c) =>
+        c.category === 'cliente' &&
+        ((target.companyContactId && c.id === target.companyContactId) ||
+          normalizeCompanyKey(c.companyOrOrg || c.name) === targetKey ||
+          (cuitDigits.length >= 8 && (c.cuitOrDni || '').replace(/\D/g, '') === cuitDigits))
+    );
+
+    if (existing) {
+      return {
+        canonicalName: (existing.companyOrOrg || existing.name || cleanName).trim(),
+        contactId: existing.id,
+      };
+    }
+
+    const payload = buildCanonicalCompanyContactPayload({
+      companyName: cleanName,
+      buyerName: target.buyerName,
+      activity: target.companyActivity,
+      cuit: target.companyCuit,
+      address: target.companyAddress,
+      phone: target.companyPhone,
+      email: target.companyEmail,
+      branch: target.branch || resolvedSessionBranch || 'Todas',
+      actorName,
+    });
+    const res = await saveCRMContact(payload);
+    return {
+      canonicalName: payload.companyOrOrg || cleanName,
+      contactId: res.success ? res.id : undefined,
+    };
   };
 
   const persistQuoteWithSeq = async (toSave: PriceQuoteRecord): Promise<{ success: boolean; error?: string }> => {
@@ -1041,6 +1220,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       notify('Ingresá al menos una empresa o artículo antes de guardar.');
       return;
     }
+    const attribution = validateQuoteAttribution({
+      branch: calculatedQuote.branch,
+      quotedByCollaborators: selectedPersonalCollaborators,
+      createdBySeller: calculatedQuote.createdBySeller,
+      employees,
+      branches: configuredBranches,
+    });
+    if (!attribution.valid) {
+      notify(attribution.error || 'Completá la sucursal y las cuentas personales que cotizan.');
+      return;
+    }
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
@@ -1055,9 +1245,16 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       nextStatus = 'borrador';
     }
 
+    const attributedQuote: PriceQuoteRecord = {
+      ...calculatedQuote,
+      branch: attribution.cleanBranch,
+      quotedByCollaborators: attribution.cleanCollaborators,
+      createdBySeller: attribution.createdBySeller,
+    };
+
     setSaving(true);
     try {
-      const existingSaved = quotes.find((q) => q.id === calculatedQuote.id);
+      const existingSaved = quotes.find((q) => q.id === attributedQuote.id);
       const nowIso = new Date().toISOString();
       let toSave: PriceQuoteRecord;
       let revisionEntry: ReturnType<typeof buildUpdatedQuoteWithRevision>['revisionEntry'] = null;
@@ -1066,8 +1263,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         const rev = buildUpdatedQuoteWithRevision({
           previousQuote: existingSaved,
           updatedDraft: {
-            ...calculatedQuote,
-            createdBy: calculatedQuote.createdBy || actorName,
+            ...attributedQuote,
+            createdBy: attributedQuote.createdBy || actorName,
           },
           sectorRules: config.sectorRules,
           editedBy: actorName,
@@ -1081,10 +1278,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         revisionEntry = rev.revisionEntry;
       } else {
         toSave = {
-          ...calculatedQuote,
+          ...attributedQuote,
           status: nextStatus,
-          revisionNumber: Math.max(1, Number(calculatedQuote.revisionNumber) || 1),
-          createdBy: calculatedQuote.createdBy || actorName,
+          revisionNumber: Math.max(1, Number(attributedQuote.revisionNumber) || 1),
+          createdBy: attributedQuote.createdBy || actorName,
         };
       }
 
@@ -1128,6 +1325,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       notify('Agregá al menos un artículo antes de enviar la cotización a Control.');
       return;
     }
+    const attribution = validateQuoteAttribution({
+      branch: calculatedQuote.branch,
+      quotedByCollaborators: selectedPersonalCollaborators,
+      createdBySeller: calculatedQuote.createdBySeller,
+      employees,
+      branches: configuredBranches,
+    });
+    if (!attribution.valid) {
+      notify(attribution.error || 'Completá la sucursal y las cuentas personales antes de enviar a Control.');
+      return;
+    }
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
@@ -1136,18 +1344,24 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     if (!auth.ok) return;
     const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
     const nowIso = new Date().toISOString();
+    const attributedQuote: PriceQuoteRecord = {
+      ...calculatedQuote,
+      branch: attribution.cleanBranch,
+      quotedByCollaborators: attribution.cleanCollaborators,
+      createdBySeller: attribution.createdBySeller,
+    };
 
     setSaving(true);
     try {
-      const existingSaved = quotes.find((q) => q.id === calculatedQuote.id);
+      const existingSaved = quotes.find((q) => q.id === attributedQuote.id);
       let toSave: PriceQuoteRecord;
 
       if (existingSaved) {
         const rev = buildUpdatedQuoteWithRevision({
           previousQuote: existingSaved,
           updatedDraft: {
-            ...calculatedQuote,
-            createdBy: calculatedQuote.createdBy || actorName,
+            ...attributedQuote,
+            createdBy: attributedQuote.createdBy || actorName,
             approvalRequestedAt: nowIso,
             approvalRequestedBy: actorName,
             rejectedAt: undefined,
@@ -1171,10 +1385,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         };
       } else {
         toSave = {
-          ...calculatedQuote,
+          ...attributedQuote,
           status: 'pendiente_aprobacion',
-          revisionNumber: Math.max(1, Number(calculatedQuote.revisionNumber) || 1),
-          createdBy: calculatedQuote.createdBy || actorName,
+          revisionNumber: Math.max(1, Number(attributedQuote.revisionNumber) || 1),
+          createdBy: attributedQuote.createdBy || actorName,
           approvalRequestedAt: nowIso,
           approvalRequestedBy: actorName,
           rejectedAt: undefined,
@@ -1220,8 +1434,12 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
     setProcessingApproval(true);
     try {
-      const toSave: PriceQuoteRecord = {
+      // 1. Asegurar nombre canónico de la empresa en Contactos (sin duplicar)
+      const ensured = await ensureCompanyInContacts(freshCalc, actorName);
+      const canonicalQuote: PriceQuoteRecord = {
         ...freshCalc,
+        companyName: ensured.canonicalName || freshCalc.companyName,
+        companyContactId: ensured.contactId || freshCalc.companyContactId,
         status: 'aprobada',
         approvedAt: nowIso,
         approvedBy: actorName,
@@ -1229,13 +1447,47 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         rejectedAt: undefined,
         rejectedBy: undefined,
       };
-      const res = await persistQuoteWithSeq(toSave);
+
+      // 2. Sincronizar automáticamente la cotización aprobada con Gestión Empresas (ficha CRM + PDF)
+      let finalQuote: PriceQuoteRecord = canonicalQuote;
+      let crmSyncedInfo = '';
+      try {
+        const matchedOrder = findMatchingCrmOrderForQuote(canonicalQuote, crmOrders);
+        const pdfDataUrl = generateQuoteExcelPdfDataUrl(canonicalQuote);
+        const pdfFileName = `Presupuesto_${canonicalQuote.quoteNumber}_${(canonicalQuote.companyName || 'Empresa')
+          .replace(/[^a-zA-Z0-9_-]/g, '_')
+          .slice(0, 28)}.pdf`;
+        const orderPayload = buildCrmOrderPayloadFromQuote({
+          quote: canonicalQuote,
+          existingOrder: matchedOrder,
+          pdfDataUrl,
+          pdfFileName,
+          actorName,
+          fallbackBranch: resolvedSessionBranch || userSession.branch || 'Pampero Maipú',
+          nowIso,
+        });
+        const crmRes = await saveCRMOrder(orderPayload);
+        if (crmRes.success) {
+          finalQuote = {
+            ...canonicalQuote,
+            status: 'crm_enviada',
+            linkedCrmOrderId: crmRes.id,
+          };
+          crmSyncedInfo = matchedOrder
+            ? ` y vinculada en Gestión (${matchedOrder.clientName})`
+            : ` y cargada automáticamente en Gestión Empresas (${canonicalQuote.companyName})`;
+        }
+      } catch (syncErr) {
+        console.warn('No se pudo sincronizar automáticamente en Gestión al aprobar:', syncErr);
+      }
+
+      const res = await persistQuoteWithSeq(finalQuote);
       if (res.success) {
-        if (toSave.id === quote.id) {
-          setQuote(toSave);
+        if (finalQuote.id === quote.id) {
+          setQuote(finalQuote);
         }
         notify(
-          `Cotización #${toSave.quoteNumber} APROBADA por ${actorName}. Ya se puede imprimir, enviar por WhatsApp o subir a CRM.`
+          `Cotización #${finalQuote.quoteNumber} APROBADA por ${actorName}${crmSyncedInfo}. Empresa sincronizada con Contactos.`
         );
       } else {
         notify(`Error al aprobar: ${res.error || 'Desconocido'}`);
@@ -1296,7 +1548,15 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   };
 
   const handleNewQuote = () => {
-    setQuote(createBlankQuote(config, userSession, nextSeq));
+    setQuote(
+      createBlankQuote(
+        config,
+        userSession,
+        nextSeq,
+        resolvedSessionBranch,
+        defaultPersonalCollaborators
+      )
+    );
     setExpandedMatrixLineId(null);
     setSubView('builder');
   };
@@ -1378,82 +1638,37 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     setSendingToCrm(true);
     try {
       const actorName = resolveActorDisplayName(userSession, activeOperator, employees);
-      const pdfDataUrl = generateQuoteExcelPdfDataUrl(calculatedQuote);
-      const pdfFileName = `Presupuesto_${calculatedQuote.quoteNumber}_${(calculatedQuote.companyName || 'Empresa').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}.pdf`;
+      const ensured = await ensureCompanyInContacts(calculatedQuote, actorName);
+      const canonicalQuote: PriceQuoteRecord = {
+        ...calculatedQuote,
+        companyName: ensured.canonicalName || calculatedQuote.companyName,
+        companyContactId: ensured.contactId || calculatedQuote.companyContactId,
+      };
+
+      const pdfDataUrl = generateQuoteExcelPdfDataUrl(canonicalQuote);
+      const pdfFileName = `Presupuesto_${canonicalQuote.quoteNumber}_${(canonicalQuote.companyName || 'Empresa').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}.pdf`;
       const nowIso = new Date().toISOString();
 
-      const crmItems = calculatedQuote.items.map((it) => {
-        const sizeEntries = Object.entries(it.sizes || {}).filter(([, c]) => Number(c) > 0);
-        return {
-          code: it.code,
-          name: it.name,
-          quantity: it.quantity,
-          size: sizeEntries.length > 0 ? sizeEntries.map(([s, c]) => `${s}(${c})`).join(', ') : 'A confirmar',
-          color: 'Estándar',
-          unitPrice: it.unitPrice + it.logoUnitCost,
-        };
-      });
-
-      const obsDetails = [
-        `Presupuesto #${calculatedQuote.quoteNumber} (${calculatedQuote.validityText})`,
-        calculatedQuote.companyCuit ? `CUIT: ${calculatedQuote.companyCuit}` : '',
-        calculatedQuote.buyerName ? `Comprador: ${calculatedQuote.buyerName}` : '',
-        `Adelanto ${Math.round(calculatedQuote.advancePct * 100)}%: ${formatArs(calculatedQuote.advanceAmount)}`,
-        calculatedQuote.approvedBy ? `Aprobado por: ${calculatedQuote.approvedBy}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-
       const existingOrder =
-        targetOrderId !== 'NEW' ? crmOrders.find((o) => o.id === targetOrderId) : undefined;
+        targetOrderId !== 'NEW'
+          ? crmOrders.find((o) => o.id === targetOrderId)
+          : undefined;
 
-      const orderPayload: CRMOrder = existingOrder
-        ? {
-            ...existingOrder,
-            quoteId: calculatedQuote.id,
-            totalUnits: calculatedQuote.totalUnits,
-            totalEstimated: calculatedQuote.total,
-            items: crmItems,
-            quotePdfUrl: pdfDataUrl,
-            quotePdfName: pdfFileName,
-            quotePdfUploadedAt: nowIso,
-            quotePdfUploadedBy: actorName,
-            observations: existingOrder.observations
-              ? `${existingOrder.observations}\n[Cotización #${calculatedQuote.quoteNumber} adjunta]`
-              : obsDetails,
-            updatedAt: nowIso,
-          }
-        : {
-            id: calculatedQuote.linkedCrmOrderId || `ORD-PQ-${Date.now()}`,
-            orderNumber: `P-${calculatedQuote.quoteNumber}`,
-            date: calculatedQuote.dateIso,
-            quoteId: calculatedQuote.id,
-            clientName: calculatedQuote.companyName,
-            clientType: 'empresa',
-            clientPhone: calculatedQuote.companyPhone || '',
-            clientEmail: calculatedQuote.companyEmail || '',
-            companyLocation: calculatedQuote.companyAddress || '',
-            channel: 'Web',
-            status: 'cotizacion',
-            columnId: 'cotizacion',
-            seller: calculatedQuote.createdBySeller || actorName || 'General',
-            branch: userSession.branch || 'Maipú',
-            totalUnits: calculatedQuote.totalUnits,
-            totalEstimated: calculatedQuote.total,
-            observations: obsDetails,
-            items: crmItems,
-            quotePdfUrl: pdfDataUrl,
-            quotePdfName: pdfFileName,
-            quotePdfUploadedAt: nowIso,
-            quotePdfUploadedBy: actorName,
-            updatedAt: nowIso,
-          };
+      const orderPayload = buildCrmOrderPayloadFromQuote({
+        quote: canonicalQuote,
+        existingOrder,
+        pdfDataUrl,
+        pdfFileName,
+        actorName,
+        fallbackBranch: resolvedSessionBranch || userSession.branch || 'Pampero Maipú',
+        nowIso,
+      });
 
       const res = await saveCRMOrder(orderPayload);
 
       if (res.success) {
         const updatedQuote: PriceQuoteRecord = {
-          ...calculatedQuote,
+          ...canonicalQuote,
           status: 'crm_enviada',
           linkedCrmOrderId: res.id,
         };
@@ -1462,8 +1677,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         setSelectedTargetCrmOrderId(res.id);
         notify(
           existingOrder
-            ? `PDF del Presupuesto #${updatedQuote.quoteNumber} adjuntado a la ficha de ${existingOrder.clientName}.`
-            : `Nueva ficha creada en Gestión Empresas con el PDF del Presupuesto #${updatedQuote.quoteNumber} adjunto.`
+            ? `PDF del Presupuesto #${updatedQuote.quoteNumber} adjuntado a la ficha de ${updatedQuote.companyName} (sincronizada con Contactos).`
+            : `Nueva ficha creada en Gestión Empresas para ${updatedQuote.companyName} con PDF adjunto y sincronizada con Contactos.`
         );
         if (triggerPrintAfter) {
           setTimeout(() => window.print(), 180);
@@ -1501,7 +1716,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         (item.quoteNumber || '').toLowerCase().includes(q) ||
         (item.companyName || '').toLowerCase().includes(q) ||
         (item.buyerName || '').toLowerCase().includes(q) ||
-        (item.createdBySeller || '').toLowerCase().includes(q)
+        (item.createdBySeller || '').toLowerCase().includes(q) ||
+        (item.branch || '').toLowerCase().includes(q)
       );
     });
   }, [quotes, historySearch, historyStatusFilter]);
@@ -1808,9 +2024,14 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       <div className="font-bold text-xs text-[#18231C] truncate">
                         {item.companyName || 'Sin empresa'}
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-[#6F6860]">
+                      <div className="flex items-center justify-between text-[11px] text-[#6F6860] gap-1">
                         <span className="truncate">
-                          Vendedor: <strong className="text-[#18231C]">{item.createdBySeller}</strong>
+                          {item.branch ? (
+                            <span className="inline-block mr-1.5 px-1.5 py-0.2 bg-[#18231C] text-[#FDB813] rounded-xs text-[9px] font-black uppercase">
+                              {formatQuoteBranchBadge(item.branch)}
+                            </span>
+                          ) : null}
+                          <strong className="text-[#18231C]">{item.createdBySeller || 'Sin cuenta personal'}</strong>
                         </span>
                         <span className="font-mono font-black text-[#18231C] tabular-nums shrink-0">
                           {formatArs(quickAudit.calc.total)}
@@ -1869,7 +2090,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         ) : null}
                       </h3>
                       <p className="text-[11px] text-[#6F6860] mt-0.5">
-                        Vendedor: <strong className="text-[#18231C]">{selectedControlQuote.createdBySeller}</strong>
+                        {selectedControlQuote.branch && (
+                          <>
+                            Sucursal:{' '}
+                            <strong className="text-[#18231C]">
+                              {formatQuoteBranchBadge(selectedControlQuote.branch)}
+                            </strong>
+                            {' · '}
+                          </>
+                        )}
+                        Cotizado por:{' '}
+                        <strong className="text-[#18231C]">{selectedControlQuote.createdBySeller}</strong>
                         {selectedControlQuote.approvalRequestedBy && (
                           <>
                             {' · '}Enviado a control por{' '}
@@ -2266,7 +2497,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     <th className="py-3 px-3">N° Presup.</th>
                     <th className="py-3 px-3">Fecha</th>
                     <th className="py-3 px-3">Empresa / Cliente</th>
-                    <th className="py-3 px-3">Hecho por</th>
+                    <th className="py-3 px-3">Sucursal / Cotizado por</th>
                     <th className="py-3 px-3 text-right">Unidades</th>
                     <th className="py-3 px-3 text-right">Total Final</th>
                     <th className="py-3 px-3">Estado</th>
@@ -2295,7 +2526,14 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                             <div className="font-bold text-[#18231C]">{item.companyName || 'Sin empresa'}</div>
                             {item.buyerName && <div className="text-[11px] text-[#6F6860]">{item.buyerName}</div>}
                           </td>
-                          <td className="py-2.5 px-3 font-semibold text-[#18231C]">{item.createdBySeller}</td>
+                          <td className="py-2.5 px-3">
+                            {item.branch && (
+                              <span className="inline-block mb-0.5 px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] text-[9px] font-black uppercase tracking-wider">
+                                {formatQuoteBranchBadge(item.branch)}
+                              </span>
+                            )}
+                            <div className="font-semibold text-[#18231C] text-xs">{item.createdBySeller}</div>
+                          </td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">{item.totalUnits}</td>
                           <td className="py-2.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums">
                             {formatArs(item.total)}
@@ -2628,15 +2866,20 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Hecho Por</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Sucursal <span className="text-red-600">*</span>
+                  </label>
                   <select
-                    value={quote.createdBySeller}
-                    onChange={(e) => setQuote((p) => ({ ...p, createdBySeller: e.target.value }))}
-                    className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                    value={quote.branch || ''}
+                    onChange={(e) => setQuote((p) => ({ ...p, branch: e.target.value }))}
+                    className={`w-full px-2.5 py-1.5 bg-[#FAF8F5] border rounded-xs text-xs font-bold text-[#18231C] ${
+                      !quote.branch ? 'border-amber-500 bg-amber-50/40' : 'border-[#DCD4C9]'
+                    }`}
                   >
-                    {sellerOptions.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
+                    <option value="">Seleccionar sucursal...</option>
+                    {configuredBranchNames.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
                       </option>
                     ))}
                   </select>
@@ -2660,6 +2903,80 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     ))}
                   </select>
                 </div>
+              </div>
+
+              {/* Cuentas personales obligatorias que cotizan */}
+              <div
+                className={`p-2.5 rounded-xs border space-y-2 ${
+                  selectedPersonalCollaborators.length === 0
+                    ? 'bg-amber-50/60 border-amber-400'
+                    : 'bg-[#FAF8F5] border-[#DCD4C9]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="text-[10px] font-black uppercase tracking-wider text-[#18231C]">
+                    Cuentas personales que cotizan <span className="text-red-600">*</span>
+                  </label>
+                  <span className="text-[10px] text-[#6F6860]">
+                    {selectedPersonalCollaborators.length > 0
+                      ? `${selectedPersonalCollaborators.length} seleccionada${selectedPersonalCollaborators.length === 1 ? '' : 's'}`
+                      : 'Obligatorio · Sin cuentas de sucursal'}
+                  </span>
+                </div>
+
+                {selectedPersonalCollaborators.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedPersonalCollaborators.map((person) => (
+                      <span
+                        key={person}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] text-[11px] font-bold uppercase"
+                      >
+                        <span>{person}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePersonalCollaborator(person)}
+                          className="text-white/80 hover:text-white cursor-pointer"
+                          title={`Quitar a ${person}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <select
+                  aria-label="Agregar cuenta personal que cotiza"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) handleAddPersonalCollaborator(e.target.value);
+                  }}
+                  className="w-full px-2.5 py-1.5 bg-white border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] cursor-pointer"
+                >
+                  <option value="">
+                    {selectedPersonalCollaborators.length === 0
+                      ? '+ Seleccionar cuenta personal que cotiza...'
+                      : '+ Agregar otra cuenta personal...'}
+                  </option>
+                  {personalSellerOptions
+                    .filter(
+                      (opt) =>
+                        !selectedPersonalCollaborators.some(
+                          (sel) => sel.toLowerCase() === opt.toLowerCase()
+                        )
+                    )
+                    .map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                </select>
+
+                {!quoteAttributionCheck.valid && (
+                  <p className="text-[10px] font-bold text-amber-900">
+                    {quoteAttributionCheck.error}
+                  </p>
+                )}
               </div>
 
               {/* Accesos rápidos de tarifa desde Automático y Precio Lista */}
@@ -2772,13 +3089,35 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Empresa / Razón Social</label>
-                  <input
-                    type="text"
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Empresa / Razón Social (Sincronizada con Contactos y Gestión)
+                  </label>
+                  <CompanyDirectorySelector
                     value={quote.companyName}
-                    onChange={(e) => setQuote((p) => ({ ...p, companyName: e.target.value }))}
-                    placeholder="Ej: Bodegas Norton S.A. / Constructora Andes..."
-                    className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+                    onChange={(nextName) =>
+                      setQuote((p) => ({
+                        ...p,
+                        companyName: nextName,
+                        companyContactId:
+                          normalizeCompanyKey(nextName) === normalizeCompanyKey(p.companyName)
+                            ? p.companyContactId
+                            : undefined,
+                      }))
+                    }
+                    onSelectCompany={handleSelectDirectoryCompany}
+                    prefill={{
+                      buyerName: quote.buyerName,
+                      activity: quote.companyActivity,
+                      cuit: quote.companyCuit,
+                      address: quote.companyAddress,
+                      phone: quote.companyPhone,
+                      email: quote.companyEmail,
+                      branch: quote.branch || resolvedSessionBranch,
+                    }}
+                    actorName={resolveActorDisplayName(userSession, activeOperator, employees)}
+                    branchOptions={configuredBranches.map((b) => b.name)}
+                    placeholder="Buscar empresa existente o crear en Contactos..."
+                    onCreatedNotice={notify}
                   />
                 </div>
                 <div>
@@ -3376,347 +3715,349 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
             {/* EXACT EXCEL QUOTATION SHEET */}
             <div className="p-3 sm:p-4 bg-[#E5E5E5] overflow-x-auto print:p-0 print:bg-white">
-              <div
-                id="pampero-excel-quote-sheet"
-                className="bg-white text-[#111111] border border-[#666666] min-w-[1060px] mx-auto flex"
-                style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
-              >
-                {/* Main Sheet Content */}
-                <div className="flex-1 p-3 space-y-2">
-                  {/* Top Header Row: Company Details | Yellow Pampero Gran Mendoza Box | 4-Row Meta Table */}
-                  <div className="grid grid-cols-12 items-start gap-2">
-                    <div className="col-span-4 leading-[1.35] text-[10px]">
-                      <div className="font-bold text-[12px] tracking-wide text-[#111111]">
-                        PAMPERO GRAN MENDOZA
-                      </div>
-                      <div>San Martín 477, Ciudad - Patricios 384, Lujan de Cuyo.</div>
-                      <div>0261-4933530 / 2615276713</div>
-                      <div>ventas@pamperomaipu.com.ar</div>
-                    </div>
+              {(() => {
+                const populatedQuoteItems = getPopulatedQuoteItems(calculatedQuote.items);
+                const spineChars = buildVerticalSpineChars(
+                  calculatedQuote.quoteNumber,
+                  calculatedQuote.companyName,
+                  26
+                );
+                const spineFontClass =
+                  spineChars.length <= 12
+                    ? 'text-[15px] leading-[1.35]'
+                    : spineChars.length <= 18
+                      ? 'text-[13px] leading-[1.2]'
+                      : 'text-[11px] leading-[1.1]';
 
-                    <div className="col-span-4 flex justify-center">
-                      <div
-                        className="px-4 py-2 flex items-center gap-2.5"
-                        style={{ backgroundColor: '#FFD200', minWidth: '215px' }}
-                      >
-                        <div className="w-9 h-9 rounded-full border-[3.5px] border-[#111111] flex items-center justify-center font-black text-[18px] leading-none text-[#111111] shrink-0">
-                          P
-                        </div>
-                        <div className="leading-none">
-                          <div className="font-black text-[22px] tracking-tight text-[#111111]">
-                            Pampero
+                return (
+                  <div
+                    id="pampero-excel-quote-sheet"
+                    className="bg-white text-[#111111] border border-[#A8A8A8] min-w-[1060px] mx-auto flex items-stretch"
+                    style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}
+                  >
+                    {/* Main Sheet Content */}
+                    <div className="flex-1 p-3 space-y-2">
+                      {/* Top Header Row: Company Details | Official Pampero Gran Mendoza Banner | Meta Table */}
+                      <div className="grid grid-cols-12 items-start gap-2">
+                        <div className="col-span-4 leading-[1.4] text-[10.5px] text-[#444444]">
+                          <div className="font-bold text-[12.5px] tracking-wide text-[#111111] mb-0.5">
+                            PAMPERO GRAN MENDOZA
                           </div>
-                          <div className="mt-1 flex items-center text-[8px] font-black tracking-widest">
-                            <span className="bg-[#111111] text-white px-1.5 py-0.5">GRAN</span>
-                            <span className="border border-[#111111] text-[#111111] px-1.5 py-0.5">
-                              MENDOZA
+                          <div>San Martín 477, Ciudad - Patricios 384, Lujan de Cuyo.</div>
+                          <div>0261-4933530 / 2615276713</div>
+                          <div>ventas@pamperomaipu.com.ar</div>
+                        </div>
+
+                        <div className="col-span-4 flex justify-center">
+                          <img
+                            src="/pampero-quote-banner.png"
+                            alt="Pampero Gran Mendoza"
+                            className="h-[74px] w-auto object-contain block select-none"
+                          />
+                        </div>
+
+                        <div className="col-span-4 flex justify-end">
+                          <table className="w-full max-w-[310px] border-collapse text-[10px]">
+                            <tbody>
+                              <tr>
+                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center w-[42%]">
+                                  PRESUPUESTO N°
+                                </td>
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center">
+                                  {formatCompactQuoteNumber(calculatedQuote.quoteNumber)}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
+                                  FECHA:
+                                </td>
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center">
+                                  {formatQuoteDateShort(calculatedQuote.dateIso)}
+                                </td>
+                              </tr>
+                              {calculatedQuote.branch && (
+                                <tr>
+                                  <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
+                                    SUCURSAL:
+                                  </td>
+                                  <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center uppercase">
+                                    {formatCompactBranchLabel(calculatedQuote.branch)}
+                                  </td>
+                                </tr>
+                              )}
+                              <tr>
+                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
+                                  HECHO POR:
+                                </td>
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center uppercase">
+                                  {calculatedQuote.createdBySeller}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
+                                  VIGENCIA:
+                                </td>
+                                <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#C4C4C4] text-center">
+                                  {calculatedQuote.validityText}
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Client Box (clean white interior, centered values over thin slate/gray lines) */}
+                      <div className="border border-[#C4C4C4] bg-white px-2.5 py-2 grid grid-cols-12 gap-5 text-[10px]">
+                        <div className="col-span-7 space-y-1">
+                          <div className="flex items-end gap-1.5">
+                            <span className="font-bold w-[72px] shrink-0">EMPRESA:</span>
+                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-bold text-center min-h-[15px]">
+                              {calculatedQuote.companyName}
+                            </span>
+                          </div>
+                          <div className="flex items-end gap-1.5">
+                            <span className="font-bold w-[72px] shrink-0">DOMICILIO:</span>
+                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-semibold text-center min-h-[15px]">
+                              {calculatedQuote.companyAddress}
+                            </span>
+                          </div>
+                          <div className="flex items-end gap-1.5">
+                            <span className="font-bold w-[72px] shrink-0">CUIT:</span>
+                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-semibold font-mono text-center min-h-[15px]">
+                              {calculatedQuote.companyCuit}
+                            </span>
+                          </div>
+                          <div className="flex items-end gap-1.5">
+                            <span className="font-bold w-[72px] shrink-0">TELEFONO:</span>
+                            <span className="flex-1 border-b border-[#C2D0E4] pb-0.5 font-bold text-center min-h-[15px]">
+                              {calculatedQuote.companyPhone}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="col-span-5 space-y-1.5">
+                          <div className="flex items-end gap-1.5">
+                            <span className="font-bold w-[122px] shrink-0">ACTIVIDAD:</span>
+                            <span className="flex-1 border-b border-[#9C9C9C] pb-0.5 font-semibold text-center min-h-[15px]">
+                              {calculatedQuote.companyActivity}
+                            </span>
+                          </div>
+                          <div className="flex items-end gap-1.5">
+                            <span className="font-bold w-[122px] shrink-0">ENCARGADO COMPRAS:</span>
+                            <span className="flex-1 border-b border-[#9C9C9C] pb-0.5 font-bold text-center min-h-[15px]">
+                              {calculatedQuote.buyerName}
+                            </span>
+                          </div>
+                          <div className="flex items-end gap-1.5">
+                            <span className="font-bold w-[122px] shrink-0">E-MAIL:</span>
+                            <span className="flex-1 border-b border-[#9C9C9C] pb-0.5 font-semibold text-center min-h-[15px]">
+                              {calculatedQuote.companyEmail}
                             </span>
                           </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="col-span-4 flex justify-end">
-                      <table className="w-full max-w-[300px] border-collapse text-[10px]">
-                        <tbody>
+                      {/* Main Table: 4-Row Multi-Size Header + ONLY Populated Body Rows */}
+                      <table className="w-full border-collapse text-[9.5px]">
+                        <thead>
+                          {/* Row 1: 17..30 */}
                           <tr>
-                            <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center w-[42%]">
-                              PRESUPUESTO N°
-                            </td>
-                            <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#BFBFBF] text-center">
-                              {calculatedQuote.quoteNumber}
-                            </td>
+                            <th colSpan={6} className="bg-white border-0 p-0" />
+                            {EXCEL_QUOTE_SIZE_ROWS.row1.map((sz, idx) =>
+                              sz ? (
+                                <th
+                                  key={`r1-${idx}`}
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 w-[24px] text-[8.5px]"
+                                >
+                                  {sz}
+                                </th>
+                              ) : (
+                                <th key={`r1-${idx}`} className="bg-white border-0 p-0 w-[24px]" />
+                              )
+                            )}
                           </tr>
+                          {/* Row 2: 33..46 */}
                           <tr>
-                            <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
-                              FECHA:
-                            </td>
-                            <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#BFBFBF] text-center">
-                              {calculatedQuote.dateIso
-                                ? calculatedQuote.dateIso.split('-').reverse().join('/')
-                                : ''}
-                            </td>
+                            <th colSpan={6} className="bg-white border-0 p-0" />
+                            {EXCEL_QUOTE_SIZE_ROWS.row2.map((sz, idx) =>
+                              sz ? (
+                                <th
+                                  key={`r2-${idx}`}
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 text-[8.5px]"
+                                >
+                                  {sz}
+                                </th>
+                              ) : (
+                                <th key={`r2-${idx}`} className="bg-white border-0 p-0" />
+                              )
+                            )}
                           </tr>
+                          {/* Row 3: 36..68 */}
                           <tr>
-                            <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
-                              HECHO POR:
-                            </td>
-                            <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#BFBFBF] text-center uppercase">
-                              {calculatedQuote.createdBySeller}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="bg-[#1A1A1A] text-white font-bold px-2 py-0.5 border border-white text-center">
-                              VIGENCIA:
-                            </td>
-                            <td className="bg-white text-[#111111] font-bold px-2 py-0.5 border border-[#BFBFBF] text-center uppercase">
-                              {calculatedQuote.validityText}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Client Box (2-column bordered panel matching Excel) */}
-                  <div className="border border-[#B8B8B8] bg-[#F8F9FB] px-2.5 py-1.5 grid grid-cols-12 gap-4 text-[10px]">
-                    <div className="col-span-7 space-y-1">
-                      <div className="flex items-end gap-1.5">
-                        <span className="font-bold w-[72px] shrink-0">EMPRESA:</span>
-                        <span className="flex-1 border-b border-[#B7C4D8] pb-0.5 font-semibold min-h-[14px]">
-                          {calculatedQuote.companyName}
-                        </span>
-                      </div>
-                      <div className="flex items-end gap-1.5">
-                        <span className="font-bold w-[72px] shrink-0">DOMICILIO:</span>
-                        <span className="flex-1 border-b border-[#B7C4D8] pb-0.5 min-h-[14px]">
-                          {calculatedQuote.companyAddress}
-                        </span>
-                      </div>
-                      <div className="flex items-end gap-1.5">
-                        <span className="font-bold w-[72px] shrink-0">CUIT:</span>
-                        <span className="flex-1 border-b border-[#B7C4D8] pb-0.5 font-mono min-h-[14px]">
-                          {calculatedQuote.companyCuit}
-                        </span>
-                      </div>
-                      <div className="flex items-end gap-1.5">
-                        <span className="font-bold w-[72px] shrink-0">TELEFONO:</span>
-                        <span className="flex-1 border-b border-[#B7C4D8] pb-0.5 min-h-[14px]">
-                          {calculatedQuote.companyPhone}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="col-span-5 space-y-1.5">
-                      <div className="flex items-end gap-1.5">
-                        <span className="font-bold w-[118px] shrink-0">ACTIVIDAD:</span>
-                        <span className="flex-1 border-b border-[#888888] pb-0.5 min-h-[14px]">
-                          {calculatedQuote.companyActivity}
-                        </span>
-                      </div>
-                      <div className="flex items-end gap-1.5">
-                        <span className="font-bold w-[118px] shrink-0">ENCARGADO COMPRAS:</span>
-                        <span className="flex-1 border-b border-[#888888] pb-0.5 min-h-[14px]">
-                          {calculatedQuote.buyerName}
-                        </span>
-                      </div>
-                      <div className="flex items-end gap-1.5">
-                        <span className="font-bold w-[118px] shrink-0">E-MAIL:</span>
-                        <span className="flex-1 border-b border-[#888888] pb-0.5 min-h-[14px]">
-                          {calculatedQuote.companyEmail}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Main Table: Exact 4-Row Multi-Size Header + 22 Zebra Body Rows */}
-                  <table className="w-full border-collapse text-[9.5px]">
-                    <thead>
-                      {/* Row 1: 17..30 */}
-                      <tr>
-                        <th colSpan={6} className="bg-white border-0 p-0" />
-                        {EXCEL_QUOTE_SIZE_ROWS.row1.map((sz, idx) =>
-                          sz ? (
-                            <th
-                              key={`r1-${idx}`}
-                              className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 w-[24px] text-[8.5px]"
-                            >
-                              {sz}
-                            </th>
-                          ) : (
-                            <th key={`r1-${idx}`} className="bg-white border-0 p-0 w-[24px]" />
-                          )
-                        )}
-                      </tr>
-                      {/* Row 2: 33..46 */}
-                      <tr>
-                        <th colSpan={6} className="bg-white border-0 p-0" />
-                        {EXCEL_QUOTE_SIZE_ROWS.row2.map((sz, idx) =>
-                          sz ? (
-                            <th
-                              key={`r2-${idx}`}
-                              className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 text-[8.5px]"
-                            >
-                              {sz}
-                            </th>
-                          ) : (
-                            <th key={`r2-${idx}`} className="bg-white border-0 p-0" />
-                          )
-                        )}
-                      </tr>
-                      {/* Row 3: 36..68 */}
-                      <tr>
-                        <th colSpan={6} className="bg-white border-0 p-0" />
-                        {EXCEL_QUOTE_SIZE_ROWS.row3.map((sz, idx) => (
-                          <th
-                            key={`r3-${idx}`}
-                            className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 text-[8.5px]"
-                          >
-                            {sz}
-                          </th>
-                        ))}
-                      </tr>
-                      {/* Row 4: Full solid black header */}
-                      <tr className="bg-[#111111] text-white font-bold">
-                        <th className="border border-[#444444] py-1 px-1 text-center w-[66px]">COD.</th>
-                        <th className="border border-[#444444] py-1 px-1.5 text-center">DESCRIPCION</th>
-                        <th className="border border-[#444444] py-1 px-1 text-center w-[42px]">CANT.</th>
-                        <th className="border border-[#444444] py-1 px-1 text-center w-[66px]">PRECIO</th>
-                        <th className="border border-[#444444] py-1 px-1 text-center w-[54px]">LOGO</th>
-                        <th className="border border-[#444444] py-1 px-1 text-center w-[74px]">TOTAL</th>
-                        {EXCEL_QUOTE_SIZE_ROWS.row4.map((sz, idx) => (
-                          <th
-                            key={`r4-${idx}`}
-                            className="border border-[#444444] py-1 px-0.5 text-center text-[8px]"
-                          >
-                            {sz}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Array.from({ length: Math.max(22, calculatedQuote.items.length) }).map((_, rIdx) => {
-                        const it = calculatedQuote.items[rIdx];
-                        const isAlt = rIdx % 2 === 1;
-                        const mappedSizes = it ? mapQuoteLineSizesTo17Cols(it) : Array(17).fill(null);
-                        return (
-                          <tr key={it ? it.id : `empty-${rIdx}`} className="h-[19px]">
-                            <td
-                              className={`border border-[#D9D9D9] px-1 font-mono font-bold text-[9px] ${
-                                isAlt ? 'bg-[#F2F2F2]' : 'bg-white'
-                              }`}
-                            >
-                              {it?.code || ''}
-                            </td>
-                            <td
-                              className={`border border-[#D9D9D9] px-1.5 text-[9.5px] ${
-                                isAlt ? 'bg-[#F2F2F2]' : 'bg-white'
-                              }`}
-                            >
-                              {it?.name || ''}
-                            </td>
-                            <td
-                              className={`border border-[#D9D9D9] px-1 text-center font-bold tabular-nums ${
-                                isAlt ? 'bg-[#F2F2F2]' : 'bg-white'
-                              }`}
-                            >
-                              {it ? it.quantity : ''}
-                            </td>
-                            <td
-                              className={`border border-[#D9D9D9] px-1 text-right tabular-nums ${
-                                isAlt ? 'bg-[#F2F2F2]' : 'bg-white'
-                              }`}
-                            >
-                              {it ? formatArs(it.unitPrice) : ''}
-                            </td>
-                            <td
-                              className={`border border-[#D9D9D9] px-1 text-right tabular-nums ${
-                                isAlt ? 'bg-[#F2F2F2]' : 'bg-white'
-                              }`}
-                            >
-                              {it ? (it.logoUnitCost > 0 ? formatArs(it.logoUnitCost) : '-') : ''}
-                            </td>
-                            <td
-                              className={`border border-[#D9D9D9] px-1 text-right font-bold tabular-nums ${
-                                isAlt ? 'bg-[#F2F2F2]' : 'bg-white'
-                              }`}
-                            >
-                              {it ? formatArs(it.totalLine) : ''}
-                            </td>
-                            {mappedSizes.map((qty, sIdx) => (
-                              <td
-                                key={`sz-${rIdx}-${sIdx}`}
-                                className={`border border-[#CCCCCC] px-0.5 text-center font-bold tabular-nums text-[9px] ${
-                                  isAlt ? 'bg-[#E3E3E3]' : 'bg-[#EFEFEF]'
-                                }`}
+                            <th colSpan={6} className="bg-white border-0 p-0" />
+                            {EXCEL_QUOTE_SIZE_ROWS.row3.map((sz, idx) => (
+                              <th
+                                key={`r3-${idx}`}
+                                className="bg-[#333333] text-white font-bold text-center border border-[#666666] py-0.5 px-0.5 text-[8.5px]"
                               >
-                                {qty || ''}
-                              </td>
+                                {sz}
+                              </th>
                             ))}
                           </tr>
-                        );
-                      })}
-                      {/* TOTAL UNIDADES Bar */}
-                      <tr className="bg-[#F2F2F2] border-t-2 border-b-2 border-[#111111]">
-                        <td colSpan={2} className="py-1 px-2 text-center font-bold text-[10px]">
-                          TOTAL UNIDADES
-                        </td>
-                        <td className="py-1 px-1 text-center font-black text-[10.5px] tabular-nums">
-                          {calculatedQuote.totalUnits}
-                        </td>
-                        <td colSpan={20} />
-                      </tr>
-                    </tbody>
-                  </table>
-
-                  {/* Footer Band: CONDICIONES | 5-Row Totals (Yellow TOTAL) | Signatures */}
-                  <div className="grid grid-cols-12 gap-3 items-start pt-1">
-                    <div className="col-span-5 border border-[#C6C6C6] bg-[#F2F2F2] p-2 text-[9px] leading-[1.35] min-h-[116px]">
-                      <div className="font-bold mb-0.5">CONDICIONES:</div>
-                      <div className="whitespace-pre-line text-[#1A1A1A]">
-                        {calculatedQuote.conditionsText || DEFAULT_QUOTE_CONDITIONS}
-                      </div>
-                    </div>
-
-                    <div className="col-span-3">
-                      <table className="w-full border-collapse text-[10px]">
+                          {/* Row 4: Full solid black header */}
+                          <tr className="bg-[#111111] text-white font-bold">
+                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[68px]">COD.</th>
+                            <th className="border border-[#3A3A3A] py-1 px-1.5 text-center">DESCRIPCION</th>
+                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[42px]">CANT.</th>
+                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[72px]">PRECIO</th>
+                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[52px]">LOGO</th>
+                            <th className="border border-[#3A3A3A] py-1 px-1 text-center w-[80px]">TOTAL</th>
+                            {EXCEL_QUOTE_SIZE_ROWS.row4.map((sz, idx) => (
+                              <th
+                                key={`r4-${idx}`}
+                                className="border border-[#3A3A3A] py-1 px-0.5 text-center text-[8px]"
+                              >
+                                {sz}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
                         <tbody>
-                          <tr>
-                            <td className="bg-[#333333] text-white font-bold text-center py-1 px-2 border border-white w-[54%]">
-                              SUB-TOTAL
+                          {populatedQuoteItems.map((it, rIdx) => {
+                            const isAlt = rIdx % 2 === 1;
+                            const mappedSizes = mapQuoteLineSizesTo17Cols(it);
+                            const rowBg = isAlt ? 'bg-[#F5F5F5]' : 'bg-white';
+                            return (
+                              <tr key={it.id || `row-${rIdx}`} className="h-[22px]">
+                                <td className={`border-b border-[#D6D6D6] px-1 font-mono font-bold text-[9.5px] ${rowBg}`}>
+                                  {it.code || ''}
+                                </td>
+                                <td className={`border-b border-[#D6D6D6] px-1.5 font-bold uppercase text-[9.5px] ${rowBg}`}>
+                                  {it.name || ''}
+                                </td>
+                                <td className={`border-b border-[#D6D6D6] px-1 text-center font-bold tabular-nums text-[10px] ${rowBg}`}>
+                                  {it.quantity}
+                                </td>
+                                <td className={`border-b border-[#D6D6D6] px-1.5 text-right font-semibold tabular-nums ${rowBg}`}>
+                                  {formatQuoteMoneyExcel(it.unitPrice)}
+                                </td>
+                                <td className={`border-b border-[#D6D6D6] px-1.5 text-right tabular-nums ${rowBg}`}>
+                                  {Number(it.logoUnitCost || 0) > 0 ? formatQuoteMoneyExcel(it.logoUnitCost) : ''}
+                                </td>
+                                <td className={`border-b border-[#D6D6D6] px-1.5 text-right font-bold tabular-nums ${rowBg}`}>
+                                  {formatQuoteMoneyExcel(it.totalLine)}
+                                </td>
+                                {mappedSizes.map((qty, sIdx) => (
+                                  <td
+                                    key={`sz-${rIdx}-${sIdx}`}
+                                    className={`border border-[#C6C6C6] px-0.5 text-center font-bold tabular-nums text-[9.5px] ${
+                                      isAlt ? 'bg-[#DFDFDF]' : 'bg-[#EBEBEB]'
+                                    }`}
+                                  >
+                                    {qty || ''}
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                          {/* TOTAL UNIDADES Bar — right-aligned next to CANT. */}
+                          <tr className="bg-[#FAFAFA] border-t border-[#777777] border-b-2 border-b-[#111111]">
+                            <td colSpan={2} className="py-1 px-2 text-right font-bold text-[10px]">
+                              TOTAL UNIDADES
                             </td>
-                            <td className="bg-[#FAFAFA] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
-                              {formatArs(calculatedQuote.subtotal)}
+                            <td className="py-1 px-1 text-center font-black text-[10.5px] tabular-nums">
+                              {calculatedQuote.totalUnits}
                             </td>
-                          </tr>
-                          <tr>
-                            <td className="bg-[#333333] text-white font-bold text-center py-1 px-2 border border-white">
-                              {calculatedQuote.applyIva
-                                ? `IVA (${Math.round(calculatedQuote.ivaRate * 100)}%)`
-                                : 'IVA'}
-                            </td>
-                            <td className="bg-[#FAFAFA] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
-                              {calculatedQuote.applyIva ? formatArs(calculatedQuote.ivaAmount) : '$0'}
-                            </td>
-                          </tr>
-                          <tr style={{ backgroundColor: '#FFD200' }}>
-                            <td className="text-[#111111] font-black text-center py-1 px-2 border border-[#D4B000]">
-                              TOTAL
-                            </td>
-                            <td className="text-[#111111] font-black text-right py-1 px-2 border border-[#D4B000] tabular-nums">
-                              {formatArs(calculatedQuote.total)}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="bg-[#333333] text-white font-bold text-center py-1 px-2 border border-white">
-                              ADELANTO
-                            </td>
-                            <td className="bg-[#FAFAFA] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
-                              {formatArs(calculatedQuote.advanceAmount)}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="bg-[#333333] text-white font-bold text-center py-1 px-2 border border-white">
-                              SALDO ENTREGA
-                            </td>
-                            <td className="bg-[#FAFAFA] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
-                              {formatArs(calculatedQuote.balanceAmount)}
-                            </td>
+                            <td colSpan={20} />
                           </tr>
                         </tbody>
                       </table>
+
+                      {/* Footer Band: CONDICIONES | 5-Row Totals (Yellow TOTAL) | Signatures */}
+                      <div className="grid grid-cols-12 gap-3 items-start pt-1">
+                        <div className="col-span-5 border border-[#CCCCCC] bg-[#F4F4F4] p-2.5 text-[9.5px] leading-[1.38] min-h-[112px]">
+                          <div className="font-bold mb-0.5 text-[#222222]">CONDICIONES:</div>
+                          <div className="whitespace-pre-line text-[#1A1A1A]">
+                            {calculatedQuote.conditionsText || DEFAULT_QUOTE_CONDITIONS}
+                          </div>
+                        </div>
+
+                        <div className="col-span-3">
+                          <table className="w-full border-collapse text-[10px]">
+                            <tbody>
+                              <tr>
+                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white w-[54%]">
+                                  SUB-TOTAL
+                                </td>
+                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                  {formatQuoteMoneyExcel(calculatedQuote.subtotal)}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white">
+                                  {calculatedQuote.applyIva
+                                    ? `IVA (${Math.round(calculatedQuote.ivaRate * 100)}%)`
+                                    : 'IVA'}
+                                </td>
+                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                  {calculatedQuote.applyIva ? formatQuoteMoneyExcel(calculatedQuote.ivaAmount) : '$ 0'}
+                                </td>
+                              </tr>
+                              <tr style={{ backgroundColor: '#FFDC00' }}>
+                                <td className="text-[#111111] font-black text-center py-1 px-2 border border-[#CAAC00]">
+                                  TOTAL
+                                </td>
+                                <td className="text-[#111111] font-black text-right py-1 px-2 border border-[#CAAC00] tabular-nums">
+                                  {formatQuoteMoneyExcel(calculatedQuote.total)}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white">
+                                  ADELANTO
+                                </td>
+                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                  {Number(calculatedQuote.advanceAmount || 0) > 0
+                                    ? formatQuoteMoneyExcel(calculatedQuote.advanceAmount)
+                                    : ''}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="bg-[#404040] text-white font-bold text-center py-1 px-2 border border-white">
+                                  SALDO ENTREGA
+                                </td>
+                                <td className="bg-[#F9F9F9] text-[#111111] font-bold text-right py-1 px-2 border border-[#CCCCCC] tabular-nums">
+                                  {formatQuoteMoneyExcel(calculatedQuote.balanceAmount)}
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="col-span-4 grid grid-cols-2 gap-5 pt-[88px] px-2 text-center text-[9.5px] font-bold">
+                          <div className="border-t border-[#222222] pt-1">FIRMA VENDEDOR</div>
+                          <div className="border-t border-[#222222] pt-1">FIRMA CLIENTE</div>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="col-span-4 grid grid-cols-2 gap-4 pt-14 px-2 text-center text-[9.5px] font-bold">
-                      <div className="border-t border-[#333333] pt-1">FIRMA VENDEDOR</div>
-                      <div className="border-t border-[#333333] pt-1">FIRMA CLIENTE</div>
+                    {/* Thick Right Charcoal Vertical Strip (#333333) with Big White Vertical N° - EMPRESA */}
+                    <div className="w-[34px] shrink-0 bg-[#333333] my-1.5 mr-1.5 py-2.5 flex flex-col items-center justify-center select-none overflow-hidden">
+                      {spineChars.map((ch, idx) =>
+                        ch === ' ' ? (
+                          <span key={`sp-${idx}`} className="h-[7px] block" aria-hidden="true" />
+                        ) : (
+                          <span
+                            key={`ch-${idx}`}
+                            className={`text-white font-black block text-center ${spineFontClass}`}
+                          >
+                            {ch}
+                          </span>
+                        )
+                      )}
                     </div>
                   </div>
-                </div>
-
-                {/* Thick Right Charcoal Vertical Strip (#333333) */}
-                <div className="w-[26px] shrink-0 bg-[#333333] my-2 mr-1.5" />
-              </div>
+                );
+              })()}
             </div>
           </div>
         </div>

@@ -21,6 +21,7 @@ import {
 import { subscribeToPriceSuppliers } from '../services/pricingFirebase';
 import { useConfiguredBranches } from './useConfiguredBranches';
 import { fixUtf8Encoding } from './encodingUtils';
+import { normalizeCompanyKey } from './companyDirectorySync';
 
 export interface UnifiedDirectoryEntry {
   uid: string;
@@ -81,10 +82,14 @@ export function useUnifiedDirectory() {
     // 1. Contactos guardados en Directorio (máxima prioridad editable)
     customContacts.forEach((c) => {
       const normName = fixUtf8Encoding(c.name || '').toLowerCase().trim();
+      const normCompanyKey = normalizeCompanyKey(c.companyOrOrg || c.name);
+      const normNameKey = normalizeCompanyKey(c.name);
       const kEmail = `${c.category}:${(c.email || c.name || '').toLowerCase().trim()}`;
       const kName = `${c.category}:name:${normName}`;
       seenKeys.add(kEmail);
       if (normName) seenKeys.add(kName);
+      if (normCompanyKey) seenKeys.add(`${c.category}:canon:${normCompanyKey}`);
+      if (normNameKey) seenKeys.add(`${c.category}:canon:${normNameKey}`);
       rows.push({
         uid: `custom-${c.id}`,
         source: 'custom',
@@ -138,11 +143,14 @@ export function useUnifiedDirectory() {
       .filter((u) => u.role === 'client' || (!u.role && u.type !== 'admin' && u.type !== 'empleado'))
       .forEach((u) => {
         const displayName = fixUtf8Encoding(u.clientData?.companyName || u.clientData?.fullName || u.name || u.email);
+        const canonKey = normalizeCompanyKey(u.clientData?.companyName || displayName);
         const k = `cliente:${(u.email || displayName).toLowerCase().trim()}`;
         const kName = `cliente:name:${displayName.toLowerCase().trim()}`;
-        if (seenKeys.has(k) || seenKeys.has(kName)) return;
+        const kCanon = canonKey ? `cliente:canon:${canonKey}` : '';
+        if (seenKeys.has(k) || seenKeys.has(kName) || (kCanon && seenKeys.has(kCanon))) return;
         seenKeys.add(k);
         seenKeys.add(kName);
+        if (kCanon) seenKeys.add(kCanon);
         rows.push({
           uid: `usr-${u.id}`,
           source: 'cliente',
@@ -163,11 +171,14 @@ export function useUnifiedDirectory() {
     crmOrders.forEach((o) => {
       const nm = fixUtf8Encoding(o.clientName || '').trim();
       if (!nm) return;
+      const canonKey = normalizeCompanyKey(nm);
       const k = `cliente:${(o.clientEmail || nm).toLowerCase()}`;
       const kName = `cliente:name:${nm.toLowerCase()}`;
-      if (seenKeys.has(k) || seenKeys.has(kName)) return;
+      const kCanon = canonKey ? `cliente:canon:${canonKey}` : '';
+      if (seenKeys.has(k) || seenKeys.has(kName) || (kCanon && seenKeys.has(kCanon))) return;
       seenKeys.add(k);
       seenKeys.add(kName);
+      if (kCanon) seenKeys.add(kCanon);
       rows.push({
         uid: `ord-${o.id}`,
         source: 'cliente',
@@ -187,11 +198,14 @@ export function useUnifiedDirectory() {
     leadVisits.forEach((v) => {
       const nm = fixUtf8Encoding(v.companyName || '').trim();
       if (!nm) return;
+      const canonKey = normalizeCompanyKey(nm);
       const k = `cliente:${(v.email || nm).toLowerCase()}`;
       const kName = `cliente:name:${nm.toLowerCase()}`;
-      if (seenKeys.has(k) || seenKeys.has(kName)) return;
+      const kCanon = canonKey ? `cliente:canon:${canonKey}` : '';
+      if (seenKeys.has(k) || seenKeys.has(kName) || (kCanon && seenKeys.has(kCanon))) return;
       seenKeys.add(k);
       seenKeys.add(kName);
+      if (kCanon) seenKeys.add(kCanon);
       rows.push({
         uid: `vis-${v.id}`,
         source: 'cliente',

@@ -4733,6 +4733,22 @@ export async function saveCRMTask(task: CRMTask): Promise<{ success: boolean; id
   );
   const primaryAssignee = normalizedAssignees[0] || String(task.assignedTo || '').trim();
 
+  const rawPhotos = Array.isArray(task.evidencePhotos) ? task.evidencePhotos : [];
+  const resolvedPhotos = await Promise.all(
+    rawPhotos.map(async (ph) => {
+      if (ph && typeof ph.url === 'string' && ph.url.startsWith('data:image/')) {
+        try {
+          const uploadedUrl = await uploadImageToStorage(ph.url, 'crm_task_photos');
+          return { ...ph, url: uploadedUrl };
+        } catch (err) {
+          console.warn('[FIREBASE] No se pudo subir foto de tarea a Storage, se mantiene respaldo:', err);
+          return ph;
+        }
+      }
+      return ph;
+    })
+  );
+
   const cleanTask: CRMTask = sanitizeObjectEncoding({
     ...task,
     id: taskId,
@@ -4741,7 +4757,7 @@ export async function saveCRMTask(task: CRMTask): Promise<{ success: boolean; id
     tags: Array.isArray(task.tags) ? Array.from(new Set(task.tags.map((t) => String(t).trim()).filter(Boolean))) : [],
     advanceLogs: Array.isArray(task.advanceLogs) ? task.advanceLogs : [],
     comments: Array.isArray(task.comments) ? task.comments : [],
-    evidencePhotos: Array.isArray(task.evidencePhotos) ? task.evidencePhotos : [],
+    evidencePhotos: resolvedPhotos,
     scheduleType: task.scheduleType || 'immediate',
     activationMonths: Array.isArray(task.activationMonths) ? task.activationMonths : [],
     recurrenceWeekdays: Array.isArray(task.recurrenceWeekdays)
@@ -6163,6 +6179,49 @@ export async function deleteRRHHLegajo(id: string): Promise<void> {
   try {
     await deleteDoc(doc(firestoreDb, 'rrhh_legajos', id));
   } catch {}
+}
+
+export async function syncRRHHLegajosWithBranches(
+  branches: BranchLocation[],
+  targetBranchName?: string
+): Promise<number> {
+  if (!Array.isArray(branches) || branches.length === 0) return 0;
+  const { syncLegajoScheduleWithBranchHours } = await import('../utils/rrhhBranches');
+
+  let records: RRHHEmployeeRecord[] = [];
+  const firestoreDb = db || getFirebaseDb();
+
+  if (firestoreDb) {
+    try {
+      const snap = await getDocs(collection(firestoreDb, 'rrhh_legajos'));
+      records = snap.docs.map((d) => ({
+        ...(d.data() as RRHHEmployeeRecord),
+        id: d.id,
+      }));
+    } catch (err: any) {
+      console.warn('[FIREBASE RRHH] Error leyendo legajos para sincronizar horarios:', err?.message || err);
+    }
+  }
+
+  if (records.length === 0) {
+    try {
+      const localRaw = localStorage.getItem(RRHH_LEGAJOS_LS_KEY);
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (Array.isArray(parsed)) records = parsed;
+      }
+    } catch {}
+  }
+
+  let updatedCount = 0;
+  for (const rec of records) {
+    const { updated, changed } = syncLegajoScheduleWithBranchHours(rec, branches, targetBranchName);
+    if (changed) {
+      await saveRRHHLegajo(updated);
+      updatedCount += 1;
+    }
+  }
+  return updatedCount;
 }
 
 export function subscribeToRRHHCheckIns(onUpdate: (records: RRHHCheckInRecord[]) => void): () => void {
