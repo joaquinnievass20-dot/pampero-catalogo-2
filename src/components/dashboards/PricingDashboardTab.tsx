@@ -5,6 +5,7 @@ import {
   PriceQuoteStatus,
   PricingSupplier,
   SalesModuleAppearanceConfig,
+  SyncablePriceColumnKey,
 } from '../../types';
 import {
   DEFAULT_SALES_APPEARANCE_CONFIG,
@@ -12,6 +13,7 @@ import {
   formatARSCompact,
 } from '../../utils/salesHelpers';
 import { computeGrossMarginPct } from '../../utils/pricingEngine';
+import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import {
   CheckCircle2,
@@ -28,6 +30,7 @@ interface PricingDashboardTabProps {
   quotes: PriceQuoteRecord[];
   priceListItems: PriceListItem[];
   suppliers: PricingSupplier[];
+  syncPriceColumn?: SyncablePriceColumnKey;
   appearanceConfig?: SalesModuleAppearanceConfig;
 }
 
@@ -57,6 +60,7 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
   quotes,
   priceListItems,
   suppliers,
+  syncPriceColumn = DEFAULT_SYNC_PRICE_COLUMN,
   appearanceConfig,
 }) => {
   const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
@@ -249,10 +253,11 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
     activeItems.forEach((item) => {
       const sec = String(item.sector || 'OTROS');
       const cur = bySector.get(sec) || { count: 0, marginSum: 0, marginCount: 0, avgPrice: 0 };
+      const refLista = getSyncedItemPrice(item, syncPriceColumn) || Number(item.lista || item.publico || 0);
       cur.count += 1;
-      cur.avgPrice += Number(item.lista || item.publico || 0);
-      if (Number(item.costo || 0) > 0 && Number(item.lista || 0) > 0) {
-        cur.marginSum += computeGrossMarginPct(Number(item.costo), Number(item.lista));
+      cur.avgPrice += refLista;
+      if (Number(item.costo || 0) > 0 && refLista > 0) {
+        cur.marginSum += computeGrossMarginPct(Number(item.costo), refLista);
         cur.marginCount += 1;
       }
       bySector.set(sec, cur);
@@ -311,8 +316,9 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
       let sum = 0;
       let c = 0;
       activeItems.forEach((i) => {
-        if (Number(i.costo || 0) > 0 && Number(i.lista || 0) > 0) {
-          sum += computeGrossMarginPct(Number(i.costo), Number(i.lista));
+        const refLista = getSyncedItemPrice(i, syncPriceColumn) || Number(i.lista || 0);
+        if (Number(i.costo || 0) > 0 && refLista > 0) {
+          sum += computeGrossMarginPct(Number(i.costo), refLista);
           c += 1;
         }
       });
@@ -326,7 +332,7 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
       supplierUpdates,
       topQuotedProducts,
     };
-  }, [priceListItems, suppliers, filteredQuotes]);
+  }, [priceListItems, suppliers, filteredQuotes, syncPriceColumn]);
 
   return (
     <div

@@ -84,7 +84,7 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
           await syncPriceListItemsToSalesBase(priceItems, nextSyncCol);
           const colMeta = getSyncPriceColumnMeta(nextSyncCol);
           notify(
-            `Reglas guardadas. Columna sincronizada cambiada a "${colMeta.label}" y actualizada en Ventas.`
+            `Reglas guardadas. Precio Lista sincronizado ahora toma de "${colMeta.label}" y se actualizó en Ventas.`
           );
         } else {
           notify('Reglas comerciales y multiplicadores guardados correctamente.');

@@ -485,7 +485,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
       const nextMeta = getSyncPriceColumnMeta(nextCol);
       syncPriceListItemsToSalesBase(priceItems, nextCol).catch(() => {});
       notify(
-        `Columna sincronizada cambiada a "${nextMeta.label}". Ventas/Base_Producto actualizada; usá "Sync ${nextMeta.shortLabel} → Catálogo" para actualizar el Catálogo Público.`
+        `Precio Lista sincronizado actualizado (origen: "${nextMeta.label}"). Ventas/Base_Producto actualizada; usá "Sync Precio Lista → Catálogo" para actualizar el Catálogo Público.`
       );
     } else {
       notify(`Error guardando columna sincronizada: ${res.error}`);
@@ -504,10 +504,10 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
 
     if (createdCount > 0) {
       notify(
-        `"${item.code} - ${item.name}" publicado y activado en el Catálogo Público (${syncColMeta.label}: $${syncedVal.toLocaleString('es-AR')}).`
+        `"${item.code} - ${item.name}" publicado y activado en el Catálogo Público (Precio Lista: $${syncedVal.toLocaleString('es-AR')}).`
       );
     } else if (activatedCount > 0) {
-      notify(`"${item.code}" reactivado en el Catálogo Público con ${syncColMeta.label} actualizado.`);
+      notify(`"${item.code}" reactivado en el Catálogo Público con Precio Lista actualizado.`);
     } else if (deactivatedCount > 0) {
       notify(`"${item.code}" desactivado del Catálogo Público (oculto para clientes).`);
     }

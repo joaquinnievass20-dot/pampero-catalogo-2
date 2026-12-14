@@ -25,6 +25,7 @@ import {
 } from '../../services/pricingFirebase';
 import {
   DEFAULT_PRICING_MODULE_CONFIG,
+  DEFAULT_SECTOR_RULES,
   recalculatePriceListItem,
 } from '../../utils/pricingEngine';
 import {
@@ -584,7 +585,13 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         ...(syncPriceColumn === 'lista'
           ? {
               publico: nextSyncedPrice > 0 ? Math.round(nextSyncedPrice / 1.21) : linkedPriceItem.publico,
-              lista1: nextSyncedPrice > 0 ? Math.round(nextSyncedPrice * 1.08) : linkedPriceItem.lista1,
+              lista1:
+                nextSyncedPrice > 0
+                  ? Math.round(
+                      nextSyncedPrice *
+                        (1 + (DEFAULT_SECTOR_RULES[nextPriceSector]?.lista1Recargo ?? 0.08))
+                    )
+                  : linkedPriceItem.lista1,
             }
           : {}),
         empSinIva: nextEmpSinIva,
@@ -700,7 +707,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       const res = await syncFullPriceListToSalesBase(priceListItems, baseProducto, syncPriceColumn);
       if (res.success) {
         setImportNotice(
-          `✅ Sincronización completa (columna "${syncColLabel}"): ${res.syncedCount} artículos de Lista de Precios guardados en Base_Producto (${res.totalCount} códigos unificados).`
+          `✅ Sincronización completa (Precio Lista · origen "${syncColLabel}"): ${res.syncedCount} artículos de Lista de Precios guardados en Base_Producto (${res.totalCount} códigos unificados).`
         );
       } else {
         setImportNotice(`❌ No se pudo sincronizar: ${res.error || 'Error desconocido'}`);

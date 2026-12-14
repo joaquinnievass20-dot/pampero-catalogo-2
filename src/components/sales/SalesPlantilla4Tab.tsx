@@ -7,6 +7,7 @@ import {
   SalesLiqColaboradorProfile,
   SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
+  SyncablePriceColumnKey,
 } from '../../types';
 import {
   DEFAULT_SALES_APPEARANCE_CONFIG,
@@ -15,6 +16,7 @@ import {
   getTodayIsoLocal,
   normalizeSalesLocal,
 } from '../../utils/salesHelpers';
+import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import {
   AlertTriangle,
@@ -39,6 +41,7 @@ interface SalesPlantilla4TabProps {
   historialCobros: SalesHistorialCobroRecord[];
   liqProfiles: SalesLiqColaboradorProfile[];
   priceListItems: PriceListItem[];
+  syncPriceColumn?: SyncablePriceColumnKey;
   branchNames?: string[];
   selectedGlobalBranch?: string;
   appearanceConfig?: SalesModuleAppearanceConfig;
@@ -77,6 +80,7 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
   historialCobros,
   liqProfiles,
   priceListItems,
+  syncPriceColumn = DEFAULT_SYNC_PRICE_COLUMN,
   branchNames = [],
   selectedGlobalBranch = 'TODOS',
   appearanceConfig,
@@ -493,7 +497,7 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
             name: name || code || 'Sin nombre',
             nameNorm,
             sector: fixUtf8Encoding(String(item.sector || 'OTROS')).trim() || 'OTROS',
-            lista: Number(item.lista || item.publico || 0),
+            lista: getSyncedItemPrice(item, syncPriceColumn) || Number(item.lista || item.publico || 0),
           });
           if (codeNorm) codeToCatalogKey.set(codeNorm, key);
           if (nameNorm) nameToCatalogKey.set(nameNorm, key);
@@ -718,6 +722,7 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
     };
   }, [
     priceListItems,
+    syncPriceColumn,
     allRows,
     branchNames,
     deadStockDays,

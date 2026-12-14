@@ -9,6 +9,7 @@ import {
   SalesLiqColaboradorProfile,
   SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
+  SyncablePriceColumnKey,
 } from '../../types';
 import { subscribeToCustomSalesCharts } from '../../services/firebase';
 import {
@@ -45,6 +46,7 @@ interface SalesDashboardsTabProps {
   historialCobros?: SalesHistorialCobroRecord[];
   liqProfiles?: SalesLiqColaboradorProfile[];
   priceListItems?: PriceListItem[];
+  syncPriceColumn?: SyncablePriceColumnKey;
 }
 
 type TemplateMode = 'plantilla1' | 'plantilla2' | 'plantilla3' | 'plantilla4';
@@ -312,6 +314,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   historialCobros = [],
   liqProfiles = [],
   priceListItems = [],
+  syncPriceColumn,
 }) => {
   const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
   const dashboardBg = app.dashboardBgColor || '#1B1B1B';
@@ -2027,6 +2030,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           historialCobros={historialCobros}
           liqProfiles={liqProfiles}
           priceListItems={priceListItems}
+          syncPriceColumn={syncPriceColumn}
           branchNames={localOptions}
           selectedGlobalBranch={branchFilter}
           appearanceConfig={app}

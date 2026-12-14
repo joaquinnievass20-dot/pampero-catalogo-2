@@ -12,6 +12,7 @@ import {
   PettyCashMovement,
   PriceListItem,
   PriceQuoteRecord,
+  PricingModuleConfig,
   PricingSupplier,
   RRHHCheckInRecord,
   RRHHEmployeeRecord,
@@ -57,6 +58,7 @@ import {
   subscribeToPriceListItems,
   subscribeToPriceQuotes,
   subscribeToPriceSuppliers,
+  subscribeToPricingModuleConfig,
 } from '../../services/pricingFirebase';
 import {
   DashboardHubSectionKey,
@@ -82,7 +84,14 @@ import {
   branchMatches,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
-import { computeGrossMarginPct } from '../../utils/pricingEngine';
+import {
+  computeGrossMarginPct,
+  DEFAULT_PRICING_MODULE_CONFIG,
+} from '../../utils/pricingEngine';
+import {
+  getSyncedItemPrice,
+  resolveSyncPriceColumn,
+} from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import {
   normalizeCRMOrder,
@@ -222,6 +231,13 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
   const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
   const [priceSuppliers, setPriceSuppliers] = useState<PricingSupplier[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(
+    DEFAULT_PRICING_MODULE_CONFIG
+  );
+  const syncPriceColumn = useMemo(
+    () => resolveSyncPriceColumn(pricingConfig),
+    [pricingConfig]
+  );
 
   const [orders, setOrders] = useState<CRMOrder[]>([]);
   const [visits, setVisits] = useState<LeadVisit[]>([]);
@@ -314,6 +330,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       subscribeToPriceListItems(setPriceListItems),
       subscribeToPriceQuotes(setPriceQuotes),
       subscribeToPriceSuppliers(setPriceSuppliers),
+      subscribeToPricingModuleConfig(setPricingConfig),
     ];
     return () => {
       unsubs.forEach((u) => {
@@ -613,16 +630,18 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
 
   // Margin snapshot from Price List for Executive Summary
   const marginSnapshot = useMemo(() => {
-    const activeCosted = priceListItems.filter(
-      (item) => !item.hidden && Number(item.costo || 0) > 0 && Number(item.lista || 0) > 0
-    );
+    const activeCosted = priceListItems.filter((item) => {
+      const refLista = getSyncedItemPrice(item, syncPriceColumn) || Number(item.lista || 0);
+      return !item.hidden && Number(item.costo || 0) > 0 && refLista > 0;
+    });
     if (activeCosted.length === 0) {
       return { count: 0, avgMarginPct: 0, lowMarginCount: 0 };
     }
     let sum = 0;
     let low = 0;
     activeCosted.forEach((item) => {
-      const m = computeGrossMarginPct(Number(item.costo), Number(item.lista));
+      const refLista = getSyncedItemPrice(item, syncPriceColumn) || Number(item.lista || 0);
+      const m = computeGrossMarginPct(Number(item.costo), refLista);
       sum += m;
       if (m < 20) low += 1;
     });
@@ -631,7 +650,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       avgMarginPct: Math.round((sum / activeCosted.length) * 10) / 10,
       lowMarginCount: low,
     };
-  }, [priceListItems]);
+  }, [priceListItems, syncPriceColumn]);
 
   // CRM quick snapshot for Executive Summary + CRMOverviewTab scope
   const crmScopeData = useMemo(() => {
@@ -1775,6 +1794,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               historialCobros={historialCobros}
               liqProfiles={liqProfiles}
               priceListItems={priceListItems}
+              syncPriceColumn={syncPriceColumn}
             />
           )}
 
@@ -1786,6 +1806,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               quotes={priceQuotes}
               priceListItems={priceListItems}
               suppliers={priceSuppliers}
+              syncPriceColumn={syncPriceColumn}
               appearanceConfig={salesAppearance}
             />
           )}
@@ -1804,6 +1825,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               cuentaCorriente={cuentaCorriente}
               cashWithdrawals={cashWithdrawals}
               priceListItems={priceListItems}
+              syncPriceColumn={syncPriceColumn}
               suppliers={priceSuppliers}
               branchOptions={branchOptions}
               dashMonth={dashMonth}

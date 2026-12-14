@@ -10,6 +10,7 @@ import {
   SalesCashWithdrawalRecord,
   SalesCuentaCorrienteRecord,
   SalesModuleAppearanceConfig,
+  SyncablePriceColumnKey,
 } from '../../types';
 import {
   DEFAULT_SALES_APPEARANCE_CONFIG,
@@ -20,6 +21,7 @@ import {
 } from '../../utils/salesHelpers';
 import { branchMatches } from '../../utils/rrhhBranches';
 import { computeGrossMarginPct } from '../../utils/pricingEngine';
+import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import {
   AlertTriangle,
@@ -47,6 +49,7 @@ interface CostsDarkDashboardTabProps {
   cuentaCorriente: SalesCuentaCorrienteRecord[];
   cashWithdrawals: SalesCashWithdrawalRecord[];
   priceListItems: PriceListItem[];
+  syncPriceColumn?: SyncablePriceColumnKey;
   suppliers: PricingSupplier[];
   branchOptions: string[];
   dashMonth: string;
@@ -98,6 +101,7 @@ export const CostsDarkDashboardTab: React.FC<CostsDarkDashboardTabProps> = ({
   cuentaCorriente,
   cashWithdrawals,
   priceListItems,
+  syncPriceColumn = DEFAULT_SYNC_PRICE_COLUMN,
   suppliers,
   branchOptions,
   dashMonth,
@@ -285,12 +289,18 @@ export const CostsDarkDashboardTab: React.FC<CostsDarkDashboardTabProps> = ({
   // 4. PUNTO DE EQUILIBRIO (BREAK-EVEN) POR SUCURSAL
   // =========================================================================
   const avgCatalogMarginRatio = useMemo(() => {
-    const active = priceListItems.filter((i) => !i.hidden && Number(i.costo || 0) > 0 && Number(i.lista || 0) > 0);
+    const active = priceListItems.filter((i) => {
+      const refLista = getSyncedItemPrice(i, syncPriceColumn) || Number(i.lista || 0);
+      return !i.hidden && Number(i.costo || 0) > 0 && refLista > 0;
+    });
     if (active.length === 0) return 0.42; // 42% fallback industrial apparel
-    const sum = active.reduce((acc, i) => acc + computeGrossMarginPct(Number(i.costo), Number(i.lista)), 0);
+    const sum = active.reduce((acc, i) => {
+      const refLista = getSyncedItemPrice(i, syncPriceColumn) || Number(i.lista || 0);
+      return acc + computeGrossMarginPct(Number(i.costo), refLista);
+    }, 0);
     const pct = sum / active.length;
     return Math.max(0.15, Math.min(0.75, pct / 100));
-  }, [priceListItems]);
+  }, [priceListItems, syncPriceColumn]);
 
   const breakEvenByBranch = useMemo(() => {
     const matchMonth = (d?: string) => !dashMonth || (d || '').startsWith(dashMonth);
@@ -439,7 +449,10 @@ export const CostsDarkDashboardTab: React.FC<CostsDarkDashboardTabProps> = ({
   // 7. ANÁLISIS DE MÁRGENES (OSCURECIDO ESTILO VENTAS)
   // =========================================================================
   const marginData = useMemo(() => {
-    const active = priceListItems.filter((i) => !i.hidden && Number(i.costo || 0) > 0 && Number(i.lista || 0) > 0);
+    const active = priceListItems.filter((i) => {
+      const refLista = getSyncedItemPrice(i, syncPriceColumn) || Number(i.lista || 0);
+      return !i.hidden && Number(i.costo || 0) > 0 && refLista > 0;
+    });
     const sectors = Array.from(new Set(active.map((i) => String(i.sector || 'OTROS')))).sort();
     const filtered = active.filter((i) => marginSectorFilter === 'TODOS' || String(i.sector) === marginSectorFilter);
 
@@ -455,7 +468,8 @@ export const CostsDarkDashboardTab: React.FC<CostsDarkDashboardTabProps> = ({
 
     let sumMargin = 0;
     filtered.forEach((i) => {
-      const m = computeGrossMarginPct(Number(i.costo), Number(i.lista));
+      const refLista = getSyncedItemPrice(i, syncPriceColumn) || Number(i.lista || 0);
+      const m = computeGrossMarginPct(Number(i.costo), refLista);
       sumMargin += m;
       if (m < 20) {
         bands[0].count += 1;
@@ -464,7 +478,7 @@ export const CostsDarkDashboardTab: React.FC<CostsDarkDashboardTabProps> = ({
           name: fixUtf8Encoding(i.name || ''),
           sector: String(i.sector || 'OTROS'),
           costo: Number(i.costo),
-          lista: Number(i.lista),
+          lista: refLista,
           marginPct: Math.round(m * 10) / 10,
         });
       } else if (m < 35) bands[1].count += 1;
@@ -497,7 +511,7 @@ export const CostsDarkDashboardTab: React.FC<CostsDarkDashboardTabProps> = ({
       lowItems: lowItems.slice(0, 25),
       supplierMargins: supplierMargins.slice(0, 10),
     };
-  }, [priceListItems, suppliers, marginSectorFilter]);
+  }, [priceListItems, suppliers, marginSectorFilter, syncPriceColumn]);
 
   const activeSlice = hoveredSliceIdx !== null ? pieData.slices[hoveredSliceIdx] : null;
 

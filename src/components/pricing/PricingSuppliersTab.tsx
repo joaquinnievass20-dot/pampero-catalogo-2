@@ -18,6 +18,7 @@ import {
   recalculatePriceListItem,
 } from '../../utils/pricingEngine';
 import {
+  getSyncedItemPrice,
   getSyncPriceColumnMeta,
   resolveSyncPriceColumn,
 } from '../../utils/pricingSyncColumn';
@@ -151,13 +152,14 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
       map.get(vId)!.items.push(item);
     });
 
+    const syncCol = resolveSyncPriceColumn(config);
     map.forEach((entry) => {
       const validCostItems = entry.items.filter((i) => Number(i.costo || 0) > 0);
       if (validCostItems.length > 0) {
-        const sumLista = validCostItems.reduce(
-          (acc, i) => acc + computeGrossMarginPct(i.costo, i.lista),
-          0
-        );
+        const sumLista = validCostItems.reduce((acc, i) => {
+          const refLista = getSyncedItemPrice(i, syncCol) || Number(i.lista || 0);
+          return acc + computeGrossMarginPct(i.costo, refLista);
+        }, 0);
         const sumEmp = validCostItems.reduce(
           (acc, i) => acc + computeGrossMarginPct(i.costo, i.empSinIva),
           0
@@ -170,7 +172,7 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
     return Array.from(map.values()).sort((a, b) =>
       a.supplier.name.localeCompare(b.supplier.name, 'es')
     );
-  }, [suppliers, priceItems]);
+  }, [suppliers, priceItems, config]);
 
   const filteredSuppliers = useMemo(() => {
     const q = searchSupplier.trim().toLowerCase();
@@ -810,14 +812,17 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
                             <th className="text-left p-2 font-black uppercase text-[10px]">Código / Artículo</th>
                             <th className="text-left p-2 font-black uppercase text-[10px]">Rubro</th>
                             <th className="text-right p-2 font-black uppercase text-[10px]">Costo Actual → Nuevo</th>
-                            <th className="text-right p-2 font-black uppercase text-[10px]">Lista Actual → Nuevo</th>
+                            <th className="text-right p-2 font-black uppercase text-[10px]">Precio Lista Actual → Nuevo</th>
                             <th className="text-right p-2 font-black uppercase text-[10px]">Emp. s/IVA Nuevo</th>
                             <th className="text-right p-2 font-black uppercase text-[10px]">Margen Lista</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#DCD4C9]/60">
                           {bulkPreview.map(({ before, after }) => {
-                            const marginLista = computeGrossMarginPct(after.costo, after.lista);
+                            const syncCol = resolveSyncPriceColumn(config);
+                            const beforeLista = getSyncedItemPrice(before, syncCol) || Number(before.lista || 0);
+                            const afterLista = getSyncedItemPrice(after, syncCol) || Number(after.lista || 0);
+                            const marginLista = computeGrossMarginPct(after.costo, afterLista);
                             return (
                               <tr key={before.id} className="hover:bg-[#FAF8F5]/80">
                                 <td className="p-2">
@@ -837,9 +842,9 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
                                   <span className="font-bold text-[#18231C]">{formatArs(after.costo)}</span>
                                 </td>
                                 <td className="p-2 text-right font-mono tabular-nums whitespace-nowrap">
-                                  <span className="text-[#6F6860] mr-1.5">{formatArs(before.lista)}</span>
+                                  <span className="text-[#6F6860] mr-1.5">{formatArs(beforeLista)}</span>
                                   <ArrowRight className="w-3 h-3 inline text-emerald-700 mr-1" />
-                                  <span className="font-black text-emerald-800">{formatArs(after.lista)}</span>
+                                  <span className="font-black text-emerald-800">{formatArs(afterLista)}</span>
                                 </td>
                                 <td className="p-2 text-right font-mono tabular-nums font-bold text-[#18231C]">
                                   {formatArs(after.empSinIva)}
