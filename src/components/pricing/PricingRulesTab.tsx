@@ -297,12 +297,12 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
             <div className="min-w-0">
               <label
                 htmlFor="rules-sync-price-column"
-                className="text-[11px] font-black uppercase tracking-wider text-emerald-950 block"
+                className="text-[11px] font-black uppercase tracking-wider text-[#18231C] block"
               >
-                Columna de Precio Sincronizada (Catálogo Público y Ventas)
+                Columna Origen de Precio Lista (Catálogo Público, Buscador y Ventas)
               </label>
-              <p className="text-[11px] text-emerald-900/90">
-                Elegí qué columna de la Lista de Precios se pinta en verde como referencia y alimenta el precio del Catálogo, Buscador Rápido y Base de Productos.
+              <p className="text-[11px] text-[#4A453F]">
+                Elegí qué columna de la Lista de Precios se nombra como <strong>Precio Lista</strong> (título destacado) y alimenta Catálogo, Buscador Rápido, Cotizador y Base de Productos.
               </p>
             </div>
           </div>

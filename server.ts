@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
-import { createServer as createViteServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import {
   INITIAL_PRODUCTS,
   INITIAL_PROMOTIONS,
@@ -14,9 +14,24 @@ import { INITIAL_LOOKBOOK } from './src/data/initialLookbook';
 import { DEFAULT_COLOR_CODES } from './src/utils/colorUtils';
 import { INITIAL_CATEGORY_HIERARCHY } from './src/data/categories';
 
+function resolveServerPort(): number {
+  const portFlagIdx = process.argv.indexOf('--port');
+  if (portFlagIdx !== -1 && process.argv[portFlagIdx + 1]) {
+    const cliPort = Number(process.argv[portFlagIdx + 1]);
+    if (Number.isFinite(cliPort) && cliPort > 0) return cliPort;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    const envPort = Number(process.env.PORT);
+    if (Number.isFinite(envPort) && envPort > 0) return envPort;
+  }
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT);
+  if (Number.isFinite(defaultAppPort) && defaultAppPort > 0) return defaultAppPort;
+  return 3000;
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = resolveServerPort();
 
   // Enable large payload support for image uploads & bulk imports
   app.use(express.json({ limit: '50mb' }));
@@ -968,13 +983,33 @@ async function startServer() {
   }
   app.use('/uploads', express.static(uploadsStaticPath));
 
-  // Vite middleware for development vs static serve for production
+  // Vite middleware for development vs static serve for production.
+  // Bind the HTTP server FIRST so port 3000 is reachable immediately on cold boot
+  // while Vite initializes asynchronously in development.
+  let viteServer: ViteDevServer | null = null;
+  let viteInitError: Error | null = null;
+  let resolveViteReady: ((vite: ViteDevServer) => void) | null = null;
+  let rejectViteReady: ((err: Error) => void) | null = null;
+  const viteReadyPromise =
+    process.env.NODE_ENV !== 'production'
+      ? new Promise<ViteDevServer>((resolve, reject) => {
+          resolveViteReady = resolve;
+          rejectViteReady = reject;
+        })
+      : null;
+
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    app.use((req, res, next) => {
+      if (viteServer) {
+        return viteServer.middlewares(req, res, next);
+      }
+      if (viteInitError) {
+        return res.status(500).send(`Vite initialization error: ${viteInitError.message}`);
+      }
+      viteReadyPromise!
+        .then((vite) => vite.middlewares(req, res, next))
+        .catch((err) => next(err));
     });
-    app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
@@ -992,6 +1027,35 @@ async function startServer() {
     console.log(`Pampero server running on http://0.0.0.0:${PORT}`);
   });
 
+  if (process.env.NODE_ENV !== 'production') {
+    import('vite')
+      .then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
+            watch:
+              process.env.DISABLE_HMR === 'true'
+                ? null
+                : {
+                    ignored: ['**/data_storage/**', '**/.playwright-cli/**', '**/public/uploads/**'],
+                  },
+          },
+          appType: 'spa',
+        })
+      )
+      .then((vite) => {
+        viteServer = vite;
+        resolveViteReady?.(vite);
+      })
+      .catch((err: any) => {
+        const error = err instanceof Error ? err : new Error(String(err));
+        viteInitError = error;
+        console.error('[VITE INIT ERROR]', error);
+        rejectViteReady?.(error);
+      });
+  }
+
   server.on('error', (err: any) => {
     console.error('[SERVER LISTEN ERROR]', err);
   });
@@ -1004,12 +1068,15 @@ async function startServer() {
     console.error('[SERVER UNHANDLED REJECTION]', reason);
   });
 
-  process.on('SIGTERM', () => {
-    server.close();
-  });
-  process.on('SIGINT', () => {
-    server.close();
-  });
+  const gracefulShutdown = () => {
+    Promise.resolve(viteServer?.close()).finally(() => {
+      server.close(() => process.exit(0));
+    });
+    setTimeout(() => process.exit(0), 1500).unref();
+  };
+
+  process.on('SIGTERM', gracefulShutdown);
+  process.on('SIGINT', gracefulShutdown);
 }
 
 startServer().catch((err) => {

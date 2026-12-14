@@ -21,6 +21,7 @@ import {
   UserSession,
 } from '../../types';
 import { inferSizeMatrixForSector, recalculateQuoteTotals } from '../../utils/pricingEngine';
+import { getSyncedItemPrice, resolveSyncPriceColumn } from '../../utils/pricingSyncColumn';
 import {
   buildUpdatedQuoteWithRevision,
   isQuoteStatusApproved,
@@ -139,7 +140,9 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
       return;
     }
 
-    const baseEmp = Number(entry.empSinIva || entry.publico || entry.lista || 0);
+    const syncCol = resolveSyncPriceColumn(pricingConfig);
+    const syncedLista = getSyncedItemPrice(entry, syncCol) || Number(entry.lista || entry.publico || 0);
+    const baseEmp = Number(entry.empSinIva || entry.publico || syncedLista || 0);
     const newLine: PriceQuoteLineItem = {
       id: `QL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       priceItemId: entry.id,
@@ -155,7 +158,7 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
       totalLine: baseEmp,
       baseEmpSinIva: baseEmp,
       basePublico: Number(entry.publico || baseEmp),
-      baseLista: Number(entry.lista || entry.publico || baseEmp),
+      baseLista: Number(entry.promoLista || syncedLista || baseEmp),
     };
     setDraftItems((prev) => [...prev, newLine]);
     setItemSearch('');

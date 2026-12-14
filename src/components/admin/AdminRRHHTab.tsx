@@ -74,6 +74,8 @@ interface AdminRRHHTabProps {
   branches?: BranchLocation[];
   triggerSaveNotice?: () => void;
   embeddedInHub?: boolean;
+  initialSubTab?: 'legajos' | 'calendar' | 'vacations' | 'checkins' | 'payroll' | 'settings';
+  schedulesOnly?: boolean;
 }
 
 const DEFAULT_WORK_DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -103,16 +105,22 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
   branches = [],
   triggerSaveNotice,
   embeddedInHub = false,
+  initialSubTab,
+  schedulesOnly = false,
 }) => {
   const isStrictAdmin = userSession?.role === 'admin';
   const [subTab, setSubTab] = useState<
     'legajos' | 'calendar' | 'vacations' | 'checkins' | 'payroll' | 'settings'
-  >('legajos');
+  >(schedulesOnly ? 'calendar' : initialSubTab || 'legajos');
   useEffect(() => {
+    if (schedulesOnly && subTab !== 'calendar') {
+      setSubTab('calendar');
+      return;
+    }
     if (!isStrictAdmin && subTab === 'payroll') {
       setSubTab('legajos');
     }
-  }, [isStrictAdmin, subTab]);
+  }, [isStrictAdmin, schedulesOnly, subTab]);
   const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
   const [legajos, setLegajos] = useState<RRHHEmployeeRecord[]>([]);
   const [checkIns, setCheckIns] = useState<RRHHCheckInRecord[]>([]);
@@ -678,10 +686,14 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
           </div>
           <div>
             <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider">
-              RRHH · Legajos, Calendario de Turnos y Fichajes
+              {schedulesOnly
+                ? 'RRHH · Gestión de Horarios y Turnos del Equipo'
+                : 'RRHH · Legajos, Calendario de Turnos y Fichajes'}
             </h3>
             <p className="text-xs text-[#6F6860] mt-0.5">
-              Editá legajos, campos personalizados, colores por local, turnos mensuales en calendario, vacaciones y control de llegada con GPS.
+              {schedulesOnly
+                ? 'Asigná y editá los horarios semanales, turnos cortados, sucursales y francos de los colaboradores.'
+                : 'Editá legajos, campos personalizados, colores por local, turnos mensuales en calendario, vacaciones y control de llegada con GPS.'}
             </p>
           </div>
         </div>
@@ -691,10 +703,12 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
             <span className="text-[#6F6860]">Personal: </span>
             <strong className="text-[#18231C] tabular-nums">{mergedRoster.length}</strong>
           </div>
-          <div className="px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs">
-            <span className="text-[#6F6860]">Fichajes hoy: </span>
-            <strong className="text-emerald-700 tabular-nums">{todayCheckInsCount}</strong>
-          </div>
+          {!schedulesOnly && (
+            <div className="px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs">
+              <span className="text-[#6F6860]">Fichajes hoy: </span>
+              <strong className="text-emerald-700 tabular-nums">{todayCheckInsCount}</strong>
+            </div>
+          )}
           <div className="px-3 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs">
             <span className="text-[#6F6860]">En vacaciones: </span>
             <strong className="text-amber-700 tabular-nums">{activeVacationsCount}</strong>
@@ -712,18 +726,20 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
         <div className="px-4 pt-3 border-b border-[#DCD4C9] flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-[#FAF8F5]">
           <div className="flex flex-wrap items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => setSubTab('legajos')}
-              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                subTab === 'legajos'
-                  ? 'border-[#B9522F] text-[#18231C] bg-white'
-                  : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Legajos ({mergedRoster.length})</span>
-            </button>
+            {!schedulesOnly && (
+              <button
+                type="button"
+                onClick={() => setSubTab('legajos')}
+                className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                  subTab === 'legajos'
+                    ? 'border-[#B9522F] text-[#18231C] bg-white'
+                    : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Legajos ({mergedRoster.length})</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSubTab('calendar')}
@@ -736,31 +752,35 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
               <Calendar className="w-3.5 h-3.5" />
               <span>Calendario Turnos</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('vacations')}
-              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                subTab === 'vacations'
-                  ? 'border-[#B9522F] text-[#18231C] bg-white'
-                  : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
-              }`}
-            >
-              <Palmtree className="w-3.5 h-3.5" />
-              <span>Vacaciones ({allVacations.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('checkins')}
-              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                subTab === 'checkins'
-                  ? 'border-[#B9522F] text-[#18231C] bg-white'
-                  : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
-              }`}
-            >
-              <MapPin className="w-3.5 h-3.5" />
-              <span>Fichajes GPS ({checkIns.length})</span>
-            </button>
-            {isStrictAdmin && (
+            {!schedulesOnly && (
+              <button
+                type="button"
+                onClick={() => setSubTab('vacations')}
+                className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                  subTab === 'vacations'
+                    ? 'border-[#B9522F] text-[#18231C] bg-white'
+                    : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <Palmtree className="w-3.5 h-3.5" />
+                <span>Vacaciones ({allVacations.length})</span>
+              </button>
+            )}
+            {!schedulesOnly && (
+              <button
+                type="button"
+                onClick={() => setSubTab('checkins')}
+                className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                  subTab === 'checkins'
+                    ? 'border-[#B9522F] text-[#18231C] bg-white'
+                    : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Fichajes GPS ({checkIns.length})</span>
+              </button>
+            )}
+            {!schedulesOnly && isStrictAdmin && (
               <button
                 type="button"
                 onClick={() => setSubTab('payroll')}
@@ -774,18 +794,20 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                 <span>Sueldos y Recibos</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setSubTab('settings')}
-              className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                subTab === 'settings'
-                  ? 'border-[#B9522F] text-[#18231C] bg-white'
-                  : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              <span>Campos & Colores</span>
-            </button>
+            {!schedulesOnly && (
+              <button
+                type="button"
+                onClick={() => setSubTab('settings')}
+                className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                  subTab === 'settings'
+                    ? 'border-[#B9522F] text-[#18231C] bg-white'
+                    : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Campos & Colores</span>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pb-2.5">

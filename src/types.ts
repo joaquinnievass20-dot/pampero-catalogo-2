@@ -2167,13 +2167,22 @@ export type QuoteSizeMatrixType = 'letters' | 'pants' | 'kids' | 'footwear' | 'g
 
 export type PriceQuotePriceMode =
   | 'auto_escala'
+  | 'auto_menos_5'
+  | 'auto_menos_10'
+  | 'auto_menos_15'
+  | 'auto_menos_pct'
+  | 'lista_final'
+  | 'lista_menos_5'
+  | 'lista_menos_10'
+  | 'lista_menos_15'
+  | 'lista_menos_20'
+  | 'lista_menos_pct'
+  | 'lista_menos_iva'
+  | 'lista_menos_10_iva'
   | 'empresa_mas_10'
   | 'empresa_mas_5'
   | 'empresa_base'
   | 'empresa_mas_pct'
-  | 'lista_menos_iva'
-  | 'lista_menos_10_iva'
-  | 'lista_final'
   | 'manual';
 
 export interface PriceQuoteLineItem {
@@ -2307,6 +2316,7 @@ export interface PricingModuleConfig {
   sectorOrder?: string[];
   hiddenSectors?: string[];
   hiddenColumns?: PriceListColumnKey[];
+  columnLabels?: Partial<Record<PriceListColumnKey, string>>;
   syncPriceColumn?: SyncablePriceColumnKey;
   appearance: PricingModuleAppearanceConfig;
   updatedAt?: string;

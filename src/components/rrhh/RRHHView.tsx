@@ -15,7 +15,8 @@ import {
   subscribeToRRHHConfig,
   subscribeToRRHHLegajos,
 } from '../../services/firebase';
-import { canManageRRHH, hasAdminPanelAccess } from '../../utils/permissions';
+import { canManageRRHH, canManageRRHHSchedules, hasAdminPanelAccess } from '../../utils/permissions';
+import { useIndividualCollaborators } from '../../utils/staffHelpers';
 import { PamperoLogo } from '../PamperoLogo';
 import { isColorDark } from '../../context/ThemeContext';
 import { applyOrderedFilter } from '../../utils/customOrderHelpers';
@@ -37,6 +38,7 @@ import {
 } from '../../utils/rrhhBranches';
 import {
   ArrowLeft,
+  Calendar,
   CheckCircle2,
   ChevronRight,
   ExternalLink,
@@ -60,6 +62,7 @@ import {
   DollarSign,
 } from 'lucide-react';
 import { RRHHPayrollTab } from './RRHHPayrollTab';
+import { AdminRRHHTab } from '../admin/AdminRRHHTab';
 
 interface RRHHViewProps {
   userSession: UserSession;
@@ -104,18 +107,27 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   onClose,
   onOpenAdminPanel,
 }) => {
+  const { employees, activeOperator } = useIndividualCollaborators();
   const isAdmin = userSession.role === 'admin';
   const isEmployee = userSession.role === 'employee';
   const canUsePersonalRRHH = isAdmin || isEmployee;
+  const canEditTeamSchedules = useMemo(
+    () => canManageRRHHSchedules(userSession, activeOperator, employees),
+    [userSession, activeOperator, employees]
+  );
   const canOpenAdminRRHH =
     canManageRRHH(userSession) && hasAdminPanelAccess(userSession) && Boolean(onOpenAdminPanel);
 
-  const [activeSection, setActiveSection] = useState<'checkin' | 'my_legajo' | 'payroll'>('checkin');
+  const [activeSection, setActiveSection] = useState<
+    'checkin' | 'my_legajo' | 'team_schedules' | 'payroll'
+  >('checkin');
   useEffect(() => {
     if (!isAdmin && activeSection === 'payroll') {
       setActiveSection('checkin');
+    } else if (!canEditTeamSchedules && activeSection === 'team_schedules') {
+      setActiveSection('checkin');
     }
-  }, [isAdmin, activeSection]);
+  }, [isAdmin, canEditTeamSchedules, activeSection]);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
 
@@ -560,13 +572,23 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
 
   const st = theme?.siteTexts;
   const rawRrhhSections: Array<{
-    key: 'checkin' | 'my_legajo' | 'payroll';
+    key: 'checkin' | 'my_legajo' | 'team_schedules' | 'payroll';
     label: string;
     category: string;
     icon: any;
   }> = [
     { key: 'checkin', label: st?.rrhhFichajeTabText || 'Fichaje Entrada / Salida', category: 'Asistencia & GPS', icon: Navigation },
     { key: 'my_legajo', label: st?.rrhhLegajoTabText || 'Mi Legajo, Calendario y Vacaciones', category: 'Legajo Personal', icon: FileText },
+    ...(canEditTeamSchedules
+      ? [
+          {
+            key: 'team_schedules' as const,
+            label: 'Horarios del Equipo',
+            category: 'Turnos · Encargado / RRHH',
+            icon: Calendar,
+          },
+        ]
+      : []),
     ...(isAdmin
       ? [
           {
@@ -1545,6 +1567,16 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               </div>
             </div>
           </div>
+        )}
+
+        {activeSection === 'team_schedules' && canEditTeamSchedules && (
+          <AdminRRHHTab
+            userSession={userSession}
+            branches={branches}
+            embeddedInHub
+            initialSubTab="calendar"
+            schedulesOnly={!isAdmin && !canManageRRHH(userSession)}
+          />
         )}
 
         {activeSection === 'payroll' && isAdmin && (

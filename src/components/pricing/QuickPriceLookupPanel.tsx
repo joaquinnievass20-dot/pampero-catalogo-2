@@ -11,6 +11,7 @@ import {
   resolveSyncPriceColumn,
   SYNCABLE_PRICE_COLUMNS,
 } from '../../utils/pricingSyncColumn';
+import { resolvePriceColumnLabel } from '../../utils/priceListInlineHelpers';
 import {
   DEFAULT_MAX_QUICK_HISTORY,
   pushQuickPriceHistory,
@@ -72,6 +73,12 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
   const appearance = config.appearance;
   const syncPriceColumn = resolveSyncPriceColumn(config);
   const syncColMeta = getSyncPriceColumnMeta(syncPriceColumn);
+  const syncedPriceLabel = resolvePriceColumnLabel(
+    syncPriceColumn,
+    syncColMeta.label,
+    config.columnLabels,
+    syncPriceColumn
+  );
 
   useEffect(() => {
     try {
@@ -149,7 +156,7 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
 
   const handleCopyPrice = async (item: PriceListItem) => {
     const syncedPrice = getSyncedItemPrice(item, syncPriceColumn);
-    const text = `${item.code} - ${item.name} · ${syncColMeta.label}: ${formatArs(syncedPrice)}`;
+    const text = `${item.code} - ${item.name} · ${syncedPriceLabel}: ${formatArs(syncedPrice)}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(item.id);
@@ -258,7 +265,7 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                           {formatArs(getSyncedItemPrice(item, syncPriceColumn))}
                         </span>
                         <span className="text-[9px] uppercase font-black text-emerald-800">
-                          {syncColMeta.shortLabel} · Sync
+                          {syncedPriceLabel}
                         </span>
                       </div>
                     </button>
@@ -338,21 +345,26 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                       key={col.key}
                       className={
                         isSynced
-                          ? 'p-3.5 bg-emerald-50 border-2 border-emerald-500 rounded-xs'
+                          ? 'p-3.5 bg-[#FAF8F5] border-2 border-[#FDB813] rounded-xs'
                           : 'p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs'
                       }
                     >
                       <div className="flex items-center justify-between gap-1.5">
                         <span
                           className={`text-[10px] font-black uppercase tracking-wider block ${
-                            isSynced ? 'text-emerald-950' : 'text-[#6F6860]'
+                            isSynced ? 'text-[#18231C]' : 'text-[#6F6860]'
                           }`}
                         >
-                          {col.label}
+                          {resolvePriceColumnLabel(
+                            col.key,
+                            col.label,
+                            config.columnLabels,
+                            syncPriceColumn
+                          )}
                         </span>
                         {isSynced && (
-                          <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-emerald-700 text-white">
-                            Sincronizada
+                          <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C]">
+                            Catálogo
                           </span>
                         )}
                       </div>
@@ -466,7 +478,7 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                         {formatArs(displaySyncedPrice)}
                       </span>
                       <span className="text-[9px] uppercase font-bold text-emerald-800">
-                        {syncColMeta.shortLabel}
+                        {syncedPriceLabel}
                       </span>
                     </div>
                     <button

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CRMContactRecord,
+  CRMExpense,
   CRMOrder,
+  ExpenseInvoiceRecord,
   PriceListItem,
   PriceQuoteLineItem,
   PriceQuotePriceMode,
@@ -11,6 +13,7 @@ import {
   PricingModuleConfig,
   Product,
   QuoteSizeMatrixType,
+  SyncablePriceColumnKey,
   UserSession,
 } from '../../types';
 import {
@@ -26,9 +29,23 @@ import {
   recalculateQuoteTotals,
   resolveQuoteUnitPrice,
 } from '../../utils/pricingEngine';
+import {
+  getSyncedItemPrice,
+  resolveSyncPriceColumn,
+} from '../../utils/pricingSyncColumn';
+import {
+  collectEffectiveCostEntries,
+  ProductDirectCostResolution,
+  resolveAdditiveProductDirectCosts,
+} from '../../utils/directCostingEngine';
 import { canApprovePriceQuotes } from '../../utils/permissions';
 import { savePriceQuote, deletePriceQuote, savePricingModuleConfig } from '../../services/pricingFirebase';
-import { saveCRMOrder, subscribeToCRMOrders } from '../../services/firebase';
+import {
+  saveCRMOrder,
+  subscribeToCRMExpenses,
+  subscribeToCRMOrders,
+  subscribeToExpenseInvoices,
+} from '../../services/firebase';
 import {
   ensureBranchOperatorSession,
   resolveActorDisplayName,
@@ -88,17 +105,84 @@ interface PricingQuotesTabProps {
 const PRICE_MODE_OPTIONS: Array<{ value: PriceQuotePriceMode; label: string; hint: string }> = [
   {
     value: 'auto_escala',
-    label: 'Automático por Escala (F18)',
-    hint: '<10u Público · 10-50u Emp+10% · 51-119u Emp+5% · ≥120u Emp Base (VTV/Niños/Acc: +36% / +15%)',
+    label: 'Automático por Escala (Google Sheets)',
+    hint: '<10u Precio Lista · 10-50u Emp+10% · 51-119u Emp+5% · ≥120u Emp Base (VTV/Niños/Acc: +36% / +15%)',
+  },
+  {
+    value: 'auto_menos_5',
+    label: 'Automático -5%',
+    hint: 'Escala automática de Google Sheets con 5% de descuento adicional',
+  },
+  {
+    value: 'auto_menos_10',
+    label: 'Automático -10%',
+    hint: 'Escala automática de Google Sheets con 10% de descuento adicional',
+  },
+  {
+    value: 'auto_menos_15',
+    label: 'Automático -15%',
+    hint: 'Escala automática de Google Sheets con 15% de descuento adicional',
+  },
+  {
+    value: 'auto_menos_pct',
+    label: 'Automático - % Personalizado',
+    hint: 'Aplica un descuento porcentual libre sobre la escala automática',
+  },
+  {
+    value: 'lista_final',
+    label: 'Precio Lista (Directo)',
+    hint: 'Usa el Precio Lista sincronizado con Catálogo y Buscador sin descuento',
+  },
+  {
+    value: 'lista_menos_5',
+    label: 'Precio Lista -5%',
+    hint: 'Precio Lista sincronizado con 5% de descuento',
+  },
+  {
+    value: 'lista_menos_10',
+    label: 'Precio Lista -10%',
+    hint: 'Precio Lista sincronizado con 10% de descuento',
+  },
+  {
+    value: 'lista_menos_15',
+    label: 'Precio Lista -15%',
+    hint: 'Precio Lista sincronizado con 15% de descuento',
+  },
+  {
+    value: 'lista_menos_20',
+    label: 'Precio Lista -20%',
+    hint: 'Precio Lista sincronizado con 20% de descuento',
+  },
+  {
+    value: 'lista_menos_pct',
+    label: 'Precio Lista - % Personalizado',
+    hint: 'Descuento porcentual libre sobre Precio Lista',
+  },
+  {
+    value: 'lista_menos_iva',
+    label: 'Precio Lista - IVA (/ 1.21)',
+    hint: 'Toma Precio Lista y descuenta IVA 21%',
+  },
+  {
+    value: 'lista_menos_10_iva',
+    label: 'Precio Lista - 10% - IVA',
+    hint: 'Precio Lista con 10% descuento neto sin IVA',
   },
   { value: 'empresa_mas_10', label: 'Empresa +10% (s/IVA)', hint: 'Fuerza EMP S/IVA + 10% en todos los renglones' },
   { value: 'empresa_mas_5', label: 'Empresa +5% (s/IVA)', hint: 'Fuerza EMP S/IVA + 5% en todos los renglones' },
   { value: 'empresa_base', label: 'Empresa Base ≥120u (s/IVA)', hint: 'Fuerza EMP S/IVA directo' },
   { value: 'empresa_mas_pct', label: 'Empresa + % Personalizado', hint: 'Ajuste porcentual libre sobre EMP S/IVA' },
-  { value: 'lista_menos_iva', label: 'Lista - IVA (/ 1.21)', hint: 'Toma Precio Lista y descuenta IVA 21%' },
-  { value: 'lista_menos_10_iva', label: 'Lista - 10% - IVA', hint: 'Precio Lista con 10% descuento neto sin IVA' },
-  { value: 'lista_final', label: 'Precio Lista Directo', hint: 'Usa Precio Lista directo por unidad' },
   { value: 'manual', label: 'Edición Manual por Ítem', hint: 'Permite fijar manualmente el precio unitario de cada línea' },
+];
+
+const QUICK_TARIFF_PRESETS: Array<{ value: PriceQuotePriceMode; shortLabel: string }> = [
+  { value: 'auto_escala', shortLabel: 'Automático' },
+  { value: 'auto_menos_5', shortLabel: 'Auto -5%' },
+  { value: 'auto_menos_10', shortLabel: 'Auto -10%' },
+  { value: 'lista_final', shortLabel: 'Precio Lista' },
+  { value: 'lista_menos_5', shortLabel: 'Lista -5%' },
+  { value: 'lista_menos_10', shortLabel: 'Lista -10%' },
+  { value: 'lista_menos_15', shortLabel: 'Lista -15%' },
 ];
 
 const STATUS_LABEL_MAP: Record<PriceQuoteStatus, { label: string; cls: string }> = {
@@ -139,10 +223,14 @@ const formatShortDateTime = (iso?: string): string => {
 
 interface QuoteControlLineAudit {
   line: PriceQuoteLineItem;
+  precioListaUnit: number;
+  diffVsListaPct: number | null;
   expectedScaleUnit: number;
   diffVsScaleAmt: number;
   diffVsScalePct: number;
   diffVsEmpBasePct: number | null;
+  baseCost: number | null;
+  directCostUnit: number;
   realCost: number | null;
   grossMarginPct: number | null;
   markupOverCostPct: number | null;
@@ -174,19 +262,25 @@ interface QuoteControlAudit {
 function analyzeQuoteForControl(
   q: PriceQuoteRecord,
   priceItems: PriceListItem[],
-  sectorRules: PricingModuleConfig['sectorRules']
+  sectorRules: PricingModuleConfig['sectorRules'],
+  syncPriceColumn: SyncablePriceColumnKey,
+  directCostByItemId: Record<string, ProductDirectCostResolution> = {}
 ): QuoteControlAudit {
   const calc = recalculateQuoteTotals(q, sectorRules);
   const modeMeta = PRICE_MODE_OPTIONS.find((m) => m.value === calc.priceMode);
   const modeLabel =
     calc.priceMode === 'empresa_mas_pct'
       ? `Empresa ${Number(calc.customPricePct ?? 0) >= 0 ? '+' : ''}${Number(calc.customPricePct ?? 0)}% (s/IVA)`
-      : modeMeta?.label || calc.priceMode;
+      : calc.priceMode === 'lista_menos_pct'
+        ? `Precio Lista -${Number(calc.customPricePct ?? 0)}%`
+        : calc.priceMode === 'auto_menos_pct'
+          ? `Automático -${Number(calc.customPricePct ?? 0)}%`
+          : modeMeta?.label || calc.priceMode;
 
   const u = calc.totalUnits;
   const expectedScaleLabel =
     u < 10
-      ? `<10 u. · Minorista s/IVA`
+      ? `<10 u. · Precio Lista`
       : u <= 20
         ? `10–20 u. · Emp+10% (VTV/Niños/Acc: +36%)`
         : u <= 50
@@ -213,14 +307,32 @@ function analyzeQuoteForControl(
   let belowCostCount = 0;
 
   const lines: QuoteControlLineAudit[] = calc.items.map((line) => {
+    const matchedPi =
+      (line.priceItemId ? byId.get(line.priceItemId) : undefined) ||
+      byCode.get(String(line.code || '').trim().toUpperCase());
+
+    const liveSyncedLista = matchedPi
+      ? getSyncedItemPrice(matchedPi, syncPriceColumn) || Number(matchedPi.lista || 0)
+      : 0;
+    const precioListaUnit = Math.round(
+      liveSyncedLista > 0 ? liveSyncedLista : Number(line.baseLista || 0)
+    );
+
+    const lineForScale =
+      precioListaUnit > 0 && precioListaUnit !== line.baseLista
+        ? { ...line, baseLista: precioListaUnit }
+        : line;
+
     const expectedScaleUnit = resolveQuoteUnitPrice(
-      line,
+      lineForScale,
       calc.totalUnits,
       'auto_escala',
       0,
       sectorRules
     );
     const quotedUnit = Number(line.unitPrice || 0);
+    const diffVsListaPct =
+      precioListaUnit > 0 ? ((quotedUnit - precioListaUnit) / precioListaUnit) * 100 : null;
     const diffVsScaleAmt = quotedUnit - expectedScaleUnit;
     const diffVsScalePct =
       expectedScaleUnit > 0 ? ((quotedUnit - expectedScaleUnit) / expectedScaleUnit) * 100 : 0;
@@ -229,10 +341,12 @@ function analyzeQuoteForControl(
         ? ((quotedUnit - line.baseEmpSinIva) / line.baseEmpSinIva) * 100
         : null;
 
-    const matchedPi =
-      (line.priceItemId ? byId.get(line.priceItemId) : undefined) ||
-      byCode.get(String(line.code || '').trim().toUpperCase());
-    const realCost = matchedPi && Number(matchedPi.costo || 0) > 0 ? Number(matchedPi.costo) : null;
+    const baseCost =
+      matchedPi && Number(matchedPi.costo || 0) > 0 ? Math.round(Number(matchedPi.costo)) : null;
+    const directCostUnit = matchedPi
+      ? Math.round(Number(directCostByItemId[matchedPi.id]?.totalDirectUnitCost || 0))
+      : 0;
+    const realCost = baseCost !== null ? Math.round(baseCost + directCostUnit) : null;
 
     const grossMarginPct =
       realCost !== null && quotedUnit > 0 ? ((quotedUnit - realCost) / quotedUnit) * 100 : null;
@@ -257,10 +371,14 @@ function analyzeQuoteForControl(
 
     return {
       line,
+      precioListaUnit,
+      diffVsListaPct,
       expectedScaleUnit,
       diffVsScaleAmt,
       diffVsScalePct,
       diffVsEmpBasePct,
+      baseCost,
+      directCostUnit,
       realCost,
       grossMarginPct,
       markupOverCostPct,
@@ -485,6 +603,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   // Live CRM orders for attaching printed quotation directly to a Seguimiento Empresas ficha
   const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
   const [selectedTargetCrmOrderId, setSelectedTargetCrmOrderId] = useState<string>('NEW');
+  const [crmExpenses, setCrmExpenses] = useState<CRMExpense[]>([]);
+  const [expenseInvoices, setExpenseInvoices] = useState<ExpenseInvoiceRecord[]>([]);
 
   useEffect(() => {
     const unsub = subscribeToCRMOrders((list) => {
@@ -492,8 +612,28 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         list.filter((o) => !o.deletedFromCRM && !o.archivedToHistory && o.clientType !== 'consumidor_final')
       );
     });
-    return () => unsub();
+    const unsubExp = subscribeToCRMExpenses((list) => setCrmExpenses(list));
+    const unsubInv = subscribeToExpenseInvoices((list) => setExpenseInvoices(list));
+    return () => {
+      unsub();
+      unsubExp();
+      unsubInv();
+    };
   }, []);
+
+  const syncPriceColumn = useMemo(() => resolveSyncPriceColumn(config), [config]);
+
+  const directCostByItemId = useMemo(() => {
+    if (!isApprover || (crmExpenses.length === 0 && expenseInvoices.length === 0)) {
+      return {} as Record<string, ProductDirectCostResolution>;
+    }
+    const { directEntries } = collectEffectiveCostEntries(crmExpenses, expenseInvoices, {
+      periodFilter: 'all',
+      branchFilter: 'todas',
+    });
+    if (directEntries.length === 0) return {} as Record<string, ProductDirectCostResolution>;
+    return resolveAdditiveProductDirectCosts(priceItems, directEntries, 'weighted_avg');
+  }, [isApprover, crmExpenses, expenseInvoices, priceItems]);
 
   const appearance = config.appearance;
 
@@ -510,8 +650,15 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const isQuoteApproved = isQuoteStatusApproved(calculatedQuote.status);
 
   const builderAudit = useMemo(
-    () => analyzeQuoteForControl(calculatedQuote, priceItems, config.sectorRules),
-    [calculatedQuote, priceItems, config.sectorRules]
+    () =>
+      analyzeQuoteForControl(
+        calculatedQuote,
+        priceItems,
+        config.sectorRules,
+        syncPriceColumn,
+        directCostByItemId
+      ),
+    [calculatedQuote, priceItems, config.sectorRules, syncPriceColumn, directCostByItemId]
   );
 
   const approvalsList = useMemo(() => {
@@ -532,9 +679,15 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const selectedControlAudit = useMemo(
     () =>
       selectedControlQuote
-        ? analyzeQuoteForControl(selectedControlQuote, priceItems, config.sectorRules)
+        ? analyzeQuoteForControl(
+            selectedControlQuote,
+            priceItems,
+            config.sectorRules,
+            syncPriceColumn,
+            directCostByItemId
+          )
         : null,
-    [selectedControlQuote, priceItems, config.sectorRules]
+    [selectedControlQuote, priceItems, config.sectorRules, syncPriceColumn, directCostByItemId]
   );
 
   useEffect(() => {
@@ -574,6 +727,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         const ck = `${it.code.toUpperCase()}::${it.sector}`;
         if (!seenCodes.has(ck)) {
           seenCodes.add(ck);
+          const syncedLista = getSyncedItemPrice(it, syncPriceColumn) || Number(it.lista || 0);
           results.push({
             key: it.id,
             priceItemId: it.id,
@@ -583,7 +737,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             sectorCode: it.sectorCode,
             baseEmpSinIva: Number(it.empSinIva || 0),
             basePublico: Number(it.publico || 0),
-            baseLista: Number(it.promoLista || it.lista || 0),
+            baseLista: Number(it.promoLista || syncedLista || 0),
             source: 'lista',
           });
         }
@@ -618,7 +772,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     });
 
     return results.slice(0, 18);
-  }, [itemSearch, priceItems, products, config.sectorRules]);
+  }, [itemSearch, priceItems, products, config.sectorRules, syncPriceColumn]);
 
   const companyContacts = useMemo(() => {
     const q = clientSearch.trim().toLowerCase();
@@ -680,15 +834,37 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   const activeScaleBadge = useMemo(() => {
     const u = calculatedQuote.totalUnits;
-    if (quote.priceMode !== 'auto_escala') {
+    const isAutoMode =
+      quote.priceMode === 'auto_escala' ||
+      quote.priceMode === 'auto_menos_5' ||
+      quote.priceMode === 'auto_menos_10' ||
+      quote.priceMode === 'auto_menos_15' ||
+      quote.priceMode === 'auto_menos_pct';
+    if (!isAutoMode) {
+      if (quote.priceMode === 'lista_menos_pct') {
+        return `Precio Lista -${Number(quote.customPricePct ?? 0)}%`;
+      }
+      if (quote.priceMode === 'empresa_mas_pct') {
+        return `Empresa ${Number(quote.customPricePct ?? 0) >= 0 ? '+' : ''}${Number(quote.customPricePct ?? 0)}% (s/IVA)`;
+      }
       return PRICE_MODE_OPTIONS.find((m) => m.value === quote.priceMode)?.label || quote.priceMode;
     }
-    if (u < 10) return `${u} u. (<10) · Tarifa Minorista s/IVA`;
-    if (u <= 20) return `${u} u. · Escala 10-50 (Rubros 1,2,5,6: Emp+10% | VTV/Niños/Acc: Emp+36%)`;
-    if (u <= 50) return `${u} u. · Escala 10-50 (Rubros 1,2,5,6: Emp+10% | VTV/Niños/Acc: Emp+15%)`;
-    if (u <= 119) return `${u} u. · Escala 51-119 (Rubros 1,2,5,6: Emp+5% | VTV/Niños/Acc: Emp+15%)`;
-    return `${u} u. (≥120) · Escala Mayor Corporativa (Empresa Base)`;
-  }, [calculatedQuote.totalUnits, quote.priceMode]);
+    const suffix =
+      quote.priceMode === 'auto_menos_5'
+        ? ' · Desc. -5%'
+        : quote.priceMode === 'auto_menos_10'
+          ? ' · Desc. -10%'
+          : quote.priceMode === 'auto_menos_15'
+            ? ' · Desc. -15%'
+            : quote.priceMode === 'auto_menos_pct'
+              ? ` · Desc. -${Number(quote.customPricePct ?? 0)}%`
+              : '';
+    if (u < 10) return `${u} u. (<10) · Precio Lista (Catálogo)${suffix}`;
+    if (u <= 20) return `${u} u. · Escala 10-50 (Rubros 1,2,5,6: Emp+10% | VTV/Niños/Acc: Emp+36%)${suffix}`;
+    if (u <= 50) return `${u} u. · Escala 10-50 (Rubros 1,2,5,6: Emp+10% | VTV/Niños/Acc: Emp+15%)${suffix}`;
+    if (u <= 119) return `${u} u. · Escala 51-119 (Rubros 1,2,5,6: Emp+5% | VTV/Niños/Acc: Emp+15%)${suffix}`;
+    return `${u} u. (≥120) · Escala Mayor Corporativa (Empresa Base)${suffix}`;
+  }, [calculatedQuote.totalUnits, quote.priceMode, quote.customPricePct]);
 
   const matchedCompanyLogoSpec = useMemo(() => {
     const norm = (quote.companyName || '').trim().toLowerCase();
@@ -1601,7 +1777,13 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 className="lg:col-span-4 rounded-xs border overflow-hidden divide-y divide-[#DCD4C9]"
               >
                 {approvalsList.map((item) => {
-                  const quickAudit = analyzeQuoteForControl(item, priceItems, config.sectorRules);
+                  const quickAudit = analyzeQuoteForControl(
+                    item,
+                    priceItems,
+                    config.sectorRules,
+                    syncPriceColumn,
+                    directCostByItemId
+                  );
                   const isSelected = selectedControlQuote?.id === item.id;
                   const stMeta = STATUS_LABEL_MAP[item.status] || STATUS_LABEL_MAP.borrador;
                   const hasHighAlert = quickAudit.alerts.some((a) => a.severity === 'high');
@@ -1852,9 +2034,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         <tr>
                           <th className="py-2 px-2.5">Artículo</th>
                           <th className="py-2 px-2 text-right">Cant.</th>
-                          <th className="py-2 px-2 text-right">Cotizado</th>
+                          <th className="py-2 px-2 text-right">Precio Cotizado</th>
+                          <th className="py-2 px-2 text-right bg-[#FDB813] text-[#18231C]">Precio Lista</th>
                           <th className="py-2 px-2 text-right">Escala Auto</th>
-                          <th className="py-2 px-2 text-right">vs Escala</th>
                           {isApprover && <th className="py-2 px-2 text-right">Costo / Margen</th>}
                           <th className="py-2 px-2 text-right">Logo</th>
                           <th className="py-2 px-2.5 text-right">Subtotal</th>
@@ -1883,24 +2065,31 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               {row.line.quantity}
                             </td>
                             <td className="py-2 px-2 text-right font-mono font-black text-[#18231C] tabular-nums">
-                              {formatArs(row.line.unitPrice)}
+                              <div>{formatArs(row.line.unitPrice)}</div>
+                              {row.diffVsListaPct !== null && (
+                                <div className="text-[10px] font-bold text-[#6F6860]">
+                                  {row.diffVsListaPct >= 0 ? '+' : ''}
+                                  {row.diffVsListaPct.toFixed(1)}% vs Lista
+                                </div>
+                              )}
                             </td>
-                            <td className="py-2 px-2 text-right font-mono text-[#6F6860] tabular-nums">
-                              {formatArs(row.expectedScaleUnit)}
+                            <td className="py-2 px-2 text-right font-mono font-bold text-[#18231C] tabular-nums">
+                              {row.precioListaUnit > 0 ? formatArs(row.precioListaUnit) : '—'}
                             </td>
-                            <td className="py-2 px-2 text-right font-mono font-bold tabular-nums">
-                              <span
-                                className={
+                            <td className="py-2 px-2 text-right font-mono tabular-nums">
+                              <div className="text-[#6F6860]">{formatArs(row.expectedScaleUnit)}</div>
+                              <div
+                                className={`text-[10px] font-bold ${
                                   row.isBelowScale
                                     ? 'text-red-700'
                                     : row.diffVsScalePct > 0.5
                                       ? 'text-emerald-700'
                                       : 'text-[#6F6860]'
-                                }
+                                }`}
                               >
                                 {row.diffVsScalePct >= 0 ? '+' : ''}
                                 {row.diffVsScalePct.toFixed(1)}%
-                              </span>
+                              </div>
                             </td>
                             {isApprover && (
                               <td className="py-2 px-2 text-right font-mono tabular-nums">
@@ -1909,6 +2098,14 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                     <div className="text-[11px] font-bold text-[#18231C]">
                                       {formatArs(row.realCost)}
                                     </div>
+                                    {row.directCostUnit > 0 && row.baseCost !== null && (
+                                      <div
+                                        className="text-[9px] text-[#6F6860]"
+                                        title={`Costo base ${formatArs(row.baseCost)} + costos directos prorrateados ${formatArs(row.directCostUnit)}`}
+                                      >
+                                        Base {formatArs(row.baseCost)} + {formatArs(row.directCostUnit)}
+                                      </div>
+                                    )}
                                     <div
                                       className={`text-[10px] font-black ${
                                         row.isBelowCost
@@ -2465,10 +2662,42 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 </div>
               </div>
 
-              {quote.priceMode === 'empresa_mas_pct' && (
+              {/* Accesos rápidos de tarifa desde Automático y Precio Lista */}
+              <div className="flex flex-wrap items-center gap-1">
+                {QUICK_TARIFF_PRESETS.map((preset) => {
+                  const isActive = quote.priceMode === preset.value;
+                  return (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      onClick={() =>
+                        updateQuoteCommercial((p) => ({
+                          ...p,
+                          priceMode: preset.value,
+                        }))
+                      }
+                      className={`px-2 py-1 rounded-xs text-[10px] font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                          : 'bg-[#FAF8F5] text-[#4A453F] border-[#DCD4C9] hover:bg-[#ECE5DC] hover:text-[#18231C]'
+                      }`}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(quote.priceMode === 'empresa_mas_pct' ||
+                quote.priceMode === 'lista_menos_pct' ||
+                quote.priceMode === 'auto_menos_pct') && (
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                    Porcentaje sobre EMP S/IVA (%)
+                    {quote.priceMode === 'lista_menos_pct'
+                      ? 'Descuento sobre Precio Lista (%)'
+                      : quote.priceMode === 'auto_menos_pct'
+                        ? 'Descuento sobre Automático (%)'
+                        : 'Porcentaje sobre EMP S/IVA (%)'}
                   </label>
                   <input
                     type="number"
@@ -2687,8 +2916,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           </div>
                         </div>
                         <div className="text-right shrink-0 font-mono text-[11px] tabular-nums">
-                          <span className="font-bold text-[#18231C]">Emp: {formatArs(entry.baseEmpSinIva)}</span>
-                          <span className="text-[#6F6860] ml-2">Lista: {formatArs(entry.baseLista)}</span>
+                          <span className="font-bold text-[#18231C]">Precio Lista: {formatArs(entry.baseLista)}</span>
+                          <span className="text-[#6F6860] ml-2">Emp s/IVA: {formatArs(entry.baseEmpSinIva)}</span>
                         </div>
                       </button>
                     ))}

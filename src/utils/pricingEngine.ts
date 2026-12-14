@@ -67,7 +67,7 @@ export const DEFAULT_SECTOR_RULES: Record<PriceSectorKey, PricingSectorRule> = {
     publicoMult: 2.1,
     listaMode: 'costo_mult',
     listaMult: 1.936, // 1.6 * 1.21
-    lista1Recargo: 0.08,
+    lista1Recargo: 0, // En Google Sheets 1-INDUSTRIA!L2 = 0 (Lista 1 = Lista)
     scaleRuleType: 'A',
   },
   '2-RURAL': {
@@ -596,8 +596,18 @@ export function recalculatePriceListItem(
 }
 
 /**
- * Resuelve el precio unitario neto (sin IVA) en el Cotizador replicando la fórmula F18
- * de la hoja `ORIGINAL (NO ELIMINAR)` + los modos de tarifa de `COT. ORIGINAL`.
+ * Resuelve el precio unitario en el Cotizador replicando exactamente la fórmula F18
+ * de la hoja `ORIGINAL (NO ELIMINAR)` de Google Sheets + los modos rápidos desde Precio Lista y Escala Automática.
+ *
+ * Fórmula F18 verificada en planilla Google Sheets:
+ * - Si total unidades < 10 -> AG18 (Precio Lista sincronizado / LISTA 1)
+ * - Si Rubro es 1 (Industria), 2 (Rural), 5 (Calzado) o 6 (EPP):
+ *     10..50 u. -> EMP S/IVA * 1.10
+ *     51..119 u. -> EMP S/IVA * 1.05
+ *     >= 120 u. -> EMP S/IVA
+ * - Si Rubro es 3 (VTV), 4 (Niños) o 7 (Accesorios):
+ *     10..20 u. -> EMP S/IVA * 1.36
+ *     >= 21 u. -> EMP S/IVA * 1.15
  */
 export function resolveQuoteUnitPrice(
   line: {
@@ -620,8 +630,91 @@ export function resolveQuoteUnitPrice(
   const empSinIva = Number(line.baseEmpSinIva || 0);
   const lista = Number(line.baseLista || 0);
   const publico = Number(line.basePublico || 0);
-  const retailNet = publico > 0 ? publico : lista > 0 ? Math.round(lista / 1.21) : Math.round(empSinIva * 1.45);
+  const precioLista =
+    lista > 0 ? lista : publico > 0 ? publico : Math.round(empSinIva * 1.45);
+  const retailNet =
+    publico > 0
+      ? publico
+      : lista > 0
+        ? Math.round(lista / 1.21)
+        : Math.round(empSinIva * 1.45);
 
+  const computeAutoScale = (): number => {
+    // < 10 unidades -> AG18 en Google Sheets (Precio Lista sincronizado)
+    if (totalUnits < 10) {
+      return Math.round(precioLista);
+    }
+
+    const rule = sectorRules?.[line.sector] || DEFAULT_SECTOR_RULES[line.sector];
+    const isRuleA =
+      rule?.scaleRuleType === 'A' ||
+      line.sectorCode === 1 ||
+      line.sectorCode === 2 ||
+      line.sectorCode === 5 ||
+      line.sectorCode === 6;
+
+    if (empSinIva <= 0) {
+      return Math.round(precioLista);
+    }
+
+    if (isRuleA) {
+      // Sectores 1 (Industria), 2 (Rural), 5 (Calzado), 6 (EPP)
+      if (totalUnits <= 50) return Math.round(empSinIva * 1.1);
+      if (totalUnits <= 119) return Math.round(empSinIva * 1.05);
+      return Math.round(empSinIva);
+    }
+
+    // Sectores 3 (VTV), 4 (Niños), 7 (Accesorios), etc.
+    if (totalUnits <= 20) return Math.round(empSinIva * 1.36);
+    return Math.round(empSinIva * 1.15);
+  };
+
+  // Modos desde Precio Lista (columna sincronizada con Catálogo y Buscador)
+  if (priceMode === 'lista_final') {
+    return Math.round(precioLista);
+  }
+  if (priceMode === 'lista_menos_5') {
+    return Math.round(precioLista * 0.95);
+  }
+  if (priceMode === 'lista_menos_10') {
+    return Math.round(precioLista * 0.9);
+  }
+  if (priceMode === 'lista_menos_15') {
+    return Math.round(precioLista * 0.85);
+  }
+  if (priceMode === 'lista_menos_20') {
+    return Math.round(precioLista * 0.8);
+  }
+  if (priceMode === 'lista_menos_pct') {
+    const pct = Math.min(100, Math.max(-100, Number(customPct || 0)));
+    return Math.max(0, Math.round(precioLista * (1 - pct / 100)));
+  }
+  if (priceMode === 'lista_menos_iva') {
+    return Math.round(precioLista / 1.21);
+  }
+  if (priceMode === 'lista_menos_10_iva') {
+    return Math.round((precioLista * 0.9) / 1.21);
+  }
+
+  // Modos desde Automático por Escala (Google Sheets F18)
+  if (priceMode === 'auto_escala') {
+    return computeAutoScale();
+  }
+  if (priceMode === 'auto_menos_5') {
+    return Math.round(computeAutoScale() * 0.95);
+  }
+  if (priceMode === 'auto_menos_10') {
+    return Math.round(computeAutoScale() * 0.9);
+  }
+  if (priceMode === 'auto_menos_15') {
+    return Math.round(computeAutoScale() * 0.85);
+  }
+  if (priceMode === 'auto_menos_pct') {
+    const pct = Math.min(100, Math.max(-100, Number(customPct || 0)));
+    return Math.max(0, Math.round(computeAutoScale() * (1 - pct / 100)));
+  }
+
+  // Modos heredados / Empresa s/IVA directo
   if (priceMode === 'empresa_base') {
     return Math.round(empSinIva > 0 ? empSinIva : retailNet);
   }
@@ -634,43 +727,8 @@ export function resolveQuoteUnitPrice(
   if (priceMode === 'empresa_mas_pct') {
     return Math.round((empSinIva > 0 ? empSinIva : retailNet) * (1 + Number(customPct || 0) / 100));
   }
-  if (priceMode === 'lista_menos_iva') {
-    return Math.round(lista > 0 ? lista / 1.21 : retailNet);
-  }
-  if (priceMode === 'lista_menos_10_iva') {
-    return Math.round(lista > 0 ? (lista * 0.9) / 1.21 : retailNet * 0.9);
-  }
-  if (priceMode === 'lista_final') {
-    return Math.round(lista > 0 ? lista : retailNet * 1.21);
-  }
 
-  // Modo 'auto_escala' — Lógica exacta F18 de ORIGINAL (NO ELIMINAR):
-  if (totalUnits < 10) {
-    return Math.round(retailNet);
-  }
-
-  const rule = sectorRules?.[line.sector] || DEFAULT_SECTOR_RULES[line.sector];
-  const isRuleA =
-    rule?.scaleRuleType === 'A' ||
-    line.sectorCode === 1 ||
-    line.sectorCode === 2 ||
-    line.sectorCode === 5 ||
-    line.sectorCode === 6;
-
-  if (empSinIva <= 0) {
-    return Math.round(retailNet);
-  }
-
-  if (isRuleA) {
-    // Sectores 1 (Industria), 2 (Rural), 5 (Calzado), 6 (EPP)
-    if (totalUnits <= 50) return Math.round(empSinIva * 1.1);
-    if (totalUnits <= 119) return Math.round(empSinIva * 1.05);
-    return Math.round(empSinIva);
-  }
-
-  // Sectores 3 (VTV), 4 (Niños), 7 (Accesorios), etc.
-  if (totalUnits <= 20) return Math.round(empSinIva * 1.36);
-  return Math.round(empSinIva * 1.15);
+  return computeAutoScale();
 }
 
 export function recalculateQuoteTotals(

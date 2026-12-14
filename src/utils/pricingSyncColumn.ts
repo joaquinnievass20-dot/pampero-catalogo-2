@@ -73,6 +73,25 @@ export function getSyncPriceColumnMeta(
   );
 }
 
+export const SYNCED_PRICE_COLUMN_CANONICAL_LABEL = 'Precio Lista';
+
+export function getColumnDefaultLabelWithSync(
+  colKey: string,
+  baseDefaultLabel: string,
+  syncColumn?: SyncablePriceColumnKey | null
+): string {
+  if (!syncColumn || !isSyncablePriceColumn(syncColumn)) {
+    return baseDefaultLabel;
+  }
+  if (colKey === syncColumn) {
+    return SYNCED_PRICE_COLUMN_CANONICAL_LABEL;
+  }
+  if (colKey === 'lista' && syncColumn !== 'lista') {
+    return 'Lista Base';
+  }
+  return baseDefaultLabel;
+}
+
 /**
  * Obtiene el valor numérico de la columna configurada como precio sincronizado
  * para un artículo de la Lista de Precios.

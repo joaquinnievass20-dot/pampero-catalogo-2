@@ -117,6 +117,59 @@ export function hasCRMAccess(userSession: UserSession | null | undefined): boole
   return true;
 }
 
+export function isEncargadoUser(
+  userSession: UserSession | null | undefined,
+  activePcOperator?: string,
+  employees?: EmployeeAccount[]
+): boolean {
+  if (!userSession || userSession.role !== 'employee') return false;
+
+  const cleanEmail = String(userSession.email || '').toLowerCase().trim();
+  const staffList: EmployeeAccount[] =
+    Array.isArray(employees) && employees.length > 0
+      ? employees
+      : (() => {
+          try {
+            const raw = localStorage.getItem('pampero_employees');
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        })();
+
+  const emp =
+    staffList.find(
+      (e) =>
+        (userSession.id && e.id === userSession.id) ||
+        (cleanEmail && String(e.email || '').toLowerCase().trim() === cleanEmail)
+    ) || resolveEmployeeRecord(userSession);
+
+  if (emp?.isBranchAccount || userSession.isBranchAccount) {
+    const cleanActive = String(activePcOperator || '').trim().toLowerCase();
+    if (!cleanActive) return false;
+    const matchedOp = staffList.find((e) => {
+      const n1 = String(e.name || '').trim().toLowerCase();
+      const n2 = String(e.sellerName || '').trim().toLowerCase();
+      return (n1 && n1 === cleanActive) || (n2 && n2 === cleanActive);
+    });
+    return matchedOp?.sellerRole === 'encargado';
+  }
+
+  const sellerRole = emp?.sellerRole || userSession.sellerRole;
+  return sellerRole === 'encargado';
+}
+
+export function canManageRRHHSchedules(
+  userSession: UserSession | null | undefined,
+  activePcOperator?: string,
+  employees?: EmployeeAccount[]
+): boolean {
+  if (!userSession) return false;
+  if (canManageRRHH(userSession)) return true;
+  return isEncargadoUser(userSession, activePcOperator, employees);
+}
+
 export function hasRRHHAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
   if (userSession.role === 'admin') return true;
@@ -124,11 +177,13 @@ export function hasRRHHAccess(userSession: UserSession | null | undefined): bool
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
   const panelTabs = getEmployeePanelTabs(userSession);
+  const sellerRole = emp?.sellerRole || userSession.sellerRole;
   return Boolean(
     rawTabs.includes('rrhh') ||
       emp?.canManageRRHH ||
       userSession.canManageRRHH ||
-      panelTabs.includes('rrhh_admin')
+      panelTabs.includes('rrhh_admin') ||
+      sellerRole === 'encargado'
   );
 }
 
