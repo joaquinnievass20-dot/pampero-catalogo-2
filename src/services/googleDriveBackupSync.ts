@@ -68,13 +68,23 @@ async function googleFetch(
   accessToken: string,
   init: RequestInit = {}
 ): Promise<Response> {
+  const maxAttempts = 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const headers = new Headers(init.headers || {});
+    headers.set('Authorization', `Bearer ${accessToken}`);
+    const res = await fetch(url, { ...init, headers });
+    if (res.status === 401) {
+      throw new GoogleWorkspaceAuthExpiredError();
+    }
+    if (res.status === 429 && attempt < maxAttempts - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+      continue;
+    }
+    return res;
+  }
   const headers = new Headers(init.headers || {});
   headers.set('Authorization', `Bearer ${accessToken}`);
-  const res = await fetch(url, { ...init, headers });
-  if (res.status === 401) {
-    throw new GoogleWorkspaceAuthExpiredError();
-  }
-  return res;
+  return fetch(url, { ...init, headers });
 }
 
 function escapeDriveQuery(val: string): string {
@@ -278,9 +288,9 @@ async function syncMasterGoogleSpreadsheet(
     spreadsheetId = created.id;
   }
 
-  // Always inspect actual existing sheets first (never hardcode "Sheet1")
+  // Always inspect actual existing sheets + current grid sizes first (never hardcode "Sheet1")
   const metaRes = await googleFetch(
-    `${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(sheetId,title))`,
+    `${SHEETS_API}/${spreadsheetId}?fields=sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))`,
     accessToken
   );
   if (!metaRes.ok) {
@@ -288,17 +298,46 @@ async function syncMasterGoogleSpreadsheet(
     throw new Error(`No se pudo leer estructura de Google Sheets (${metaRes.status}): ${txt.slice(0, 180)}`);
   }
   const metaJson = (await metaRes.json()) as {
-    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+    sheets?: Array<{
+      properties?: {
+        sheetId?: number;
+        title?: string;
+        gridProperties?: { rowCount?: number; columnCount?: number };
+      };
+    }>;
   };
   const existingSheets = (metaJson.sheets || [])
     .map((s) => ({
       sheetId: s.properties?.sheetId ?? 0,
       title: s.properties?.title || '',
+      rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
+      columnCount: s.properties?.gridProperties?.columnCount ?? 26,
     }))
     .filter((s) => Boolean(s.title));
 
-  const existingTitleMap = new Map<string, number>();
-  existingSheets.forEach((s) => existingTitleMap.set(s.title, s.sheetId));
+  const existingTitleMap = new Map<
+    string,
+    { sheetId: number; rowCount: number; columnCount: number }
+  >();
+  existingSheets.forEach((s) =>
+    existingTitleMap.set(s.title, {
+      sheetId: s.sheetId,
+      rowCount: s.rowCount,
+      columnCount: s.columnCount,
+    })
+  );
+
+  const computeGridTarget = (t: BackupSheetTable) => {
+    let maxCols = t.headers.length;
+    for (let r = 0; r < t.rows.length; r++) {
+      if (t.rows[r].length > maxCols) maxCols = t.rows[r].length;
+    }
+    return {
+      // +25 buffer rows so header + all data rows + chunk boundaries never exceed grid limits
+      rowCount: Math.max(20, t.rows.length + 25),
+      columnCount: Math.max(4, maxCols + 2),
+    };
+  };
 
   const structureRequests: Record<string, unknown>[] = [];
   const desiredTitles = new Set(tables.map((t) => t.sheetName));
@@ -312,37 +351,67 @@ async function syncMasterGoogleSpreadsheet(
     tables.length > 0 &&
     !existingTitleMap.has(tables[0].sheetName)
   ) {
+    const firstGrid = computeGridTarget(tables[0]);
     structureRequests.push({
       updateSheetProperties: {
         properties: {
           sheetId: firstSheet.sheetId,
           title: tables[0].sheetName,
+          gridProperties: {
+            rowCount: firstGrid.rowCount,
+            columnCount: firstGrid.columnCount,
+          },
         },
-        fields: 'title',
+        fields: 'title,gridProperties.rowCount,gridProperties.columnCount',
       },
     });
     existingTitleMap.delete(firstSheet.title);
-    existingTitleMap.set(tables[0].sheetName, firstSheet.sheetId);
+    existingTitleMap.set(tables[0].sheetName, {
+      sheetId: firstSheet.sheetId,
+      rowCount: firstGrid.rowCount,
+      columnCount: firstGrid.columnCount,
+    });
   }
 
   tables.forEach((t, idx) => {
-    if (!existingTitleMap.has(t.sheetName)) {
+    const targetGrid = computeGridTarget(t);
+    const existingInfo = existingTitleMap.get(t.sheetName);
+    if (!existingInfo) {
       structureRequests.push({
         addSheet: {
           properties: {
             title: t.sheetName,
             index: idx,
             gridProperties: {
+              rowCount: targetGrid.rowCount,
+              columnCount: targetGrid.columnCount,
               frozenRowCount: 1,
             },
           },
+        },
+      });
+    } else if (
+      existingInfo.rowCount < targetGrid.rowCount ||
+      existingInfo.columnCount < targetGrid.columnCount
+    ) {
+      // Ensure existing tabs (e.g. Ventas_Base_General with >2500 rows) expand BEFORE writing chunks
+      structureRequests.push({
+        updateSheetProperties: {
+          properties: {
+            sheetId: existingInfo.sheetId,
+            gridProperties: {
+              rowCount: Math.max(existingInfo.rowCount, targetGrid.rowCount),
+              columnCount: Math.max(existingInfo.columnCount, targetGrid.columnCount),
+            },
+          },
+          fields: 'gridProperties.rowCount,gridProperties.columnCount',
         },
       });
     }
   });
 
   if (structureRequests.length > 0) {
-    onProgress?.(`Preparando ${tables.length} pestañas por módulo en Google Sheets...`);
+    onProgress?.(`Preparando y dimensionando ${tables.length} pestañas en Google Sheets...`);
     const structRes = await googleFetch(`${SHEETS_API}/${spreadsheetId}:batchUpdate`, accessToken, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -350,7 +419,7 @@ async function syncMasterGoogleSpreadsheet(
     });
     if (!structRes.ok) {
       const txt = await structRes.text().catch(() => '');
-      throw new Error(`No se pudieron crear pestañas en Google Sheets (${structRes.status}): ${txt.slice(0, 180)}`);
+      throw new Error(`No se pudieron preparar las pestañas en Google Sheets (${structRes.status}): ${txt.slice(0, 180)}`);
     }
   }
 
@@ -371,8 +440,8 @@ async function syncMasterGoogleSpreadsheet(
     });
   }
 
-  // Clear existing ranges in batches so stale rows are removed cleanly
-  const rangesToClear = tables.map((t) => `${escapeSheetTitleForA1(t.sheetName)}!A:ZZ`);
+  // Clear existing sheets cleanly so stale rows are removed regardless of width/height
+  const rangesToClear = tables.map((t) => escapeSheetTitleForA1(t.sheetName));
   await googleFetch(`${SHEETS_API}/${spreadsheetId}/values:batchClear`, accessToken, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
