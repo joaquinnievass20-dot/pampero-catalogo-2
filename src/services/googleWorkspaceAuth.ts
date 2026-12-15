@@ -87,6 +87,83 @@ export const clearGoogleWorkspaceToken = (): void => {
   cachedAccessToken = null;
 };
 
+export const GOOGLE_WORKSPACE_PROJECT_ID = workspaceFirebaseConfig.projectId;
+
+export interface ParsedGoogleWorkspaceAuthError {
+  code: string;
+  title: string;
+  detail: string;
+  actionUrl?: string;
+  actionLabel?: string;
+  copyValue?: string;
+  copyLabel?: string;
+}
+
+export function parseGoogleWorkspaceAuthError(
+  err: any,
+  currentHostname?: string
+): ParsedGoogleWorkspaceAuthError {
+  const code = String(err?.code || '').trim();
+  const message = String(err?.message || '').trim();
+  const combined = `${code} ${message}`.toLowerCase();
+  const host =
+    currentHostname ||
+    (typeof window !== 'undefined' ? window.location.hostname : '');
+  const projectId = GOOGLE_WORKSPACE_PROJECT_ID;
+
+  if (combined.includes('unauthorized-domain')) {
+    return {
+      code: code || 'auth/unauthorized-domain',
+      title: `Este dominio (${host || 'actual'}) todavía no está autorizado en Google/Firebase`,
+      detail: `Agregá "${host || 'tu dominio'}" en Firebase Console → Proyecto "${projectId}" → Authentication → Settings → Authorized domains, y luego volvé a intentar.`,
+      actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/settings`,
+      actionLabel: 'Abrir Dominios Autorizados en Firebase',
+      copyValue: host || undefined,
+      copyLabel: host ? `Copiar "${host}"` : undefined,
+    };
+  }
+
+  if (combined.includes('popup-blocked')) {
+    return {
+      code: code || 'auth/popup-blocked',
+      title: 'El navegador bloqueó la ventana emergente de Google',
+      detail:
+        'Habilitá las ventanas emergentes (pop-ups) en el ícono de la barra de direcciones para este sitio y volvé a tocar "Conectar con Google Drive".',
+    };
+  }
+
+  if (
+    combined.includes('popup-closed-by-user') ||
+    combined.includes('cancelled-popup-request')
+  ) {
+    return {
+      code: code || 'auth/popup-closed-by-user',
+      title: 'La ventana de inicio de sesión se cerró antes de terminar',
+      detail: `Si Google te mostró "Acceso bloqueado" o "App en prueba", sumá ${DEFAULT_BACKUP_DRIVE_EMAIL} en Google Cloud → Público / Usuarios de prueba del proyecto "${projectId}".`,
+      actionUrl: `https://console.cloud.google.com/auth/audience?project=${projectId}`,
+      actionLabel: 'Abrir Usuarios de Prueba en Google Cloud',
+    };
+  }
+
+  if (combined.includes('operation-not-allowed')) {
+    return {
+      code: code || 'auth/operation-not-allowed',
+      title: 'El proveedor Google está deshabilitado en Firebase',
+      detail: `Activá "Google" dentro de Firebase Console → Proyecto "${projectId}" → Authentication → Sign-in method.`,
+      actionUrl: `https://console.firebase.google.com/project/${projectId}/authentication/providers`,
+      actionLabel: 'Abrir Proveedores en Firebase',
+    };
+  }
+
+  return {
+    code: code || 'auth/unknown',
+    title: 'No se pudo completar el inicio de sesión con Google',
+    detail: message
+      ? `Detalle técnico (${code || 'error'}): ${message}`
+      : 'Verificá que las ventanas emergentes estén permitidas y que el dominio esté autorizado en Firebase.',
+  };
+}
+
 export const disconnectGoogleWorkspace = async (): Promise<void> => {
   cachedAccessToken = null;
   try {

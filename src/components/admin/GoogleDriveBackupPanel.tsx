@@ -16,10 +16,12 @@ import {
 import { exportFullSystemBackup } from '../../services/firebase';
 import {
   DEFAULT_BACKUP_DRIVE_EMAIL,
+  ParsedGoogleWorkspaceAuthError,
   clearGoogleWorkspaceToken,
   disconnectGoogleWorkspace,
   getGoogleWorkspaceAccessToken,
   initGoogleWorkspaceAuth,
+  parseGoogleWorkspaceAuthError,
   signInGoogleWorkspace,
 } from '../../services/googleWorkspaceAuth';
 import {
@@ -62,7 +64,8 @@ export const GoogleDriveBackupPanel: React.FC<GoogleDriveBackupPanelProps> = ({
   const [connectedEmail, setConnectedEmail] = useState<string | null>(null);
   const [hasActiveToken, setHasActiveToken] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<ParsedGoogleWorkspaceAuthError | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   const [options, setOptions] = useState<GoogleDriveSyncOptions>({
     syncMasterSheet: true,
@@ -102,14 +105,8 @@ export const GoogleDriveBackupPanel: React.FC<GoogleDriveBackupPanelProps> = ({
       setConnectedEmail(res.user.email || DEFAULT_BACKUP_DRIVE_EMAIL);
       setHasActiveToken(true);
     } catch (err: any) {
-      const msg = String(err?.message || '');
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
-        setAuthNotice('Inicio de sesión cancelado. Habilitá ventanas emergentes y volvé a intentarlo.');
-      } else {
-        setAuthNotice(
-          'No se pudo completar el inicio de sesión con Google. Verificá que las ventanas emergentes estén permitidas e intentá nuevamente.'
-        );
-      }
+      console.error('[GOOGLE WORKSPACE] Sign-in error:', err);
+      setAuthNotice(parseGoogleWorkspaceAuthError(err));
     } finally {
       setIsSigningIn(false);
     }
@@ -424,9 +421,47 @@ export const GoogleDriveBackupPanel: React.FC<GoogleDriveBackupPanelProps> = ({
       )}
 
       {authNotice && (
-        <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs text-xs font-semibold text-amber-950 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-          <span>{authNotice}</span>
+        <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xs text-xs text-amber-950 space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1 min-w-0">
+              <p className="font-bold text-[#18231C]">{authNotice.title}</p>
+              <p className="text-[11px] leading-relaxed text-amber-950/90">{authNotice.detail}</p>
+            </div>
+          </div>
+
+          {(authNotice.copyValue || authNotice.actionUrl) && (
+            <div className="flex flex-wrap items-center gap-2 pl-6 pt-0.5">
+              {authNotice.copyValue && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(authNotice.copyValue!);
+                      setCopiedDomain(true);
+                      window.setTimeout(() => setCopiedDomain(false), 2200);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="px-2.5 py-1.5 bg-white hover:bg-amber-100 border border-amber-400 text-[#18231C] text-[11px] font-bold rounded-xs cursor-pointer transition-colors"
+                >
+                  {copiedDomain ? '¡Dominio copiado!' : authNotice.copyLabel || 'Copiar'}
+                </button>
+              )}
+              {authNotice.actionUrl && (
+                <a
+                  href={authNotice.actionUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-bold rounded-xs inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <span>{authNotice.actionLabel || 'Abrir configuración'}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+          )}
         </div>
       )}
 

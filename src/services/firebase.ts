@@ -134,7 +134,8 @@ let isInitialized = false;
 export function getFirebaseAuth(): Auth | null {
   if (auth) return auth;
   try {
-    const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+    const hasDefaultApp = getApps().some((a) => a.name === '[DEFAULT]');
+    const app = hasDefaultApp ? getApp() : initializeApp(firebaseConfig);
     auth = getAuth(app);
     return auth;
   } catch (err) {
@@ -148,7 +149,8 @@ function createFirestoreInstance(): Firestore | null {
     try {
       setLogLevel('error');
     } catch {}
-    const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+    const hasDefaultApp = getApps().some((a) => a.name === '[DEFAULT]');
+    const app = hasDefaultApp ? getApp() : initializeApp(firebaseConfig);
     try {
       // Caché persistente en IndexedDB (multi-pestaña) + detección automática de streaming:
       // Carga las pantallas al instante desde disco local en recargas y sincroniza solo deltas.
