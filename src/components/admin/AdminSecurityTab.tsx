@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ShieldCheck, Lock, Mail, KeyRound, Check, AlertCircle, Eye, EyeOff, Sparkles, RefreshCw, Trash2, Smartphone, Copy, Database, Download, Upload, AlertTriangle, X } from 'lucide-react';
+import { ShieldCheck, Lock, Mail, KeyRound, Check, AlertCircle, Eye, EyeOff, Sparkles, RefreshCw, Trash2, Smartphone, Copy, Database, Download, Upload, AlertTriangle, X, FileSpreadsheet } from 'lucide-react';
 import { clearCatalogBackup } from '../../utils/backupManager';
 import { QRCodeSVG } from 'qrcode.react';
 import { 
@@ -16,6 +16,8 @@ import {
 } from '../../services/firebase';
 import { UserSession } from '../../types';
 import { BranchIdleTimeoutCard } from './BranchIdleTimeoutCard';
+import { GoogleDriveBackupPanel } from './GoogleDriveBackupPanel';
+import { buildBackupExcelArrayBuffer } from '../../utils/backupExportEngine';
 
 interface AdminSecurityTabProps {
   triggerSaveNotice: () => void;
@@ -768,8 +770,57 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
             >
               <Download className="w-4 h-4" />
               <span>
-                {isExportingBackup ? 'Generando Copia...' : 'Descargar Copia de Seguridad Completa (.json)'}
+                {isExportingBackup ? 'Generando Copia...' : 'Descargar Copia Completa (.json)'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isExportingBackup || isRestoringBackup}
+              onClick={async () => {
+                if (!isAdminUser) return;
+                setBackupErrorMsg(null);
+                setBackupStatusMsg(null);
+                setIsExportingBackup(true);
+                setBackupProgressText('Recopilando todos los módulos para generar Excel (.xlsx)...');
+                const res = await exportFullSystemBackup(
+                  userSession?.email,
+                  (label, idx, total) => {
+                    setBackupProgressText(`Exportando a Excel (${idx}/${total}): ${label}...`);
+                  }
+                );
+                setBackupProgressText(null);
+                setIsExportingBackup(false);
+
+                if (!res.success || !res.backup) {
+                  setBackupErrorMsg(res.error || 'No se pudo generar el archivo Excel de respaldo.');
+                  return;
+                }
+
+                const now = new Date();
+                const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+                const excelBuffer = buildBackupExcelArrayBuffer(res.backup);
+                const blob = new Blob([excelBuffer], {
+                  type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Pampero_Backup_Completo_${stamp}.xlsx`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+
+                setBackupStatusMsg(
+                  `Excel completo descargado con éxito: ${res.backup.totalDocuments} registros organizados por pestaña de cada módulo.`
+                );
+                triggerSaveNotice();
+              }}
+              className="px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-400 text-emerald-950 text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+              <span>Descargar Todo en Excel (.xlsx)</span>
             </button>
 
             <input
@@ -814,8 +865,13 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
           </div>
 
           <p className="text-[11px] text-[#6F6860] leading-relaxed">
-            <strong>Importante:</strong> Guardá el archivo descargado en tu computadora o Google Drive al menos una vez por semana. La restauración vuelve a escribir los registros por ID sin afectar tus claves de acceso privadas.
+            <strong>Importante:</strong> Guardá el archivo descargado en tu computadora o sincronizalo abajo con Google Drive al menos una vez por semana. La restauración vuelve a escribir los registros por ID sin afectar tus claves de acceso privadas.
           </p>
+
+          <GoogleDriveBackupPanel
+            userEmail={userSession?.email}
+            triggerSaveNotice={triggerSaveNotice}
+          />
         </div>
       )}
 

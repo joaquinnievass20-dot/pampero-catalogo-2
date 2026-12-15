@@ -45,6 +45,7 @@ import {
   buildHubNotifications,
 } from '../utils/hubNotifications';
 import { HubNotificationBell } from './HubNotificationBell';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   CURRENT_APP_VERSION,
   CURRENT_RELEASE_DATE,
@@ -676,6 +677,8 @@ export const HubView: React.FC<HubViewProps> = ({
               onMarkAllRead={handleMarkAllHubNotifsRead}
               onAction={handleHubNotifAction}
             />
+
+            <PWAInstallButton onDarkBackground={isHubDark} compact={true} />
 
             <button
               type="button"

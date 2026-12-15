@@ -10,6 +10,7 @@ import { CATEGORY_HIERARCHY } from '../data/categories';
 import { CorporateServicesDropdown } from './CorporateServicesDropdown';
 import { PamperoLogo } from './PamperoLogo';
 import { UserNavMenu } from './UserNavMenu';
+import { PWAInstallButton } from './PWAInstallButton';
 import { isColorDark } from '../context/ThemeContext';
 import { 
   ShoppingBag, 
@@ -244,12 +245,12 @@ export const Navbar: React.FC<NavbarProps> = ({
     >
       {/* Barra Principal: Logo Dinámico (Izquierda al inicio, Centrado al scrollear) + Categorías + UserNavMenu */}
       <div 
-        className={`relative flex items-center justify-between max-w-7xl mx-auto w-full px-3 sm:px-6 lg:px-8 transition-all duration-300 ${
+        className={`relative flex items-center justify-between gap-3 max-w-[1440px] mx-auto w-full px-3 sm:px-5 lg:px-6 transition-all duration-300 ${
           isScrolled ? 'min-h-[44px] sm:min-h-[48px] py-1' : 'min-h-[58px] sm:min-h-[66px] py-2.5 sm:py-3.5'
         }`}
       >
         {/* LADO IZQUIERDO: Logo (cuando estamos arriba) + Categorías (se ocultan al scrollear) */}
-        <div className="flex items-center gap-2 lg:gap-4 z-20 min-w-0 shrink">
+        <div className="flex items-center gap-2 lg:gap-3 z-20 min-w-0 shrink">
           {/* Botón Menú Móvil (< lg) o Botón Categorías compacto cuando está scrolleado */}
           <button
             type="button"
@@ -285,7 +286,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Categorías Principales directas: Hombre, Mujer, Infantil, Venta Corporativa (se ocultan al scrollear) */}
           <nav 
-            className={`transition-all duration-300 items-center gap-x-1 xl:gap-x-2 ${
+            className={`transition-all duration-300 items-center gap-x-0.5 xl:gap-x-1 ${
               isScrolled 
                 ? 'opacity-0 max-w-0 overflow-hidden pointer-events-none hidden' 
                 : 'hidden lg:flex'
@@ -316,7 +317,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       color: (isCurrent || isDropdownOpen) ? accent : navTextColor,
                       borderBottomColor: isCurrent ? accent : 'transparent',
                     }}
-                    className="py-2 px-2 xl:px-3 font-bold text-xs uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer font-display border-b-2 hover:text-amber-500 hover:border-amber-500 whitespace-nowrap"
+                    className="py-2 px-1.5 xl:px-2.5 font-bold text-xs uppercase tracking-wider flex items-center gap-1 transition-all cursor-pointer font-display border-b-2 hover:text-amber-500 hover:border-amber-500 whitespace-nowrap"
                   >
                     <span>{getCategoryLabel(cat)}</span>
                     {categoryDef?.sections && categoryDef.sections.length > 0 && (
@@ -410,12 +411,13 @@ export const Navbar: React.FC<NavbarProps> = ({
             })}
 
             {/* Venta Corporativa */}
-            <div className="ml-1">
+            <div className="ml-0.5 shrink-0">
               <CorporateServicesDropdown
                 onOpenLookbook={onOpenLookbook || (() => {})}
                 onOpenSizingPortal={onOpenSizingPortal || (() => {})}
                 onOpenUniformSimulator={onOpenUniformSimulator || (() => {})}
                 theme={theme}
+                isDarkHeader={isNavDark}
               />
             </div>
 
@@ -460,8 +462,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         )}
 
-        {/* LADO DERECHO: USER NAV MENU (Mi Pedido + Usuario Cuadrado) */}
-        <div className="flex items-center justify-end gap-2 sm:gap-3 z-20 shrink-0">
+        {/* LADO DERECHO: Instalar App (PWA) + USER NAV MENU */}
+        <div className="flex items-center justify-end gap-2 sm:gap-2.5 z-20 shrink-0">
+          <PWAInstallButton onDarkBackground={isNavDark} compact={true} />
 
           {/* Menú de Usuario Unificado & Mi Pedido (Permanente, no desaparece al scrollear) */}
           <UserNavMenu

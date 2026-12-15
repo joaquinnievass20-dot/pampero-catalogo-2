@@ -66,6 +66,7 @@ import { trackAddToCart } from './utils/analytics';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { BranchOperatorAuthModal } from './components/BranchOperatorAuthModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { setActivePcOperator } from './utils/staffHelpers';
 import { isColorDark, applyThemeToDocument } from './context/ThemeContext';
 import { HorseshoeLoader, persistHorseshoeVariantLocal } from './components/HorseshoeLoader';
@@ -1864,6 +1865,9 @@ export default function App() {
 
       {/* Branch Collaborator Password Verification & 2-min Idle Lock */}
       <BranchOperatorAuthModal userSession={userSession} />
+
+      {/* Aviso de conectividad sin conexión (PWA) */}
+      <OfflineIndicator />
 
     </div>
     </AppErrorBoundary>
