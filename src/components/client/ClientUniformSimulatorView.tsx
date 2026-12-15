@@ -12,15 +12,25 @@ export const ClientUniformSimulatorView: React.FC<ClientUniformSimulatorViewProp
   onBackToHome,
   theme,
 }) => {
-  const accent = theme?.accentColor || '#FDB813';
+  const st = theme?.siteTexts || theme?.screenTexts;
+  const corpBg = theme?.corporateServicesBgColor || '#FAF8F5';
+  const corpText = theme?.corporateServicesTextColor || '#18231C';
+  const corpSecondaryText = theme?.corporateServicesSecondaryTextColor || '#6F6860';
+  const corpBorder = theme?.corporateServicesBorderColor || '#DCD4C9';
+  const corpBtnBg = theme?.corporateServicesButtonBg || theme?.primaryColor || '#18231C';
+  const corpBtnText = theme?.corporateServicesButtonTextColor || '#F5F2EC';
+  const corpBtnHoverBg = theme?.corporateServicesButtonHoverBg || corpBtnBg;
 
   return (
     <div 
-      style={{ backgroundColor: theme?.corporateServicesBgColor || '#FAF8F5' }}
+      style={{ backgroundColor: corpBg, color: corpText }}
       className="min-h-screen pb-16"
     >
       {/* Top Banner Navigation */}
-      <div className="bg-[#18231C] text-white border-b border-black py-4 px-4 sm:px-8">
+      <div
+        style={{ backgroundColor: theme?.primaryColor || '#18231C' }}
+        className="text-white border-b border-black py-4 px-4 sm:px-8"
+      >
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
@@ -35,7 +45,7 @@ export const ClientUniformSimulatorView: React.FC<ClientUniformSimulatorViewProp
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#FDB813]" />
               <span className="font-display font-bold uppercase tracking-wider text-sm sm:text-base">
-                {theme?.siteTexts?.uniformSimulatorTitle || 'Armador de Uniformes Virtual · Pampero Mendoza'}
+                {st?.uniformSimulatorTitle || 'Armador de Uniformes Virtual · Pampero Mendoza'}
               </span>
             </div>
           </div>
@@ -52,24 +62,36 @@ export const ClientUniformSimulatorView: React.FC<ClientUniformSimulatorViewProp
       {/* Main Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
         {/* Intro highlight for companies */}
-        <div className="mb-6 p-4 sm:p-5 bg-white border border-[#DCD4C9] rounded-xs shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div
+          style={{ borderColor: corpBorder }}
+          className="mb-6 p-4 sm:p-5 bg-white border rounded-xs shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4"
+        >
           <div>
             <span className="text-[10px] font-black uppercase tracking-[0.25em] text-[#B9522F] block">
               HERRAMIENTA CORPORATIVA PARA EMPRESAS Y PROFESIONALES
             </span>
-            <h1 className="font-display font-bold text-xl sm:text-2xl uppercase tracking-wider text-[#18231C] mt-1">
-              Visualizá el logo de tu empresa bordado sobre prendas Pampero
+            <h1
+              style={{ color: corpText }}
+              className="font-display font-bold text-xl sm:text-2xl uppercase tracking-wider mt-1"
+            >
+              {st?.uniformSimulatorTitle || 'Visualizá el logo de tu empresa bordado sobre prendas Pampero'}
             </h1>
-            <p className="text-xs text-[#6F6860] mt-1 max-w-2xl leading-relaxed">
-              Seleccioná tu prenda (chomba piqué, campera softshell, camisa grafa o chaleco), subí el logo en formato PNG o JPG, elegí la ubicación y el tamaño, y solicitá una cotización inmediata con ficha técnica incluida.
+            <p
+              style={{ color: corpSecondaryText }}
+              className="text-xs mt-1 max-w-2xl leading-relaxed"
+            >
+              {st?.uniformSimulatorSubtitle || 'Seleccioná tu prenda (chomba piqué, campera softshell, camisa grafa o chaleco), subí el logo en formato PNG o JPG, elegí la ubicación y el tamaño, y solicitá una cotización inmediata con ficha técnica incluida.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 bg-[#FAF8F5] p-3 rounded-xs border border-[#DCD4C9] text-xs text-[#18231C] shrink-0">
-            <Building2 className="w-5 h-5 text-[#B9522F] shrink-0" />
+          <div
+            style={{ backgroundColor: corpBtnBg, color: corpBtnText, borderColor: corpBorder, '--corp-sim-hover': corpBtnHoverBg } as React.CSSProperties}
+            className="flex items-center gap-2 p-3 rounded-xs border text-xs shrink-0 hover:bg-[var(--corp-sim-hover)] transition-colors"
+          >
+            <Building2 className="w-5 h-5 text-[#FDB813] shrink-0" />
             <div>
               <span className="font-bold block">Ventas Corporativas</span>
-              <span className="text-[11px] text-[#6F6860]">Descuentos por escala +10 prendas</span>
+              <span className="text-[11px] opacity-85">Descuentos por escala +10 prendas</span>
             </div>
           </div>
         </div>

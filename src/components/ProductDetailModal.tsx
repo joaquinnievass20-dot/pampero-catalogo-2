@@ -312,17 +312,26 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </button>
             </div>
 
-            <h2 className="text-xl sm:text-2xl font-black text-[#111111] leading-tight mb-2">
+            <h2
+              style={{ color: theme.productDetailTextColor || '#111111' }}
+              className="text-xl sm:text-2xl font-black leading-tight mb-2"
+            >
               {product.name}
             </h2>
 
             {/* Price section */}
             <div className="flex items-baseline gap-3 mb-4 pb-3 border-b border-neutral-100 flex-wrap">
-              <div className="text-2xl font-black text-[#111111]">
+              <div
+                style={{ color: theme.productDetailTextColor || '#111111' }}
+                className="text-2xl font-black"
+              >
                 ${discountedPrice.toLocaleString('es-AR')}
               </div>
               {hasDiscount && (
-                <div className="text-sm font-medium text-neutral-400 line-through">
+                <div
+                  style={{ color: theme.productDetailSecondaryTextColor || '#A3A3A3' }}
+                  className="text-sm font-medium line-through"
+                >
                   ${effectivePrice.toLocaleString('es-AR')}
                 </div>
               )}
@@ -333,7 +342,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               )}
             </div>
 
-            <p className="text-xs text-neutral-600 mb-4 leading-relaxed">
+            <p
+              style={{ color: theme.productDetailSecondaryTextColor || '#525252' }}
+              className="text-xs mb-4 leading-relaxed"
+            >
               {product.description}
             </p>
 
@@ -357,9 +369,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               <div className="mb-3 space-y-2.5">
                 {product.availableSizes && product.availableSizes.length > 0 && (
                   <div>
-                    <span className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1.5 flex items-center gap-1">
-                      <Ruler className="w-3.5 h-3.5 text-neutral-400" />
-                      Talle: <strong className="text-neutral-900">{currentSize}</strong>
+                    <span
+                      style={{ color: theme.productDetailSecondaryTextColor || '#404040' }}
+                      className="block text-xs font-bold uppercase tracking-wider mb-1.5 flex items-center gap-1"
+                    >
+                      <Ruler className="w-3.5 h-3.5 opacity-70" />
+                      {theme.siteTexts?.productDetailSizeLabel || 'Talle'}:{' '}
+                      <strong style={{ color: theme.productDetailTextColor || '#171717' }}>{currentSize}</strong>
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       {product.availableSizes
@@ -435,8 +451,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             {product.availableColors && product.availableColors.length > 0 && (
               <div className="mb-4">
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="block text-xs font-bold text-neutral-700 uppercase tracking-wider">
-                    Color: <strong className="text-neutral-900">{currentColor}</strong>
+                  <span
+                    style={{ color: theme.productDetailSecondaryTextColor || '#404040' }}
+                    className="block text-xs font-bold uppercase tracking-wider"
+                  >
+                    {theme.siteTexts?.productDetailColorLabel || 'Color'}:{' '}
+                    <strong style={{ color: theme.productDetailTextColor || '#171717' }}>{currentColor}</strong>
                   </span>
                   {getColorCode(currentColor) && (
                     <span className="text-[10px] font-mono font-bold text-neutral-500 bg-neutral-100 px-1.5 py-0.5 rounded-xs">
@@ -511,11 +531,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               id="btn-add-to-quote"
               type="button"
               onClick={handleAdd}
-              style={{
-                backgroundColor: addedSuccess ? '#059669' : (theme.productDetailButtonBg || theme.primaryColor || '#18231C'),
-                color: theme.productDetailButtonTextColor || theme.buttonTextColor || '#FFFFFF'
-              }}
-              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 hover:brightness-110 cursor-pointer"
+              style={
+                {
+                  backgroundColor: addedSuccess ? '#059669' : (theme.productDetailButtonBg || theme.primaryColor || '#18231C'),
+                  color: theme.productDetailButtonTextColor || theme.buttonTextColor || '#FFFFFF',
+                  '--pd-btn-hover': theme.productDetailButtonHoverBg || theme.productDetailButtonBg || theme.primaryColor || '#18231C',
+                } as React.CSSProperties
+              }
+              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 hover:bg-[var(--pd-btn-hover)] hover:brightness-110 cursor-pointer"
             >
               {addedSuccess ? (
                 <>
@@ -534,11 +557,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               id="btn-consult-whatsapp"
               type="button"
               onClick={handleWhatsAppInquiry}
-              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs border border-emerald-600 text-emerald-700 hover:bg-emerald-50 transition-all flex items-center justify-center gap-2"
+              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs border border-emerald-600 text-emerald-700 hover:bg-emerald-50 transition-all flex items-center justify-center gap-2 cursor-pointer"
             >
               <MessageCircle className="w-4 h-4 text-emerald-600" />
               {theme.siteTexts?.productDetailWhatsappBtnText || 'Consultar Disponibilidad por WhatsApp'}
             </button>
+
+            <div
+              style={{ color: theme.productDetailSecondaryTextColor || '#6F6860' }}
+              className="pt-1 flex items-center justify-center gap-1.5 text-[11px] font-medium text-center"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: theme.iconColor || accent }} />
+              <span>
+                {theme.siteTexts?.productDetailGuaranteeText || 'Prenda Original Pampero · Garantía Oficial Gran Mendoza'}
+              </span>
+            </div>
           </div>
         </div>
       </div>

@@ -1701,7 +1701,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xs text-xs font-bold hover:bg-black/15 transition-all cursor-pointer text-left"
                   >
                     <LayoutDashboard style={{ color: sidebarAccent }} className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{st?.costsDashBridgeBtnText || 'Dashboard Costos'}</span>
+                    <span className="truncate">{st?.costsDashBridgeBtnText || st?.costsTabDashboardText || 'Dashboard Costos'}</span>
                   </button>
                 )}
                 {canOpenSalesModule && onOpenSales && (

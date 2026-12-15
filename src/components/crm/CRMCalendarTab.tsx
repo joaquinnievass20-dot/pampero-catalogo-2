@@ -211,9 +211,11 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
   crmScope = 'all',
   orders,
   visits,
+  theme,
   onNavigateTab,
   onOpenOrder,
 }) => {
+  const st = theme?.siteTexts || theme?.screenTexts;
   const todayStr = useMemo(() => toIsoDate(new Date()), []);
 
   const [viewMode, setViewMode] = useState<CalendarViewMode>('month');
@@ -1174,16 +1176,26 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-              <h3 className="font-display font-bold text-base sm:text-lg text-[#18231C] ml-1 whitespace-nowrap">
-                {periodHeading}
-              </h3>
+              <div className="ml-1">
+                <h3 className="font-display font-bold text-base sm:text-lg text-[#18231C] whitespace-nowrap leading-tight">
+                  {st?.crmCalendarTitle ? `${st.crmCalendarTitle} · ${periodHeading}` : periodHeading}
+                </h3>
+                {st?.crmCalendarSubtitle && (
+                  <p className="text-[11px] text-[#6F6860] leading-tight">{st.crmCalendarSubtitle}</p>
+                )}
+              </div>
             </>
           ) : (
             <div className="flex items-center gap-2">
               <CalendarIcon className="w-4 h-4 text-[#B9522F]" />
-              <h3 className="font-display font-bold text-base sm:text-lg text-[#18231C]">
-                Pendientes y próximos 14 días
-              </h3>
+              <div>
+                <h3 className="font-display font-bold text-base sm:text-lg text-[#18231C] leading-tight">
+                  {st?.crmCalendarTitle || 'Pendientes y próximos 14 días'}
+                </h3>
+                {st?.crmCalendarSubtitle && (
+                  <p className="text-[11px] text-[#6F6860] leading-tight">{st.crmCalendarSubtitle}</p>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1223,10 +1235,14 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           <button
             type="button"
             onClick={() => openCreateModal(todayStr)}
-            className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            style={{
+              backgroundColor: theme?.crmButtonBg || '#18231C',
+              color: theme?.crmButtonTextColor || '#FDB813',
+            }}
+            className="px-4 py-2 hover:brightness-110 text-xs font-bold rounded-xs transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            <span>Nuevo recordatorio</span>
+            <span>{st?.crmNewEventBtnText || 'Nuevo recordatorio'}</span>
           </button>
         )}
       </div>

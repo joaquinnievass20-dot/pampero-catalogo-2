@@ -4,15 +4,22 @@ import {
   EmployeeAccount,
   InternalChatThread,
   PriceQuoteRecord,
+  SalesBatchRecord,
   SalesCashWithdrawalRecord,
   UserSession,
 } from '../types';
-import { KanbanColumnConfig } from '../services/firebase';
+import type { KanbanColumnConfig } from '../services/firebase';
 import { fixUtf8Encoding } from './encodingUtils';
 import { formatARS } from './salesHelpers';
 import { branchMatches } from './rrhhBranches';
+import {
+  ClosingComparisonSummary,
+  buildClosingComparisonSummaries,
+  formatSignedDeltaARS,
+  formatSignedPct,
+} from './closingComparison';
 
-export type HubNotificationGroup = 'retiros' | 'gestion' | 'cotizaciones' | 'chat';
+export type HubNotificationGroup = 'retiros' | 'cierres' | 'gestion' | 'cotizaciones' | 'chat';
 export type HubNotificationSignal = 'critical' | 'milestone' | 'routine';
 export type AdminManagementNotifMode = 'smart' | 'all';
 
@@ -25,8 +32,9 @@ export interface HubNotificationItem {
   meta: string;
   badgeText: string;
   badgeClass: string;
-  actionType: 'confirm_withdrawal' | 'open_crm' | 'open_pricing_approvals' | 'open_chat';
+  actionType: 'confirm_withdrawal' | 'open_crm' | 'open_pricing_approvals' | 'open_chat' | 'open_sales';
   chatThreadId?: string;
+  closingSummary?: ClosingComparisonSummary;
 }
 
 const normalizeKey = (raw?: string): string =>
@@ -75,6 +83,8 @@ export interface BuildHubNotificationsParams {
   crmOrders: CRMOrder[];
   crmTasks: CRMTask[];
   companyColumns: KanbanColumnConfig[];
+  salesBatches?: SalesBatchRecord[];
+  canSeeClosingSummaries?: boolean;
   canSeeCRM: boolean;
   canSeePricing: boolean;
   isQuoteApprover: boolean;
@@ -96,6 +106,8 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
     crmOrders,
     crmTasks,
     companyColumns,
+    salesBatches = [],
+    canSeeClosingSummaries = false,
     canSeeCRM,
     canSeePricing,
     isQuoteApprover,
@@ -146,6 +158,66 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
         badgeText: 'Confirmar retiro',
         badgeClass: 'bg-emerald-100 border-emerald-400 text-emerald-950',
         actionType: 'confirm_withdrawal',
+      });
+    });
+  }
+
+  // 1B. RESÚMENES COMPARATIVOS DE CIERRES DE CAJA (Solo Administradores y Encargados)
+  if (canSeeClosingSummaries && Array.isArray(salesBatches) && salesBatches.length > 0) {
+    const closingSummaries = buildClosingComparisonSummaries(salesBatches, {
+      maxDays: 14,
+      maxItems: 10,
+    });
+
+    closingSummaries.forEach((summary) => {
+      let badgeText = 'Primer cierre';
+      let badgeClass = 'bg-amber-50 border-amber-300 text-amber-900';
+
+      if (summary.hasPrevious && summary.deltaAmount !== null) {
+        if (summary.deltaAmount > 0.01) {
+          badgeText =
+            summary.deltaPct !== null ? `▲ ${formatSignedPct(summary.deltaPct)}` : '▲ Subió';
+          badgeClass = 'bg-emerald-50 border-emerald-400 text-emerald-900';
+        } else if (summary.deltaAmount < -0.01) {
+          badgeText =
+            summary.deltaPct !== null ? `▼ ${formatSignedPct(summary.deltaPct)}` : '▼ Bajó';
+          badgeClass = 'bg-rose-50 border-rose-300 text-rose-900';
+        } else {
+          badgeText = '= Igual';
+          badgeClass = 'bg-stone-100 border-stone-300 text-stone-800';
+        }
+      }
+
+      const subtitleParts: string[] = [];
+      if (summary.hasPrevious && summary.deltaAmount !== null && summary.previousDisplayDate) {
+        subtitleParts.push(
+          `Vs. ${summary.previousDisplayDate}: ${formatSignedDeltaARS(summary.deltaAmount)}`
+        );
+        if (summary.improvedPayments[0]) {
+          subtitleParts.push(`Mejoró ${summary.improvedPayments[0].label}`);
+        }
+        if (summary.declinedPayments[0]) {
+          subtitleParts.push(`Bajó ${summary.declinedPayments[0].label}`);
+        }
+      } else {
+        subtitleParts.push(
+          `${summary.invoicesCount} comprobantes · ${summary.totalUnits} u. vendidas`
+        );
+      }
+
+      items.push({
+        id: `hub-${summary.id}`,
+        group: 'cierres',
+        signal: 'milestone',
+        title: summary.isConsolidated
+          ? `Cierre general (${summary.displayDate}) · ${formatARS(summary.total)}`
+          : `Cierre ${summary.branchLabel} (${summary.displayDate}) · ${formatARS(summary.total)}`,
+        subtitle: subtitleParts.join(' · '),
+        meta: `${summary.invoicesCount} comp. · Ticket prom. ${formatARS(summary.avgTicket)} · ${summary.totalUnits} u. (${summary.distinctArticlesCount} art.) · Tocá para ver detalle`,
+        badgeText,
+        badgeClass,
+        actionType: 'open_sales',
+        closingSummary: summary,
       });
     });
   }

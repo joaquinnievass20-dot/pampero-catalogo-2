@@ -1,5 +1,6 @@
 import React from 'react';
 import { Promotion } from '../types';
+import { useTheme } from '../context/ThemeContext';
 import { Sparkles, ArrowRight, Tag, Percent, X } from 'lucide-react';
 
 interface PromoHeroProps {
@@ -19,6 +20,8 @@ export const PromoHero: React.FC<PromoHeroProps> = ({
   filteredCount,
   isLoading = false,
 }) => {
+  const { theme } = useTheme();
+  const promosLabel = theme?.siteTexts?.navPromosText || 'Promociones';
   const [loadedImages, setLoadedImages] = React.useState<Record<string, boolean>>({});
   const activePromos = promotions.filter((p) => p.active);
   if (activePromos.length === 0 && !activePromoFilter) return null;
@@ -34,7 +37,7 @@ export const PromoHero: React.FC<PromoHeroProps> = ({
             </span>
             <div>
               <span className="text-xs font-black uppercase tracking-wider text-[#E52421]">
-                Filtro de Promoción Activo:
+                {promosLabel} · Filtro Activo:
               </span>{' '}
               <strong className="text-neutral-900 text-sm font-black">"{activePromoFilter}"</strong>{' '}
               <span className="text-xs text-neutral-600">({filteredCount} productos relacionados encontrados)</span>

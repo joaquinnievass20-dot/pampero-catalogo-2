@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { authenticateDualUser } from '../services/firebase';
 import { UserSession, ClientType, ConsumerClient, CompanyClient } from '../types';
 import { PamperoLogo } from './PamperoLogo';
+import { useTheme, isColorDark } from '../context/ThemeContext';
 import { useConfiguredBranches } from '../utils/useConfiguredBranches';
 import { 
   User, 
@@ -30,6 +31,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   canClose = false,
 }) => {
+  const { theme } = useTheme();
+  const st = theme?.siteTexts || theme?.screenTexts;
+  const modalBg = theme?.loginModalBgColor || '#FFFFFF';
+  const modalIsDark = isColorDark(modalBg);
+  const modalText = theme?.loginModalTextColor || (modalIsDark ? '#F5F2EC' : '#18231C');
+  const modalSecondaryText = theme?.loginModalSecondaryTextColor || (modalIsDark ? '#CBD5E1' : '#6F6860');
+  const modalBorder = theme?.loginModalBorderColor || '#E5E5E5';
+  const modalBtnBg = theme?.loginModalButtonBg || theme?.buttonBgColor || theme?.primaryColor || '#18231C';
+  const modalBtnText = theme?.loginModalButtonTextColor || theme?.buttonTextColor || '#FFFFFF';
+  const modalHeaderBg = theme?.primaryColor || '#18231C';
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
   const defaultBranch = configuredBranchNames[0] || 'Pampero Maipú';
   const [authTab, setAuthTab] = useState<'client' | 'admin'>('client');
@@ -254,15 +265,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-black/80 backdrop-blur-sm animate-fadeIn">
       <div 
         id="pampero-auth-card" 
-        className="w-full max-w-xl my-auto bg-white rounded-2xl shadow-2xl border border-neutral-200 overflow-hidden"
+        style={{
+          backgroundColor: modalBg,
+          color: modalText,
+          borderColor: modalBorder,
+        }}
+        className="w-full max-w-xl my-auto rounded-2xl shadow-2xl border overflow-hidden"
       >
         {/* Header with Pampero Logo */}
-        <div className="bg-[#0F172A] text-white p-6 sm:p-8 text-center relative border-b border-neutral-800">
+        <div
+          style={{
+            backgroundColor: modalHeaderBg,
+            borderColor: modalBorder,
+          }}
+          className="text-white p-6 sm:p-8 text-center relative border-b"
+        >
           <div className="flex justify-center mb-3">
-            <PamperoLogo variant="light" size="lg" />
+            <PamperoLogo
+              customUrl={theme?.customLogoUrl || theme?.logoUrl}
+              variant={isColorDark(modalHeaderBg) ? 'light' : 'dark'}
+              onDarkBackground={isColorDark(modalHeaderBg)}
+              navBgColor={modalHeaderBg}
+              size="lg"
+            />
           </div>
+          {st?.authLoginTitle && (
+            <h2 className="font-display font-bold text-base sm:text-lg uppercase tracking-wider text-white mb-1">
+              {st.authLoginTitle}
+            </h2>
+          )}
           <p className="text-neutral-300 text-sm font-medium tracking-wide">
-            Catálogo Oficial de Indumentaria, Calzado y Equipamiento de Trabajo
+            {st?.authLoginSubtitle || 'Catálogo Oficial de Indumentaria, Calzado y Equipamiento de Trabajo'}
           </p>
           <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-red-600/20 text-red-400 border border-red-500/30 text-xs font-semibold uppercase tracking-wider">
             <Sparkles className="w-3.5 h-3.5" /> Acceso Exclusivo Gran Mendoza
@@ -314,7 +347,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {authTab === 'client' ? (
             <div>
               <div className="mb-6">
-                <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wider mb-2.5">
+                <p
+                  style={{ color: modalSecondaryText }}
+                  className="text-xs font-semibold uppercase tracking-wider mb-2.5"
+                >
                   Seleccione su tipo de cuenta para ver precios y cotizaciones:
                 </p>
                 <div className="grid grid-cols-2 gap-3">
@@ -527,9 +563,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     id="btn-enter-consumer"
                     type="submit"
-                    className="w-full mt-5 py-3 px-5 rounded-xl bg-[#E52421] hover:bg-red-700 text-white font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2"
+                    style={{ backgroundColor: modalBtnBg, color: modalBtnText }}
+                    className="w-full mt-5 py-3 px-5 rounded-xl hover:brightness-110 font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    Ingresar al Catálogo Pampero
+                    {st?.authLoginBtnText || 'Ingresar al Catálogo Pampero'}
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
@@ -737,9 +774,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     id="btn-enter-company"
                     type="submit"
-                    className="w-full mt-4 py-3 px-5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2"
+                    style={{ backgroundColor: modalBtnBg, color: modalBtnText }}
+                    className="w-full mt-4 py-3 px-5 rounded-xl hover:brightness-110 font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    Ingresar con Cuenta Corporativa
+                    {st?.authLoginBtnText || 'Ingresar con Cuenta Corporativa'}
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
@@ -748,13 +786,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ) : (
             /* ADMIN ACCESS TAB */
             <div>
-              <div className="mb-6 p-4 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="flex items-center gap-2 text-slate-800 font-bold text-sm mb-1">
+              <div
+                style={{ borderColor: modalBorder }}
+                className="mb-6 p-4 rounded-xl bg-slate-50 border"
+              >
+                <div className="flex items-center gap-2 font-bold text-sm mb-1" style={{ color: modalText }}>
                   <ShieldCheck className="w-5 h-5 text-slate-700" />
-                  Panel de Control Pampero Gran Mendoza
+                  {st?.authStaffTitle || 'Panel de Control Pampero Gran Mendoza'}
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Acceso restringido para el propietario/administrador y colaboradores autorizados.
+                <p className="text-xs leading-relaxed" style={{ color: modalSecondaryText }}>
+                  {st?.authStaffSubtitle || 'Acceso restringido para el propietario/administrador y colaboradores autorizados.'}
                 </p>
               </div>
 
@@ -806,7 +847,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   id="btn-login-admin"
                   type="submit"
-                  className="w-full mt-4 py-3 px-5 rounded-xl bg-slate-900 hover:bg-black text-white font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2"
+                  style={{ backgroundColor: modalBtnBg, color: modalBtnText }}
+                  className="w-full mt-4 py-3 px-5 rounded-xl hover:brightness-110 font-bold text-sm tracking-wide shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
                   Iniciar Sesión como Administrador

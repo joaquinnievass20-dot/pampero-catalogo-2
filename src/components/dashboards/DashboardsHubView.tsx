@@ -755,21 +755,24 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const st = theme?.siteTexts || theme?.screenTexts;
   const pageBg = theme?.dashboardsPageBgColor || '#F5F2EC';
   const sb = resolveUnifiedSidebarPalette(theme);
-  const sidebarBg = sb.bg;
-  const sidebarIsDark = sb.isDark;
-  const sidebarText = sb.text;
-  const accent = sb.accent;
+  const sidebarBg = theme?.dashboardsSidebarBgColor || sb.bg;
+  const sidebarIsDark = isColorDark(sidebarBg);
+  const sidebarText = theme?.dashboardsSidebarBgColor ? (sidebarIsDark ? '#F5F2EC' : '#18231C') : sb.text;
+  const accent = theme?.dashboardsAccentColor || sb.accent;
   const headerBg = theme?.dashboardsHeaderBgColor || '#FFFFFF';
   const headerIsDark = isColorDark(headerBg);
   const headerText = theme?.dashboardsHeaderTextColor || (headerIsDark ? '#F5F2EC' : '#18231C');
+  const dashBtnBg = theme?.dashboardsButtonBg || '#FAF8F5';
+  const dashBtnText = theme?.dashboardsButtonTextColor || '#18231C';
+  const dashCardBorder = theme?.dashboardsCardBorderColor || 'rgba(255, 255, 255, 0.1)';
   const moduleTitle = st?.dashboardsTitle || 'Centro de Tableros';
   const moduleSubtitle = st?.dashboardsSubtitle || 'Analítica & Control';
   const backBtnLabel = st?.dashboardsBackBtnText || 'Volver al Hub';
 
-  // Unified dark Ventas palette shared across ALL dashboards
+  // Unified dark Ventas palette shared across ALL dashboards (respecting custom card overrides)
   const darkSurfaceBg = salesAppearance.dashboardBgColor || '#1B1B1B';
-  const darkCardBg = salesAppearance.cardBgColor || '#121212';
-  const darkAccent = salesAppearance.primaryColor || '#FDB813';
+  const darkCardBg = theme?.dashboardsCardBgColor || salesAppearance.cardBgColor || '#121212';
+  const darkAccent = theme?.dashboardsAccentColor || salesAppearance.primaryColor || '#FDB813';
 
   interface DashNavItem {
     key: DashboardHubSectionKey;
@@ -1143,7 +1146,12 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: dashBtnBg,
+                color: dashBtnText,
+                borderColor: theme?.dashboardsCardBorderColor || '#DCD4C9',
+              }}
+              className="px-3 py-1.5 hover:brightness-95 border rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{backBtnLabel}</span>
@@ -1159,13 +1167,16 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
           ============================================================== */}
           {activeSection === 'resumen' && (
             <div
-              style={{ backgroundColor: darkSurfaceBg }}
-              className="dark-chart-surface text-[#F5F2EC] rounded-xs border border-[#18231C] p-4 sm:p-6 space-y-5 shadow-md"
+              style={{
+                backgroundColor: darkSurfaceBg,
+                borderColor: dashCardBorder,
+              }}
+              className="dark-chart-surface text-[#F5F2EC] rounded-xs border p-4 sm:p-6 space-y-5 shadow-md"
             >
               {/* Header & Monthly/Branch Filters */}
               <div
-                style={{ backgroundColor: darkCardBg }}
-                className="border border-white/10 rounded-xs p-4 flex flex-wrap items-center justify-between gap-3"
+                style={{ backgroundColor: darkCardBg, borderColor: dashCardBorder }}
+                className="border rounded-xs p-4 flex flex-wrap items-center justify-between gap-3"
               >
                 <div>
                   <span

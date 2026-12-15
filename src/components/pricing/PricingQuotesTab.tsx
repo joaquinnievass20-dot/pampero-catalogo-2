@@ -1073,7 +1073,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       sectorCode: entry.sectorCode,
       sizeMatrixType: matrixType,
       sizes: {},
-      quantity: 1,
+      quantity: 0,
       unitPrice: entry.baseEmpSinIva || entry.basePublico || 0,
       logoUnitCost: 0,
       totalLine: 0,
@@ -1095,7 +1095,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       sectorCode: 1,
       sizeMatrixType: 'none',
       sizes: {},
-      quantity: 1,
+      quantity: 0,
       unitPrice: 0,
       logoUnitCost: 0,
       totalLine: 0,
@@ -3407,7 +3407,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               ) : (
                                 <input
                                   type="number"
-                                  min={1}
+                                  min={0}
                                   value={line.quantity}
                                   onChange={(e) =>
                                     patchLine(line.id, { quantity: Math.max(0, Number(e.target.value)) })

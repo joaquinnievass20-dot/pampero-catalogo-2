@@ -6,6 +6,7 @@ import {
   ThemeConfig,
   InternalChatThread,
   PriceQuoteRecord,
+  SalesBatchRecord,
   SalesCashWithdrawalRecord,
 } from '../types';
 import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History } from 'lucide-react';
@@ -19,10 +20,11 @@ import {
   subscribeToFirestoreEmployees,
   subscribeToKanbanColumns,
   subscribeToReadNotifications,
+  subscribeToSalesBatches,
   subscribeToSalesCashWithdrawals,
 } from '../services/firebase';
 import { subscribeToPriceQuotes } from '../services/pricingFirebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes } from '../utils/permissions';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes, isEncargadoUser } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
 import {
@@ -118,15 +120,15 @@ export const HubView: React.FC<HubViewProps> = ({
   onOpenChat,
 }) => {
   const accent = theme?.accentColor || '#FDB813';
-  const hubBg = (theme?.hubBgColor && theme.hubBgColor !== '#FAF8F5' && theme.hubBgColor !== '#FFFFFF' && theme.hubBgColor !== '#F5F2EC')
-    ? theme.hubBgColor
-    : '#18231C';
+  const hubBg = theme?.hubBgColor || '#18231C';
   const isHubDark = isColorDark(hubBg);
   const hubText = theme?.hubTextColor || (isHubDark ? '#F5F2EC' : '#18231C');
+  const hubSecondaryText = theme?.hubSecondaryTextColor || (isHubDark ? '#DCD4C9' : '#6F6860');
 
   const [livePermTick, setLivePermTick] = useState(0);
   const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
   const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
+  const [salesBatches, setSalesBatches] = useState<SalesBatchRecord[]>([]);
   const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
   const [crmTasks, setCrmTasks] = useState<CRMTask[]>([]);
   const [companyColumns, setCompanyColumns] = useState<KanbanColumnConfig[]>(DEFAULT_COMPANY_COLUMNS);
@@ -203,6 +205,20 @@ export const HubView: React.FC<HubViewProps> = ({
     [userSession, activeOperator, employees]
   );
 
+  const canSeeClosingSummaries = useMemo(
+    () => isAdminSession || isEncargadoUser(userSession, activeOperator || undefined, employees),
+    [isAdminSession, userSession, activeOperator, employees]
+  );
+
+  useEffect(() => {
+    if (!canSeeClosingSummaries) {
+      setSalesBatches([]);
+      return;
+    }
+    const unsubBatches = subscribeToSalesBatches(setSalesBatches);
+    return () => unsubBatches();
+  }, [canSeeClosingSummaries]);
+
   useEffect(() => {
     if (!canSeePricing) return;
     const unsubQuotes = subscribeToPriceQuotes(setPriceQuotes);
@@ -239,6 +255,8 @@ export const HubView: React.FC<HubViewProps> = ({
         crmOrders,
         crmTasks,
         companyColumns,
+        salesBatches,
+        canSeeClosingSummaries,
         canSeeCRM,
         canSeePricing,
         isQuoteApprover,
@@ -255,6 +273,8 @@ export const HubView: React.FC<HubViewProps> = ({
       crmOrders,
       crmTasks,
       companyColumns,
+      salesBatches,
+      canSeeClosingSummaries,
       canSeeCRM,
       canSeePricing,
       isQuoteApprover,
@@ -289,6 +309,8 @@ export const HubView: React.FC<HubViewProps> = ({
       else onOpenPricing?.();
     } else if (item.actionType === 'open_chat') {
       onOpenChat?.(item.chatThreadId);
+    } else if (item.actionType === 'open_sales') {
+      onOpenSales?.();
     } else {
       onOpenCRM();
     }
@@ -601,7 +623,10 @@ export const HubView: React.FC<HubViewProps> = ({
               <span className={`text-[10px] tracking-[0.22em] font-extrabold uppercase block leading-tight whitespace-nowrap ${isHubDark ? 'text-amber-400' : 'text-[#B9522F]'}`}>
                 {st?.hubHeaderTag || 'HUB DE TRABAJO INTERNO'}
               </span>
-              <span className={`text-[11px] font-medium block whitespace-nowrap ${isHubDark ? 'text-[#DCD4C9]/80' : 'text-[#6F6860]'}`}>
+              <span
+                style={{ color: hubSecondaryText }}
+                className="text-[11px] font-medium block whitespace-nowrap opacity-85"
+              >
                 {st?.hubHeaderSub || 'Pampero Gran Mendoza · Sistema Operativo'}
               </span>
             </div>
@@ -643,6 +668,7 @@ export const HubView: React.FC<HubViewProps> = ({
               items={hubNotifications}
               readIds={readNotifIds}
               isAdmin={isAdminSession}
+              canSeeClosings={canSeeClosingSummaries}
               adminMode={adminNotifMode}
               filteredOutRoutineCount={filteredOutRoutineCount}
               onChangeAdminMode={handleChangeAdminNotifMode}
@@ -940,7 +966,8 @@ export const HubView: React.FC<HubViewProps> = ({
             const cardBorder = customColors?.border || theme?.hubBorderColor || '#DCD4C9';
             const isCardDark = isColorDark(cardBg);
             const titleColor = theme?.hubCardTextColor || (isCardDark ? '#F5F2EC' : '#18231C');
-            const descColor = theme?.hubCardDescColor || (isCardDark ? '#DCD4C9' : '#6F6860');
+            const descColor = theme?.hubCardDescColor || theme?.hubSecondaryTextColor || (isCardDark ? '#DCD4C9' : '#6F6860');
+            const btnHoverBg = theme?.hubButtonHoverBg || btnBg;
             const iconBg = customColors?.iconBg || cardDef?.defaultIconBg || '#FAF8F5';
             const iconColor = customColors?.iconColor || cardDef?.defaultIconColor || (card.id === 'catalog' ? accent : '#18231C');
             const iconBorder = cardDef?.defaultIconBorder || '#DCD4C9';
@@ -987,8 +1014,15 @@ export const HubView: React.FC<HubViewProps> = ({
                     href={card.externalHref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    style={{ backgroundColor: btnBg, color: btnText, borderColor: btnBg }}
-                    className="w-full py-3.5 px-4 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
+                    style={
+                      {
+                        backgroundColor: btnBg,
+                        color: btnText,
+                        borderColor: btnBg,
+                        '--hub-btn-hover': btnHoverBg,
+                      } as React.CSSProperties
+                    }
+                    className="w-full py-3.5 px-4 rounded-xs hover:bg-[var(--hub-btn-hover)] hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
                   >
                     <span>{card.btnText}</span>
                     <ArrowRight
@@ -1001,8 +1035,15 @@ export const HubView: React.FC<HubViewProps> = ({
                     type="button"
                     id={card.btnId}
                     onClick={card.onClick}
-                    style={{ backgroundColor: btnBg, color: btnText, borderColor: btnBg }}
-                    className="w-full py-3.5 px-4 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
+                    style={
+                      {
+                        backgroundColor: btnBg,
+                        color: btnText,
+                        borderColor: btnBg,
+                        '--hub-btn-hover': btnHoverBg,
+                      } as React.CSSProperties
+                    }
+                    className="w-full py-3.5 px-4 rounded-xs hover:bg-[var(--hub-btn-hover)] hover:brightness-110 text-xs font-black uppercase tracking-[0.15em] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer border"
                   >
                     <span>{card.btnText}</span>
                     <ArrowRight

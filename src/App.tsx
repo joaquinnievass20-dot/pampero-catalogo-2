@@ -52,6 +52,7 @@ import {
 } from './services/firebase';
 import { doc, deleteDoc } from 'firebase/firestore';
 import { ensureMasterAdminInitialized } from './utils/authInit';
+import { mergeRemoteStoreTheme, hasThemeChanged } from './utils/themeMerge';
 import {
   hasAdminPanelAccess,
   hasRRHHAccess,
@@ -178,16 +179,7 @@ export default function App() {
       const saved = localStorage.getItem('pampero_theme_config');
       if (saved) {
         const parsed = JSON.parse(saved);
-        // Si la cabecera quedó fijada con el color oscuro #18231C, restaurar al color oficial #FFFFFF
-        if (parsed.headerBgColor === '#18231C') {
-          parsed.headerBgColor = '#FFFFFF';
-          parsed.headerTextColor = '#18231C';
-          try {
-            localStorage.setItem('pampero_theme_config', JSON.stringify(parsed));
-            localStorage.setItem('pampero_catalog_theme', JSON.stringify(parsed));
-          } catch {}
-        }
-        return parsed;
+        return mergeRemoteStoreTheme(INITIAL_THEME, parsed, parsed?.siteTexts || parsed?.screenTexts);
       }
       return INITIAL_THEME;
     } catch {
@@ -248,11 +240,15 @@ export default function App() {
 
         const firestoreConfig = await fetchFirestoreStoreConfig();
         if (firestoreConfig) {
-          if (firestoreConfig.theme) {
-            setTheme(firestoreConfig.theme);
-            try {
-              localStorage.setItem('pampero_theme_config', JSON.stringify(firestoreConfig.theme));
-            } catch {}
+          if (firestoreConfig.theme || firestoreConfig.siteTexts) {
+            setTheme((prev) => {
+              const merged = mergeRemoteStoreTheme(prev, firestoreConfig.theme, firestoreConfig.siteTexts);
+              try {
+                localStorage.setItem('pampero_theme_config', JSON.stringify(merged));
+                localStorage.setItem('pampero_catalog_theme', JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
           }
           if (Array.isArray(firestoreConfig.promotions) && firestoreConfig.promotions.length > 0) {
             setPromotions(firestoreConfig.promotions);
@@ -339,8 +335,16 @@ export default function App() {
 
     // Real-time Firestore configuration updates listener (sin llamar getDocs duplicado en paralelo)
     const unsubscribeFirestore = subscribeToFirestoreStoreConfig((remoteConfig) => {
-      if (remoteConfig.theme) {
-        setTheme((prev) => (JSON.stringify(prev) === JSON.stringify(remoteConfig.theme) ? prev : remoteConfig.theme!));
+      if (remoteConfig.theme || remoteConfig.siteTexts) {
+        setTheme((prev) => {
+          const merged = mergeRemoteStoreTheme(prev, remoteConfig.theme, remoteConfig.siteTexts);
+          if (!hasThemeChanged(prev, merged)) return prev;
+          try {
+            localStorage.setItem('pampero_theme_config', JSON.stringify(merged));
+            localStorage.setItem('pampero_catalog_theme', JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
       }
       if (Array.isArray(remoteConfig.categories) && remoteConfig.categories.length > 0) {
         setCategories((prev) => (JSON.stringify(prev) === JSON.stringify(remoteConfig.categories) ? prev : remoteConfig.categories!));

@@ -350,3 +350,212 @@ export function applyWithdrawalEdit(
 
   return { ok: true, record: updated, entry };
 }
+
+export interface ApproverIdentityOption {
+  name: string;
+  email: string;
+  roleLabel: string;
+  branch?: string;
+}
+
+/**
+ * Resuelve el valor inicial seguro del selector "Entregar a:":
+ * - Si el actor actual autenticado es un Administrador o Encargado presente en `approvers`,
+ *   preselecciona al PROPIO actor (ej: Gustavo Nievas -> Gustavo Nievas), nunca a otra persona.
+ * - Si es una cuenta de sucursal o colaborador de local (no aprobador), devuelve "" para
+ *   obligar a elegir explícitamente quién retira el dinero y evitar entregas accidentales al primero de la lista.
+ */
+export function resolveDefaultWithdrawalRecipientCore(
+  approvers: ApproverIdentityOption[],
+  session: UserSession | null | undefined,
+  activeOperator: string | null,
+  employees: EmployeeAccount[],
+  resolvedActorName?: string
+): string {
+  if (!session || !Array.isArray(approvers) || approvers.length === 0) return '';
+  if (isLikelyBranchSession(session, employees) && !activeOperator) return '';
+
+  const actorEmails = new Set<string>();
+  const actorNames = new Set<string>();
+
+  const pushEmail = (raw?: string) => {
+    const e = String(raw || '').toLowerCase().trim();
+    if (e) actorEmails.add(e);
+  };
+  const pushName = (raw?: string) => {
+    const n = normalizePersonName(raw);
+    if (n && !/^suc(?:\.|ursal)?\s+/.test(n)) actorNames.add(n);
+  };
+
+  pushEmail(getCurrentActorEmail(session, activeOperator, employees));
+  if (activeOperator) {
+    pushName(activeOperator);
+    pushName(resolvedActorName);
+    const opNorm = normalizePersonName(activeOperator);
+    if (opNorm === 'joaquin nievas') pushEmail(MASTER_ADMIN_EMAIL);
+    (employees || []).forEach((emp) => {
+      if (emp.isBranchAccount) return;
+      if (
+        normalizePersonName(emp.sellerName) === opNorm ||
+        normalizePersonName(emp.name) === opNorm
+      ) {
+        pushEmail(emp.email);
+        pushName(emp.name);
+        pushName(emp.sellerName);
+      }
+    });
+  } else {
+    pushEmail(session.email);
+    pushName(resolvedActorName);
+    pushName(session.name);
+    pushName(session.clientData?.fullName);
+    if (String(session.email || '').toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase()) {
+      pushName('Joaquín Nievas');
+    }
+  }
+
+  const matched = approvers.find((opt) => {
+    const optEmail = String(opt.email || '').toLowerCase().trim();
+    const optName = normalizePersonName(opt.name);
+    if (optEmail && actorEmails.has(optEmail)) return true;
+    if (optName && actorNames.has(optName)) return true;
+    return false;
+  });
+
+  return matched ? matched.email || matched.name : '';
+}
+
+/**
+ * Permite corregir una entrega mal asignada (reasignar receptor o devolver a Pendiente en local)
+ * únicamente mientras el retiro sigue en estado 'entregado' (sin confirmar todavía).
+ * Habilitado para: Administradores, el receptor actualmente asignado, o quien registró esa entrega.
+ */
+export function canUserManageDeliveredWithdrawalCore(
+  w: SalesCashWithdrawalRecord,
+  session: UserSession | null | undefined,
+  activeOperator: string | null,
+  employees: EmployeeAccount[],
+  resolvedActorName?: string
+): boolean {
+  if (!session) return false;
+  if (getWithdrawalStatus(w) !== 'entregado') return false;
+  if (isLikelyBranchSession(session, employees) && !activeOperator) return false;
+
+  if (isWithdrawalAdmin(session, activeOperator, employees)) return true;
+  if (isWithdrawalAssignedToActor(w, session, activeOperator, employees, resolvedActorName)) {
+    return true;
+  }
+
+  const deliveredByNorm = normalizePersonName(w.deliveredBy);
+  if (!deliveredByNorm) return false;
+  const actorNorms = [
+    normalizePersonName(activeOperator || ''),
+    normalizePersonName(resolvedActorName || ''),
+    !isLikelyBranchSession(session, employees) ? normalizePersonName(session.name) : '',
+  ].filter(Boolean);
+
+  return actorNorms.includes(deliveredByNorm);
+}
+
+export function applyWithdrawalReassignRecipient(
+  items: SalesCashWithdrawalRecord[],
+  newRecipient: ApproverIdentityOption,
+  params: {
+    actorName: string;
+    actorRole: CashWithdrawalEditorRole;
+    reason?: string;
+    now?: Date;
+  }
+): SalesCashWithdrawalRecord[] {
+  const now = params.now || new Date();
+  const iso = now.toISOString();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const editedFecha = toSalesDisplayDate(todayIso);
+  const editedHora = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const extraReason = String(params.reason || '').trim();
+
+  return items.map((w) => {
+    const prevRecipient = w.deliveredTo || 'Sin receptor';
+    const amt = Number(w.amount) || 0;
+    const reasonText = extraReason
+      ? `Reasignación de receptor: ${prevRecipient} → ${newRecipient.name} (${extraReason})`
+      : `Reasignación de receptor: ${prevRecipient} → ${newRecipient.name}`;
+
+    const entry: CashWithdrawalEditEntry = {
+      id: `ed-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+      previousAmount: amt,
+      newAmount: amt,
+      reason: reasonText,
+      editedBy: params.actorName || 'Usuario',
+      editedByRole: params.actorRole,
+      stage: 'entregado',
+      editedAtIso: iso,
+      editedFecha,
+      editedHora,
+    };
+
+    return {
+      ...w,
+      status: 'entregado',
+      responsible: newRecipient.name,
+      deliveredTo: newRecipient.name,
+      deliveredToEmail: newRecipient.email || '',
+      editHistory: [...(Array.isArray(w.editHistory) ? w.editHistory : []), entry],
+      updatedAt: iso,
+    };
+  });
+}
+
+export function applyWithdrawalRevertToPending(
+  items: SalesCashWithdrawalRecord[],
+  params: {
+    actorName: string;
+    actorRole: CashWithdrawalEditorRole;
+    reason?: string;
+    now?: Date;
+  }
+): SalesCashWithdrawalRecord[] {
+  const now = params.now || new Date();
+  const iso = now.toISOString();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const editedFecha = toSalesDisplayDate(todayIso);
+  const editedHora = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const extraReason = String(params.reason || '').trim();
+
+  return items.map((w) => {
+    const prevRecipient = w.deliveredTo || 'Sin receptor';
+    const amt = Number(w.amount) || 0;
+    const reasonText = extraReason
+      ? `Entrega devuelta a Pendiente en local (antes entregado a ${prevRecipient}): ${extraReason}`
+      : `Entrega devuelta a Pendiente en local (antes entregado a ${prevRecipient})`;
+
+    const entry: CashWithdrawalEditEntry = {
+      id: `ed-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+      previousAmount: amt,
+      newAmount: amt,
+      reason: reasonText,
+      editedBy: params.actorName || 'Usuario',
+      editedByRole: params.actorRole,
+      stage: 'entregado',
+      editedAtIso: iso,
+      editedFecha,
+      editedHora,
+    };
+
+    return {
+      ...w,
+      status: 'pendiente_entrega',
+      responsible: w.createdBy || w.responsible,
+      handoverBatchId: '',
+      deliveredTo: '',
+      deliveredToEmail: '',
+      deliveredBy: '',
+      deliveredAtIso: '',
+      deliveredFecha: '',
+      deliveredHora: '',
+      editHistory: [...(Array.isArray(w.editHistory) ? w.editHistory : []), entry],
+      updatedAt: iso,
+    };
+  });
+}
+

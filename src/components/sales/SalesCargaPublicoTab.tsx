@@ -38,13 +38,18 @@ import {
   UnifiedProductDictionary,
 } from '../../utils/salesHelpers';
 import {
+  applyWithdrawalReassignRecipient,
+  applyWithdrawalRevertToPending,
   buildDeliveredWithdrawals,
   canUserConfirmWithdrawal,
   canUserDeleteWithdrawal,
   canUserEditWithdrawal,
+  canUserManageDeliveredWithdrawal,
+  getActorWithdrawalRoleLabel,
   getWithdrawalApprovers,
   getWithdrawalStatus,
   hasWithdrawalBeenEdited,
+  resolveDefaultWithdrawalRecipient,
 } from '../../utils/withdrawalHelpers';
 import {
   WithdrawalEditedBadge,
@@ -71,6 +76,8 @@ import {
   History,
   Pencil,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Send,
   ShieldCheck,
   Trash2,
@@ -146,8 +153,13 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   const [retListBranchFilter, setRetListBranchFilter] = useState<string>('TODOS');
   const [retStatusFilter, setRetStatusFilter] = useState<'todos' | CashWithdrawalStatus>('todos');
   const [selectedRetIds, setSelectedRetIds] = useState<Record<string, boolean>>({});
+  const [selectedDeliveredIds, setSelectedDeliveredIds] = useState<Record<string, boolean>>({});
   const [deliverRecipientEmailOrName, setDeliverRecipientEmailOrName] = useState<string>('');
+  const [confirmDeliveryOpen, setConfirmDeliveryOpen] = useState<boolean>(false);
+  const [reassignRecipientValue, setReassignRecipientValue] = useState<string>('');
+  const [singleReassignRecipient, setSingleReassignRecipient] = useState<string>('');
   const [isHandingOver, setIsHandingOver] = useState<boolean>(false);
+  const [isManagingDelivered, setIsManagingDelivered] = useState<boolean>(false);
   const [previewWithdrawal, setPreviewWithdrawal] = useState<SalesCashWithdrawalRecord | null>(null);
   const [withdrawalActionModal, setWithdrawalActionModal] = useState<{
     record: SalesCashWithdrawalRecord;
@@ -480,10 +492,27 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     [employees, registeredUsers]
   );
 
+  // Nunca preseleccionar a otra persona (ej: approverOptions[0]).
+  // Solo se preselecciona automáticamente si el usuario actual autenticado ES un aprobador (ej: Gustavo -> Gustavo).
+  const defaultSelfRecipient = useMemo(
+    () => resolveDefaultWithdrawalRecipient(approverOptions, userSession, activeOperator, employees),
+    [approverOptions, userSession, activeOperator, employees]
+  );
+
   const effectiveRecipientValue = useMemo(() => {
     if (deliverRecipientEmailOrName) return deliverRecipientEmailOrName;
-    return approverOptions[0]?.email || approverOptions[0]?.name || '';
-  }, [deliverRecipientEmailOrName, approverOptions]);
+    return defaultSelfRecipient;
+  }, [deliverRecipientEmailOrName, defaultSelfRecipient]);
+
+  const selectedDeliveryRecipient = useMemo(
+    () =>
+      approverOptions.find(
+        (opt) =>
+          (opt.email && opt.email === effectiveRecipientValue) ||
+          opt.name === effectiveRecipientValue
+      ) || null,
+    [approverOptions, effectiveRecipientValue]
+  );
 
   const withdrawalCounts = useMemo(() => {
     const byBranch = cashWithdrawals.filter(
@@ -526,6 +555,24 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   const selectedPendingTotal = useMemo(
     () => selectedPendingWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0),
     [selectedPendingWithdrawals]
+  );
+
+  const selectableDeliveredWithdrawals = useMemo(
+    () =>
+      filteredWithdrawals.filter((w) =>
+        canUserManageDeliveredWithdrawal(w, userSession, activeOperator, employees)
+      ),
+    [filteredWithdrawals, userSession, activeOperator, employees]
+  );
+
+  const selectedDeliveredWithdrawals = useMemo(
+    () => selectableDeliveredWithdrawals.filter((w) => selectedDeliveredIds[w.id]),
+    [selectableDeliveredWithdrawals, selectedDeliveredIds]
+  );
+
+  const selectedDeliveredTotal = useMemo(
+    () => selectedDeliveredWithdrawals.reduce((s, w) => s + (Number(w.amount) || 0), 0),
+    [selectedDeliveredWithdrawals]
   );
 
   const showRetToast = (msg: string) => {
@@ -607,32 +654,58 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     setSelectedRetIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleToggleSelectAllPending = () => {
-    const allSelected =
-      selectablePendingWithdrawals.length > 0 &&
-      selectablePendingWithdrawals.every((w) => selectedRetIds[w.id]);
-    if (allSelected) {
-      setSelectedRetIds({});
-    } else {
-      const next: Record<string, boolean> = {};
-      selectablePendingWithdrawals.forEach((w) => {
-        next[w.id] = true;
-      });
-      setSelectedRetIds(next);
+  const handleToggleSelectDelivered = (id: string) => {
+    setSelectedDeliveredIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    if (selectablePendingWithdrawals.length > 0 && retStatusFilter !== 'entregado') {
+      const allSelected = selectablePendingWithdrawals.every((w) => selectedRetIds[w.id]);
+      if (allSelected) {
+        setSelectedRetIds({});
+      } else {
+        const next: Record<string, boolean> = {};
+        selectablePendingWithdrawals.forEach((w) => {
+          next[w.id] = true;
+        });
+        setSelectedRetIds(next);
+      }
+      return;
     }
+
+    if (selectableDeliveredWithdrawals.length > 0) {
+      const allSelected = selectableDeliveredWithdrawals.every((w) => selectedDeliveredIds[w.id]);
+      if (allSelected) {
+        setSelectedDeliveredIds({});
+      } else {
+        const next: Record<string, boolean> = {};
+        selectableDeliveredWithdrawals.forEach((w) => {
+          next[w.id] = true;
+        });
+        setSelectedDeliveredIds(next);
+      }
+    }
+  };
+
+  const handleRequestDeliverConfirmation = () => {
+    setRetError(null);
+    if (selectedPendingWithdrawals.length === 0) return;
+    if (!selectedDeliveryRecipient) {
+      setRetError('Seleccioná explícitamente qué Administrador o Encargado recibe el efectivo antes de continuar.');
+      return;
+    }
+    setConfirmDeliveryOpen(true);
   };
 
   const handleDeliverSelectedWithdrawals = async () => {
     if (selectedPendingWithdrawals.length === 0) return;
-    const recipient =
-      approverOptions.find(
-        (opt) => (opt.email && opt.email === effectiveRecipientValue) || opt.name === effectiveRecipientValue
-      ) || approverOptions[0];
+    const recipient = selectedDeliveryRecipient;
     if (!recipient) {
       setRetError('Seleccioná a qué Administrador o Encargado le estás entregando el dinero.');
       return;
     }
 
+    setConfirmDeliveryOpen(false);
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
@@ -662,6 +735,97 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       );
     } finally {
       setIsHandingOver(false);
+    }
+  };
+
+  const handleReassignDeliveredWithdrawals = async (
+    targetItems: SalesCashWithdrawalRecord[],
+    targetRecipientKey: string
+  ) => {
+    setRetError(null);
+    if (targetItems.length === 0) return;
+    const newRecipient = approverOptions.find(
+      (opt) => (opt.email && opt.email === targetRecipientKey) || opt.name === targetRecipientKey
+    );
+    if (!newRecipient) {
+      setRetError('Elegí el nuevo receptor (Administrador o Encargado) antes de reasignar.');
+      return;
+    }
+
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      `Validá tu usuario para reasignar ${targetItems.length} retiro(s) a ${newRecipient.name}.`
+    );
+    if (!auth.ok) return;
+    const effectiveOp = auth.operatorName || activeOperator;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, effectiveOp, employees);
+    const actorRole = getActorWithdrawalRoleLabel(userSession, effectiveOp, employees);
+
+    setIsManagingDelivered(true);
+    try {
+      const updated = applyWithdrawalReassignRecipient(targetItems, newRecipient, {
+        actorName,
+        actorRole,
+      });
+      const res = await saveSalesCashWithdrawalsBulk(
+        updated,
+        `${actorName} (${actorRole}) reasignó ${updated.length} retiro(s) a ${newRecipient.name}.`
+      );
+      if (!res.success) {
+        setRetError(`No se pudo reasignar: ${res.error || 'Error de conexión'}`);
+        return;
+      }
+      setSelectedDeliveredIds({});
+      setReassignRecipientValue('');
+      if (previewWithdrawal && updated.length === 1 && previewWithdrawal.id === updated[0].id) {
+        setPreviewWithdrawal(updated[0]);
+      }
+      showRetToast(
+        `Se reasignaron ${updated.length} retiro(s) a ${newRecipient.name}. Ahora le aparecerán para confirmar.`
+      );
+    } finally {
+      setIsManagingDelivered(false);
+    }
+  };
+
+  const handleRevertDeliveredWithdrawals = async (targetItems: SalesCashWithdrawalRecord[]) => {
+    setRetError(null);
+    if (targetItems.length === 0) return;
+
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      `Validá tu usuario para devolver ${targetItems.length} retiro(s) a Pendiente en local.`
+    );
+    if (!auth.ok) return;
+    const effectiveOp = auth.operatorName || activeOperator;
+    const actorName = auth.operatorName || resolveActorDisplayName(userSession, effectiveOp, employees);
+    const actorRole = getActorWithdrawalRoleLabel(userSession, effectiveOp, employees);
+
+    setIsManagingDelivered(true);
+    try {
+      const updated = applyWithdrawalRevertToPending(targetItems, {
+        actorName,
+        actorRole,
+      });
+      const res = await saveSalesCashWithdrawalsBulk(
+        updated,
+        `${actorName} (${actorRole}) devolvió ${updated.length} retiro(s) a Pendiente en local.`
+      );
+      if (!res.success) {
+        setRetError(`No se pudo revertir: ${res.error || 'Error de conexión'}`);
+        return;
+      }
+      setSelectedDeliveredIds({});
+      if (previewWithdrawal && updated.length === 1 && previewWithdrawal.id === updated[0].id) {
+        setPreviewWithdrawal(updated[0]);
+      }
+      showRetToast(
+        `Se devolvieron ${updated.length} retiro(s) a "Pendientes en local". Ya se pueden volver a entregar al receptor correcto.`
+      );
+    } finally {
+      setIsManagingDelivered(false);
     }
   };
 
@@ -1226,7 +1390,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   <strong className="font-mono text-white text-xs">
                     {formatARS(selectedPendingTotal)}
                   </strong>{' '}
-                  · Se registrará la fecha y hora exacta de entrega.
+                  · Verificá abajo quién recibe el efectivo antes de confirmar.
                 </span>
               </div>
             </div>
@@ -1238,25 +1402,106 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 </span>
                 <select
                   value={effectiveRecipientValue}
-                  onChange={(e) => setDeliverRecipientEmailOrName(e.target.value)}
+                  onChange={(e) => {
+                    setDeliverRecipientEmailOrName(e.target.value);
+                    setRetError(null);
+                  }}
+                  aria-label="Seleccionar quién recibe el efectivo"
                   className="px-2.5 py-1.5 bg-white text-[#18231C] border border-[#FDB813] rounded-xs text-xs font-bold outline-none cursor-pointer"
                 >
-                  {approverOptions.map((opt) => (
-                    <option key={opt.email || opt.name} value={opt.email || opt.name}>
-                      {opt.name} ({opt.roleLabel})
-                    </option>
-                  ))}
+                  <option value="">— Elegí quién recibe el efectivo —</option>
+                  {approverOptions.map((opt) => {
+                    const optVal = opt.email || opt.name;
+                    const isSelf = Boolean(defaultSelfRecipient && optVal === defaultSelfRecipient);
+                    return (
+                      <option key={optVal} value={optVal}>
+                        {opt.name} ({opt.roleLabel}){isSelf ? ' · Sos vos' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
               <button
                 type="button"
-                disabled={isHandingOver}
-                onClick={handleDeliverSelectedWithdrawals}
+                disabled={isHandingOver || !selectedDeliveryRecipient}
+                onClick={handleRequestDeliverConfirmation}
+                title={
+                  selectedDeliveryRecipient
+                    ? `Entregar ${selectedPendingWithdrawals.length} retiro(s) a ${selectedDeliveryRecipient.name}`
+                    : 'Primero elegí quién recibe el efectivo'
+                }
                 className="px-3.5 py-1.5 bg-[#FDB813] hover:brightness-105 disabled:opacity-50 text-[#18231C] rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>{isHandingOver ? 'Enviando...' : 'Entregar y Notificar'}</span>
+                <span>
+                  {isHandingOver
+                    ? 'Enviando...'
+                    : selectedDeliveryRecipient
+                    ? `Entregar a ${selectedDeliveryRecipient.name.split(' ')[0]}`
+                    : 'Entregar y Notificar'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Barra de corrección masiva para retiros en estado "Esperando confirmación" (reasignar receptor o devolver a pendiente) */}
+        {selectedDeliveredWithdrawals.length > 0 && (
+          <div className="p-3 bg-amber-50 text-amber-950 rounded-xs border-2 border-amber-500 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs">
+              <RefreshCw className="w-4 h-4 text-amber-700 shrink-0" />
+              <div>
+                <span className="font-black uppercase tracking-wider text-amber-950">
+                  {selectedDeliveredWithdrawals.length} retiro(s) en espera seleccionado(s)
+                </span>
+                <span className="block text-[11px] text-amber-900">
+                  Total:{' '}
+                  <strong className="font-mono text-xs">{formatARS(selectedDeliveredTotal)}</strong> ·
+                  Si se asignó mal el receptor, podés reasignarlos o volverlos a Pendiente en local.
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={reassignRecipientValue}
+                onChange={(e) => setReassignRecipientValue(e.target.value)}
+                aria-label="Seleccionar nuevo receptor para reasignar"
+                className="px-2.5 py-1.5 bg-white text-[#18231C] border border-amber-400 rounded-xs text-xs font-bold outline-none cursor-pointer"
+              >
+                <option value="">Reasignar receptor a...</option>
+                {approverOptions.map((opt) => {
+                  const optVal = opt.email || opt.name;
+                  return (
+                    <option key={optVal} value={optVal}>
+                      {opt.name} ({opt.roleLabel})
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                disabled={isManagingDelivered || !reassignRecipientValue}
+                onClick={() =>
+                  handleReassignDeliveredWithdrawals(
+                    selectedDeliveredWithdrawals,
+                    reassignRecipientValue
+                  )
+                }
+                className="px-3 py-1.5 bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reasignar</span>
+              </button>
+              <button
+                type="button"
+                disabled={isManagingDelivered}
+                onClick={() => handleRevertDeliveredWithdrawals(selectedDeliveredWithdrawals)}
+                className="px-3 py-1.5 bg-white hover:bg-red-50 disabled:opacity-50 text-red-700 border border-red-300 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Volver a Pendiente</span>
               </button>
             </div>
           </div>
@@ -1268,15 +1513,23 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
             <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0 z-10">
               <tr>
                 <th className="py-2.5 px-2.5 w-9 text-center">
-                  {selectablePendingWithdrawals.length > 0 && (
+                  {(selectablePendingWithdrawals.length > 0 ||
+                    (retStatusFilter === 'entregado' && selectableDeliveredWithdrawals.length > 0)) && (
                     <input
                       type="checkbox"
                       checked={
-                        selectablePendingWithdrawals.length > 0 &&
-                        selectablePendingWithdrawals.every((w) => selectedRetIds[w.id])
+                        retStatusFilter === 'entregado'
+                          ? selectableDeliveredWithdrawals.length > 0 &&
+                            selectableDeliveredWithdrawals.every((w) => selectedDeliveredIds[w.id])
+                          : selectablePendingWithdrawals.length > 0 &&
+                            selectablePendingWithdrawals.every((w) => selectedRetIds[w.id])
                       }
-                      onChange={handleToggleSelectAllPending}
-                      title="Tildar todos los retiros pendientes"
+                      onChange={handleToggleSelectAllVisible}
+                      title={
+                        retStatusFilter === 'entregado'
+                          ? 'Seleccionar todos los retiros en espera para reasignar o devolver'
+                          : 'Tildar todos los retiros pendientes'
+                      }
                       className="accent-[#18231C] cursor-pointer w-3.5 h-3.5"
                     />
                   )}
@@ -1299,7 +1552,18 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               ) : (
                 filteredWithdrawals.slice(0, 60).map((w) => {
                   const st = getWithdrawalStatus(w);
-                  const isChecked = Boolean(selectedRetIds[w.id]);
+                  const canManageDelivered = canUserManageDeliveredWithdrawal(
+                    w,
+                    userSession,
+                    activeOperator,
+                    employees
+                  );
+                  const isChecked =
+                    st === 'pendiente_entrega'
+                      ? Boolean(selectedRetIds[w.id])
+                      : st === 'entregado' && canManageDelivered
+                      ? Boolean(selectedDeliveredIds[w.id])
+                      : false;
                   const canConfirm = canUserConfirmWithdrawal(w, userSession, activeOperator, employees);
                   const canEdit = canUserEditWithdrawal(w, userSession, activeOperator, employees);
                   return (
@@ -1324,6 +1588,14 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                           />
                         ) : st === 'confirmado' ? (
                           <CheckCircle2 className="w-4 h-4 text-emerald-700 mx-auto" />
+                        ) : canManageDelivered ? (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleToggleSelectDelivered(w.id)}
+                            className="accent-amber-700 cursor-pointer w-3.5 h-3.5"
+                            title="Seleccionar para reasignar receptor o devolver a Pendiente en local"
+                          />
                         ) : (
                           <Clock className="w-3.5 h-3.5 text-amber-600 mx-auto" />
                         )}
@@ -1591,8 +1863,63 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                   </div>
                 </div>
               ) : getWithdrawalStatus(previewWithdrawal) === 'entregado' ? (
-                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs text-amber-950 text-[11px] font-semibold">
-                  Entregado a <strong>{previewWithdrawal.deliveredTo}</strong>. Esperando confirmación de recepción.
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs text-amber-950 text-[11px] space-y-2.5">
+                  <div className="font-semibold">
+                    Entregado a <strong>{previewWithdrawal.deliveredTo}</strong>. Esperando confirmación de recepción.
+                  </div>
+                  {canUserManageDeliveredWithdrawal(
+                    previewWithdrawal,
+                    userSession,
+                    activeOperator,
+                    employees
+                  ) && (
+                    <div className="pt-2 border-t border-amber-200 space-y-2">
+                      <span className="block text-[10px] font-black uppercase tracking-wider text-amber-900">
+                        ¿Se asignó mal el receptor?
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          value={singleReassignRecipient}
+                          onChange={(e) => setSingleReassignRecipient(e.target.value)}
+                          aria-label="Cambiar receptor del retiro"
+                          className="flex-1 min-w-[170px] px-2 py-1.5 bg-white text-[#18231C] border border-amber-400 rounded-xs text-[11px] font-bold outline-none cursor-pointer"
+                        >
+                          <option value="">Cambiar receptor a...</option>
+                          {approverOptions.map((opt) => {
+                            const optVal = opt.email || opt.name;
+                            return (
+                              <option key={optVal} value={optVal}>
+                                {opt.name} ({opt.roleLabel})
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={isManagingDelivered || !singleReassignRecipient}
+                          onClick={() => {
+                            handleReassignDeliveredWithdrawals(
+                              [previewWithdrawal],
+                              singleReassignRecipient
+                            );
+                            setSingleReassignRecipient('');
+                          }}
+                          className="px-2.5 py-1.5 bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                        >
+                          Reasignar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isManagingDelivered}
+                          onClick={() => handleRevertDeliveredWithdrawals([previewWithdrawal])}
+                          className="px-2.5 py-1.5 bg-white hover:bg-red-50 disabled:opacity-50 text-red-700 border border-red-300 rounded-xs text-[10px] font-black uppercase cursor-pointer flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Volver a Pendiente</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#6F6860] text-[11px]">
@@ -1631,10 +1958,109 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={() => setPreviewWithdrawal(null)}
+                  onClick={() => {
+                    setPreviewWithdrawal(null);
+                    setSingleReassignRecipient('');
+                  }}
                   className="px-4 py-2 text-xs font-black bg-[#18231C] text-[#FDB813] rounded-xs uppercase cursor-pointer"
                 >
                   Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Confirmación Previa de Entrega de Retiros (evita asignar al receptor equivocado o tildar de más) */}
+      {confirmDeliveryOpen && selectedDeliveryRecipient && selectedPendingWithdrawals.length > 0 && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-xs border-2 border-[#18231C] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="bg-[#18231C] px-4 py-3 flex items-center justify-between text-white">
+              <span className="font-black text-xs uppercase tracking-wider text-[#FDB813] flex items-center gap-2">
+                <UserCheck className="w-4 h-4" />
+                <span>Confirmar Entrega de Efectivo</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfirmDeliveryOpen(false)}
+                className="text-white/70 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3.5 text-xs">
+              <div className="p-3 bg-amber-50 border-2 border-[#FDB813] rounded-xs">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+                  Persona que recibe el efectivo
+                </span>
+                <span className="text-base font-black text-[#18231C] block mt-0.5">
+                  {selectedDeliveryRecipient.name}{' '}
+                  <span className="text-xs font-semibold text-[#6F6860]">
+                    ({selectedDeliveryRecipient.roleLabel})
+                  </span>
+                </span>
+                <span className="text-[11px] text-amber-950 block mt-1">
+                  Únicamente <strong>{selectedDeliveryRecipient.name}</strong> recibirá la alerta y podrá confirmar estos retiros.
+                </span>
+              </div>
+
+              <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6F6860] font-semibold">Retiros seleccionados:</span>
+                  <strong className="font-mono text-[#18231C]">
+                    {selectedPendingWithdrawals.length}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6F6860] font-semibold">Total acumulado:</span>
+                  <strong className="font-mono font-black text-sm text-[#18231C]">
+                    {formatARS(selectedPendingTotal)}
+                  </strong>
+                </div>
+                <div className="pt-1.5 border-t border-[#ECE5DC] max-h-28 overflow-y-auto space-y-1">
+                  {selectedPendingWithdrawals.map((w) => (
+                    <div key={w.id} className="flex items-center justify-between text-[11px] gap-2">
+                      <span className="truncate text-[#4A453F]">
+                        <strong>{displayLocal(w.local)}</strong> · {w.fecha}
+                      </span>
+                      <span className="font-mono font-bold text-[#18231C] shrink-0">
+                        {formatARS(w.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {new Set(selectedPendingWithdrawals.map((w) => normalizeSalesLocal(w.local))).size > 1 && (
+                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xs text-[11px] text-amber-950 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    Atención: estás entregando retiros de <strong>varios locales a la vez</strong>. Revisá la lista antes de confirmar.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ECE5DC]">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeliveryOpen(false)}
+                  className="px-3.5 py-2 text-xs font-bold text-[#6F6860] border border-[#DCD4C9] rounded-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isHandingOver}
+                  onClick={handleDeliverSelectedWithdrawals}
+                  className="px-4 py-2 text-xs font-black uppercase bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Confirmar Entrega</span>
                 </button>
               </div>
             </div>

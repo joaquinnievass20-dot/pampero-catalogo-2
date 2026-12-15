@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, ReactNod
 import { ThemeConfig } from '../types';
 import { INITIAL_THEME } from '../data/initialData';
 import { subscribeToFirestoreStoreConfig, saveFirestoreStoreConfig } from '../services/firebase';
+import { mergeRemoteStoreTheme, hasThemeChanged } from '../utils/themeMerge';
 
 /**
  * Calculates whether a given CSS color is perceived as dark or light
@@ -120,7 +121,7 @@ export function applyThemeToDocument(theme: ThemeConfig) {
   root.style.setProperty('--catalog-title', catalogTitle);
   root.style.setProperty('--catalog-text', text);
   root.style.setProperty('--card-text', theme.cardTextColor || text);
-  root.style.setProperty('--card-price', theme.cardPriceColor || catalogTitle);
+  root.style.setProperty('--card-price', theme.catalogCardPriceColor || theme.cardPriceColor || catalogTitle);
   root.style.setProperty('--secondary-text', theme.secondaryTextColor || '#6F6860');
   if (theme.cardButtonBg) root.style.setProperty('--card-btn-bg', theme.cardButtonBg);
   if (theme.cardButtonText) root.style.setProperty('--card-btn-text', theme.cardButtonText);
@@ -174,11 +175,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
       const saved = localStorage.getItem('pampero_theme_config') || localStorage.getItem('pampero_catalog_theme');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.headerBgColor === '#18231C') {
-          parsed.headerBgColor = '#FFFFFF';
-          parsed.headerTextColor = '#18231C';
-        }
-        return { ...INITIAL_THEME, ...parsed };
+        return mergeRemoteStoreTheme(INITIAL_THEME, parsed, parsed?.siteTexts || parsed?.screenTexts);
       }
     } catch {}
     return INITIAL_THEME;
@@ -197,13 +194,13 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({
   // Real-time Firestore configuration listener for theme changes across devices
   useEffect(() => {
     const unsub = subscribeToFirestoreStoreConfig((remoteConfig) => {
-      if (remoteConfig && remoteConfig.theme) {
+      if (remoteConfig && (remoteConfig.theme || remoteConfig.siteTexts)) {
         setTheme((prev) => {
+          const merged = mergeRemoteStoreTheme(prev, remoteConfig.theme, remoteConfig.siteTexts);
           // Guard: prevent re-render loop if theme is identical
-          if (JSON.stringify(prev) === JSON.stringify(remoteConfig.theme)) {
+          if (!hasThemeChanged(prev, merged)) {
             return prev;
           }
-          const merged = { ...prev, ...remoteConfig.theme };
           applyThemeToDocument(merged);
           try {
             localStorage.setItem('pampero_theme_config', JSON.stringify(merged));

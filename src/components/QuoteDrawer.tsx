@@ -486,15 +486,17 @@ export const QuoteDrawer: React.FC<QuoteDrawerProps> = ({
 
         <div 
           id="quote-cart-drawer"
-          className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col justify-between border-l border-[#DCD4C9]"
+          style={{ borderColor: theme?.quoteDrawerBorderColor || '#DCD4C9' }}
+          className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col justify-between border-l"
         >
           {/* Header */}
           <div 
             style={{ 
               backgroundColor: theme?.quoteDrawerBgColor || primaryBg,
-              color: theme?.quoteDrawerTextColor || '#FFFFFF'
+              color: theme?.quoteDrawerTextColor || '#FFFFFF',
+              borderColor: theme?.quoteDrawerBorderColor || 'rgba(0,0,0,0.4)',
             }}
-            className="p-4 sm:p-5 flex items-center justify-between border-b border-black/40 shrink-0"
+            className="p-4 sm:p-5 flex items-center justify-between border-b shrink-0"
           >
             <div className="flex items-center gap-2.5">
               <ShoppingBag className="w-5 h-5" style={{ color: accent }} />
@@ -502,7 +504,10 @@ export const QuoteDrawer: React.FC<QuoteDrawerProps> = ({
                 <h3 className="font-display font-bold text-lg uppercase tracking-wider leading-tight">
                   {theme?.siteTexts?.quoteDrawerTitle || 'Mi Pedido'}
                 </h3>
-                <p className="text-[11px] opacity-80 font-sans">
+                <p
+                  style={{ color: theme?.quoteDrawerSecondaryTextColor || undefined }}
+                  className="text-[11px] opacity-80 font-sans"
+                >
                   {totalUnits} {totalUnits === 1 ? 'artículo en la lista' : 'artículos en la lista'}
                 </p>
               </div>
@@ -760,11 +765,14 @@ export const QuoteDrawer: React.FC<QuoteDrawerProps> = ({
                   type="button"
                   id="btn-pasar-pedido-whatsapp"
                   onClick={handleSendWhatsApp}
-                  style={{
-                    backgroundColor: theme?.quoteDrawerButtonBg || '#25D366',
-                    color: theme?.quoteDrawerButtonTextColor || '#FFFFFF'
-                  }}
-                  className="w-full py-3 px-3 rounded-xs font-bold text-xs hover:brightness-110 shadow-sm flex items-center justify-center gap-1.5 uppercase tracking-wider transition-all cursor-pointer"
+                  style={
+                    {
+                      backgroundColor: theme?.quoteDrawerButtonBg || '#25D366',
+                      color: theme?.quoteDrawerButtonTextColor || '#FFFFFF',
+                      '--qd-btn-hover': theme?.quoteDrawerButtonHoverBg || theme?.quoteDrawerButtonBg || '#25D366',
+                    } as React.CSSProperties
+                  }
+                  className="w-full py-3 px-3 rounded-xs font-bold text-xs hover:bg-[var(--qd-btn-hover)] hover:brightness-110 shadow-sm flex items-center justify-center gap-1.5 uppercase tracking-wider transition-all cursor-pointer"
                   title="Enviar pedido con formato completo a WhatsApp"
                 >
                   <MessageCircle className="w-4 h-4 fill-white shrink-0" />

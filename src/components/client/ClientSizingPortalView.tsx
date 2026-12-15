@@ -148,10 +148,22 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
     setEmpNotes('');
   };
 
+  const st = theme?.siteTexts || theme?.screenTexts;
+  const corpBg = theme?.corporateServicesBgColor || '#FAF8F5';
+  const corpText = theme?.corporateServicesTextColor || '#18231C';
+  const corpSecondaryText = theme?.corporateServicesSecondaryTextColor || '#6F6860';
+  const corpBorder = theme?.corporateServicesBorderColor || '#DCD4C9';
+  const corpBtnBg = theme?.corporateServicesButtonBg || theme?.primaryColor || '#18231C';
+  const corpBtnText = theme?.corporateServicesButtonTextColor || '#F5F2EC';
+  const corpBtnHoverBg = theme?.corporateServicesButtonHoverBg || corpBtnBg;
+
   return (
-    <div className="min-h-screen bg-[#FAF8F5] pb-20">
+    <div style={{ backgroundColor: corpBg, color: corpText }} className="min-h-screen pb-20">
       {/* Top Banner Navigation */}
-      <div className="bg-[#18231C] text-white border-b border-black py-4 px-4 sm:px-8">
+      <div
+        style={{ backgroundColor: theme?.primaryColor || '#18231C' }}
+        className="text-white border-b border-black py-4 px-4 sm:px-8"
+      >
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
@@ -166,7 +178,7 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
             <div className="flex items-center gap-2">
               <Shirt className="w-4 h-4 text-[#FDB813]" />
               <span className="font-display font-bold uppercase tracking-wider text-sm sm:text-base">
-                Portal de Talles para Colaboradores · Pampero
+                {st?.sizingPortalTitle || 'Portal de Talles para Colaboradores · Pampero'}
               </span>
             </div>
           </div>
@@ -184,16 +196,25 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
 
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-6">
         {/* Intro */}
-        <div className="bg-white p-6 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-3">
+        <div
+          style={{ borderColor: corpBorder }}
+          className="bg-white p-6 rounded-xs border shadow-2xs space-y-3"
+        >
           <div className="flex items-center gap-2 text-[#B9522F] text-xs font-bold uppercase tracking-wider">
             <Building2 className="w-4 h-4" />
             <span>Carga Digital de Indumentaria Corporativa</span>
           </div>
-          <h1 className="font-display font-bold text-2xl uppercase tracking-wider text-[#18231C]">
-            Completá tus talles para el uniforme de tu empresa
+          <h1
+            style={{ color: corpText }}
+            className="font-display font-bold text-2xl uppercase tracking-wider"
+          >
+            {st?.sizingPortalTitle || 'Completá tus talles para el uniforme de tu empresa'}
           </h1>
-          <p className="text-xs text-[#6F6860] leading-relaxed">
-            Este formulario digital permite a cada trabajador cargar su número de calzado, bombacha/pantalón, camisa y abrigo sin planillas de papel. Los datos quedan consolidados de inmediato para el pedido a fábrica Pampero.
+          <p
+            style={{ color: corpSecondaryText }}
+            className="text-xs leading-relaxed"
+          >
+            {st?.sizingPortalSubtitle || 'Este formulario digital permite a cada trabajador cargar su número de calzado, bombacha/pantalón, camisa y abrigo sin planillas de papel. Los datos quedan consolidados de inmediato para el pedido a fábrica Pampero.'}
           </p>
 
           {/* Enterprise RLS Banner */}
@@ -408,10 +429,17 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
 
               <button
                 type="submit"
-                className="w-full sm:w-auto px-8 py-3 bg-[#18231C] hover:bg-black text-[#F5F2EC] rounded-xs font-bold uppercase text-xs tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all"
+                style={
+                  {
+                    backgroundColor: corpBtnBg,
+                    color: corpBtnText,
+                    '--corp-btn-hover': corpBtnHoverBg,
+                  } as React.CSSProperties
+                }
+                className="w-full sm:w-auto px-8 py-3 hover:bg-[var(--corp-btn-hover)] hover:brightness-110 rounded-xs font-bold uppercase text-xs tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all"
               >
                 <Save className="w-4 h-4 text-[#FDB813]" />
-                <span>Confirmar y Guardar mis Talles</span>
+                <span>{st?.corporateQuoteBtnText || 'Confirmar y Guardar mis Talles'}</span>
               </button>
             </div>
           </form>

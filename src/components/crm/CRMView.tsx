@@ -1896,7 +1896,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     }
   };
 
-  const st = theme?.siteTexts;
+  const st = theme?.siteTexts || theme?.screenTexts;
   const sidebarBg = theme?.sidebarBgColor || theme?.primaryColor || '#18231C';
   const isSidebarDark = isColorDark(sidebarBg);
   const sidebarText = theme?.sidebarTextColor || (isSidebarDark ? '#DCD4C9' : '#18231C');
@@ -1904,6 +1904,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const sidebarAccent = theme?.sidebarAccentColor || theme?.accentColor || '#FDB813';
   const sidebarMutedText = isSidebarDark ? '#A69E94' : '#6F6860';
   const sidebarBorderClass = isSidebarDark ? 'border-white/10' : 'border-black/10';
+  const crmHeaderBg = theme?.crmHeaderBgColor || '#FFFFFF';
+  const isCrmHeaderDark = isColorDark(crmHeaderBg);
+  const crmHeaderText = theme?.crmHeaderTextColor || (isCrmHeaderDark ? '#F5F2EC' : '#18231C');
+  const crmSecondaryText = theme?.crmSecondaryTextColor || (isCrmHeaderDark ? '#DCD4C9' : '#6F6860');
+  const crmHeaderBorder = theme?.crmHeaderBorderColor || '#DCD4C9';
+  const crmBtnBg = theme?.crmButtonBg || '#18231C';
+  const crmBtnText = theme?.crmButtonTextColor || '#FDB813';
+  const crmBtnHoverBg = theme?.crmButtonHoverBg || crmBtnBg;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col md:flex-row bg-[#FAF8F5] text-[#18231C] w-screen h-screen overflow-hidden animate-fadeIn font-sans">
@@ -1947,7 +1955,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 style={{ color: sidebarText }}
                 className="text-[10px] opacity-80 block whitespace-normal leading-tight mt-0.5"
               >
-                Gran Mendoza · Comercial
+                {st?.crmSubtitle || 'Gran Mendoza · Comercial'}
               </span>
             </div>
           </div>
@@ -2062,12 +2070,20 @@ export const CRMView: React.FC<CRMViewProps> = ({
       {/* MAIN WORKSPACE CONTENT AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0 bg-[#FAF8F5]">
         {/* Top White Workspace Header */}
-        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+        <header
+          style={{
+            backgroundColor: crmHeaderBg,
+            color: crmHeaderText,
+            borderColor: crmHeaderBorder,
+          }}
+          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 text-[#18231C] hover:bg-[#FAF8F5] rounded-xs cursor-pointer"
+              style={{ color: crmHeaderText }}
+              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
@@ -2086,13 +2102,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
             )}
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
+              <div
+                style={{ color: crmSecondaryText }}
+                className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider"
+              >
                 <span>{st?.crmTitle || 'Gestión Pampero'}</span>
-                <ChevronRight className="w-3 h-3 text-[#A69E94]" />
-                <span className="text-[#18231C]">{activeCrmMeta.category}</span>
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span style={{ color: crmHeaderText }}>{activeCrmMeta.category}</span>
               </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
-                <ActiveCrmIcon className="w-5 h-5 text-[#18231C] shrink-0" />
+              <h1
+                style={{ color: crmHeaderText }}
+                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
+              >
+                <ActiveCrmIcon className="w-5 h-5 shrink-0" />
                 <span className="truncate">{activeCrmMeta.label}</span>
               </h1>
             </div>
@@ -2226,11 +2248,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowNewOrderModal(true)}
-                style={{
-                  backgroundColor: theme?.crmButtonBg || undefined,
-                  color: theme?.crmButtonTextColor || undefined,
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap"
+                style={
+                  {
+                    backgroundColor: crmBtnBg,
+                    color: crmBtnText,
+                    '--crm-btn-hover': crmBtnHoverBg,
+                  } as React.CSSProperties
+                }
+                className="flex items-center gap-1.5 px-3 py-1.5 hover:bg-[var(--crm-btn-hover)] hover:brightness-110 rounded-xs text-xs font-bold uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{st?.crmNewOrderBtnText || 'Nueva Empresa / Pedido'}</span>

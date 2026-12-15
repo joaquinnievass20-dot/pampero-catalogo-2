@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import { EmployeeAccount, SalesCashWithdrawalRecord, UserSession } from '../types';
 import {
   applyWithdrawalEdit,
+  applyWithdrawalReassignRecipient,
+  applyWithdrawalRevertToPending,
   canUserConfirmWithdrawalCore,
   canUserDeleteWithdrawal,
   canUserEditWithdrawalCore as canUserEditWithdrawal,
+  canUserManageDeliveredWithdrawalCore,
   getActorWithdrawalRoleLabel,
   hasWithdrawalBeenEdited,
+  resolveDefaultWithdrawalRecipientCore,
 } from './withdrawalRules';
 
 const baseWithdrawal = (
@@ -328,3 +332,110 @@ test('applyWithdrawalEdit rejects invalid amount, missing reason, or unchanged v
   });
   assert.equal(unchanged.ok, false);
 });
+
+test('resolveDefaultWithdrawalRecipientCore defaults to logged-in approver (Gustavo -> Gustavo) and NEVER silently selects Joaquín for others', () => {
+  const approvers = [
+    { name: 'Joaquín Nievas', email: 'joaquinnievass20@gmail.com', roleLabel: 'Administrador' },
+    { name: 'Gustavo Nievas', email: 'gustavo@pampero.com', roleLabel: 'Administrador' },
+    { name: 'Carolina Gómez', email: 'carolina@pampero.com', roleLabel: 'Encargado' },
+  ];
+
+  // Cuando Gustavo Nievas inicia sesión, debe preseleccionarse Gustavo (NO Joaquín!)
+  assert.equal(
+    resolveDefaultWithdrawalRecipientCore(approvers, gustavoSession, null, employees, 'Gustavo Nievas'),
+    'gustavo@pampero.com'
+  );
+
+  // Cuando Gustavo valida desde PC de sucursal, también se preselecciona Gustavo
+  assert.equal(
+    resolveDefaultWithdrawalRecipientCore(approvers, branchSession, 'Gustavo Nievas', employees, 'Gustavo Nievas'),
+    'gustavo@pampero.com'
+  );
+
+  // Cuando un vendedor de sucursal (Lucas Pérez) entrega, devuelve "" para obligar a elegir explícitamente
+  assert.equal(
+    resolveDefaultWithdrawalRecipientCore(approvers, branchSession, 'Lucas Pérez', employees, 'Lucas Pérez'),
+    ''
+  );
+
+  // En una PC de sucursal sin operador validado, devuelve ""
+  assert.equal(
+    resolveDefaultWithdrawalRecipientCore(approvers, branchSession, null, employees, 'Suc. Ciudad'),
+    ''
+  );
+
+  // Cuando Joaquín inicia sesión, se preselecciona Joaquín
+  assert.equal(
+    resolveDefaultWithdrawalRecipientCore(approvers, adminSession, null, employees, 'Joaquín Nievas'),
+    'joaquinnievass20@gmail.com'
+  );
+});
+
+test('delivered withdrawal management allows admin, recipient, or deliverer to reassign or revert with immutable audit trail', () => {
+  const wronglyAssigned = baseWithdrawal({
+    status: 'entregado',
+    deliveredBy: 'Gustavo Nievas',
+    deliveredTo: 'Joaquín Nievas',
+    deliveredToEmail: 'joaquinnievass20@gmail.com',
+    deliveredFecha: '15/12/2026',
+    deliveredHora: '09:13',
+  });
+
+  // Tanto Joaquín (admin/receptor) como Gustavo (admin/entregador) pueden corregirlo
+  assert.equal(
+    canUserManageDeliveredWithdrawalCore(wronglyAssigned, adminSession, null, employees, 'Joaquín Nievas'),
+    true
+  );
+  assert.equal(
+    canUserManageDeliveredWithdrawalCore(wronglyAssigned, gustavoSession, null, employees, 'Gustavo Nievas'),
+    true
+  );
+  // Una encargada ajena (Carolina) NO puede reasignarlo
+  assert.equal(
+    canUserManageDeliveredWithdrawalCore(wronglyAssigned, carolinaSession, null, employees, 'Carolina Gómez'),
+    false
+  );
+  // Si ya fue confirmado, ya nadie puede reasignarlo ni revertirlo
+  const confirmed = { ...wronglyAssigned, status: 'confirmado' as const, confirmedBy: 'Joaquín Nievas' };
+  assert.equal(
+    canUserManageDeliveredWithdrawalCore(confirmed, adminSession, null, employees, 'Joaquín Nievas'),
+    false
+  );
+
+  // Reasignación a Gustavo Nievas conserva monto y deja rastro en editHistory
+  const [reassigned] = applyWithdrawalReassignRecipient(
+    [wronglyAssigned],
+    { name: 'Gustavo Nievas', email: 'gustavo@pampero.com', roleLabel: 'Administrador' },
+    {
+      actorName: 'Joaquín Nievas',
+      actorRole: 'Administrador',
+      reason: 'Gustavo se quedó con el efectivo',
+      now: new Date('2026-12-15T12:30:00.000Z'),
+    }
+  );
+  assert.equal(reassigned.status, 'entregado');
+  assert.equal(reassigned.deliveredTo, 'Gustavo Nievas');
+  assert.equal(reassigned.deliveredToEmail, 'gustavo@pampero.com');
+  assert.equal(reassigned.amount, 150000);
+  assert.equal(reassigned.editHistory?.length, 1);
+  assert.match(reassigned.editHistory?.[0].reason || '', /Joaquín Nievas → Gustavo Nievas/);
+  // Ahora SÍ puede confirmarlo Gustavo (y ya no Joaquín)
+  assert.equal(canUserConfirmWithdrawalCore(reassigned, gustavoSession, null, employees), true);
+  assert.equal(canUserConfirmWithdrawalCore(reassigned, adminSession, null, employees), false);
+
+  // Revertir a pendiente limpia los campos de entrega y deja rastro en editHistory
+  const [reverted] = applyWithdrawalRevertToPending([wronglyAssigned], {
+    actorName: 'Joaquín Nievas',
+    actorRole: 'Administrador',
+    reason: 'Se tildaron por error',
+    now: new Date('2026-12-15T12:35:00.000Z'),
+  });
+  assert.equal(reverted.status, 'pendiente_entrega');
+  assert.equal(reverted.deliveredTo, '');
+  assert.equal(reverted.deliveredToEmail, '');
+  assert.equal(reverted.deliveredBy, '');
+  assert.equal(reverted.responsible, 'Lucas Pérez');
+  assert.equal(reverted.editHistory?.length, 1);
+  assert.match(reverted.editHistory?.[0].reason || '', /Pendiente en local/);
+});
+

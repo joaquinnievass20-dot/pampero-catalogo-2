@@ -105,6 +105,7 @@ export const WithdrawalHistoryTimeline: React.FC<{
       <div className="space-y-2 max-h-44 overflow-y-auto pr-0.5">
         {history.map((entry) => {
           const diff = entry.newAmount - entry.previousAmount;
+          const amountChanged = diff !== 0;
           return (
             <div
               key={entry.id}
@@ -112,22 +113,28 @@ export const WithdrawalHistoryTimeline: React.FC<{
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5 font-mono text-[11px]">
-                  <span className="text-[#6F6860] line-through">
-                    {formatARS(entry.previousAmount)}
-                  </span>
-                  <ArrowRight className="w-3 h-3 text-amber-700" />
-                  <span className="font-black text-[#18231C]">
-                    {formatARS(entry.newAmount)}
-                  </span>
-                  {diff !== 0 && (
-                    <span
-                      className={`text-[10px] font-bold px-1 py-0.2 rounded-xs ${
-                        diff < 0
-                          ? 'bg-red-50 text-red-700'
-                          : 'bg-emerald-50 text-emerald-800'
-                      }`}
-                    >
-                      {diff > 0 ? `+${formatARS(diff)}` : formatARS(diff)}
+                  {amountChanged ? (
+                    <>
+                      <span className="text-[#6F6860] line-through">
+                        {formatARS(entry.previousAmount)}
+                      </span>
+                      <ArrowRight className="w-3 h-3 text-amber-700" />
+                      <span className="font-black text-[#18231C]">
+                        {formatARS(entry.newAmount)}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-1 py-0.2 rounded-xs ${
+                          diff < 0
+                            ? 'bg-red-50 text-red-700'
+                            : 'bg-emerald-50 text-emerald-800'
+                        }`}
+                      >
+                        {diff > 0 ? `+${formatARS(diff)}` : formatARS(diff)}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="px-1.5 py-0.5 bg-amber-100 text-amber-950 font-sans font-bold text-[10px] uppercase rounded-xs">
+                      Cambio de entrega · {formatARS(entry.newAmount)}
                     </span>
                   )}
                 </div>

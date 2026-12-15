@@ -418,18 +418,25 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
     setTimeout(() => setCopiedId(null), 1500);
   };
 
-  const st = theme?.siteTexts;
+  const st = theme?.siteTexts || theme?.screenTexts;
   const pageBg = theme?.contactsPageBgColor || '#F5F2EC';
   const sb = resolveUnifiedSidebarPalette(theme);
   const sidebarBg = sb.bg;
   const isSidebarDark = sb.isDark;
   const sidebarText = sb.text;
   const sidebarAccent = sb.accent;
-  const sidebarActiveBg = sb.activeBg;
+  const sidebarActiveBg = theme?.contactsActiveTabBg || sb.activeBg;
+  const sidebarActiveText = theme?.contactsActiveTabText || sidebarAccent;
+  const headerBg = theme?.contactsHeaderBgColor || '#FFFFFF';
+  const headerIsDark = isColorDark(headerBg);
+  const headerText = theme?.contactsHeaderTextColor || (headerIsDark ? '#F5F2EC' : '#18231C');
+  const headerSub = theme?.contactsHeaderSubColor || (headerIsDark ? '#DCD4C9' : '#6F6860');
   const cardBg = theme?.contactsCardBgColor || '#FFFFFF';
   const cardBorder = theme?.contactsCardBorderColor || '#DCD4C9';
   const btnBg = theme?.contactsButtonBg || '#18231C';
   const btnText = theme?.contactsButtonTextColor || '#FDB813';
+  const contactsModuleTitle = st?.contactsTitle || st?.crmContactsTitle || 'CONTACTOS';
+  const contactsModuleSubtitle = st?.contactsSubtitle || st?.crmContactsSubtitle || 'Directorio Unificado';
 
   const categoryNavItems = useMemo(() => {
     const raw: Array<{
@@ -533,10 +540,10 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
               >
-                {st?.contactsTitle || 'CONTACTOS'}
+                {contactsModuleTitle}
               </span>
               <span className="text-[10px] opacity-75 block truncate">
-                {st?.contactsSubtitle || 'Directorio Unificado'}
+                {contactsModuleSubtitle}
               </span>
             </div>
           </div>
@@ -581,7 +588,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                     isActive
                       ? {
                           backgroundColor: sidebarActiveBg,
-                          color: sidebarAccent,
+                          color: sidebarActiveText,
                         }
                       : undefined
                   }
@@ -594,7 +601,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
                       className="w-4 h-4 shrink-0"
-                      style={isActive ? { color: sidebarAccent } : undefined}
+                      style={isActive ? { color: sidebarActiveText } : undefined}
                     />
                     <span className="truncate">{item.label}</span>
                   </span>
@@ -712,12 +719,16 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
       {/* MAIN WORKSPACE CONTENT AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0">
         {/* Crisp White Workspace Bar */}
-        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+        <header
+          style={{ backgroundColor: headerBg, color: headerText, borderColor: cardBorder }}
+          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 hover:bg-black/5 rounded-xs text-[#18231C] cursor-pointer"
+              style={{ color: headerText }}
+              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
@@ -736,12 +747,18 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
             )}
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
-                <span>{st?.contactsTitle || 'Directorio de Contactos'}</span>
+              <div
+                style={{ color: headerSub }}
+                className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider"
+              >
+                <span>{st?.contactsTitle || st?.crmContactsTitle || 'Directorio de Contactos'}</span>
                 <ChevronRight className="w-3 h-3 opacity-60" />
-                <span>Sincronizado en vivo</span>
+                <span>{st?.contactsSubtitle || st?.crmContactsSubtitle || 'Sincronizado en vivo'}</span>
               </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
+              <h1
+                style={{ color: headerText }}
+                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
+              >
                 <ActiveIcon className="w-5 h-5 shrink-0 text-[#0F766E]" />
                 <span className="truncate">{activeCategoryMeta.label}</span>
               </h1>

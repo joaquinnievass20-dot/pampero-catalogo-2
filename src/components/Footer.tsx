@@ -42,6 +42,7 @@ export const Footer: React.FC<FooterProps> = ({
   const footerBorder = theme.footerBorderColor || 'rgba(255, 255, 255, 0.1)';
   const footerAccent = theme.footerAccentColor || accent;
   const footerBtnBg = theme.footerButtonBg || footerAccent;
+  const footerBtnHoverBg = theme.footerButtonHoverBg || footerBtnBg;
   const footerBtnTextColor = theme.footerButtonTextColor || '#FFFFFF';
   const footerSecBtnBg = theme.footerSecondaryButtonBg || 'rgba(255, 255, 255, 0.1)';
   const footerSecBtnText = theme.footerSecondaryButtonText || '#FFFFFF';
@@ -112,7 +113,7 @@ export const Footer: React.FC<FooterProps> = ({
               />
             </div>
 
-            <p className="text-xs text-neutral-400 leading-relaxed max-w-sm">
+            <p style={{ color: footerSecondaryText }} className="text-xs leading-relaxed max-w-sm">
               {theme.siteTexts?.footerAbout || 'Catálogo digital de exhibición. Precios e imágenes sujetos a actualización. Distribución oficial en Gran Mendoza.'}
             </p>
 
@@ -122,8 +123,14 @@ export const Footer: React.FC<FooterProps> = ({
                   href={`https://wa.me/${(theme.whatsappNumber || '5492615276713').replace(/\D/g, '')}?text=Hola%20Pampero%20Gran%20Mendoza,%20quisiera%20consultar%20su%20cat%C3%A1logo.`}
                   target="_blank"
                   rel="noreferrer"
-                  style={{ backgroundColor: footerBtnBg, color: footerBtnTextColor }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider transition-all hover:brightness-110 shadow-xs"
+                  style={
+                    {
+                      backgroundColor: footerBtnBg,
+                      color: footerBtnTextColor,
+                      '--footer-btn-hover': footerBtnHoverBg,
+                    } as React.CSSProperties
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider transition-all hover:bg-[var(--footer-btn-hover)] hover:brightness-110 shadow-xs"
                 >
                   <MessageCircle className="w-3.5 h-3.5" />
                   {theme.siteTexts?.footerWhatsappBtnText || `WhatsApp ${theme.siteTexts?.footerPhone || theme.whatsappNumber || '261 527-6713'}`}
@@ -169,19 +176,19 @@ export const Footer: React.FC<FooterProps> = ({
 
           {/* Col 2: Contacto con los textos exactos solicitados */}
           <div className="space-y-3">
-            <h4 className="font-display text-xl tracking-[0.08em] text-[#F5F2EC] uppercase font-bold">
+            <h4 style={{ color: footerText }} className="font-display text-xl tracking-[0.08em] uppercase font-bold">
               {theme.siteTexts?.footerContactTitle || 'CONTACTO'}
             </h4>
-            <div className="space-y-2.5 text-xs text-neutral-300">
+            <div style={{ color: footerSecondaryText }} className="space-y-2.5 text-xs">
               <p className="flex items-center gap-2">
                 <Phone className="w-3.5 h-3.5 shrink-0" style={{ color: iconColor }} />
-                <span>Teléfono / Celular: <strong className="text-white">{theme.siteTexts?.footerPhone || '261 527-6713'}</strong></span>
+                <span>Teléfono / Celular: <strong style={{ color: footerText }}>{theme.siteTexts?.footerPhone || '261 527-6713'}</strong></span>
               </p>
               <p className="flex items-center gap-2">
                 <Instagram className="w-3.5 h-3.5 shrink-0" style={{ color: iconColor }} />
-                <span>Instagram: <strong className="text-white">@{theme.instagramHandle || 'pamperogranmendoza'}</strong></span>
+                <span>Instagram: <strong style={{ color: footerText }}>@{theme.instagramHandle || 'pamperogranmendoza'}</strong></span>
               </p>
-              <p className="text-neutral-300 leading-relaxed text-[11px] pt-1">
+              <p style={{ color: footerSecondaryText }} className="leading-relaxed text-[11px] pt-1">
                 {theme.siteTexts?.footerTagline || 'Atención personalizada a particulares y ventas corporativas para cualquier tipo de empresa.'}
               </p>
             </div>
@@ -189,10 +196,10 @@ export const Footer: React.FC<FooterProps> = ({
 
           {/* Col 3: Locales */}
           <div className="space-y-3">
-            <h4 className="font-display text-xl tracking-[0.08em] text-[#F5F2EC] uppercase font-bold">
+            <h4 style={{ color: footerText }} className="font-display text-xl tracking-[0.08em] uppercase font-bold">
               {theme.siteTexts?.footerBranchesTitle || 'LOCALES'} ({branches.length})
             </h4>
-            <div className="space-y-3 text-xs text-neutral-300">
+            <div style={{ color: footerSecondaryText }} className="space-y-3 text-xs">
               {branches.map((b) => (
                 <div key={b.id} className="border-b border-neutral-800 pb-2.5 last:border-0">
                   <div className="font-bold text-white flex items-center justify-between">

@@ -265,11 +265,14 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             e.stopPropagation();
             handleDetailClick();
           }}
-          style={{ 
-            backgroundColor: theme.catalogButtonBg || theme.cardButtonBg || theme.buttonBgColor || theme.primaryColor || '#18231C',
-            color: theme.catalogButtonTextColor || theme.cardButtonText || theme.buttonTextColor || '#F5F2EC'
-          }}
-          className="absolute inset-x-0 bottom-0 translate-y-full py-2.5 text-center text-[10px] font-bold uppercase tracking-[0.25em] transition-transform duration-300 group-hover:translate-y-0 z-10 cursor-pointer"
+          style={
+            {
+              backgroundColor: theme.catalogButtonBg || theme.cardButtonBg || theme.buttonBgColor || theme.primaryColor || '#18231C',
+              color: theme.catalogButtonTextColor || theme.cardButtonText || theme.buttonTextColor || '#F5F2EC',
+              '--card-btn-hover': theme.catalogButtonHoverBg || theme.catalogButtonBg || theme.cardButtonBg || theme.buttonBgColor || theme.primaryColor || '#18231C',
+            } as React.CSSProperties
+          }
+          className="absolute inset-x-0 bottom-0 translate-y-full py-2.5 text-center text-[10px] font-bold uppercase tracking-[0.25em] transition-all duration-300 group-hover:translate-y-0 hover:bg-[var(--card-btn-hover)] z-10 cursor-pointer"
         >
           {theme.siteTexts?.viewProductCardText || 'Ver ficha'}
         </span>
@@ -338,7 +341,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         <div className="mt-1 flex items-baseline justify-between">
           <div className="flex items-baseline gap-2 text-sm">
             <span 
-              style={{ color: theme.cardPriceColor || theme.cardTextColor || theme.textColor || '#22201D' }}
+              style={{ color: theme.catalogCardPriceColor || theme.cardPriceColor || theme.cardTextColor || theme.textColor || '#22201D' }}
               className="font-semibold"
             >
               $ {discountedPrice.toLocaleString('es-AR')}

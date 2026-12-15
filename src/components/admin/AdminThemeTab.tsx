@@ -447,15 +447,17 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
   // Apply complete preset palette in 1 click
   const handleSelectPalette = async (preset: PresetPalette) => {
     const merged: ThemeConfig = {
-      ...currentTheme,
+      ...currentThemeRef.current,
       ...preset.theme,
     };
+    currentThemeRef.current = merged;
     setCurrentTheme(merged);
     onUpdateTheme(merged);
     if (typeof window !== 'undefined') {
       localStorage.setItem('pampero_catalog_theme', JSON.stringify(merged));
       localStorage.setItem('pampero_theme_config', JSON.stringify(merged));
     }
+    await saveFirestoreStoreConfig({ theme: merged }).catch(() => {});
     triggerSaveNotice();
   };
 
@@ -463,7 +465,7 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
   const handleResetOfficial = async () => {
     const official = PRESET_PALETTES[0].theme;
     const merged: ThemeConfig = {
-      ...currentTheme,
+      ...currentThemeRef.current,
       ...official,
       customLogoUrl: '/logo-oficial.png.png',
       logoUrl: '/logo-oficial.png.png',
@@ -473,8 +475,10 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
       localStorage.setItem('pampero_catalog_theme', JSON.stringify(merged));
       localStorage.setItem('pampero_theme_config', JSON.stringify(merged));
     }
+    currentThemeRef.current = merged;
     setCurrentTheme(merged);
     onUpdateTheme(merged);
+    await saveFirestoreStoreConfig({ theme: merged }).catch(() => {});
     triggerSaveNotice();
   };
 

@@ -10,9 +10,12 @@ import { isBranchAccountName, resolveActorDisplayName } from './staffHelpers';
 import { toSalesDisplayDate } from './salesHelpers';
 import {
   applyWithdrawalEdit,
+  applyWithdrawalReassignRecipient,
+  applyWithdrawalRevertToPending,
   canUserConfirmWithdrawalCore,
   canUserDeleteWithdrawal,
   canUserEditWithdrawalCore,
+  canUserManageDeliveredWithdrawalCore,
   getActorWithdrawalRoleLabel,
   getCurrentActorEmail,
   getWithdrawalStatus,
@@ -20,10 +23,13 @@ import {
   isWithdrawalAdmin,
   isWithdrawalAssignedToActor,
   isWithdrawalEncargado,
+  resolveDefaultWithdrawalRecipientCore,
 } from './withdrawalRules';
 
 export {
   applyWithdrawalEdit,
+  applyWithdrawalReassignRecipient,
+  applyWithdrawalRevertToPending,
   canUserDeleteWithdrawal,
   getActorWithdrawalRoleLabel,
   getCurrentActorEmail,
@@ -198,6 +204,34 @@ export function canUserEditWithdrawal(
   if (!session) return false;
   const resolvedName = resolveActorDisplayName(session, activeOperator, employees);
   return canUserEditWithdrawalCore(w, session, activeOperator, employees, resolvedName);
+}
+
+export function canUserManageDeliveredWithdrawal(
+  w: SalesCashWithdrawalRecord,
+  session: UserSession | null | undefined,
+  activeOperator: string | null,
+  employees: EmployeeAccount[]
+): boolean {
+  if (!session) return false;
+  const resolvedName = resolveActorDisplayName(session, activeOperator, employees);
+  return canUserManageDeliveredWithdrawalCore(w, session, activeOperator, employees, resolvedName);
+}
+
+export function resolveDefaultWithdrawalRecipient(
+  approvers: WithdrawalApproverOption[],
+  session: UserSession | null | undefined,
+  activeOperator: string | null,
+  employees: EmployeeAccount[]
+): string {
+  if (!session) return '';
+  const resolvedName = resolveActorDisplayName(session, activeOperator, employees);
+  return resolveDefaultWithdrawalRecipientCore(
+    approvers,
+    session,
+    activeOperator,
+    employees,
+    resolvedName
+  );
 }
 
 export function getPendingWithdrawalsForUser(

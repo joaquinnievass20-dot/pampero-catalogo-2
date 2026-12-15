@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ThemeConfig, SiteTextsConfig } from '../../types';
 import {
   Type,
@@ -292,6 +292,15 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
 
   const [isSaved, setIsSaved] = useState(false);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (theme?.siteTexts || theme?.screenTexts) {
@@ -321,6 +330,16 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
       localStorage.setItem('pampero_theme_config', JSON.stringify(updatedTheme));
     } catch {}
 
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = setTimeout(() => {
+      saveFirestoreStoreConfig({
+        theme: updatedTheme,
+        siteTexts: updatedTexts,
+      }).catch(() => {});
+    }, 450);
+
     if (field === 'crmColCotizacionText') {
       syncCompanyColumnLabelFromText('cotizacion', val);
     } else if (field === 'crmColProduccionText') {
@@ -331,6 +350,10 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
   };
 
   const handleSaveAll = async () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     const updatedTheme: ThemeConfig = {
       ...theme,
       siteTexts,
