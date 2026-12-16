@@ -338,20 +338,41 @@ export const CRMView: React.FC<CRMViewProps> = ({
     return () => unsub();
   }, []);
 
-  // RBAC Access Control: Check if logged in staff has CRM permissions
+  const {
+    collaborators: individualCollaborators,
+    employees: allStaffEmployees,
+    staffAccounts,
+    registeredUsers,
+    activeOperator,
+    remainingSeconds,
+    lockOperatorNow,
+  } = useIndividualCollaborators({ trackCountdown: true });
+  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
+  const activeStaffUser = resolveActorDisplayName(userSession, activeOperator, allStaffEmployees);
+
+  // RBAC Access Control: Check if logged in staff has CRM permissions (Firestore first, localStorage fallback)
   const currentEmployee: EmployeeAccount | null = React.useMemo(() => {
     if (userSession?.role !== 'employee') return null;
+    const emailLow = String(userSession.email || '').toLowerCase().trim();
+    if (Array.isArray(allStaffEmployees) && allStaffEmployees.length > 0) {
+      const fromFs = allStaffEmployees.find(
+        (e) =>
+          (userSession.id && e.id === userSession.id) ||
+          (emailLow && String(e.email || '').toLowerCase().trim() === emailLow)
+      );
+      if (fromFs) return fromFs;
+    }
     try {
       const saved = localStorage.getItem('pampero_employees');
       if (saved) {
         const list = JSON.parse(saved);
-        return list.find((e: any) => 
-          e.email?.toLowerCase() === userSession.email?.toLowerCase() || e.id === userSession.id
+        return list.find((e: any) =>
+          (emailLow && String(e.email || '').toLowerCase().trim() === emailLow) || e.id === userSession.id
         ) || null;
       }
     } catch {}
     return null;
-  }, [userSession?.id, userSession?.email, userSession?.role]);
+  }, [userSession?.id, userSession?.email, userSession?.role, allStaffEmployees]);
 
   const isStaff = userSession?.role === 'admin' || userSession?.role === 'employee';
   const hasCrmPermission = userSession?.role === 'admin' || (currentEmployee?.allowedTabs ? currentEmployee.allowedTabs.includes('crm') : true);
@@ -363,7 +384,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
     resolveBranch: resolveConfiguredBranch,
   } = useConfiguredBranches();
 
-  const rawAssignedBranch = String((userSession as any)?.branch || currentEmployee?.branch || '').trim();
+  const isCurrentBranchAccount = isBranchAccountSession(userSession, allStaffEmployees);
+
+  const rawAssignedBranch = String(
+    (userSession as any)?.branch ||
+      currentEmployee?.branch ||
+      (isCurrentBranchAccount ? currentEmployee?.name || userSession?.name || '' : '')
+  ).trim();
   const isAllBranchesUser =
     !rawAssignedBranch ||
     ['todas', 'todos', 'all', 'administracion central', 'administración central', 'gran mendoza'].includes(
@@ -376,7 +403,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const assignedBranch = isAllBranchesUser ? '' : resolveConfiguredBranch(rawAssignedBranch, false);
   const effectiveSellerRole = (userSession as any)?.sellerRole || currentEmployee?.sellerRole;
 
-  // La sucursal designada como Casa Central (por defecto Ciudad de Mendoza) ve TODOS los Seguimientos y Visitas
+  // La sucursal designada como Casa Central (por defecto Ciudad de Mendoza) ve TODOS los Seguimientos, Visitas y Calendario
   const isHeadquartersUser = React.useMemo(
     () =>
       userSession?.role !== 'admin' &&
@@ -402,18 +429,6 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
   const assignedSellerName =
     (userSession as any)?.sellerName || currentEmployee?.sellerName || userSession?.clientData?.fullName || '';
-
-  const {
-    collaborators: individualCollaborators,
-    employees: allStaffEmployees,
-    staffAccounts,
-    registeredUsers,
-    activeOperator,
-    remainingSeconds,
-    lockOperatorNow,
-  } = useIndividualCollaborators({ trackCountdown: true });
-  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
-  const activeStaffUser = resolveActorDisplayName(userSession, activeOperator, allStaffEmployees);
 
   // Lista sincronizada de vendedores activos a partir de cuentas personales reales
   const sellersList: Seller[] = React.useMemo(
@@ -450,7 +465,6 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
     return false;
   }, [userSession, effectiveSellerRole, assignedSellerName, sellersList, registeredUsers]);
-  const isCurrentBranchAccount = isBranchAccountSession(userSession, allStaffEmployees);
 
   // Allowed CRM tabs based on Admin or Employee Permissions
   const crmTabsStr = currentEmployee?.crmTabs?.join(',') || '';
@@ -625,7 +639,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
       }
     } else {
       didInitHqScopeRef.current = false;
-      if (crmScope === 'branch_only' && assignedBranch && branchFilter !== assignedBranch) {
+      if (assignedBranch && branchFilter !== assignedBranch) {
         setBranchFilter(assignedBranch);
       }
     }
@@ -3526,6 +3540,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
             activeStaffUser={activeStaffUser}
             isManager={isManager}
             crmScope={crmScope}
+            isHeadquartersUser={isHeadquartersUser}
             orders={orders}
             visits={visits}
             theme={theme}

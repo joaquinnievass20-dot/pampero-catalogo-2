@@ -30,7 +30,14 @@ import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUti
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
 import { useIndividualCollaborators } from '../../utils/staffHelpers';
-import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
+import { classifyTaskVisibility, filterVisibleTasksForUser } from '../../utils/taskVisibility';
+import {
+  canViewCalendarCustomEvent,
+  canViewCalendarOrder,
+  canViewCalendarVisit,
+  matchesCalendarBranchFilter,
+  resolveCalendarAccessScope,
+} from '../../utils/calendarVisibility';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -61,6 +68,7 @@ interface CRMCalendarTabProps {
   activeStaffUser: string;
   isManager: boolean;
   crmScope?: 'all' | 'branch_only' | 'own_only';
+  isHeadquartersUser?: boolean;
   orders: CRMOrder[];
   visits: LeadVisit[];
   theme?: ThemeConfig;
@@ -82,6 +90,7 @@ interface UnifiedCalendarEntry {
   subtitle?: string;
   typeLabel: string;
   branch?: string;
+  targetBranches?: string[];
   responsible?: string;
   isDueDate?: boolean;
   isCompleted?: boolean;
@@ -210,7 +219,8 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
   assignedSellerName,
   activeStaffUser,
   isManager,
-  crmScope = 'all',
+  crmScope = 'branch_only' as const,
+  isHeadquartersUser = false,
   orders,
   visits,
   theme,
@@ -239,33 +249,53 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     registeredUsers,
     staffAccounts,
   } = useIndividualCollaborators();
+
+  const calendarScope = useMemo(
+    () =>
+      resolveCalendarAccessScope({
+        userSession,
+        assignedBranch,
+        assignedSellerName,
+        activeStaffUser,
+        crmScope,
+        isHeadquartersUser,
+        employees: allStaffEmployees,
+        registeredUsers,
+        branches: configuredBranches,
+        configuredBranchNames,
+      }),
+    [
+      userSession,
+      assignedBranch,
+      assignedSellerName,
+      activeStaffUser,
+      crmScope,
+      isHeadquartersUser,
+      allStaffEmployees,
+      registeredUsers,
+      configuredBranches,
+      configuredBranchNames,
+    ]
+  );
+
   const [branchFilter, setBranchFilter] = useState<string>(() => {
-    if (
-      userSession?.role !== 'admin' &&
-      crmScope === 'branch_only' &&
-      assignedBranch &&
-      assignedBranch.toLowerCase() !== 'todas'
-    ) {
-      return resolveConfiguredBranch(assignedBranch, false);
+    if (!calendarScope.canViewAllBranches && calendarScope.lockedBranch) {
+      return calendarScope.lockedBranch;
     }
     return 'todos';
   });
-  const prevCalendarScopeRef = React.useRef(crmScope);
+  const prevCanViewAllRef = React.useRef(calendarScope.canViewAllBranches);
   useEffect(() => {
-    if (prevCalendarScopeRef.current !== crmScope) {
-      prevCalendarScopeRef.current = crmScope;
-      if (crmScope === 'all') {
-        setBranchFilter('todos');
-      } else if (
-        userSession?.role !== 'admin' &&
-        crmScope === 'branch_only' &&
-        assignedBranch &&
-        assignedBranch.toLowerCase() !== 'todas'
-      ) {
-        setBranchFilter(resolveConfiguredBranch(assignedBranch, false));
+    if (!calendarScope.canViewAllBranches) {
+      prevCanViewAllRef.current = false;
+      if (calendarScope.lockedBranch && branchFilter !== calendarScope.lockedBranch) {
+        setBranchFilter(calendarScope.lockedBranch);
       }
+    } else if (!prevCanViewAllRef.current) {
+      prevCanViewAllRef.current = true;
+      setBranchFilter('todos');
     }
-  }, [crmScope, userSession?.role, assignedBranch, resolveConfiguredBranch]);
+  }, [calendarScope.canViewAllBranches, calendarScope.lockedBranch, branchFilter]);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Data from Firestore
@@ -356,26 +386,8 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     return ids;
   }, [userSession, activeStaffUser, assignedSellerName]);
 
-  const canSeeCustomEvent = (ev: CRMCalendarEvent): boolean => {
-    const creatorName = normalizeStr(ev.createdBy);
-    const creatorEmail = normalizeStr(ev.createdByEmail);
-    if (
-      (creatorName && currentUserIdentifiers.has(creatorName)) ||
-      (creatorEmail && currentUserIdentifiers.has(creatorEmail))
-    ) {
-      return true;
-    }
-    if (ev.visibilityType === 'all') return true;
-    if (ev.visibilityType === 'branch') {
-      if (userSession?.role === 'admin' || isManager) return true;
-      return branchMatches(ev.branch, assignedBranch);
-    }
-    if (ev.visibilityType === 'custom') {
-      const allowedList = Array.isArray(ev.visibleToUsers) ? ev.visibleToUsers : [];
-      return allowedList.some((u) => currentUserIdentifiers.has(normalizeStr(u)));
-    }
-    return true;
-  };
+  const canSeeCustomEvent = (ev: CRMCalendarEvent): boolean =>
+    canViewCalendarCustomEvent(ev, calendarScope);
 
   // Consolidate all real, actionable operational entries + optional holidays
   const allEntries: UnifiedCalendarEntry[] = useMemo(() => {
@@ -398,6 +410,19 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     });
 
     visibleTasks.forEach((task) => {
+      const taskClass = classifyTaskVisibility(task, {
+        employees: allStaffEmployees,
+        registeredUsers,
+        staffAccounts,
+        branches: configuredBranches,
+        configuredBranchNames,
+      });
+      const effectiveTaskBranch =
+        taskClass.tier === 'personal_individual' && taskClass.branchTargets.length > 0
+          ? taskClass.branchTargets[0]
+          : task.branch;
+      const effectiveTargetBranches =
+        taskClass.branchTargets.length > 0 ? taskClass.branchTargets : task.targetBranches;
 
       const respDisplay =
         Array.isArray(task.assignedToList) && task.assignedToList.length > 0
@@ -422,7 +447,8 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           title: fixUtf8Encoding(task.title),
           subtitle: task.description ? fixUtf8Encoding(task.description) : undefined,
           typeLabel: isDone ? 'Tarea completada' : taskOverdue ? 'Tarea vencida' : 'Vencimiento de tarea',
-          branch: task.branch,
+          branch: effectiveTaskBranch,
+          targetBranches: effectiveTargetBranches,
           responsible: fixUtf8Encoding(respDisplay),
           isDueDate: true,
           isCompleted: isDone,
@@ -442,7 +468,8 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           title: fixUtf8Encoding(task.title),
           subtitle: task.description ? fixUtf8Encoding(task.description) : undefined,
           typeLabel: 'Inicio de tarea programada',
-          branch: task.branch,
+          branch: effectiveTaskBranch,
+          targetBranches: effectiveTargetBranches,
           responsible: fixUtf8Encoding(respDisplay),
           isCompleted: isDone,
           rawTask: task,
@@ -471,7 +498,8 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
                 title: fixUtf8Encoding(task.title),
                 subtitle: task.description ? fixUtf8Encoding(task.description) : undefined,
                 typeLabel: 'Tarea semanal',
-                branch: task.branch,
+                branch: effectiveTaskBranch,
+                targetBranches: effectiveTargetBranches,
                 responsible: fixUtf8Encoding(respDisplay),
                 rawTask: task,
               });
@@ -483,23 +511,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
 
     // 2. Visitas Comerciales (solo fecha de visita y próximo paso real)
     (visits || []).forEach((visit) => {
-      if (
-        userSession?.role !== 'admin' &&
-        crmScope === 'branch_only' &&
-        assignedBranch &&
-        visit.branch &&
-        !branchMatches(visit.branch, assignedBranch)
-      ) {
-        return;
-      }
-      if (
-        userSession?.role !== 'admin' &&
-        crmScope === 'own_only' &&
-        assignedSellerName &&
-        normalizeStr(visit.seller) !== normalizeStr(assignedSellerName)
-      ) {
-        return;
-      }
+      if (!canViewCalendarVisit(visit, calendarScope)) return;
 
       const nextDate = toIsoDateOnly(visit.nextStepDate);
       const visitDate = toIsoDateOnly(visit.date);
@@ -550,23 +562,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     // 3. Seguimiento Empresas (solo entregas estimadas reales, sin ruido de fecha de alta)
     (orders || []).forEach((order) => {
       if (order.status === 'entregado' || order.status === 'cancelado') return;
-      if (
-        userSession?.role !== 'admin' &&
-        crmScope === 'branch_only' &&
-        assignedBranch &&
-        order.branch &&
-        !branchMatches(order.branch, assignedBranch)
-      ) {
-        return;
-      }
-      if (
-        userSession?.role !== 'admin' &&
-        crmScope === 'own_only' &&
-        assignedSellerName &&
-        normalizeStr(order.seller) !== normalizeStr(assignedSellerName)
-      ) {
-        return;
-      }
+      if (!canViewCalendarOrder(order, calendarScope)) return;
 
       const estDeliveryIso = toIsoDateOnly((order as any).estimatedDeliveryDate);
       if (!estDeliveryIso) return; // Don't spam calendar with creation dates when no delivery date exists
@@ -727,7 +723,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     configuredBranches,
     configuredBranchNames,
     todayStr,
-    currentUserIdentifiers,
+    calendarScope,
   ]);
 
   // Base branch + search + completed filter (used for counts & views)
@@ -735,16 +731,8 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     const q = searchQuery.toLowerCase().trim();
     return allEntries.filter((item) => {
       if (!showCompleted && item.isCompleted) return false;
-      if (branchFilter !== 'todos') {
-        const b = String(item.branch || '').trim();
-        const bLow = b.toLowerCase();
-        if (item.source === 'holiday') {
-          if (bLow !== 'nacional' && bLow !== 'mendoza' && !branchMatches(b, branchFilter)) return false;
-        } else if (b && bLow !== 'todas' && !branchMatches(b, branchFilter)) {
-          return false;
-        } else if (!b) {
-          return false;
-        }
+      if (!matchesCalendarBranchFilter(item, branchFilter, calendarScope)) {
+        return false;
       }
       if (
         q &&
@@ -757,7 +745,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       }
       return true;
     });
-  }, [allEntries, showCompleted, branchFilter, searchQuery]);
+  }, [allEntries, showCompleted, branchFilter, calendarScope, searchQuery]);
 
   // Compute visible date range for accurate counts (no 3-year holiday inflation!)
   const visibleDateRange = useMemo(() => {
@@ -951,9 +939,15 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     setEventTime('');
     setEventType('vencimiento');
     setEventBranch(
-      resolveConfiguredBranch(assignedBranch || '', true) || configuredBranchNames[0] || 'Todas'
+      !calendarScope.canViewAllBranches && calendarScope.lockedBranch
+        ? calendarScope.lockedBranch
+        : resolveConfiguredBranch(assignedBranch || '', true) || configuredBranchNames[0] || 'Todas'
     );
-    setVisibilityType(calendarConfig.defaultVisibilityType || 'all');
+    setVisibilityType(
+      !calendarScope.canViewAllBranches
+        ? 'branch'
+        : calendarConfig.defaultVisibilityType || 'all'
+    );
     setVisibleToUsers([]);
     setShowCustomUsersPicker(false);
     setShowEventModal(true);
@@ -967,7 +961,11 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     setEventDate(toIsoDateOnly(ev.date) || todayStr);
     setEventTime(ev.time || '');
     setEventType(ev.eventType || 'otro');
-    setEventBranch(ev.branch || 'Todas');
+    setEventBranch(
+      !calendarScope.canViewAllBranches && calendarScope.lockedBranch
+        ? calendarScope.lockedBranch
+        : ev.branch || 'Todas'
+    );
     setVisibilityType(ev.visibilityType || 'all');
     setVisibleToUsers(Array.isArray(ev.visibleToUsers) ? ev.visibleToUsers : []);
     setShowCustomUsersPicker(ev.visibilityType === 'custom' && (ev.visibleToUsers?.length || 0) > 0);
@@ -981,6 +979,10 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     try {
       const creatorName = assignedSellerName || activeStaffUser || userSession?.email || 'Personal Pampero';
       const nowIso = new Date().toISOString();
+      const safeBranch =
+        !calendarScope.canViewAllBranches && calendarScope.lockedBranch
+          ? calendarScope.lockedBranch
+          : eventBranch;
       const payload: CRMCalendarEvent = sanitizeObjectEncoding({
         id: editingEvent ? editingEvent.id : `EVT-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         title: eventTitle.trim(),
@@ -988,7 +990,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         date: eventDate,
         time: eventTime.trim() || undefined,
         eventType,
-        branch: eventBranch,
+        branch: safeBranch,
         visibilityType,
         visibleToUsers: visibilityType === 'custom' ? visibleToUsers : [],
         createdBy: editingEvent ? editingEvent.createdBy : creatorName,
@@ -1317,19 +1319,23 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
           </button>
 
           <select
-            value={branchFilter}
-            disabled={
-              userSession?.role !== 'admin' &&
-              !isManager &&
-              crmScope === 'branch_only' &&
-              Boolean(assignedBranch) &&
-              assignedBranch.toLowerCase() !== 'todas'
+            aria-label="Filtrar calendario por local"
+            value={
+              calendarScope.canViewAllBranches
+                ? branchFilter
+                : calendarScope.lockedBranch || branchFilter
             }
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer disabled:bg-neutral-100"
+            disabled={!calendarScope.canViewAllBranches}
+            onChange={(e) => {
+              if (!calendarScope.canViewAllBranches) return;
+              setBranchFilter(e.target.value);
+            }}
+            className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer disabled:bg-neutral-100 disabled:cursor-not-allowed"
           >
-            <option value="todos">Todos los locales</option>
-            {configuredBranchNames.map((b) => (
+            {calendarScope.canViewAllBranches && (
+              <option value="todos">Todos los locales</option>
+            )}
+            {calendarScope.allowedBranchOptions.map((b) => (
               <option key={b} value={b}>
                 {b}
               </option>
@@ -2112,12 +2118,22 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
                 <div>
                   <label className="block font-bold text-[#18231C] mb-1">Local</label>
                   <select
-                    value={eventBranch}
-                    onChange={(e) => setEventBranch(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none"
+                    value={
+                      calendarScope.canViewAllBranches
+                        ? eventBranch
+                        : calendarScope.lockedBranch || eventBranch
+                    }
+                    disabled={!calendarScope.canViewAllBranches}
+                    onChange={(e) => {
+                      if (!calendarScope.canViewAllBranches) return;
+                      setEventBranch(e.target.value);
+                    }}
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none disabled:bg-neutral-100 disabled:cursor-not-allowed"
                   >
-                    <option value="Todas">Todos los locales</option>
-                    {configuredBranchNames.map((b) => (
+                    {calendarScope.canViewAllBranches && (
+                      <option value="Todas">Todos los locales</option>
+                    )}
+                    {calendarScope.allowedBranchOptions.map((b) => (
                       <option key={b} value={b}>
                         {b}
                       </option>
