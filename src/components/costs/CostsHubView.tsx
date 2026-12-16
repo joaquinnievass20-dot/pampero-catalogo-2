@@ -2088,7 +2088,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 <div className="space-y-3">
                   <div className="flex flex-col gap-2 border-b border-[#ECE5DC] pb-2.5">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
-                      Pipeline Comercial Activo (CRM)
+                      Pipeline Comercial Activo (Gestión)
                     </h4>
                     <select
                       value={pipelineStageFilter}
@@ -3733,7 +3733,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                     className="accent-[#18231C]"
                   />
                   <span className="text-[11px] font-semibold text-[#18231C]">
-                    Agendar vencimiento en Calendario CRM
+                    Agendar vencimiento en Calendario de Gestión
                   </span>
                 </label>
               </div>

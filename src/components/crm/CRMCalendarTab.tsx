@@ -983,6 +983,10 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         !calendarScope.canViewAllBranches && calendarScope.lockedBranch
           ? calendarScope.lockedBranch
           : eventBranch;
+      const safeVisibilityType =
+        !calendarScope.canViewAllBranches && visibilityType === 'all'
+          ? 'branch'
+          : visibilityType;
       const payload: CRMCalendarEvent = sanitizeObjectEncoding({
         id: editingEvent ? editingEvent.id : `EVT-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         title: eventTitle.trim(),
@@ -991,8 +995,8 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
         time: eventTime.trim() || undefined,
         eventType,
         branch: safeBranch,
-        visibilityType,
-        visibleToUsers: visibilityType === 'custom' ? visibleToUsers : [],
+        visibilityType: safeVisibilityType,
+        visibleToUsers: safeVisibilityType === 'custom' ? visibleToUsers : [],
         createdBy: editingEvent ? editingEvent.createdBy : creatorName,
         createdByEmail: editingEvent ? editingEvent.createdByEmail : userSession?.email || '',
         completed: editingEvent ? Boolean(editingEvent.completed) : false,
@@ -1318,29 +1322,30 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
             {showCompleted ? 'Incluyendo hechos' : 'Ver hechos'}
           </button>
 
-          <select
-            aria-label="Filtrar calendario por local"
-            value={
-              calendarScope.canViewAllBranches
-                ? branchFilter
-                : calendarScope.lockedBranch || branchFilter
-            }
-            disabled={!calendarScope.canViewAllBranches}
-            onChange={(e) => {
-              if (!calendarScope.canViewAllBranches) return;
-              setBranchFilter(e.target.value);
-            }}
-            className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer disabled:bg-neutral-100 disabled:cursor-not-allowed"
-          >
-            {calendarScope.canViewAllBranches && (
+          {calendarScope.canViewAllBranches ? (
+            <select
+              aria-label="Filtrar calendario por local"
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-semibold bg-white text-[#18231C] cursor-pointer"
+            >
               <option value="todos">Todos los locales</option>
-            )}
-            {calendarScope.allowedBranchOptions.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
+              {calendarScope.allowedBranchOptions.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span
+              data-testid="calendar-locked-branch-badge"
+              className="inline-flex items-center gap-1.5 text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 font-bold bg-[#FAF8F5] text-[#18231C] whitespace-nowrap"
+              title="Tu cuenta visualiza únicamente el calendario de tu local asignado"
+            >
+              <Building2 className="w-3.5 h-3.5 text-[#6F6860] shrink-0" />
+              <span>Local: {calendarScope.lockedBranch || assignedBranch || 'Tu local'}</span>
+            </span>
+          )}
 
           <div className="relative w-44 sm:w-52">
             <Search className="w-3.5 h-3.5 text-[#8C827A] absolute left-2.5 top-2" />
@@ -2117,28 +2122,25 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
 
                 <div>
                   <label className="block font-bold text-[#18231C] mb-1">Local</label>
-                  <select
-                    value={
-                      calendarScope.canViewAllBranches
-                        ? eventBranch
-                        : calendarScope.lockedBranch || eventBranch
-                    }
-                    disabled={!calendarScope.canViewAllBranches}
-                    onChange={(e) => {
-                      if (!calendarScope.canViewAllBranches) return;
-                      setEventBranch(e.target.value);
-                    }}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none disabled:bg-neutral-100 disabled:cursor-not-allowed"
-                  >
-                    {calendarScope.canViewAllBranches && (
+                  {calendarScope.canViewAllBranches ? (
+                    <select
+                      value={eventBranch}
+                      onChange={(e) => setEventBranch(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none"
+                    >
                       <option value="Todas">Todos los locales</option>
-                    )}
-                    {calendarScope.allowedBranchOptions.map((b) => (
-                      <option key={b} value={b}>
-                        {b}
-                      </option>
-                    ))}
-                  </select>
+                      {calendarScope.allowedBranchOptions.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-[#FAF8F5] text-[#18231C] font-semibold flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-[#6F6860] shrink-0" />
+                      <span className="truncate">{calendarScope.lockedBranch || assignedBranch || 'Tu local'}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2156,14 +2158,20 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
               {/* Simple 1-row visibility selector */}
               <div className="space-y-2">
                 <label className="block font-bold text-[#18231C]">¿Quién lo puede ver?</label>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[
-                    { key: 'all' as const, label: 'Todos', icon: Globe },
-                    { key: 'branch' as const, label: 'Solo local', icon: Building2 },
-                    { key: 'custom' as const, label: 'Solo yo / elegir', icon: Users },
-                  ].map((opt) => {
+                <div className={`grid gap-1.5 ${calendarScope.canViewAllBranches ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  {(calendarScope.canViewAllBranches
+                    ? [
+                        { key: 'all' as const, label: 'Todos', icon: Globe },
+                        { key: 'branch' as const, label: 'Solo local', icon: Building2 },
+                        { key: 'custom' as const, label: 'Solo yo / elegir', icon: Users },
+                      ]
+                    : [
+                        { key: 'branch' as const, label: 'Solo mi local', icon: Building2 },
+                        { key: 'custom' as const, label: 'Solo yo / elegir', icon: Users },
+                      ]
+                  ).map((opt) => {
                     const Icon = opt.icon;
-                    const active = visibilityType === opt.key;
+                    const active = visibilityType === opt.key || (!calendarScope.canViewAllBranches && visibilityType === 'all' && opt.key === 'branch');
                     return (
                       <button
                         key={opt.key}

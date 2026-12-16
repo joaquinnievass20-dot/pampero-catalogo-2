@@ -176,3 +176,51 @@ test('syncCRMOrderFromRevisedQuote updates totals, items, and appends observatio
   assert.equal(synced.observationHistory?.length, 1);
   assert.match(synced.observations || '', /v2/);
 });
+
+test('computeQuoteRevisionDiff and syncCRMOrderFromRevisedQuote track and propagate expectedPaymentMethod and notes', () => {
+  const prev: PriceQuoteRecord = {
+    ...makeBaseQuote(),
+    expectedPaymentMethod: 'transferencia',
+    expectedPaymentNotes: 'Pago al contado',
+  };
+  const next: PriceQuoteRecord = {
+    ...prev,
+    expectedPaymentMethod: 'cheque_diferido',
+    expectedPaymentNotes: '30 y 60 días',
+  };
+
+  const diff = computeQuoteRevisionDiff(prev, next);
+  assert.equal(diff.some((c) => c.type === 'conditions_changed' && /Medio de pago/i.test(c.summary)), true);
+
+  const order: CRMOrder = {
+    id: 'ORD-55',
+    orderNumber: 'P-000100',
+    date: '2026-12-10',
+    quoteId: 'PQ-100',
+    clientName: 'Bodega Andes SA',
+    clientType: 'empresa',
+    status: 'cotizacion',
+    seller: 'Camila',
+    branch: 'Pampero Ciudad de Mendoza',
+    totalUnits: 14,
+    totalEstimated: prev.total,
+    updatedAt: '2026-12-10T12:00:00.000Z',
+  };
+
+  const rev = buildUpdatedQuoteWithRevision({
+    previousQuote: prev,
+    updatedDraft: next,
+    sectorRules: DEFAULT_SECTOR_RULES,
+    editedBy: 'Joaquín Nievas',
+    source: 'cotizador',
+    reason: 'Empresa pidió pagar con e-cheq diferido',
+    isApprover: true,
+    nowIso: '2026-12-12T10:00:00.000Z',
+  });
+
+  const synced = syncCRMOrderFromRevisedQuote(order, rev.quote, rev.revisionEntry, 'Joaquín Nievas', '2026-12-12T10:00:00.000Z');
+  assert.equal(synced.expectedPaymentMethod, 'cheque_diferido');
+  assert.equal(synced.expectedPaymentNotes, '30 y 60 días');
+  assert.equal(synced.paymentMethod, 'Cheque diferido');
+});
+

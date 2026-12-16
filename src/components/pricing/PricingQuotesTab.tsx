@@ -12,6 +12,7 @@ import {
   PriceSectorKey,
   PricingModuleConfig,
   Product,
+  QuoteExpectedPaymentMethod,
   QuoteSizeMatrixType,
   SyncablePriceColumnKey,
   UserSession,
@@ -92,6 +93,14 @@ import {
 } from '../../utils/quoteRevisionEngine';
 import { QuoteRevisionTimeline } from './QuoteRevisionTimeline';
 import {
+  evaluatePaymentCommercialImpact,
+  EXPECTED_PAYMENT_METHOD_OPTIONS,
+  formatExpectedPaymentSummary,
+  getExpectedPaymentOption,
+  normalizeExpectedPaymentMethod,
+  PaymentCommercialEvaluation,
+} from '../../utils/paymentMethodHelpers';
+import {
   AlertTriangle,
   Building2,
   Calculator,
@@ -101,6 +110,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  CreditCard,
   Download,
   Edit3,
   FilePlus2,
@@ -231,7 +241,7 @@ const STATUS_LABEL_MAP: Record<PriceQuoteStatus, { label: string; cls: string }>
   },
   aprobada: { label: 'Aprobada', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
   enviada: { label: 'Enviada', cls: 'bg-blue-50 text-blue-800 border-blue-300' },
-  crm_enviada: { label: 'En CRM Pedidos', cls: 'bg-indigo-50 text-indigo-900 border-indigo-300' },
+  crm_enviada: { label: 'En Gestión Pedidos', cls: 'bg-indigo-50 text-indigo-900 border-indigo-300' },
   vencida: { label: 'Vencida', cls: 'bg-neutral-200 text-neutral-700 border-neutral-400' },
 };
 
@@ -290,6 +300,7 @@ interface QuoteControlAudit {
   estimatedGrossProfit: number | null;
   belowScaleCount: number;
   belowCostCount: number;
+  paymentImpact: PaymentCommercialEvaluation;
   alerts: Array<{ severity: 'high' | 'warn'; text: string }>;
 }
 
@@ -483,6 +494,19 @@ function analyzeQuoteForControl(
     });
   }
 
+  const paymentImpact = evaluatePaymentCommercialImpact({
+    method: calc.expectedPaymentMethod,
+    diffVsScalePct: overallDiffVsScalePct,
+    priceMode: calc.priceMode,
+    notes: calc.expectedPaymentNotes,
+  });
+  if (paymentImpact.level === 'warning') {
+    alerts.push({
+      severity: paymentImpact.tier === 'financed' && overallDiffVsScalePct < -0.5 ? 'high' : 'warn',
+      text: `${paymentImpact.headline}: ${paymentImpact.message}`,
+    });
+  }
+
   return {
     calc,
     modeLabel,
@@ -501,6 +525,7 @@ function analyzeQuoteForControl(
     estimatedGrossProfit,
     belowScaleCount,
     belowCostCount,
+    paymentImpact,
     alerts,
   };
 }
@@ -547,6 +572,8 @@ function createBlankQuote(
     balanceAmount: 0,
     items: [],
     conditionsText: config.defaultConditionsText || DEFAULT_QUOTE_CONDITIONS,
+    expectedPaymentMethod: 'a_definir',
+    expectedPaymentNotes: '',
     status: 'borrador',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -1630,6 +1657,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       q.applyIva ? `IVA (${Math.round(q.ivaRate * 100)}%): ${formatArs(q.ivaAmount)}` : 'IVA: No discriminado',
       `*TOTAL: ${formatArs(q.total)}*`,
       `Adelanto (${Math.round(q.advancePct * 100)}%): ${formatArs(q.advanceAmount)} · Saldo entrega: ${formatArs(q.balanceAmount)}`,
+      q.expectedPaymentMethod && q.expectedPaymentMethod !== 'a_definir'
+        ? `Medio de pago previsto: ${formatExpectedPaymentSummary(q.expectedPaymentMethod, q.expectedPaymentNotes)}`
+        : '',
     ]
       .filter(Boolean)
       .join('\n');
@@ -1643,7 +1673,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const uploadQuotePdfToCRM = async (targetOrderId: string, triggerPrintAfter = false) => {
     if (!guardApprovedBeforeOutbound()) return;
     if (!calculatedQuote.companyName.trim()) {
-      notify('Completá el nombre de la Empresa antes de subir el presupuesto a CRM.');
+      notify('Completá el nombre de la Empresa antes de subir el presupuesto a Gestión.');
       return;
     }
     if (calculatedQuote.items.length === 0) {
@@ -1699,7 +1729,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
           setTimeout(() => window.print(), 180);
         }
       } else {
-        notify(`No se pudo subir a CRM: ${res.error || 'Error'}`);
+        notify(`No se pudo subir a Gestión: ${res.error || 'Error'}`);
       }
     } finally {
       setSendingToCrm(false);
@@ -1897,7 +1927,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             onClick={handleSendToCRM}
             title={
               isQuoteApproved
-                ? 'Subir cotización aprobada a Gestión Empresas (CRM)'
+                ? 'Subir cotización aprobada a Gestión Empresas'
                 : 'Bloqueado hasta aprobación de Admin o Encargado'
             }
             className={`px-3 py-2 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
@@ -1907,7 +1937,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             }`}
           >
             {isQuoteApproved ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            {sendingToCrm ? 'Enviando...' : 'Enviar a CRM'}
+            {sendingToCrm ? 'Enviando...' : 'Enviar a Gestión'}
           </button>
 
           <button
@@ -2253,7 +2283,36 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     )}
                   </div>
 
-                  {/* Acuerdo Comercial & Condiciones */}
+                  {/* Medio de pago previsto + Acuerdo Comercial & Condiciones */}
+                  {(() => {
+                    const payOpt = getExpectedPaymentOption(selectedControlQuote.expectedPaymentMethod);
+                    const payEval = selectedControlAudit.paymentImpact;
+                    return (
+                      <div className={`p-3 border rounded-xs space-y-1.5 ${payOpt.panelClass}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5">
+                            <CreditCard className="w-3.5 h-3.5" />
+                            Medio de Pago Previsto por la Empresa (Análisis Comercial)
+                          </span>
+                          <span className={`px-2 py-0.5 border rounded-xs text-[10px] font-black uppercase ${payOpt.badgeClass}`}>
+                            {payOpt.label}
+                          </span>
+                        </div>
+                        <p className="text-xs font-bold leading-snug">
+                          {payEval.headline}
+                        </p>
+                        <p className="text-[11px] leading-relaxed opacity-90">
+                          {payEval.message}
+                        </p>
+                        {selectedControlQuote.expectedPaymentNotes?.trim() && (
+                          <p className="text-[11px] font-semibold pt-1 border-t border-current/15">
+                            Detalle pactado: {selectedControlQuote.expectedPaymentNotes.trim()}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div className="p-3 bg-amber-50/50 border border-amber-300 rounded-xs space-y-1">
                       <span className="text-[10px] font-black uppercase tracking-wider text-[#B9522F] block">
@@ -2486,7 +2545,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               <option value="observada">Observadas / Corregir</option>
               <option value="aprobada">Aprobadas</option>
               <option value="enviada">Enviadas</option>
-              <option value="crm_enviada">Enviadas a CRM</option>
+              <option value="crm_enviada">Enviadas a Gestión</option>
               <option value="vencida">Vencidas</option>
             </select>
           </div>
@@ -2541,6 +2600,18 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           <td className="py-2.5 px-3">
                             <div className="font-bold text-[#18231C]">{item.companyName || 'Sin empresa'}</div>
                             {item.buyerName && <div className="text-[11px] text-[#6F6860]">{item.buyerName}</div>}
+                            {item.expectedPaymentMethod && item.expectedPaymentMethod !== 'a_definir' && (() => {
+                              const pOpt = getExpectedPaymentOption(item.expectedPaymentMethod);
+                              return (
+                                <span
+                                  title={formatExpectedPaymentSummary(item.expectedPaymentMethod, item.expectedPaymentNotes)}
+                                  className={`inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 border rounded-xs text-[9px] font-bold uppercase ${pOpt.badgeClass}`}
+                                >
+                                  <CreditCard className="w-2.5 h-2.5" />
+                                  {pOpt.shortLabel}
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="py-2.5 px-3">
                             {item.branch && (
@@ -2766,7 +2837,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     {calculatedQuote.approvalRequestedAt
                       ? ` el ${formatShortDateTime(calculatedQuote.approvalRequestedAt)}`
                       : ''}
-                    . PDF, WhatsApp y envío a CRM permanecen bloqueados hasta recibir aprobación.
+                    . PDF, WhatsApp y envío a Gestión permanecen bloqueados hasta recibir aprobación.
                   </p>
                 </div>
               </div>
@@ -2803,7 +2874,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   <strong className="uppercase">Cotización Aprobada</strong>
                   {calculatedQuote.approvedBy ? ` por ${calculatedQuote.approvedBy}` : ''}
                   {calculatedQuote.approvedAt ? ` (${formatShortDateTime(calculatedQuote.approvedAt)})` : ''}.
-                  {' '}Ya podés imprimir, descargar PDF, copiar para WhatsApp o subir a Gestión Empresas (CRM).
+                  {' '}Ya podés imprimir, descargar PDF, copiar para WhatsApp o subir a Gestión Empresas.
                   {calculatedQuote.approvalNotes ? ` · Nota: "${calculatedQuote.approvalNotes}"` : ''}
                 </span>
               </div>
@@ -2819,7 +2890,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 <Lock className="w-4 h-4 text-[#B9522F] shrink-0" />
                 <span>
                   <strong className="uppercase">Paso 1 Obligatorio:</strong> completá los artículos y el{' '}
-                  <strong>Acuerdo Comercial</strong> y hacé clic en <strong>"Enviar a Control"</strong>. Hasta que un Administrador o Encargado la confirme no se puede emitir al cliente ni subir a CRM.
+                  <strong>Acuerdo Comercial</strong> y hacé clic en <strong>"Enviar a Control"</strong>. Hasta que un Administrador o Encargado la confirme no se puede emitir al cliente ni subir a Gestión.
                 </span>
               </div>
               {builderAudit.alerts.length > 0 && (
@@ -3067,7 +3138,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     className="px-2.5 py-1 bg-[#18231C] text-[#FDB813] rounded-xs text-[10px] font-bold uppercase tracking-wider cursor-pointer flex items-center gap-1"
                   >
                     <Search className="w-3 h-3" />
-                    Buscar en Contactos CRM ({contacts.filter((c) => c.category === 'cliente').length})
+                    Buscar en Contactos de Gestión ({contacts.filter((c) => c.category === 'cliente').length})
                   </button>
                   {showClientPicker && (
                     <div className="absolute right-0 mt-1 w-80 bg-white border-2 border-[#18231C] rounded-xs shadow-xl z-30 p-2 space-y-2">
@@ -3557,6 +3628,91 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
               className="lg:col-span-7 p-4 rounded-xs border space-y-3"
             >
+              {(() => {
+                const selectedPayMethod = normalizeExpectedPaymentMethod(quote.expectedPaymentMethod);
+                const selectedPayOpt = getExpectedPaymentOption(selectedPayMethod);
+                const livePayEval = evaluatePaymentCommercialImpact({
+                  method: selectedPayMethod,
+                  priceMode: quote.priceMode,
+                  notes: quote.expectedPaymentNotes,
+                });
+                return (
+                  <div
+                    data-testid="quote-expected-payment-card"
+                    className={`p-3 border rounded-xs space-y-2.5 ${selectedPayOpt.panelClass}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="quote-expected-payment-select"
+                        className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        Medio de Pago Previsto por la Empresa (Análisis Comercial)
+                      </label>
+                      <span className="text-[10px] font-bold uppercase opacity-80">
+                        Sincronizado con Gestión · Uso interno
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label
+                          htmlFor="quote-expected-payment-select"
+                          className="block text-[10px] font-bold uppercase tracking-wider opacity-80 mb-1"
+                        >
+                          ¿Cómo tiene pensado pagar?
+                        </label>
+                        <select
+                          id="quote-expected-payment-select"
+                          value={selectedPayMethod}
+                          onChange={(e) =>
+                            updateQuoteCommercial((p) => ({
+                              ...p,
+                              expectedPaymentMethod: e.target.value as QuoteExpectedPaymentMethod,
+                            }))
+                          }
+                          className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C] outline-none focus:border-[#18231C]"
+                        >
+                          {EXPECTED_PAYMENT_METHOD_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="quote-expected-payment-notes"
+                          className="block text-[10px] font-bold uppercase tracking-wider opacity-80 mb-1"
+                        >
+                          Detalle / Plazo / Cuotas (opcional)
+                        </label>
+                        <input
+                          id="quote-expected-payment-notes"
+                          type="text"
+                          value={quote.expectedPaymentNotes || ''}
+                          onChange={(e) =>
+                            updateQuoteCommercial((p) => ({
+                              ...p,
+                              expectedPaymentNotes: e.target.value,
+                            }))
+                          }
+                          placeholder="Ej: 50% transferencia + cheque a 30 días, 3 cuotas, etc."
+                          className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] outline-none focus:border-[#18231C]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="p-2 bg-white/80 border border-current/15 rounded-xs text-[11px] leading-snug">
+                      <span className="font-black uppercase text-[10px] block">
+                        {livePayEval.headline}
+                      </span>
+                      <span className="opacity-90">{livePayEval.message}</span>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="p-3 bg-amber-50/60 border border-amber-300 rounded-xs space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-black uppercase tracking-wider text-[#B9522F] flex items-center gap-1.5">
@@ -3705,7 +3861,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     Planilla Oficial de Presupuesto #{calculatedQuote.quoteNumber} (Formato Excel A4 Apaisado)
                   </span>
                   <span className="text-[11px] text-[#DCD4C9]">
-                    Aprobada{calculatedQuote.approvedBy ? ` por ${calculatedQuote.approvedBy}` : ''}. Al imprimir podés subir el PDF directamente a la ficha de Gestión Empresas (CRM).
+                    Aprobada{calculatedQuote.approvedBy ? ` por ${calculatedQuote.approvedBy}` : ''}. Al imprimir podés subir el PDF directamente a la ficha de Gestión Empresas.
                   </span>
                 </div>
                 <button
@@ -3718,11 +3874,11 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 </button>
               </div>
 
-              {/* Direct CRM Ficha Picker + Print/PDF actions */}
+              {/* Direct Gestión Ficha Picker + Print/PDF actions */}
               <div className="pt-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
                   <label className="text-[10px] font-bold uppercase tracking-wider text-[#DCD4C9] whitespace-nowrap">
-                    Subir a Ficha CRM:
+                    Subir a Ficha de Gestión:
                   </label>
                   <select
                     value={selectedTargetCrmOrderId}

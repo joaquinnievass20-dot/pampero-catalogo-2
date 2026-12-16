@@ -364,7 +364,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
         if (authResult.session.role === 'admin') {
           setSuccessMessage(`Acceso Administrador autorizado para ${userDisplayName}. Redirigiendo a Panel de Control...`);
         } else {
-          setSuccessMessage(`Acceso Personal autorizado para ${userDisplayName}. Redirigiendo a Gestión / CRM...`);
+          setSuccessMessage(`Acceso Personal autorizado para ${userDisplayName}. Redirigiendo a Gestión...`);
         }
 
         setTimeout(() => {

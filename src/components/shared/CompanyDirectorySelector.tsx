@@ -246,7 +246,7 @@ export const CompanyDirectorySelector: React.FC<CompanyDirectorySelectorProps> =
           <button
             type="button"
             onClick={() => setDropdownOpen((v) => !v)}
-            title="Buscar empresa registrada en Contactos y CRM"
+            title="Buscar empresa registrada en Contactos y Gestión"
             className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-[#6F6860] hover:text-[#18231C] cursor-pointer"
           >
             <Search className="w-3.5 h-3.5" />
@@ -310,7 +310,7 @@ export const CompanyDirectorySelector: React.FC<CompanyDirectorySelectorProps> =
               <span className="inline-flex items-center gap-1 font-medium">
                 <Sparkles className="w-3 h-3 text-amber-600 shrink-0" />
                 {exactMatch
-                  ? 'Figura en CRM pero aún no tiene ficha oficial en Contactos.'
+                  ? 'Figura en Gestión pero aún no tiene ficha oficial en Contactos.'
                   : 'Empresa nueva: creala en Contactos para evitar duplicados y vincularla con Gestión.'}
               </span>
               <button
@@ -329,7 +329,7 @@ export const CompanyDirectorySelector: React.FC<CompanyDirectorySelectorProps> =
       {dropdownOpen && (
         <div className="absolute left-0 right-0 mt-1 bg-white border-2 border-[#18231C] rounded-xs shadow-xl z-40 overflow-hidden">
           <div className="px-2.5 py-1.5 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between text-[10px] font-bold uppercase text-[#6F6860]">
-            <span>Empresas en Contactos y CRM ({candidates.length})</span>
+            <span>Empresas en Contactos y Gestión ({candidates.length})</span>
             <button
               type="button"
               onClick={() => setDropdownOpen(false)}
@@ -367,7 +367,7 @@ export const CompanyDirectorySelector: React.FC<CompanyDirectorySelectorProps> =
                           </span>
                         ) : (
                           <span className="px-1.5 py-0.2 bg-neutral-100 text-neutral-700 border border-neutral-300 rounded-xs text-[9px] font-bold uppercase">
-                            CRM
+                            Gestión
                           </span>
                         )}
                       </div>

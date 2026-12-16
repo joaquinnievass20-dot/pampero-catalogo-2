@@ -693,7 +693,7 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ triggerSaveN
                   Copia de Seguridad Total del Sistema (Backup Completo)
                 </h4>
                 <p className="text-xs text-[#6F6860] mt-0.5">
-                  Descargá en un solo archivo <code className="bg-[#FAF8F5] px-1 rounded text-[11px]">.json</code> todo el catálogo, CRM, pedidos, visitas, tareas, proveedores, RRHH, costos y módulo Venta (Base_General, No_Ventas y Cta. Cte.).
+                  Descargá en un solo archivo <code className="bg-[#FAF8F5] px-1 rounded text-[11px]">.json</code> todo el catálogo, Gestión, pedidos, visitas, tareas, proveedores, RRHH, costos y módulo Venta (Base_General, No_Ventas y Cta. Cte.).
                 </p>
               </div>
             </div>

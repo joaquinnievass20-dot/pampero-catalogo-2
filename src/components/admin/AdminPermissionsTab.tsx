@@ -288,7 +288,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
           : (target.allowedTabs || []).filter((t) => t !== 'crm'),
     };
 
-    await persistEmployeeUpdate(empId, updatedEmp, `Permisos CRM actualizados para ${updatedEmp.name}`);
+    await persistEmployeeUpdate(empId, updatedEmp, `Permisos de Gestión actualizados para ${updatedEmp.name}`);
   };
 
   const handleToggleTaskControl = async (empId: string) => {
@@ -616,7 +616,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
       allowedTabs: Array.from(new Set([...(target.allowedTabs || []), 'crm', 'rrhh'])),
     };
 
-    await persistEmployeeUpdate(empId, updatedEmp, `Se otorgó acceso completo al CRM y RRHH para ${updatedEmp.name}`);
+    await persistEmployeeUpdate(empId, updatedEmp, `Se otorgó acceso completo a Gestión y RRHH para ${updatedEmp.name}`);
   };
 
   const handleRevokeAll = async (empId: string) => {
@@ -652,7 +652,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
           </div>
           <div>
             <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider">
-              Permisos & Roles · CRM, RRHH y Panel de Control
+              Permisos & Roles · Gestión, RRHH y Panel de Control
             </h3>
             <p className="text-xs text-[#6F6860]">
               Definí qué módulos ve cada colaborador en el Hub (RRHH y Panel de Control solo aparecen si los autorizás acá) y elegí exactamente qué ventanas puede abrir.
@@ -752,7 +752,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
           {(
             [
               { id: 'all', label: 'Todas las columnas' },
-              { id: 'crm', label: 'CRM & Tareas' },
+              { id: 'crm', label: 'Gestión & Tareas' },
               { id: 'rrhh', label: 'RRHH' },
               { id: 'finanzas', label: 'Costos, Ventas & Precios' },
               { id: 'panel', label: 'Panel de Control' },
@@ -1167,9 +1167,9 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                             disabled={isSaving}
                             onClick={() => handleGrantAll(emp.id)}
                             className="px-2.5 py-1 bg-white hover:bg-emerald-50 border border-emerald-400 text-emerald-800 rounded-xs text-[10px] font-bold uppercase transition-colors cursor-pointer"
-                            title="Habilitar todas las pestañas del CRM y RRHH"
+                            title="Habilitar todas las pestañas de Gestión y RRHH"
                           >
-                            CRM+RRHH
+                            Gestión+RRHH
                           </button>
                           <button
                             type="button"
@@ -1523,7 +1523,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
           <div className="flex flex-wrap items-center gap-4">
             <span className="flex items-center gap-1.5">
               <span className="size-3 bg-emerald-600 rounded-xs inline-block" />
-              <span>Habilitado (CRM / RRHH)</span>
+              <span>Habilitado (Gestión / RRHH)</span>
             </span>
             <span className="flex items-center gap-1.5">
               <span className="size-3 bg-[#B9522F] rounded-xs inline-block" />

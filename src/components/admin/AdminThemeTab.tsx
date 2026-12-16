@@ -1312,7 +1312,7 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-[#18231C] uppercase flex items-center gap-1.5">
                       <span className="size-4 rounded-full bg-[#B9522F] text-white text-[9px] grid place-items-center">13</span>
-                      Fondo Ficha Pedido CRM
+                      Fondo Ficha Pedido Gestión
                     </span>
                     <span className="text-[10px] font-mono text-[#6F6860]">{currentTheme.crmCardBgColor || '#FFFFFF'}</span>
                   </div>
@@ -1339,7 +1339,7 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-[#18231C] uppercase flex items-center gap-1.5">
                       <span className="size-4 rounded-full bg-[#B9522F] text-white text-[9px] grid place-items-center">14</span>
-                      Texto Ficha Pedido CRM
+                      Texto Ficha Pedido Gestión
                     </span>
                     <span className="text-[10px] font-mono text-[#6F6860]">{currentTheme.crmCardTextColor || '#18231C'}</span>
                   </div>
@@ -1366,7 +1366,7 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-[#18231C] uppercase flex items-center gap-1.5">
                       <span className="size-4 rounded-full bg-[#B9522F] text-white text-[9px] grid place-items-center">15</span>
-                      Borde Ficha Pedido CRM
+                      Borde Ficha Pedido Gestión
                     </span>
                     <span className="text-[10px] font-mono text-[#6F6860]">{currentTheme.crmCardBorderColor || '#DCD4C9'}</span>
                   </div>
@@ -1393,7 +1393,7 @@ export const AdminThemeTab: React.FC<AdminThemeTabProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-[#18231C] uppercase flex items-center gap-1.5">
                       <span className="size-4 rounded-full bg-[#B9522F] text-white text-[9px] grid place-items-center">16</span>
-                      Cabecera Ficha Pedido CRM
+                      Cabecera Ficha Pedido Gestión
                     </span>
                     <span className="text-[10px] font-mono text-[#6F6860]">{currentTheme.crmCardHeaderBg || '#18231C'}</span>
                   </div>

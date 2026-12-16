@@ -244,7 +244,7 @@ export const Footer: React.FC<FooterProps> = ({
             </span>
             <span className="text-neutral-600">·</span>
             <span className="uppercase tracking-wider font-medium text-neutral-400">
-              Gestión / CRM
+              Gestión
             </span>
             <span className="text-neutral-600">·</span>
             <span className="uppercase tracking-wider font-medium text-neutral-400">

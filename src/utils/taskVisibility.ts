@@ -392,7 +392,13 @@ export function resolveTaskViewerContext(params: TaskVisibilityParams): TaskView
     userSession.branch,
     matchedEmp?.branch,
     matchedUser?.branch,
-    isBranchPC ? matchedEmp?.name || userSession.name : '',
+    isBranchPC
+      ? matchedEmp?.name ||
+        userSession.name ||
+        userSession.sellerName ||
+        userSession.clientData?.fullName ||
+        ''
+      : '',
   ]
     .map((b) => fixUtf8Encoding(String(b || '')).trim())
     .filter((b) => b && !isAllBranchesToken(b));
@@ -425,16 +431,28 @@ export function resolveTaskViewerContext(params: TaskVisibilityParams): TaskView
     .map((x) => fixUtf8Encoding(String(x || '')).trim())
     .filter(Boolean);
 
+  const GENERIC_VIEWER_TOKENS = new Set([
+    'general',
+    'sistema',
+    'sin asignar',
+    'todos',
+    'todas',
+    'personal pampero',
+    'equipo pampero',
+    'vendedor',
+    'usuario',
+  ]);
+
   const viewerNamesSet = new Set<string>();
   rawViewerNames.forEach((nm) => {
     const n = norm(nm);
-    if (n) viewerNamesSet.add(n);
+    if (n && !GENERIC_VIEWER_TOKENS.has(n)) viewerNamesSet.add(n);
     const canon = resolveCanonicalSellerName(nm, staffAccounts, {
       fallback: '',
       includeBranchLabels: false,
     });
     const cn = norm(canon);
-    if (cn) viewerNamesSet.add(cn);
+    if (cn && !GENERIC_VIEWER_TOKENS.has(cn)) viewerNamesSet.add(cn);
   });
 
   const isOwnOnlyScope =

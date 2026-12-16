@@ -4,6 +4,10 @@ import {
   PriceQuoteRecord,
 } from '../types';
 import { fixUtf8Encoding } from './encodingUtils';
+import {
+  formatExpectedPaymentSummary,
+  mapExpectedPaymentToCrmPaymentMethod,
+} from './paymentMethodHelpers';
 
 export interface DirectoryCompanyCandidate {
   uid: string;
@@ -415,10 +419,17 @@ export function buildCrmOrderPayloadFromQuote(params: {
   });
 
   const fmtArs = (n: number) => `$${Math.round(Number(n) || 0).toLocaleString('es-AR')}`;
+  const expectedPaySummary =
+    quote.expectedPaymentMethod && quote.expectedPaymentMethod !== 'a_definir'
+      ? formatExpectedPaymentSummary(quote.expectedPaymentMethod, quote.expectedPaymentNotes)
+      : quote.expectedPaymentNotes?.trim()
+        ? formatExpectedPaymentSummary('a_definir', quote.expectedPaymentNotes)
+        : '';
   const obsDetails = [
     `Presupuesto #${quote.quoteNumber} (${quote.validityText || '15 días'})`,
     quote.companyCuit ? `CUIT: ${quote.companyCuit}` : '',
     quote.buyerName ? `Comprador: ${quote.buyerName}` : '',
+    expectedPaySummary ? `Medio de pago previsto: ${expectedPaySummary}` : '',
     `Adelanto ${Math.round((quote.advancePct || 0) * 100)}%: ${fmtArs(quote.advanceAmount || 0)}`,
     quote.approvedBy ? `Aprobado por: ${quote.approvedBy}` : '',
   ]
@@ -426,6 +437,7 @@ export function buildCrmOrderPayloadFromQuote(params: {
     .join(' · ');
 
   const canonicalName = quote.companyName.trim().replace(/\s+/g, ' ');
+  const mappedCrmPaymentMethod = mapExpectedPaymentToCrmPaymentMethod(quote.expectedPaymentMethod);
 
   if (existingOrder) {
     const tag = `[Cotización #${quote.quoteNumber} adjunta]`;
@@ -444,6 +456,12 @@ export function buildCrmOrderPayloadFromQuote(params: {
       quoteId: quote.id,
       totalUnits: quote.totalUnits,
       totalEstimated: quote.total,
+      expectedPaymentMethod: quote.expectedPaymentMethod || existingOrder.expectedPaymentMethod,
+      expectedPaymentNotes:
+        quote.expectedPaymentNotes !== undefined
+          ? quote.expectedPaymentNotes
+          : existingOrder.expectedPaymentNotes,
+      paymentMethod: existingOrder.paymentMethod || mappedCrmPaymentMethod || undefined,
       items: crmItems,
       quotePdfUrl: pdfDataUrl,
       quotePdfName: pdfFileName,
@@ -471,6 +489,9 @@ export function buildCrmOrderPayloadFromQuote(params: {
     branch: quote.branch || fallbackBranch || 'Pampero Maipú',
     totalUnits: quote.totalUnits,
     totalEstimated: quote.total,
+    expectedPaymentMethod: quote.expectedPaymentMethod,
+    expectedPaymentNotes: quote.expectedPaymentNotes,
+    paymentMethod: mappedCrmPaymentMethod || undefined,
     observations: obsDetails,
     items: crmItems,
     quotePdfUrl: pdfDataUrl,

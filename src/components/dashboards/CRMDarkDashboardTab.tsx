@@ -563,7 +563,7 @@ export const CRMDarkDashboardTab: React.FC<CRMDarkDashboardTabProps> = ({
               <AlertTriangle className="w-4 h-4 text-rose-400" />
               Artículos &amp; Talles con Más Faltantes
             </h4>
-            <p className="text-[11px] text-neutral-400">Faltantes recurrentes en pedidos CRM y stock</p>
+            <p className="text-[11px] text-neutral-400">Faltantes recurrentes en pedidos de Gestión y stock</p>
           </div>
           {supplierStats.topShortages.length === 0 ? (
             <p className="text-xs text-emerald-400 py-8 text-center font-bold">Sin faltantes activos registrados.</p>

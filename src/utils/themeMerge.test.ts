@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeRemoteStoreTheme, hasThemeChanged, resolveEditableColor } from './themeMerge';
+import {
+  mergeRemoteStoreTheme,
+  hasThemeChanged,
+  resolveEditableColor,
+  normalizeCrmLabelToGestion,
+} from './themeMerge';
 import { ThemeConfig } from '../types';
 
 const BASE_THEME: ThemeConfig = {
@@ -63,3 +68,28 @@ test('resolveEditableColor respects light hex colors without blocking them', () 
   assert.equal(resolveEditableColor('#FAF8F5', '#18231C'), '#FAF8F5');
   assert.equal(resolveEditableColor('', undefined, '#18231C'), '#18231C');
 });
+
+test('normalizeCrmLabelToGestion and mergeRemoteStoreTheme sanitize legacy Firestore CRM labels cleanly', () => {
+  assert.equal(normalizeCrmLabelToGestion('Gestión / CRM'), 'Gestión');
+  assert.equal(normalizeCrmLabelToGestion('Ir a Gestión / CRM'), 'Ir a Gestión');
+  assert.equal(normalizeCrmLabelToGestion('CRM Pampero'), 'Gestión Pampero');
+  assert.equal(normalizeCrmLabelToGestion('GESTIÓN / CRM'), 'GESTIÓN');
+
+  const merged = mergeRemoteStoreTheme(
+    BASE_THEME,
+    {
+      siteTexts: {
+        hubCrmCardText: 'Gestión / CRM',
+        hubCrmCardDesc: 'CRM Pampero para seguimiento de clientes',
+      },
+    },
+    {
+      hubCrmBtnText: 'Ir a Gestión / CRM',
+    }
+  );
+
+  assert.equal(merged.siteTexts?.hubCrmCardText, 'Gestión');
+  assert.equal(merged.siteTexts?.hubCrmCardDesc, 'Gestión Pampero para seguimiento de clientes');
+  assert.equal(merged.siteTexts?.hubCrmBtnText, 'Ir a Gestión');
+});
+

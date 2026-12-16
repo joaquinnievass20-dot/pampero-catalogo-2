@@ -192,6 +192,8 @@ describe('companyDirectorySync', () => {
         conditionsText: '',
         status: 'aprobada',
         approvedBy: 'Joaquín',
+        expectedPaymentMethod: 'cheque_diferido',
+        expectedPaymentNotes: '30/60 días',
         createdAt: '2026-12-14T10:00:00Z',
         updatedAt: '2026-12-14T10:00:00Z',
       } as PriceQuoteRecord,
@@ -207,5 +209,9 @@ describe('companyDirectorySync', () => {
     assert.equal(newPayload.clientName, 'ILREP');
     assert.equal(newPayload.quoteId, 'Q-99');
     assert.equal(newPayload.totalEstimated, 100000);
+    assert.equal(newPayload.expectedPaymentMethod, 'cheque_diferido');
+    assert.equal(newPayload.expectedPaymentNotes, '30/60 días');
+    assert.equal(newPayload.paymentMethod, 'Cheque diferido');
   });
 });
+

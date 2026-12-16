@@ -9,6 +9,10 @@ import {
 } from '../types';
 import { recalculateQuoteTotals } from './pricingEngine';
 import { normalizeCompanyKey } from './companyDirectorySync';
+import {
+  formatExpectedPaymentSummary,
+  mapExpectedPaymentToCrmPaymentMethod,
+} from './paymentMethodHelpers';
 
 export function isQuoteStatusApproved(status?: PriceQuoteStatus): boolean {
   return status === 'aprobada' || status === 'enviada' || status === 'crm_enviada';
@@ -115,6 +119,15 @@ export function computeQuoteRevisionDiff(
   }
   if ((prev.commercialAgreement || '').trim() !== (next.commercialAgreement || '').trim()) {
     condDiffs.push('acuerdo comercial actualizado');
+  }
+  const prevPayMethod = prev.expectedPaymentMethod || 'a_definir';
+  const nextPayMethod = next.expectedPaymentMethod || 'a_definir';
+  const prevPayNotes = (prev.expectedPaymentNotes || '').trim();
+  const nextPayNotes = (next.expectedPaymentNotes || '').trim();
+  if (prevPayMethod !== nextPayMethod || prevPayNotes !== nextPayNotes) {
+    condDiffs.push(
+      `medio de pago (${formatExpectedPaymentSummary(prevPayMethod, prevPayNotes)} → ${formatExpectedPaymentSummary(nextPayMethod, nextPayNotes)})`
+    );
   }
   if ((prev.conditionsText || '').trim() !== (next.conditionsText || '').trim()) {
     condDiffs.push('condiciones actualizadas');
@@ -275,11 +288,19 @@ export function syncCRMOrderFromRevisedQuote(
     createdAt: nowIso,
   };
 
+  const mappedCrmPay = mapExpectedPaymentToCrmPaymentMethod(revisedQuote.expectedPaymentMethod);
+
   return {
     ...order,
     quoteId: revisedQuote.id,
     totalUnits: revisedQuote.totalUnits,
     totalEstimated: revisedQuote.total,
+    expectedPaymentMethod: revisedQuote.expectedPaymentMethod ?? order.expectedPaymentMethod,
+    expectedPaymentNotes:
+      revisedQuote.expectedPaymentNotes !== undefined
+        ? revisedQuote.expectedPaymentNotes
+        : order.expectedPaymentNotes,
+    paymentMethod: order.paymentMethod || mappedCrmPay || undefined,
     items: crmItems,
     observations: order.observations ? `${order.observations}\n${obsLine}` : obsLine,
     observationDate: nowIso.slice(0, 10),

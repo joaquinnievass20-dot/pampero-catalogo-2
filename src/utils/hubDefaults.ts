@@ -20,7 +20,7 @@ export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
     label: 'Centro de Tableros',
     defaultTitle: 'Centro de Tableros',
     defaultDescription:
-      'Todos los dashboards reunidos en un solo lugar: Resumen General, Ventas, Costos & Márgenes, Gestión CRM y Analíticas Web con accesos directos.',
+      'Todos los dashboards reunidos en un solo lugar: Resumen General, Ventas, Costos & Márgenes, Gestión y Analíticas Web con accesos directos.',
     defaultBtnText: 'Ver Tableros',
     defaultBtnBg: '#18231C',
     defaultBtnTextColor: '#FDB813',
@@ -33,11 +33,11 @@ export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
   },
   {
     id: 'crm',
-    label: 'Gestión / CRM',
-    defaultTitle: 'Gestión / CRM',
+    label: 'Gestión',
+    defaultTitle: 'Gestión',
     defaultDescription:
       'Tablero Kanban con cotizaciones entrantes, pedidos en curso, visitas a empresas y seguimiento comercial.',
-    defaultBtnText: 'Ir a Gestión / CRM',
+    defaultBtnText: 'Ir a Gestión',
     defaultBtnBg: '#B9522F',
     defaultBtnTextColor: '#FFFFFF',
     defaultArrowColor: '#FFFFFF',
@@ -84,7 +84,7 @@ export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
     label: 'Precios & Cotizador',
     defaultTitle: 'Precios & Cotizaciones',
     defaultDescription:
-      'Cotizador empresarial por escala y talles con PDF/CRM y consulta protegida de listas de precios (edición en Panel de Control).',
+      'Cotizador empresarial por escala y talles con PDF/Gestión y consulta protegida de listas de precios (edición en Panel de Control).',
     defaultBtnText: 'Ir a Precios & Cotizador',
     defaultBtnBg: '#B45309',
     defaultBtnTextColor: '#FFFFFF',

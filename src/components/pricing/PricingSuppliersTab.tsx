@@ -200,7 +200,7 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
 
   const handleImportSuppliersFromCRM = async () => {
     if (crmProveedorContacts.length === 0) {
-      notify('No hay contactos marcados en categoría "Proveedor" dentro de Contactos CRM.');
+      notify('No hay contactos marcados en categoría "Proveedor" dentro de Contactos.');
       return;
     }
     const existingNames = new Set(suppliers.map((s) => s.name.trim().toLowerCase()));
@@ -227,8 +227,8 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
     }
     notify(
       createdCount > 0
-        ? `Se importaron ${createdCount} proveedores desde Contactos CRM.`
-        : 'Todos los proveedores del directorio CRM ya estaban cargados.'
+        ? `Se importaron ${createdCount} proveedores desde Contactos.`
+        : 'Todos los proveedores del directorio de Gestión ya estaban cargados.'
     );
   };
 
@@ -511,7 +511,7 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
               <div className="p-6 text-center space-y-2">
                 <p className="text-xs font-bold text-[#18231C]">Sin proveedores cargados aún</p>
                 <p className="text-[11px] text-[#6F6860]">
-                  Creá un proveedor nuevo, importá tus proveedores desde Contactos CRM o subí tu Excel de listas de precios.
+                  Creá un proveedor nuevo, importá tus proveedores desde Contactos o subí tu Excel de listas de precios.
                 </p>
               </div>
             ) : (

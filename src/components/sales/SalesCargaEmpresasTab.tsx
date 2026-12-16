@@ -503,7 +503,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
         };
 
         await saveCRMOrder(updatedOrder);
-        crmSyncNotice = `\n\n🔗 Factura subida directamente a la ficha CRM ${
+        crmSyncNotice = `\n\n🔗 Factura subida directamente a la ficha de Gestión ${
           selectedCrmOrder.trackingCode || selectedCrmOrder.orderNumber || selectedCrmOrder.id
         } (${selectedCrmOrder.clientName}).${
           immediatePaid > 0 ? ` Pago registrado: ${formatARS(immediatePaid)}.` : ''
@@ -752,7 +752,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                 />
                 <span className="text-xs font-black uppercase text-[#18231C] flex items-center gap-1.5">
                   <Link2 className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Subir factura directamente a Ficha de Gestión (CRM)</span>
+                  <span>Subir factura directamente a Ficha de Gestión</span>
                 </span>
               </label>
               {matchingCrmOrdersCount > 0 && !syncToCrmFicha && (
@@ -770,7 +770,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
               <div className="p-3 bg-emerald-50/60 border border-emerald-200 rounded-xs grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-black uppercase text-emerald-950 mb-1">
-                    Ficha CRM destino *
+                    Ficha de Gestión destino *
                   </label>
                   <select
                     value={selectedCrmOrderId}

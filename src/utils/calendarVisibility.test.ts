@@ -604,4 +604,85 @@ describe('calendarVisibility — visits, orders, custom events & branch filter',
       true
     );
   });
+
+  it('locks Suc. Maipú via sellerName even if stale crmScope="all" is present, strips generic viewerNames, and blocks branchless REM-* or Luján events', () => {
+    const staleMaipuEmployees: EmployeeAccount[] = [
+      ...EMPLOYEES.filter((e) => e.id !== 'emp-suc-maipu'),
+      {
+        id: 'emp-suc-maipu',
+        name: 'Suc. Maipú',
+        email: 'maipu@pampero.com',
+        role: 'employee',
+        sellerRole: 'local',
+        isBranchAccount: true,
+        crmScope: 'all', // stale misconfiguration must NOT unlock non-HQ branch PC
+        branch: 'Pampero Maipú',
+        active: true,
+        allowedTabs: ['crm'],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+
+    const scope = resolveCalendarAccessScope({
+      userSession: {
+        id: 'emp-suc-maipu',
+        sellerName: 'Suc. Maipú',
+        email: 'maipu@pampero.com',
+        role: 'employee',
+        sellerRole: 'local',
+        isBranchAccount: true,
+        crmScope: 'all',
+        branch: 'Pampero Maipú',
+      } as unknown as UserSession,
+      employees: staleMaipuEmployees,
+      branches: DEFAULT_BRANCHES,
+    });
+
+    assert.equal(scope.canViewAllBranches, false);
+    assert.equal(scope.lockedBranch, 'Pampero Maipú');
+    assert.deepEqual(scope.allowedBranchOptions, ['Pampero Maipú']);
+    assert.equal(scope.viewerNames.includes('general'), false);
+    assert.equal(scope.viewerNames.includes('sistema'), false);
+
+    const lujanReminder: CRMCalendarEvent = {
+      id: 'REM-VIS-lujan-1',
+      title: '[Recordatorio seguimiento] Cliente Luján',
+      date: '2026-12-18',
+      eventType: 'seguimiento',
+      branch: 'Pampero Luján de Cuyo',
+      visibilityType: 'all',
+      createdBy: 'Suc. Maipú', // even if creator matched accidentally, another branch's event must stay blocked
+      createdAt: '2026-12-16T10:00:00Z',
+      updatedAt: '2026-12-16T10:00:00Z',
+    };
+
+    const branchlessReminder: CRMCalendarEvent = {
+      id: 'REM-VIS-orphan',
+      title: '[Recordatorio seguimiento] Sin sucursal',
+      date: '2026-12-18',
+      eventType: 'seguimiento',
+      branch: '',
+      visibilityType: 'all',
+      createdBy: 'Sistema',
+      createdAt: '2026-12-16T10:00:00Z',
+      updatedAt: '2026-12-16T10:00:00Z',
+    };
+
+    const maipuOwnReminder: CRMCalendarEvent = {
+      id: 'REM-VIS-maipu-1',
+      title: '[Recordatorio seguimiento] Cliente Maipú',
+      date: '2026-12-18',
+      eventType: 'seguimiento',
+      branch: 'Pampero Maipú',
+      visibilityType: 'branch',
+      createdBy: 'Sistema',
+      createdAt: '2026-12-16T10:00:00Z',
+      updatedAt: '2026-12-16T10:00:00Z',
+    };
+
+    assert.equal(canViewCalendarCustomEvent(lujanReminder, scope), false);
+    assert.equal(canViewCalendarCustomEvent(branchlessReminder, scope), false);
+    assert.equal(canViewCalendarCustomEvent(maipuOwnReminder, scope), true);
+  });
 });
+

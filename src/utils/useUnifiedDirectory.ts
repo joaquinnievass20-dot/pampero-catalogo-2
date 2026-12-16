@@ -183,7 +183,7 @@ export function useUnifiedDirectory() {
         uid: `ord-${o.id}`,
         source: 'cliente',
         category: 'cliente',
-        subCategory: o.clientType === 'empresa' ? 'Empresa CRM' : 'Cliente CRM',
+        subCategory: o.clientType === 'empresa' ? 'Empresa Gestión' : 'Cliente Gestión',
         name: nm,
         companyOrOrg: o.clientType === 'empresa' ? nm : undefined,
         phone: o.clientPhone,

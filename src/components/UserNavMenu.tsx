@@ -402,7 +402,7 @@ export const UserNavMenu: React.FC<UserNavMenuProps> = ({
                   >
                     <div className="flex items-center gap-2">
                       <LayoutDashboard className="w-4 h-4 text-[#B9522F]" />
-                      <span>CRM Pampero</span>
+                      <span>Gestión Pampero</span>
                     </div>
                     {pendingQuotesCount > 0 && (
                       <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-red-600 text-white">

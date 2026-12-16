@@ -146,13 +146,13 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
     name: '6. Hub de Trabajo / Menú Principal Interno',
     shortLabel: 'Hub Interno',
     icon: Layers,
-    description: 'Menú principal de bienvenida para Administradores y Colaboradores autorizados con accesos a CRM, Panel y Catálogo.',
+    description: 'Menú principal de bienvenida para Administradores y Colaboradores autorizados con accesos a Gestión, Panel y Catálogo.',
     badge: 'Interno'
   },
   {
     id: 'crm',
-    name: '7. Módulo CRM y Tableros Kanban',
-    shortLabel: 'CRM Kanban',
+    name: '7. Módulo Gestión y Tableros Kanban',
+    shortLabel: 'Gestión Kanban',
     icon: Kanban,
     description: 'Tablero de cotizaciones, estados de pedidos (Cotización, Seña 50%, Producción, Listo), filtros y métricas comerciales.',
     badge: 'Gestión'
@@ -234,7 +234,7 @@ export const SYSTEM_SECTIONS: SectionDefinition[] = [
     name: '17. Centro de Tableros Unificado',
     shortLabel: 'Tableros',
     icon: BarChart3,
-    description: 'Colores propios, orden y visibilidad de tableros (Resumen, Ventas, Costos, CRM, Catálogo), botones extra y textos.',
+    description: 'Colores propios, orden y visibilidad de tableros (Resumen, Ventas, Costos, Gestión, Catálogo), botones extra y textos.',
     badge: 'Analítica'
   },
   {
@@ -2518,21 +2518,21 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             {/* 7. CRM KANBAN */}
             {selectedSection === 'crm' && (
               <>
-                {renderColorField('Color de Fondo de Cabecera CRM', 'crmHeaderBgColor', theme.crmHeaderBgColor, '#FFFFFF')}
-                {renderColorField('Color de Textos de Cabecera CRM', 'crmHeaderTextColor', theme.crmHeaderTextColor, '#18231C')}
-                {renderColorField('Color de Textos Secundarios CRM', 'crmSecondaryTextColor', theme.crmSecondaryTextColor, '#6F6860')}
+                {renderColorField('Color de Fondo de Cabecera Gestión', 'crmHeaderBgColor', theme.crmHeaderBgColor, '#FFFFFF')}
+                {renderColorField('Color de Textos de Cabecera Gestión', 'crmHeaderTextColor', theme.crmHeaderTextColor, '#18231C')}
+                {renderColorField('Color de Textos Secundarios Gestión', 'crmSecondaryTextColor', theme.crmSecondaryTextColor, '#6F6860')}
                 {renderColorField('Color de Fondo de Tarjetas Kanban', 'crmCardBgColor', theme.crmCardBgColor, '#FFFFFF')}
                 {renderColorField('Color de Textos en Tarjeta Kanban', 'crmCardTextColor', theme.crmCardTextColor, '#18231C')}
                 {renderColorField('Color de Borde de Tarjeta Kanban', 'crmCardBorderColor', theme.crmCardBorderColor, '#DCD4C9')}
-                {renderColorField('Color de Botones Principales CRM (Nuevo Pedido)', 'crmButtonBg', theme.crmButtonBg, theme.primaryColor || '#18231C')}
-                {renderColorField('Color de Texto en Botón Principal CRM', 'crmButtonTextColor', theme.crmButtonTextColor, '#FFFFFF')}
-                {renderColorField('Color de Botones Secundarios CRM (Notificaciones, Faltantes)', 'crmSecondaryButtonBg', theme.crmSecondaryButtonBg, '#FFFFFF')}
-                {renderColorField('Color de Texto en Botones Secundarios CRM', 'crmSecondaryButtonText', theme.crmSecondaryButtonText, '#18231C')}
-                {renderColorField('Color de Botón CRM (Hover)', 'crmButtonHoverBg', theme.crmButtonHoverBg, theme.accentColor || '#FDB813')}
+                {renderColorField('Color de Botones Principales Gestión (Nuevo Pedido)', 'crmButtonBg', theme.crmButtonBg, theme.primaryColor || '#18231C')}
+                {renderColorField('Color de Texto en Botón Principal Gestión', 'crmButtonTextColor', theme.crmButtonTextColor, '#FFFFFF')}
+                {renderColorField('Color de Botones Secundarios Gestión (Notificaciones, Faltantes)', 'crmSecondaryButtonBg', theme.crmSecondaryButtonBg, '#FFFFFF')}
+                {renderColorField('Color de Texto en Botones Secundarios Gestión', 'crmSecondaryButtonText', theme.crmSecondaryButtonText, '#18231C')}
+                {renderColorField('Color de Botón Gestión (Hover)', 'crmButtonHoverBg', theme.crmButtonHoverBg, theme.accentColor || '#FDB813')}
 
                 {renderTabOrderEditor(
-                  'Orden y Visibilidad de Pestañas en Gestión / CRM',
-                  'Reordená u ocultá pestañas del CRM (siempre respetando los permisos de cada rol).',
+                  'Orden y Visibilidad de Pestañas en Gestión',
+                  'Reordená u ocultá pestañas de Gestión (siempre respetando los permisos de cada rol).',
                   [
                     { id: 'overview', label: siteTexts.crmTabOverviewText || 'Tablero General' },
                     { id: 'visits', label: siteTexts.crmTabVisitsText || '1. Visitas Comerciales' },
@@ -2546,8 +2546,8 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 )}
 
                 {renderModuleCustomButtonsEditor(
-                  'Botones Extra en Cabecera de Gestión / CRM',
-                  'Agregá botones rápidos en la barra superior del CRM.',
+                  'Botones Extra en Cabecera de Gestión',
+                  'Agregá botones rápidos en la barra superior de Gestión.',
                   'crmCustomButtons',
                   theme.crmCustomButtons || []
                 )}
@@ -2629,7 +2629,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             {selectedSection === 'sidebar' && (
               <>
                 <p className="text-[11px] text-[#6F6860] bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-2.5">
-                  Estos colores se aplican en simultáneo a la barra lateral de <strong>todos los módulos</strong>: Panel de Control, Gestión/CRM, Ventas, Precios, Costos, RRHH, Contactos y Centro de Tableros.
+                  Estos colores se aplican en simultáneo a la barra lateral de <strong>todos los módulos</strong>: Panel de Control, Gestión, Ventas, Precios, Costos, RRHH, Contactos y Centro de Tableros.
                 </p>
                 {renderColorField('Color de Fondo de la Barra Lateral', 'sidebarBgColor', theme.sidebarBgColor, theme.primaryColor || '#18231C')}
                 {renderColorField('Color de Textos en la Barra Lateral', 'sidebarTextColor', theme.sidebarTextColor, '#DCD4C9')}
@@ -2996,7 +2996,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     { id: 'resumen', label: siteTexts.dashboardsTabResumenText || 'Resumen General' },
                     { id: 'ventas', label: siteTexts.dashboardsTabVentasText || 'Ventas & Cierres' },
                     { id: 'costos', label: siteTexts.dashboardsTabCostosText || 'Costos, Liquidez & Márgenes' },
-                    { id: 'crm', label: siteTexts.dashboardsTabCrmText || 'Gestión / CRM Comercial' },
+                    { id: 'crm', label: siteTexts.dashboardsTabCrmText || 'Gestión Comercial' },
                     { id: 'catalogo', label: siteTexts.dashboardsTabCatalogoText || 'Catálogo & Analítica Web' },
                   ],
                   'dashboardsTabOrder',
@@ -3172,11 +3172,11 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Etiqueta Rol Super Administrador', 'hubRoleAdminText', siteTexts.hubRoleAdminText, 'Super Administrador')}
                 {renderTextField('Etiqueta Rol Encargado General', 'hubRoleEmployeeText', siteTexts.hubRoleEmployeeText, 'Encargado General · Todos los Locales')}
                 {renderTextField('Título Tarjeta Centro de Tableros', 'hubDashboardsCardText', siteTexts.hubDashboardsCardText, 'Centro de Tableros')}
-                {renderTextField('Descripción Tarjeta Centro de Tableros', 'hubDashboardsCardDesc', siteTexts.hubDashboardsCardDesc, 'Dashboard unificado de Ventas, Costos, Liquidez, Márgenes, CRM y Analítica Web en un solo lugar.', true)}
+                {renderTextField('Descripción Tarjeta Centro de Tableros', 'hubDashboardsCardDesc', siteTexts.hubDashboardsCardDesc, 'Dashboard unificado de Ventas, Costos, Liquidez, Márgenes, Gestión y Analítica Web en un solo lugar.', true)}
                 {renderTextField('Botón Tarjeta Centro de Tableros', 'hubDashboardsBtnText', siteTexts.hubDashboardsBtnText, 'Abrir Tableros')}
-                {renderTextField('Título Tarjeta Gestión / CRM', 'hubCrmCardText', siteTexts.hubCrmCardText, 'Gestión / CRM')}
-                {renderTextField('Descripción Tarjeta CRM', 'hubCrmCardDesc', siteTexts.hubCrmCardDesc, 'Tablero Kanban con cotizaciones, pedidos, visitas y seguimiento.', true)}
-                {renderTextField('Botón Tarjeta CRM', 'hubCrmBtnText', siteTexts.hubCrmBtnText, 'Ir a Gestión / CRM')}
+                {renderTextField('Título Tarjeta Gestión', 'hubCrmCardText', siteTexts.hubCrmCardText, 'Gestión')}
+                {renderTextField('Descripción Tarjeta Gestión', 'hubCrmCardDesc', siteTexts.hubCrmCardDesc, 'Tablero Kanban con cotizaciones, pedidos, visitas y seguimiento.', true)}
+                {renderTextField('Botón Tarjeta Gestión', 'hubCrmBtnText', siteTexts.hubCrmBtnText, 'Ir a Gestión')}
                 {renderTextField('Título Tarjeta RRHH', 'hubRrhhCardText', siteTexts.hubRrhhCardText, 'RRHH')}
                 {renderTextField('Descripción Tarjeta RRHH', 'hubRrhhCardDesc', siteTexts.hubRrhhCardDesc, 'Legajos de personal, fichaje GPS por local, horarios y vacaciones.', true)}
                 {renderTextField('Botón Tarjeta RRHH', 'hubRrhhBtnText', siteTexts.hubRrhhBtnText, 'Ir a RRHH')}
@@ -3208,8 +3208,8 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
             {/* 7. CRM TEXTS */}
             {selectedSection === 'crm' && (
               <>
-                {renderTextField('Título de la Cabecera CRM', 'crmTitle', siteTexts.crmTitle, 'Gestión Pampero')}
-                {renderTextField('Subtítulo del CRM', 'crmSubtitle', siteTexts.crmSubtitle, 'Pampero Gran Mendoza')}
+                {renderTextField('Título de la Cabecera Gestión', 'crmTitle', siteTexts.crmTitle, 'Gestión Pampero')}
+                {renderTextField('Subtítulo de Gestión', 'crmSubtitle', siteTexts.crmSubtitle, 'Pampero Gran Mendoza')}
                 {renderTextField('Botón Volver al Hub', 'crmBackBtnText', siteTexts.crmBackBtnText, 'Volver al Hub')}
                 {renderTextField('Texto de Botón "Nuevo Pedido"', 'crmNewOrderBtnText', siteTexts.crmNewOrderBtnText, 'Nuevo Pedido')}
                 {renderTextField('Pestaña 0: Tablero General', 'crmTabOverviewText', siteTexts.crmTabOverviewText, 'Tablero General')}
@@ -3306,7 +3306,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Pestaña 4: Cheques', 'costsTabChecksText', siteTexts.costsTabChecksText, '4. Cheques Emitidos y Recibidos')}
                 {renderTextField('Pestaña 5: Caja Chica', 'costsTabPettyCashText', siteTexts.costsTabPettyCashText, '5. Caja Chica & Retiros')}
                 {renderTextField('Título Dashboard Liquidez', 'costsDashTitle', siteTexts.costsDashTitle, 'Tablero Financiero & Liquidez Global')}
-                {renderTextField('Subtítulo Dashboard Liquidez', 'costsDashSubtitle', siteTexts.costsDashSubtitle, 'Cruce en tiempo real de ventas CRM, costos, cheques y caja chica.', true)}
+                {renderTextField('Subtítulo Dashboard Liquidez', 'costsDashSubtitle', siteTexts.costsDashSubtitle, 'Cruce en tiempo real de ventas de Gestión, costos, cheques y caja chica.', true)}
                 {renderTextField('Botón Acceso Dashboard Costos', 'costsDashBridgeBtnText', siteTexts.costsDashBridgeBtnText, 'Dashboard Costos')}
                 {renderTextField('Botón Acceso Módulo Venta', 'costsSalesBridgeBtnText', siteTexts.costsSalesBridgeBtnText, 'Ir a Módulo Venta')}
                 {renderTextField('Botón Volver al Hub', 'costsBackBtnText', siteTexts.costsBackBtnText, 'Volver al Hub')}
@@ -3445,7 +3445,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 {renderTextField('Pestaña: Resumen General', 'dashboardsTabResumenText', siteTexts.dashboardsTabResumenText, 'Resumen General')}
                 {renderTextField('Pestaña: Ventas & Cierres', 'dashboardsTabVentasText', siteTexts.dashboardsTabVentasText, 'Ventas & Cierres')}
                 {renderTextField('Pestaña: Costos & Liquidez', 'dashboardsTabCostosText', siteTexts.dashboardsTabCostosText, 'Costos, Liquidez & Márgenes')}
-                {renderTextField('Pestaña: Gestión / CRM', 'dashboardsTabCrmText', siteTexts.dashboardsTabCrmText, 'Gestión / CRM Comercial')}
+                {renderTextField('Pestaña: Gestión', 'dashboardsTabCrmText', siteTexts.dashboardsTabCrmText, 'Gestión Comercial')}
                 {renderTextField('Pestaña: Catálogo Web', 'dashboardsTabCatalogoText', siteTexts.dashboardsTabCatalogoText, 'Catálogo & Analítica Web')}
                 {renderTextField('Botón Volver al Hub', 'dashboardsBackBtnText', siteTexts.dashboardsBackBtnText, 'Volver al Hub')}
               </>

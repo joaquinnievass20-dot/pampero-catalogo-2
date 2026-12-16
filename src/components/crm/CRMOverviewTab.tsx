@@ -213,7 +213,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
 
   const filteredVisits = useMemo(() => {
     return visits.filter((v) => {
-      if (crmScope === 'branch_only' && assignedBranch && !branchMatches(v.branch, assignedBranch)) return false;
+      if (crmScope !== 'all' && assignedBranch && !branchMatches(v.branch, assignedBranch)) return false;
       if (crmScope === 'own_only' && assignedSellerName && (v.seller || '').toLowerCase() !== assignedSellerName.toLowerCase()) return false;
       if (branchFilter !== 'todos' && !branchMatches(v.branch, branchFilter)) return false;
       if (!matchesDateRange(v.date || v.createdAt)) return false;
@@ -223,7 +223,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
-      if (crmScope === 'branch_only' && assignedBranch && !branchMatches(o.branch, assignedBranch)) return false;
+      if (crmScope !== 'all' && assignedBranch && !branchMatches(o.branch, assignedBranch)) return false;
       if (crmScope === 'own_only' && assignedSellerName && (o.seller || '').toLowerCase() !== assignedSellerName.toLowerCase()) return false;
       if (branchFilter !== 'todos' && !branchMatches(o.branch, branchFilter)) return false;
       if (!matchesDateRange(o.date || o.createdAt)) return false;

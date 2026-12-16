@@ -855,7 +855,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     if (allowedSet.has('crm')) {
       items.push({
         key: 'crm',
-        label: st?.dashboardsTabCrmText || 'Dashboard Gestión / CRM',
+        label: st?.dashboardsTabCrmText || 'Dashboard Gestión',
         subtitle: 'Lead time Kanban, cobranza de pedidos, proveedores OTIF y visitas',
         icon: Building2,
         badge:
@@ -927,7 +927,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       return { label: 'Abrir Costos & Finanzas', action: () => onOpenCosts('costs') };
     }
     if (activeSection === 'crm' && canJumpCRM && onOpenCRM) {
-      return { label: 'Abrir Gestión / CRM', action: () => onOpenCRM('board') };
+      return { label: 'Abrir Gestión', action: () => onOpenCRM('board') };
     }
     if (activeSection === 'rrhh' && canJumpRRHH) {
       if (onOpenRRHH) return { label: 'Abrir Módulo RRHH', action: onOpenRRHH };
@@ -1218,7 +1218,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                     Pulso Integral de Todas las Áreas
                   </h2>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    Indicadores en tiempo real sincronizados desde Ventas, Cotizaciones, Costos, CRM, RRHH y Catálogo Web.
+                    Indicadores en tiempo real sincronizados desde Ventas, Cotizaciones, Costos, Gestión, RRHH y Catálogo Web.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1420,15 +1420,15 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenCRM('board')}
-                          title="Ir directamente a Gestión / CRM"
+                          title="Ir directamente a Gestión"
                           className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-neutral-300 hover:text-[#FDB813] cursor-pointer transition-colors"
                         >
-                          <span className="group-hover:underline">Pipeline CRM Activo</span>
+                          <span className="group-hover:underline">Pipeline Gestión Activo</span>
                           <ArrowUpRight className="w-3 h-3 text-[#FDB813]" />
                         </button>
                       ) : (
                         <span className="text-[10px] font-black uppercase tracking-widest text-neutral-400">
-                          Pipeline CRM Activo
+                          Pipeline Gestión Activo
                         </span>
                       )}
                       <Building2 className="w-4 h-4 text-[#FDB813] shrink-0" />
@@ -1449,7 +1449,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                         onClick={() => setActiveSection('crm')}
                         className="text-[#FDB813] font-bold hover:underline cursor-pointer shrink-0"
                       >
-                        Ver CRM
+                        Ver Gestión
                       </button>
                     </div>
                   </div>
@@ -1534,7 +1534,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                         <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
                           {pricingSnapshot.totalQuotes} cotizaciones ·{' '}
                           <strong className="text-emerald-400">{pricingSnapshot.convPct}%</strong>{' '}
-                          convertidas a CRM
+                          convertidas a Gestión
                           {pricingSnapshot.pendingApproval > 0 && (
                             <span className="text-amber-400 font-bold">
                               {' '}· {pricingSnapshot.pendingApproval} pendiente(s) control
@@ -1628,15 +1628,15 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenCRM('board')}
-                            title="Clic para abrir Gestión / CRM"
+                            title="Clic para abrir Gestión"
                             className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
                           >
-                            <span className="group-hover:underline">Gestión Comercial / CRM</span>
+                            <span className="group-hover:underline">Gestión Comercial</span>
                             <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
                           </button>
                         ) : (
                           <h3 className="text-sm font-black uppercase text-white mt-0.5">
-                            Gestión Comercial / CRM
+                            Gestión Comercial
                           </h3>
                         )}
                         <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
@@ -1657,7 +1657,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                       className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <BarChart3 className="w-3.5 h-3.5" />
-                      <span>Abrir Dashboard CRM</span>
+                      <span>Abrir Dashboard Gestión</span>
                     </button>
                   </div>
                 )}
@@ -1929,7 +1929,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 Sin tableros habilitados para tu perfil
               </h2>
               <p className="text-xs text-neutral-400">
-                Solicitá a un administrador acceso a Ventas, Cotizaciones, Costos, CRM, RRHH o Panel de Control.
+                Solicitá a un administrador acceso a Ventas, Cotizaciones, Costos, Gestión, RRHH o Panel de Control.
               </p>
             </div>
           )}

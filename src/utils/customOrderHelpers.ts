@@ -55,7 +55,7 @@ export const INTERNAL_MODULE_OPTIONS: Array<{ value: string; label: string }> = 
   { value: 'dashboards', label: 'Centro de Tableros' },
   { value: 'sales', label: 'Módulo Venta' },
   { value: 'costs', label: 'Costos & Finanzas' },
-  { value: 'crm', label: 'Gestión / CRM' },
+  { value: 'crm', label: 'Gestión' },
   { value: 'pricing', label: 'Precios & Cotizaciones' },
   { value: 'contacts', label: 'Contactos & Directorio' },
   { value: 'rrhh', label: 'RRHH' },

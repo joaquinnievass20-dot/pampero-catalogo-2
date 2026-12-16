@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CreditCard,
   Edit3,
   History,
   Layers,
@@ -21,9 +22,16 @@ import {
   PriceQuoteLineItem,
   PriceQuoteRecord,
   PricingModuleConfig,
+  QuoteExpectedPaymentMethod,
   QuoteSizeMatrixType,
   UserSession,
 } from '../../types';
+import {
+  EXPECTED_PAYMENT_METHOD_OPTIONS,
+  formatExpectedPaymentSummary,
+  getExpectedPaymentOption,
+  normalizeExpectedPaymentMethod,
+} from '../../utils/paymentMethodHelpers';
 import {
   inferSizeMatrixForSector,
   recalculateQuoteTotals,
@@ -58,7 +66,7 @@ const QUOTE_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   observada: { label: 'Observada', cls: 'bg-red-100 text-red-900 border-red-300' },
   aprobada: { label: 'Aprobada', cls: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
   enviada: { label: 'Enviada', cls: 'bg-blue-100 text-blue-900 border-blue-300' },
-  crm_enviada: { label: 'En CRM · Vigente', cls: 'bg-purple-100 text-purple-900 border-purple-300' },
+  crm_enviada: { label: 'En Gestión · Vigente', cls: 'bg-purple-100 text-purple-900 border-purple-300' },
   vencida: { label: 'Vencida', cls: 'bg-neutral-200 text-neutral-700 border-neutral-300' },
 };
 
@@ -79,6 +87,12 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
   const [isEditing, setIsEditing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [draftItems, setDraftItems] = useState<PriceQuoteLineItem[]>([]);
+  const [draftPaymentMethod, setDraftPaymentMethod] = useState<QuoteExpectedPaymentMethod>(
+    normalizeExpectedPaymentMethod(linkedQuote.expectedPaymentMethod || order.expectedPaymentMethod)
+  );
+  const [draftPaymentNotes, setDraftPaymentNotes] = useState(
+    linkedQuote.expectedPaymentNotes ?? order.expectedPaymentNotes ?? ''
+  );
   const [reason, setReason] = useState('');
   const [itemSearch, setItemSearch] = useState('');
   const [saving, setSaving] = useState(false);
@@ -97,6 +111,10 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
 
   const openEditor = () => {
     setDraftItems(linkedQuote.items.map((it) => ({ ...it, sizes: { ...(it.sizes || {}) } })));
+    setDraftPaymentMethod(
+      normalizeExpectedPaymentMethod(linkedQuote.expectedPaymentMethod || order.expectedPaymentMethod)
+    );
+    setDraftPaymentNotes(linkedQuote.expectedPaymentNotes ?? order.expectedPaymentNotes ?? '');
     setReason('');
     setItemSearch('');
     setExpandedSizesLineId(null);
@@ -246,6 +264,8 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
       updatedDraft: {
         ...linkedQuote,
         items: draftItems,
+        expectedPaymentMethod: draftPaymentMethod,
+        expectedPaymentNotes: draftPaymentNotes.trim(),
       },
       sectorRules: pricingConfig?.sectorRules,
       editedBy: actorName,
@@ -279,7 +299,7 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
       await saveCRMOrder(updatedOrder);
 
       recordAuditLog({
-        module: 'CRM / Cotizador',
+        module: 'Gestión / Cotizador',
         action: 'Actualizar Cotización desde Ficha',
         details: `Presupuesto #${result.quote.quoteNumber} (${order.clientName}) actualizado a v${result.quote.revisionNumber}: ${result.revisionEntry.changes.map((c) => c.summary).join('; ')}`,
         userEmail: userSession?.email,
@@ -356,6 +376,28 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
           )}
         </div>
       </div>
+
+      {!isEditing && (() => {
+        const payMethod = normalizeExpectedPaymentMethod(
+          linkedQuote.expectedPaymentMethod || order.expectedPaymentMethod
+        );
+        const payNotes = (linkedQuote.expectedPaymentNotes || order.expectedPaymentNotes || '').trim();
+        const payOpt = getExpectedPaymentOption(payMethod);
+        return (
+          <div className={`px-2.5 py-1.5 rounded-xs border text-[11px] flex flex-wrap items-center justify-between gap-2 ${payOpt.panelClass}`}>
+            <span className="inline-flex items-center gap-1.5 font-bold">
+              <CreditCard className="w-3.5 h-3.5 shrink-0" />
+              <span>Medio de pago previsto:</span>
+              <span className="underline decoration-dotted">
+                {formatExpectedPaymentSummary(payMethod, payNotes)}
+              </span>
+            </span>
+            <span className="text-[10px] font-bold uppercase opacity-85">
+              {payOpt.commercialHeadline}
+            </span>
+          </div>
+        );
+      })()}
 
       {feedback && (
         <div
@@ -600,6 +642,34 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
                 </div>
               );
             })}
+          </div>
+
+          {/* Medio de pago previsto */}
+          <div className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2">
+            <span className="block text-[10px] font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1">
+              <CreditCard className="w-3.5 h-3.5" />
+              Medio de pago previsto (sincronizado con Cotizador)
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <select
+                value={draftPaymentMethod}
+                onChange={(e) => setDraftPaymentMethod(e.target.value as QuoteExpectedPaymentMethod)}
+                className="w-full px-2 py-1.5 text-xs font-bold bg-white border border-[#DCD4C9] rounded-xs outline-none focus:border-indigo-500"
+              >
+                {EXPECTED_PAYMENT_METHOD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={draftPaymentNotes}
+                onChange={(e) => setDraftPaymentNotes(e.target.value)}
+                placeholder="Detalle / plazo / cuotas..."
+                className="w-full px-2 py-1.5 text-xs bg-white border border-[#DCD4C9] rounded-xs outline-none focus:border-indigo-500"
+              />
+            </div>
           </div>
 
           {/* Motivo del ajuste */}

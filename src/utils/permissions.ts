@@ -22,7 +22,7 @@ export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
   { key: 'calendar', label: 'Calendario, Feriados & Banners', category: 'Ventas & Operaciones', description: 'Feriados, fechas comerciales y activación central' },
   { key: 'coupons', label: 'Cupones de Descuento', category: 'Ventas & Operaciones', description: 'Códigos promocionales y reglas de uso' },
   { key: 'quotes', label: 'Solicitudes y Cotizaciones', category: 'Ventas & Operaciones', description: 'Bandeja de cotizaciones web recibidas' },
-  { key: 'kanban_config', label: 'CRM & Etapas Kanban', category: 'Ventas & Operaciones', description: 'Columnas, plantillas de tareas y etiquetas' },
+  { key: 'kanban_config', label: 'Gestión & Etapas Kanban', category: 'Ventas & Operaciones', description: 'Columnas, plantillas de tareas y etiquetas' },
   { key: 'sales_studio', label: 'Venta, Tableros & Códigos', category: 'Ventas & Operaciones', description: 'Constructor de gráficos, botones, colores y reglas Dragonfish' },
   { key: 'branches', label: 'Sucursales Mendoza', category: 'Ventas & Operaciones', description: 'Locales, direcciones y horarios de atención' },
 
@@ -37,11 +37,11 @@ export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
   { key: 'theme', label: 'Logo & Estilos Visuales', category: 'Configuración del Sitio', description: 'Colores, tipografía, logo y editor visual' },
   { key: 'site_texts', label: 'Textos de la Interfaz', category: 'Configuración del Sitio', description: 'Edición de títulos, botones y mensajes' },
   { key: 'sizing_portal', label: 'Portal Curva de Talles', category: 'Configuración del Sitio', description: 'Configuración de relevamiento corporativo' },
-  { key: 'notifications', label: 'Notificaciones', category: 'Configuración del Sitio', description: 'Reglas de alertas y recordatorios CRM' },
+  { key: 'notifications', label: 'Notificaciones', category: 'Configuración del Sitio', description: 'Reglas de alertas y recordatorios de Gestión' },
 
   // Usuarios & Seguridad
   { key: 'users', label: 'Usuarios & Clientes', category: 'Usuarios & Seguridad', description: 'Cuentas registradas, clientes y vendedores' },
-  { key: 'permissions', label: 'Permisos & Roles', category: 'Usuarios & Seguridad', description: 'Matriz de acceso a CRM, RRHH y Panel de Control' },
+  { key: 'permissions', label: 'Permisos & Roles', category: 'Usuarios & Seguridad', description: 'Matriz de acceso a Gestión, RRHH y Panel de Control' },
   { key: 'security', label: 'Seguridad & 2FA', category: 'Usuarios & Seguridad', description: 'Configuración de autenticación y claves (Solo Administrador Maestro)', masterOnly: true },
 
   // Auditoría & Analítica
@@ -332,7 +332,7 @@ export const PRICING_TAB_DEFINITIONS: PricingModuleTabDefinition[] = [
     key: 'cotizador',
     label: '2. Cotizador & Presupuestos',
     badge: 'Vendedor',
-    description: 'Armar presupuestos con escala por cantidad, talles, bordado, PDF y envío a CRM',
+    description: 'Armar presupuestos con escala por cantidad, talles, bordado, PDF y envío a Gestión',
   },
 ];
 

@@ -256,7 +256,7 @@ export const QuoteTemplateAndSizesEditor: React.FC<QuoteTemplateAndSizesEditorPr
       onSaved?.(nextConfig);
       showToast(
         'ok',
-        'Plantilla de cotización y curvas de talles guardadas en la nube. Ya están activas en Cotizador, PDF y CRM.'
+        'Plantilla de cotización y curvas de talles guardadas en la nube. Ya están activas en Cotizador, PDF y Gestión.'
       );
     } finally {
       setSaving(false);
@@ -276,7 +276,7 @@ export const QuoteTemplateAndSizesEditor: React.FC<QuoteTemplateAndSizesEditorPr
               Editor de Cotización & Curvas de Talles
             </h3>
             <p className="text-xs text-[#6F6860] mt-0.5">
-              Agregá, quitá o reordená talles (letras y números) y editá el encabezado y condiciones de la hoja oficial de cotización. Se sincroniza en vivo con el Cotizador, el PDF y el CRM.
+              Agregá, quitá o reordená talles (letras y números) y editá el encabezado y condiciones de la hoja oficial de cotización. Se sincroniza en vivo con el Cotizador, el PDF y Gestión.
             </p>
           </div>
         </div>

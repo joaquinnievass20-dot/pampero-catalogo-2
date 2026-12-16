@@ -60,6 +60,12 @@ import {
   resolveTaskViewerContext,
 } from '../../utils/taskVisibility';
 import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
+import { HistoryFolderBrowser } from './HistoryFolderBrowser';
+import {
+  buildTaskHistoryFolders,
+  isTaskCompletedColumn,
+  isTaskInHistory,
+} from '../../utils/historyFolders';
 import {
   isTaskBlocked,
   matchesTaskFilters,
@@ -69,6 +75,7 @@ import {
 } from '../../utils/crmFilterHelpers';
 import {
   AlertTriangle,
+  Archive,
   ArrowRight,
   Building2,
   Calendar,
@@ -83,11 +90,13 @@ import {
   Filter,
   Flag,
   Image as ImageIcon,
+  LayoutDashboard,
   Lock,
   MessageSquare,
   MessageSquarePlus,
   Plus,
   Repeat,
+  RotateCcw,
   Search,
   ShieldCheck,
   Star,
@@ -558,6 +567,15 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [evidencePhotos, setEvidencePhotos] = useState<CRMTaskEvidencePhoto[]>([]);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
+  const [taskSubTab, setTaskSubTab] = useState<'active' | 'history'>('active');
+  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
+  const showHistoryNotice = (msg: string) => {
+    setHistoryNotice(msg);
+    setTimeout(() => {
+      setHistoryNotice((prev) => (prev === msg ? null : prev));
+    }, 5000);
+  };
+
   const lastColId = columns[columns.length - 1]?.id || 'completada';
 
   const getEffectiveColumnId = (t: CRMTask): string => {
@@ -740,6 +758,28 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     lastColId,
     columns,
   ]);
+
+  const activeFilteredTasks = useMemo(
+    () => filteredTasks.filter((t) => !isTaskInHistory(t, lastColId)),
+    [filteredTasks, lastColId]
+  );
+
+  const historyFilteredTasks = useMemo(
+    () =>
+      filteredTasks
+        .filter((t) => isTaskInHistory(t, lastColId))
+        .sort((a, b) => {
+          const ta = new Date(a.archivedAt || a.updatedAt || a.createdAt || 0).getTime() || 0;
+          const tb = new Date(b.archivedAt || b.updatedAt || b.createdAt || 0).getTime() || 0;
+          return tb - ta;
+        }),
+    [filteredTasks, lastColId]
+  );
+
+  const taskHistoryFolders = useMemo(
+    () => buildTaskHistoryFolders(historyFilteredTasks, configuredBranchNames, taskTags),
+    [historyFilteredTasks, configuredBranchNames, taskTags]
+  );
 
   const applyTemplateToForm = (tplId: string) => {
     setSelectedTemplateId(tplId);
@@ -1247,6 +1287,10 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           recurrenceDays: scheduleType === 'periodic' ? Math.max(1, Number(recurrenceDays) || 7) : undefined,
           recurrenceWeekdays: scheduleType === 'weekdays' ? recurrenceWeekdays : undefined,
           activationMonths: scheduleType === 'monthly' ? activationMonths : [],
+          archivedToHistory: isTaskCompletedColumn(chosenCol, lastColId),
+          archivedAt: isTaskCompletedColumn(chosenCol, lastColId) ? new Date().toISOString() : undefined,
+          archivedBy: isTaskCompletedColumn(chosenCol, lastColId) ? verifiedActor : undefined,
+          restoredFromHistory: false,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         });
@@ -1256,6 +1300,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
 
       setTasks((prev) => [...createdList, ...prev]);
       setShowModal(false);
+      if (isTaskCompletedColumn(chosenCol, lastColId)) {
+        showHistoryNotice(`Tareas "${title.trim()}" marcadas OK y archivadas en Historial Tareas.`);
+      }
       try {
         await Promise.all(createdList.map((item) => saveCRMTask(item)));
         recordAuditLog({
@@ -1379,6 +1426,16 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       recurrenceDays: scheduleType === 'periodic' ? Math.max(1, Number(recurrenceDays) || 7) : undefined,
       recurrenceWeekdays: scheduleType === 'weekdays' ? recurrenceWeekdays : undefined,
       activationMonths: scheduleType === 'monthly' ? activationMonths : [],
+      archivedToHistory: isTaskCompletedColumn(chosenCol, lastColId),
+      archivedAt: isTaskCompletedColumn(chosenCol, lastColId)
+        ? editingTask?.archivedAt || new Date().toISOString()
+        : undefined,
+      archivedBy: isTaskCompletedColumn(chosenCol, lastColId)
+        ? editingTask?.archivedBy || verifiedActor
+        : undefined,
+      restoredFromHistory: isTaskCompletedColumn(chosenCol, lastColId)
+        ? false
+        : editingTask?.restoredFromHistory,
       createdAt: editingTask ? editingTask.createdAt : new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
@@ -1386,6 +1443,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
 
     setTasks((prev) => [draftTask, ...prev.filter((t) => t.id !== draftTask.id)]);
     setShowModal(false);
+    if (isTaskCompletedColumn(chosenCol, lastColId)) {
+      showHistoryNotice(`Tarea "${draftTask.title}" marcada OK y archivada en Historial Tareas.`);
+    }
 
     try {
       const saveRes = await saveCRMTask(draftTask);
@@ -1461,11 +1521,16 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       currentSecondary: getTaskRegisteredByBranchList(task),
     });
 
+    const nowIso = new Date().toISOString();
     const updated: CRMTask = sanitizeObjectEncoding({
       ...task,
       branchProgress: currentMap,
       progressPercent: avgPct,
       columnId: allCompleted ? lastColId : task.columnId,
+      archivedToHistory: allCompleted ? true : task.archivedToHistory,
+      archivedAt: allCompleted ? task.archivedAt || nowIso : task.archivedAt,
+      archivedBy: allCompleted ? task.archivedBy || verifiedActor : task.archivedBy,
+      restoredFromHistory: allCompleted ? false : task.restoredFromHistory,
       secondaryCollaborator: mergedBranchParticipants.secondaryCollaborator,
       secondaryCollaborators: mergedBranchParticipants.secondaryCollaborators,
       activityLog: appendTaskActivityEntry(task.activityLog, {
@@ -1473,12 +1538,17 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         viaBranchPC: isBranchPC,
         branch: targetBranch,
         action: 'progress',
-        summary: `Actualizó avance de ${targetBranch} al ${cleanPct}%`,
+        summary: allCompleted
+          ? `Completó 100% en ${targetBranch} · Tarea OK archivada en Historial`
+          : `Actualizó avance de ${targetBranch} al ${cleanPct}%`,
       }),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     });
     setTasks((prev) => [updated, ...prev.filter((t) => t.id !== updated.id)]);
     if (viewingTask?.id === updated.id) setViewingTask(updated);
+    if (allCompleted) {
+      showHistoryNotice(`Tarea "${updated.title}" completada en todos los locales y archivada en Historial.`);
+    }
     await saveCRMTask(updated).catch(() => {});
   };
 
@@ -1510,20 +1580,26 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       return;
     }
 
+    const movingToHistory = isTaskCompletedColumn(targetColId, lastColId);
     const nextProgress =
-      targetColId === lastColId && task.progressPercent < 100 ? 100 : task.progressPercent;
-    const prevColLabel = columns.find((c) => c.id === getEffectiveColumnId(task))?.title || task.columnId;
-    const nextColLabel = columns.find((c) => c.id === targetColId)?.title || targetColId;
+      movingToHistory && task.progressPercent < 100 ? 100 : task.progressPercent;
+    const prevColLabel = columns.find((c) => c.id === getEffectiveColumnId(task))?.label || task.columnId;
+    const nextColLabel = columns.find((c) => c.id === targetColId)?.label || targetColId;
     const mergedBranchParticipants = sanitizeTaskSecondaryCollaborators({
       isNewTask: false,
       isBranchPC,
       verifiedOperator: auth.operatorName,
       currentSecondary: getTaskRegisteredByBranchList(task),
     });
+    const nowIso = new Date().toISOString();
     const updated: CRMTask = sanitizeObjectEncoding({
       ...task,
       columnId: targetColId,
       progressPercent: nextProgress,
+      archivedToHistory: movingToHistory,
+      archivedAt: movingToHistory ? task.archivedAt || nowIso : undefined,
+      archivedBy: movingToHistory ? verifiedActor : undefined,
+      restoredFromHistory: movingToHistory ? false : task.restoredFromHistory,
       secondaryCollaborator: mergedBranchParticipants.secondaryCollaborator,
       secondaryCollaborators: mergedBranchParticipants.secondaryCollaborators,
       activityLog: appendTaskActivityEntry(task.activityLog, {
@@ -1531,17 +1607,22 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         viaBranchPC: isBranchPC,
         branch: task.branch,
         action: 'moved',
-        summary: `Movió de "${prevColLabel}" a "${nextColLabel}"`,
+        summary: movingToHistory
+          ? `Marcó OK ("${nextColLabel}") y archivó en Historial`
+          : `Movió de "${prevColLabel}" a "${nextColLabel}"`,
       }),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     });
 
     setTasks((prev) => [updated, ...prev.filter((t) => t.id !== updated.id)]);
+    if (movingToHistory) {
+      showHistoryNotice(`Tarea "${fixUtf8Encoding(updated.title)}" marcada OK y archivada en Historial Tareas.`);
+    }
     try {
       await saveCRMTask(updated);
       recordAuditLog({
-        module: 'CRM / Tareas',
-        action: 'Mover Tarea',
+        module: 'Gestión / Tareas',
+        action: movingToHistory ? 'Completar y Archivar Tarea' : 'Mover Tarea',
         details: `Tarea "${updated.title}" movida a "${targetColId}" (${updated.progressPercent}%)`,
         userEmail: userSession?.email,
         userName: verifiedActor,
@@ -1549,6 +1630,68 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       }).catch(() => {});
     } catch (err) {
       console.error('Error moviendo tarea:', err);
+    }
+  };
+
+  const handleRestoreTaskFromHistory = async (task: CRMTask) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para reabrir esta tarea al tablero activo.'
+    );
+    if (!auth.ok) return;
+    const verifiedActor = (isBranchPC && auth.operatorName) ? auth.operatorName : currentUserLabel;
+
+    if (
+      !canCollaboratorModifyTask({
+        task,
+        actorName: verifiedActor,
+        userSession,
+        hasControlPermission,
+        assignedBranch,
+        configuredBranchNames,
+        employees,
+        registeredUsers,
+        branches: configuredBranches,
+      })
+    ) {
+      showPermissionAlert('Solo los responsables asignados y administradores pueden reabrir esta tarea.');
+      return;
+    }
+
+    const targetCol = columns[Math.max(0, columns.length - 2)]?.id || 'en_revision';
+    const targetLabel = columns.find((c) => c.id === targetCol)?.label || targetCol;
+    const nowIso = new Date().toISOString();
+    const restored: CRMTask = sanitizeObjectEncoding({
+      ...task,
+      columnId: targetCol,
+      archivedToHistory: false,
+      restoredFromHistory: true,
+      activityLog: appendTaskActivityEntry(task.activityLog, {
+        actor: verifiedActor,
+        viaBranchPC: isBranchPC,
+        branch: task.branch,
+        action: 'moved',
+        summary: `Reabrió desde Historial a "${targetLabel}"`,
+      }),
+      updatedAt: nowIso,
+    });
+
+    setTasks((prev) => [restored, ...prev.filter((t) => t.id !== restored.id)]);
+    if (viewingTask?.id === restored.id) setViewingTask(restored);
+    showHistoryNotice(`Tarea "${fixUtf8Encoding(restored.title)}" reabierta al Tablero Activo.`);
+    try {
+      await saveCRMTask(restored);
+      recordAuditLog({
+        module: 'Gestión / Tareas',
+        action: 'Reabrir Tarea desde Historial',
+        details: `Tarea "${restored.title}" restaurada desde Historial a "${targetLabel}".`,
+        userEmail: userSession?.email,
+        userName: verifiedActor,
+        userRole: userSession?.role || 'employee',
+      }).catch(() => {});
+    } catch (err) {
+      console.error('Error reabriendo tarea:', err);
     }
   };
 
@@ -1635,6 +1778,57 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Sub-Tabs: Tablero Activo vs Historial de Tareas */}
+      <div className="bg-white border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="tasks-subtab-active"
+            onClick={() => setTaskSubTab('active')}
+            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+              taskSubTab === 'active'
+                ? 'bg-[#18231C] text-[#FDB813]'
+                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
+            }`}
+          >
+            <LayoutDashboard className="w-3.5 h-3.5" />
+            <span>Tablero Activo ({activeFilteredTasks.length})</span>
+          </button>
+          <button
+            type="button"
+            data-testid="tasks-subtab-history"
+            onClick={() => setTaskSubTab('history')}
+            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+              taskSubTab === 'history'
+                ? 'bg-[#18231C] text-[#FDB813]'
+                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5" />
+            <span>Historial Tareas ({historyFilteredTasks.length})</span>
+          </button>
+        </div>
+        <span className="text-[11px] text-[#6F6860]">
+          Cuando una tarea está OK pasa al historial organizada en carpetas por local y etiquetas.
+        </span>
+      </div>
+
+      {historyNotice && (
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-950 px-3.5 py-2 rounded-xs text-xs font-bold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{historyNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHistoryNotice(null)}
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Panel de Control y Supervisión */}
       {hasControlPermission && (
@@ -1863,7 +2057,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
             }
             rightActions={
               <span className="text-[10px] font-bold text-[#8C827A] uppercase tabular-nums px-1">
-                {filteredTasks.length} {filteredTasks.length === 1 ? 'tarea' : 'tareas'}
+                {taskSubTab === 'history'
+                  ? `${historyFilteredTasks.length} en historial`
+                  : `${activeFilteredTasks.length} ${activeFilteredTasks.length === 1 ? 'activa' : 'activas'}`}
               </span>
             }
           >
@@ -1999,7 +2195,165 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         );
       })()}
 
-      {/* Kanban Board */}
+      {taskSubTab === 'history' ? (
+        <HistoryFolderBrowser<CRMTask>
+          testId="tasks-history-folders"
+          title="Historial de Tareas Completadas (OK)"
+          subtitle="Explorá las tareas finalizadas primero por carpeta de local y luego por carpeta de etiqueta."
+          totalCount={historyFilteredTasks.length}
+          itemLabelSingular="tarea"
+          itemLabelPlural="tareas"
+          topLevelKind="branch"
+          subLevelKind="tag"
+          topLevelLabelPlural="locales"
+          subLevelLabelPlural="etiquetas"
+          folders={taskHistoryFolders}
+          allItems={historyFilteredTasks}
+          emptyMessage="Todavía no hay tareas marcadas OK en el historial con los filtros actuales."
+          renderItems={(items) => (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="border-b border-[#DCD4C9] bg-[#FAF8F5] text-[10px] uppercase text-[#6F6860]">
+                    <th className="py-2.5 px-3 font-bold">Fecha OK / Plazo</th>
+                    <th className="py-2.5 px-3 font-bold">Tarea &amp; Etiquetas</th>
+                    <th className="py-2.5 px-3 font-bold">Local / Responsables</th>
+                    <th className="py-2.5 px-3 font-bold text-center">Respaldo</th>
+                    <th className="py-2.5 px-3 font-bold text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECE5DC]">
+                  {items.map((task) => {
+                    const imp = IMPORTANCE_META[task.importance] || IMPORTANCE_META.media;
+                    const doneIso = task.archivedAt || task.updatedAt || task.createdAt;
+                    const assignees = Array.from(
+                      new Set(
+                        [
+                          ...(Array.isArray(task.assignedToList) ? task.assignedToList : []),
+                          task.assignedTo,
+                        ]
+                          .map((x) => fixUtf8Encoding(String(x || '').trim()))
+                          .filter(Boolean)
+                      )
+                    );
+                    const commentCount = Array.isArray(task.comments) ? task.comments.length : 0;
+                    const photoCount = Array.isArray(task.evidencePhotos) ? task.evidencePhotos.length : 0;
+                    return (
+                      <tr key={task.id} className="hover:bg-[#FAF8F5]">
+                        <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px] text-[#4A453F]">
+                          <div className="text-emerald-700 font-bold">
+                            OK: {doneIso ? String(doneIso).slice(0, 10) : '-'}
+                          </div>
+                          {task.dueDate && (
+                            <div className="text-[10px] text-[#6F6860]">
+                              Plazo: {task.dueDate.split('-').reverse().join('/')}
+                            </div>
+                          )}
+                          {task.archivedBy && (
+                            <div className="text-[10px] text-[#6F6860] font-sans">
+                              Por: {fixUtf8Encoding(task.archivedBy)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 min-w-[230px]">
+                          <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                            <span className={`text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-xs border ${imp.badgeClass}`}>
+                              {imp.shortLabel}
+                            </span>
+                            {Array.isArray(task.tags) && task.tags.length > 0 ? (
+                              task.tags.map((tg) => (
+                                <span
+                                  key={tg}
+                                  className="text-[9px] font-bold px-1.5 py-0.2 rounded-xs text-white"
+                                  style={{ backgroundColor: getTagColor(tg) }}
+                                >
+                                  {fixUtf8Encoding(tg)}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded-xs bg-neutral-100 text-neutral-600 border border-neutral-200">
+                                Sin etiqueta
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-bold text-[#18231C]">{fixUtf8Encoding(task.title)}</div>
+                          {task.description && (
+                            <div className="text-[10px] text-[#6F6860] line-clamp-1 max-w-[360px]">
+                              {fixUtf8Encoding(task.description)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-[11px]">
+                          <div className="font-semibold text-[#18231C]">
+                            {task.multiBranchMode === 'shared' && Array.isArray(task.targetBranches) && task.targetBranches.length > 1
+                              ? `Multi-local (${task.targetBranches.map((b) => formatCompactBranchLabel(fixUtf8Encoding(b))).join(', ')})`
+                              : fixUtf8Encoding(task.branch || 'Sin local')}
+                          </div>
+                          <div className="text-[#6F6860] truncate max-w-[240px]">
+                            {assignees.join(', ') || 'Sin asignar'}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap text-[10px] text-[#6F6860]">
+                          <div className="inline-flex items-center gap-2">
+                            <span className="font-mono font-bold text-emerald-700">
+                              {Math.max(0, Math.min(100, Number(task.progressPercent) || 100))}%
+                            </span>
+                            {commentCount > 0 && (
+                              <span className="inline-flex items-center gap-0.5" title="Comentarios">
+                                <MessageSquare className="w-3 h-3" />
+                                {commentCount}
+                              </span>
+                            )}
+                            {photoCount > 0 && (
+                              <span className="inline-flex items-center gap-0.5 text-emerald-700" title="Fotos de respaldo">
+                                <Camera className="w-3 h-3" />
+                                {photoCount}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setViewingTask(task)}
+                              className="px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[11px] font-bold text-[#18231C] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Ver Ficha</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRestoreTaskFromHistory(task)}
+                              className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              title="Reabrir tarea y devolverla al tablero activo"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Reabrir</span>
+                            </button>
+                            {(hasControlPermission ||
+                              (task.createdBy || '').toLowerCase() === currentUserLabel.toLowerCase()) && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTask(task)}
+                                className="px-2 py-1 bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 rounded-xs text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                title="Eliminar tarea definitivamente"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        />
+      ) : (
+      /* Kanban Board */
       <div className="flex-1 overflow-x-auto pb-4">
         <div
           className={`grid gap-4 w-full ${
@@ -2013,10 +2367,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           }}
         >
           {columns.map((col, colIdx) => {
-            const rawColTasks = filteredTasks.filter((t) => getEffectiveColumnId(t) === col.id);
+            const isFinalColumn = colIdx === columns.length - 1 || isTaskCompletedColumn(col.id, lastColId);
+            const rawColTasks = isFinalColumn
+              ? []
+              : activeFilteredTasks.filter((t) => getEffectiveColumnId(t) === col.id);
             const colTasks = sortTasksByImportance(rawColTasks);
             const isDragTarget = dragOverCol === col.id;
-            const isFinalColumn = colIdx === columns.length - 1;
 
             return (
               <div
@@ -2030,7 +2386,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                 className={`rounded-sm border flex flex-col h-full min-h-[520px] transition-all min-w-0 ${
                   isDragTarget
                     ? 'border-[#18231C] bg-[#18231C]/5 shadow-sm'
-                    : 'border-[#DCD4C9] bg-[#ECE5DC]/35'
+                    : isFinalColumn
+                      ? 'border-emerald-300/80 bg-emerald-50/25'
+                      : 'border-[#DCD4C9] bg-[#ECE5DC]/35'
                 }`}
               >
                 {/* Uniform-Height Column Header */}
@@ -2049,19 +2407,45 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                       </h4>
                     </div>
                     <span className="px-2 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[11px] font-mono font-bold tabular-nums shrink-0">
-                      {colTasks.length}
+                      {isFinalColumn ? historyFilteredTasks.length : colTasks.length}
                     </span>
                   </div>
                   <p
                     title={col.description ? fixUtf8Encoding(col.description) : undefined}
                     className="text-[10px] text-[#6F6860] leading-snug line-clamp-2"
                   >
-                    {col.description ? fixUtf8Encoding(col.description) : '\u00A0'}
+                    {isFinalColumn
+                      ? 'Al soltar o completar acá, la tarea pasa directo al Historial por local y etiqueta.'
+                      : col.description
+                        ? fixUtf8Encoding(col.description)
+                        : '\u00A0'}
                   </p>
                 </div>
 
                 <div className="p-2.5 flex-1 space-y-2.5 overflow-y-auto">
-                  {colTasks.length === 0 ? (
+                  {isFinalColumn ? (
+                    <div className="h-full min-h-[220px] border-2 border-dashed border-emerald-300 rounded-sm flex flex-col items-center justify-center text-center p-5 bg-white/75 space-y-3">
+                      <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                        <CheckCircle2 className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold text-[#18231C]">
+                          Zona OK → Historial Automático
+                        </p>
+                        <p className="text-[11px] text-[#6F6860] leading-relaxed">
+                          Arrastrá una tarea acá o hacé clic en <strong>OK</strong> para archivarla en el Historial organizada por local y etiqueta.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTaskSubTab('history')}
+                        className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-bold uppercase tracking-wider rounded-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>Abrir Historial ({historyFilteredTasks.length})</span>
+                      </button>
+                    </div>
+                  ) : colTasks.length === 0 ? (
                     <div className="h-32 border border-dashed border-[#DCD4C9] rounded-sm flex flex-col items-center justify-center text-center p-3 text-[#6F6860] bg-white/40">
                       <p className="text-[11px] font-medium">Sin tareas en esta etapa</p>
                       <button
@@ -2378,11 +2762,28 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                                     e.stopPropagation();
                                     handleMoveTask(task, nextCol.id);
                                   }}
-                                  className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-white rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
-                                  title={`Avanzar a ${fixUtf8Encoding(nextCol.label)}`}
+                                  className={`px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer ${
+                                    isTaskCompletedColumn(nextCol.id, lastColId)
+                                      ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                                      : 'bg-[#18231C] hover:bg-black text-white'
+                                  }`}
+                                  title={
+                                    isTaskCompletedColumn(nextCol.id, lastColId)
+                                      ? 'Marcar OK y enviar automáticamente al Historial'
+                                      : `Avanzar a ${fixUtf8Encoding(nextCol.label)}`
+                                  }
                                 >
-                                  <span>{fixUtf8Encoding(nextCol.label.replace(/^\d+\.\s*/, '').split('/')[0].split(' ')[0])}</span>
-                                  <ArrowRight className="w-2.5 h-2.5 text-[#FDB813]" />
+                                  {isTaskCompletedColumn(nextCol.id, lastColId) ? (
+                                    <>
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>OK</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span>{fixUtf8Encoding(nextCol.label.replace(/^\d+\.\s*/, '').split('/')[0].split(' ')[0])}</span>
+                                      <ArrowRight className="w-2.5 h-2.5 text-[#FDB813]" />
+                                    </>
+                                  )}
                                 </button>
                               ) : (
                                 <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-xs flex items-center gap-1">
@@ -2402,6 +2803,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           })}
         </div>
       </div>
+      )}
 
       {/* Modal: Registrar / Editar Tarea */}
       {showModal && (
@@ -3840,18 +4242,47 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
               </div>
 
               <div className="p-4 border-t border-[#DCD4C9] bg-[#FAF8F5] flex items-center justify-between gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = viewingTask;
-                    setViewingTask(null);
-                    openEditModal(target);
-                  }}
-                  className="px-4 py-2 bg-[#18231C] hover:bg-black text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Edit3 className="w-3.5 h-3.5 text-[#FDB813]" />
-                  <span>Editar Ficha / Gestionar</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewingTask;
+                      setViewingTask(null);
+                      openEditModal(target);
+                    }}
+                    className="px-4 py-2 bg-[#18231C] hover:bg-black text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-[#FDB813]" />
+                    <span>Editar Ficha / Gestionar</span>
+                  </button>
+                  {isTaskInHistory(viewingTask, lastColId) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewingTask;
+                        setViewingTask(null);
+                        handleRestoreTaskFromHistory(target);
+                      }}
+                      className="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reabrir al Tablero</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = viewingTask;
+                        setViewingTask(null);
+                        handleMoveTask(target, lastColId);
+                      }}
+                      className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Marcar OK → Historial</span>
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setViewingTask(null)}

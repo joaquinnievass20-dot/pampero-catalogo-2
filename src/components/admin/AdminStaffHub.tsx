@@ -231,7 +231,7 @@ export const AdminStaffHub: React.FC<AdminStaffHubProps> = ({
 
               <div>
                 <h3 className="font-display text-xl uppercase tracking-wider text-[#18231C] font-bold">
-                  Menú de Gestión / CRM
+                  Menú de Gestión
                 </h3>
                 <p className="text-xs text-[#6F6860] mt-1 leading-relaxed">
                   Kanban interactivo de pedidos, seguimiento de clientes, seña 50%, orden de bordados, seguimiento a proveedores y visitas comerciales.

@@ -127,11 +127,11 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   hubRoleAdminText: 'Super Administrador',
   hubRoleEmployeeText: 'Encargado General · Todos los Locales',
   hubDashboardsCardText: 'Centro de Tableros',
-  hubDashboardsCardDesc: 'Dashboard unificado de Ventas, Costos, Liquidez, Márgenes, CRM y Analítica Web en un solo lugar.',
+  hubDashboardsCardDesc: 'Dashboard unificado de Ventas, Costos, Liquidez, Márgenes, Gestión y Analítica Web en un solo lugar.',
   hubDashboardsBtnText: 'Abrir Tableros',
-  hubCrmCardText: 'Gestión / CRM',
+  hubCrmCardText: 'Gestión',
   hubCrmCardDesc: 'Tablero Kanban con cotizaciones entrantes, pedidos en curso, visitas a empresas y seguimiento comercial.',
-  hubCrmBtnText: 'Ir a Gestión / CRM',
+  hubCrmBtnText: 'Ir a Gestión',
   hubRrhhCardText: 'RRHH',
   hubRrhhCardDesc: 'Legajos de personal, fichaje de llegada con horario y GPS exacto por local, horarios y vacaciones.',
   hubRrhhBtnText: 'Ir a RRHH',
@@ -232,7 +232,7 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   costsTabChecksText: '4. Cheques Emitidos y Recibidos',
   costsTabPettyCashText: '5. Caja Chica & Retiros',
   costsDashTitle: 'Tablero Financiero & Liquidez Global',
-  costsDashSubtitle: 'Cruce en tiempo real de ventas CRM, costos fijos/variables, cartera de cheques y saldos de caja chica.',
+  costsDashSubtitle: 'Cruce en tiempo real de ventas de Gestión, costos fijos/variables, cartera de cheques y saldos de caja chica.',
   costsDashBridgeBtnText: 'Dashboard Costos',
   costsSalesBridgeBtnText: 'Ir a Módulo Venta',
   costsBackBtnText: 'Volver al Hub',
@@ -267,7 +267,7 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   dashboardsTabResumenText: 'Resumen General',
   dashboardsTabVentasText: 'Ventas & Cierres',
   dashboardsTabCostosText: 'Costos, Liquidez & Márgenes',
-  dashboardsTabCrmText: 'Gestión / CRM Comercial',
+  dashboardsTabCrmText: 'Gestión Comercial',
   dashboardsTabCatalogoText: 'Catálogo & Analítica Web',
   dashboardsBackBtnText: 'Volver al Hub',
 
@@ -435,7 +435,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
     { id: 'quote', label: '5. Mi Pedido', icon: ShoppingBag },
     { id: 'auth', label: '6. Login & Registro', icon: Lock },
     { id: 'hub', label: '7. Hub Interno', icon: Layers },
-    { id: 'crm', label: '8. Gestión / CRM', icon: Kanban },
+    { id: 'crm', label: '8. Gestión', icon: Kanban },
     { id: 'corporate', label: '9. Corporativo', icon: Briefcase },
     { id: 'footer', label: '10. Footer & Contacto', icon: MapPin },
     { id: 'rrhh', label: '11. RRHH', icon: Users },
@@ -692,9 +692,9 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Tarjeta Centro de Tableros — Botón', 'hubDashboardsBtnText', 'Abrir Tableros')}
             {renderInput('Tarjeta Centro de Tableros — Descripción', 'hubDashboardsCardDesc', DEFAULT_SITE_TEXTS.hubDashboardsCardDesc || '', undefined, true, true)}
 
-            {renderInput('Tarjeta CRM — Título', 'hubCrmCardText', 'Gestión / CRM')}
-            {renderInput('Tarjeta CRM — Botón', 'hubCrmBtnText', 'Ir a Gestión / CRM')}
-            {renderInput('Tarjeta CRM — Descripción', 'hubCrmCardDesc', DEFAULT_SITE_TEXTS.hubCrmCardDesc || '', undefined, true, true)}
+            {renderInput('Tarjeta Gestión — Título', 'hubCrmCardText', 'Gestión')}
+            {renderInput('Tarjeta Gestión — Botón', 'hubCrmBtnText', 'Ir a Gestión')}
+            {renderInput('Tarjeta Gestión — Descripción', 'hubCrmCardDesc', DEFAULT_SITE_TEXTS.hubCrmCardDesc || '', undefined, true, true)}
 
             {renderInput('Tarjeta RRHH — Título', 'hubRrhhCardText', 'RRHH')}
             {renderInput('Tarjeta RRHH — Botón', 'hubRrhhBtnText', 'Ir a RRHH')}
@@ -737,12 +737,12 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
           <div className="border-b border-[#DCD4C9] pb-3">
             <h4 className="font-bold text-xs uppercase tracking-widest text-[#18231C] flex items-center gap-2">
               <Kanban className="w-4 h-4 text-[#FDB813]" />
-              Módulo Gestión Pampero (CRM, Pestañas, Sub-vistas y Tableros)
+              Módulo Gestión Pampero (Pestañas, Sub-vistas y Tableros)
             </h4>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {renderInput('Título de cabecera CRM', 'crmTitle', 'Gestión Pampero')}
-            {renderInput('Subtítulo cabecera CRM', 'crmSubtitle', 'Pampero Gran Mendoza')}
+            {renderInput('Título de cabecera Gestión', 'crmTitle', 'Gestión Pampero')}
+            {renderInput('Subtítulo cabecera Gestión', 'crmSubtitle', 'Pampero Gran Mendoza')}
             {renderInput('Texto botón volver al Hub', 'crmBackBtnText', 'Volver al Hub')}
             {renderInput('Texto botón Nuevo Pedido', 'crmNewOrderBtnText', 'Nuevo Pedido')}
             {renderInput('Pestaña 0 (Tablero General)', 'crmTabOverviewText', 'Tablero General')}
@@ -755,7 +755,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Etiqueta columna Cotización', 'crmColCotizacionText', 'Cotización Recibida')}
             {renderInput('Etiqueta columna Producción', 'crmColProduccionText', 'En Producción')}
             {renderInput('Etiqueta columna Listo', 'crmColListoText', 'Listo para Retiro')}
-            {renderInput('Botón Notificaciones CRM', 'crmNotifBtnText', 'Notificaciones')}
+            {renderInput('Botón Notificaciones Gestión', 'crmNotifBtnText', 'Notificaciones')}
             {renderInput('Título modal Notificaciones', 'crmNotifTitle', 'Centro de Alertas & Notificaciones')}
             {renderInput('Botón Faltantes', 'crmShortagesBtnText', 'Faltantes')}
             {renderInput('Título modal Faltantes', 'crmShortagesTitle', 'Faltantes & Pedido a Proveedor')}
@@ -944,7 +944,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
             {renderInput('Pestaña: Resumen General', 'dashboardsTabResumenText', 'Resumen General')}
             {renderInput('Pestaña: Ventas & Cierres', 'dashboardsTabVentasText', 'Ventas & Cierres')}
             {renderInput('Pestaña: Costos & Liquidez', 'dashboardsTabCostosText', 'Costos, Liquidez & Márgenes')}
-            {renderInput('Pestaña: Gestión / CRM', 'dashboardsTabCrmText', 'Gestión / CRM Comercial')}
+            {renderInput('Pestaña: Gestión', 'dashboardsTabCrmText', 'Gestión Comercial')}
             {renderInput('Pestaña: Catálogo Web', 'dashboardsTabCatalogoText', 'Catálogo & Analítica Web')}
             {renderInput('Botón Volver al Hub', 'dashboardsBackBtnText', 'Volver al Hub')}
           </div>

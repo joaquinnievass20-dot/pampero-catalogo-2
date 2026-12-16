@@ -944,7 +944,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         { key: 'calendar', label: 'Calendario, Feriados & Banners', icon: Calendar },
         { key: 'coupons', label: 'Cupones de Descuento', icon: Ticket },
         { key: 'quotes', label: 'Solicitudes y Cotizaciones', icon: Receipt },
-        { key: 'kanban_config', label: 'CRM & Etapas Kanban', icon: Sliders },
+        { key: 'kanban_config', label: 'Gestión & Etapas Kanban', icon: Sliders },
         { key: 'sales_studio', label: 'Venta, Tableros & Códigos', icon: BarChart3 },
         { key: 'branches', label: 'Sucursales Mendoza', icon: Building2 },
       ],
@@ -2675,7 +2675,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     PUNTOS DE VENTA & SUCURSALES ({branches.length})
                   </h3>
                   <p className="text-xs text-[#6F6860] mt-0.5">
-                    Administrá locales en Gran Mendoza y elegí cuál es la <strong>Casa Central</strong>. La sucursal marcada como Casa Central (por defecto <strong>Ciudad de Mendoza</strong>) tiene acceso global a todos los Seguimientos y Visitas del CRM.
+                    Administrá locales en Gran Mendoza y elegí cuál es la <strong>Casa Central</strong>. La sucursal marcada como Casa Central (por defecto <strong>Ciudad de Mendoza</strong>) tiene acceso global a todos los Seguimientos, Visitas y Calendario de Gestión.
                   </p>
                 </div>
 
@@ -2888,7 +2888,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               style={{ backgroundColor: theme.primaryColor || '#18231C' }}
                               className="text-[10px] uppercase font-bold text-[#FDB813] px-2.5 py-0.5 rounded-xs tracking-wider"
                             >
-                              ★ Casa Central · Vista Global CRM
+                              ★ Casa Central · Vista Global Gestión
                             </span>
                           ) : (
                             <button

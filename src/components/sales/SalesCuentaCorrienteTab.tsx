@@ -381,7 +381,7 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       setNotice(
         `✅ ¡COBRO LIQUIDADO! Se procesaron ${settledHistory.length} comprobantes, se actualizó Base_General y pasaron a Historial_Cobros.` +
           (modifiedCrmOrdersMap.size > 0
-            ? ` Además se actualizaron los pagos en ${modifiedCrmOrdersMap.size} ficha(s) de Gestión CRM.`
+            ? ` Además se actualizaron los pagos en ${modifiedCrmOrdersMap.size} ficha(s) de Gestión.`
             : '')
       );
     } finally {

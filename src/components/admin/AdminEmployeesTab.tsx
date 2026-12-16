@@ -29,7 +29,7 @@ interface AdminEmployeesTabProps {
 }
 
 export const AVAILABLE_TABS_FOR_EMPLOYEE = [
-  { id: 'crm', label: 'Tablero de Gestión / CRM (Pedidos y Empresas)' },
+  { id: 'crm', label: 'Tablero de Gestión (Pedidos y Empresas)' },
   { id: 'rrhh', label: 'Módulo RRHH (Fichaje de Llegada, Horarios y Legajo)' },
   { id: 'costs', label: 'Módulo Costos & Finanzas (Liquidez, Cheques y Caja Chica — Uso Restringido)' },
   { id: 'sales', label: 'Módulo Venta (Cierres Diarios Dragonfish, Empresas, No Venta y Tableros)' },
@@ -637,7 +637,7 @@ export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSav
 
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-[#18231C] mb-1">
-                  Alcance de Privacidad en Gestión / CRM *
+                  Alcance de Privacidad en Gestión *
                 </label>
                 <select
                   value={crmScope}

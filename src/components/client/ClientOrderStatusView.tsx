@@ -1234,7 +1234,7 @@ export const ClientOrderStatusView: React.FC<ClientOrderStatusViewProps> = ({
                       <span className="font-bold text-[#18231C]">{fixUtf8Encoding(del.clientName)}</span>
                     </div>
                     <p className="text-[11px] text-rose-800 mt-1">
-                      <strong>Motivo / Estado:</strong> {fixUtf8Encoding(del.deletedReason || 'Eliminado desde Gestión CRM')} · Baja el {formatDateTime(del.deletedAt)}
+                      <strong>Motivo / Estado:</strong> {fixUtf8Encoding(del.deletedReason || 'Eliminado desde Gestión')} · Baja el {formatDateTime(del.deletedAt)}
                     </p>
                   </div>
                   <a

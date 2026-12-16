@@ -335,9 +335,9 @@ export const HubView: React.FC<HubViewProps> = ({
     if (canSeeCRM) {
       cards.push({
         id: 'crm',
-        title: st?.hubCrmCardText || 'Gestión / CRM',
+        title: st?.hubCrmCardText || 'Gestión',
         description: st?.hubCrmCardDesc || 'Tablero Kanban con cotizaciones entrantes, pedidos en curso, visitas a empresas y seguimiento comercial.',
-        btnText: st?.hubCrmBtnText || 'Ir a Gestión / CRM',
+        btnText: st?.hubCrmBtnText || 'Ir a Gestión',
         btnId: 'btn-hub-crm',
         onClick: onOpenCRM,
         hoverBorderClass: 'hover:border-[#B9522F]',

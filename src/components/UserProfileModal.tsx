@@ -1644,7 +1644,7 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
                     {userSession.role === 'admin'
                       ? 'Super Admin'
                       : userSession.role === 'employee'
-                        ? (userSession.sellerRole === 'encargado' ? 'Encargado · Todos Locales' : 'Personal / CRM')
+                        ? (userSession.sellerRole === 'encargado' ? 'Encargado · Todos Locales' : 'Personal / Gestión')
                         : 'Cliente'}
                   </span>
                 </div>

@@ -147,11 +147,14 @@ export function resolveCalendarAccessScope(
       }));
 
   // Solo permite acceso global a otros locales si es Admin, Encargado General, Casa Central,
-  // o tiene asignado explícitamente crmScope === 'all' o sucursal "Todas" sin sucursal concreta.
+  // o un usuario personal SIN sucursal concreta asignada que tenga explícitamente crmScope === 'all'.
+  // Nunca otorga acceso global a cuentas de sucursal (`Suc. Maipú`, `Suc. Luján`) ni a usuarios de locales NO Casa Central.
   const hasExplicitGlobalScope =
-    userSession.crmScope === 'all' ||
-    matchedEmp?.crmScope === 'all' ||
-    (!lockedBranch && crmScope === 'all');
+    !isBranchPC &&
+    !lockedBranch &&
+    (userSession.crmScope === 'all' ||
+      matchedEmp?.crmScope === 'all' ||
+      crmScope === 'all');
 
   const canViewAllBranches =
     isAdmin || isEncargado || isHeadquarters || hasExplicitGlobalScope;
@@ -163,14 +166,27 @@ export function resolveCalendarAccessScope(
       userSession.crmScope === 'own_only' ||
       matchedEmp?.crmScope === 'own_only');
 
-  const viewerNamesSet = new Set<string>(viewerCtx.viewerNames);
+  const GENERIC_TOKENS = new Set([
+    'general',
+    'sistema',
+    'sin asignar',
+    'todos',
+    'todas',
+    'personal pampero',
+    'equipo pampero',
+    'vendedor',
+    'usuario',
+  ]);
+  const viewerNamesSet = new Set<string>(
+    viewerCtx.viewerNames.filter((nm) => nm && !GENERIC_TOKENS.has(nm))
+  );
   if (activeStaffUser) {
     const n = norm(activeStaffUser);
-    if (n) viewerNamesSet.add(n);
+    if (n && !GENERIC_TOKENS.has(n)) viewerNamesSet.add(n);
   }
   if (assignedSellerName) {
     const n = norm(assignedSellerName);
-    if (n) viewerNamesSet.add(n);
+    if (n && !GENERIC_TOKENS.has(n)) viewerNamesSet.add(n);
   }
 
   const allowedBranchOptions = canViewAllBranches
@@ -238,6 +254,16 @@ export function canViewCalendarCustomEvent(
   if (!ev) return false;
   if (scope.isAdmin) return true;
 
+  const evBranch = fixUtf8Encoding(String(ev.branch || '')).trim();
+  const evBranchIsAll = isAllBranchesToken(evBranch);
+
+  // Para locales NO Casa Central, bloquear siempre cualquier evento perteneciente a otro local concreto
+  if (!scope.canViewAllBranches && !evBranchIsAll) {
+    if (!scope.lockedBranch || !branchMatches(evBranch, scope.lockedBranch)) {
+      return false;
+    }
+  }
+
   const creatorName = norm(ev.createdBy);
   const creatorEmail = String(ev.createdByEmail || '').toLowerCase().trim();
   const isCreator =
@@ -259,12 +285,6 @@ export function canViewCalendarCustomEvent(
     return true;
   }
 
-  // Para locales NO Casa Central (ej. Maipú, Luján):
-  // - Nunca mostrar eventos/recordatorios cuya sucursal pertenezca a otro local (ej. Ciudad).
-  // - Los vencimientos de facturas sin sucursal concreta (`Todas`) quedan solo para Admin/Encargado/Casa Central.
-  const evBranch = fixUtf8Encoding(String(ev.branch || '')).trim();
-  const evBranchIsAll = isAllBranchesToken(evBranch);
-
   if (ev.visibilityType === 'branch') {
     if (!scope.lockedBranch || !evBranch || evBranchIsAll) return false;
     return branchMatches(evBranch, scope.lockedBranch);
@@ -272,7 +292,8 @@ export function canViewCalendarCustomEvent(
 
   // visibilityType === 'all' (incluye recordatorios automáticos REM-VIS, REM-ORD, REM-INV y manuales)
   if (evBranchIsAll) {
-    if (String(ev.id || '').startsWith('REM-INV-')) {
+    const evId = String(ev.id || '');
+    if (evId.startsWith('REM-')) {
       return false;
     }
     return true;

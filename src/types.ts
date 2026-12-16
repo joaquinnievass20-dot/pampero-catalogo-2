@@ -1023,6 +1023,8 @@ export interface CRMOrder {
   amountPaid?: number;
   paidAt?: string;
   paymentMethod?: string;
+  expectedPaymentMethod?: QuoteExpectedPaymentMethod;
+  expectedPaymentNotes?: string;
   linkedSalesInvoices?: Array<{
     batchId: string;
     comprobante: string;
@@ -1453,6 +1455,10 @@ export interface CRMTask {
   activationMonths?: number[]; // 1..12
   isActivated?: boolean;
   lastActivatedAt?: string;
+  archivedToHistory?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
+  restoredFromHistory?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -2244,6 +2250,17 @@ export interface PriceQuoteRevisionEntry {
   changes: PriceQuoteRevisionChange[];
 }
 
+export type QuoteExpectedPaymentMethod =
+  | 'a_definir'
+  | 'efectivo'
+  | 'transferencia'
+  | 'cheque_al_dia'
+  | 'cheque_diferido'
+  | 'tarjeta_debito'
+  | 'tarjeta_credito'
+  | 'cuenta_corriente'
+  | 'mixto';
+
 export interface PriceQuoteRecord {
   id: string;
   quoteNumber: string; // e.g. "000142"
@@ -2275,6 +2292,8 @@ export interface PriceQuoteRecord {
   items: PriceQuoteLineItem[];
   conditionsText: string;
   commercialAgreement?: string;
+  expectedPaymentMethod?: QuoteExpectedPaymentMethod;
+  expectedPaymentNotes?: string;
   status: PriceQuoteStatus;
   approvalRequestedAt?: string;
   approvalRequestedBy?: string;

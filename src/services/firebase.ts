@@ -1243,7 +1243,7 @@ export const deleteCRMOrder = async (
     totalEstimated: existingSnapshot?.totalEstimated ?? undefined,
     items: Array.isArray(existingSnapshot?.items) ? existingSnapshot?.items : undefined,
     deletedAt: new Date().toISOString(),
-    deletedReason: reason?.trim() || 'Eliminado o dado de baja desde Gestión CRM',
+    deletedReason: reason?.trim() || 'Eliminado o dado de baja desde Gestión',
     deletedBy: deletedBy?.trim() || 'Equipo Pampero',
   });
 
@@ -1266,9 +1266,9 @@ export const deleteCRMOrder = async (
       await deleteDoc(doc(firestoreDb, 'crm_orders', orderId));
       console.log('[FIREBASE] CRM Order Deleted from crm_orders:', orderId);
       recordAuditLog({
-        module: 'CRM / Kanban',
+        module: 'Gestión / Kanban',
         action: 'Eliminar Pedido',
-        details: `Pedido #${tombstone.orderNumber || orderId} (${tombstone.clientName}) eliminado del tablero CRM.`,
+        details: `Pedido #${tombstone.orderNumber || orderId} (${tombstone.clientName}) eliminado del tablero de Gestión.`,
         targetId: orderId,
       }).catch(() => {});
       return { success: true };
@@ -8636,18 +8636,18 @@ export const FULL_BACKUP_COLLECTIONS: Array<{
   { key: 'store_config', group: 'Catálogo & Tienda', label: 'Configuración, tema y textos' },
   { key: 'lookbook', group: 'Catálogo & Tienda', label: 'Lookbook' },
   { key: 'simulator_config', group: 'Catálogo & Tienda', label: 'Simulador uniformes' },
-  { key: 'crm_orders', group: 'CRM & Operaciones', label: 'Seguimiento pedidos' },
-  { key: 'crm_deleted_orders', group: 'CRM & Operaciones', label: 'Historial / cerrados pedidos' },
-  { key: 'crm_leads_visitas', group: 'CRM & Operaciones', label: 'Visitas comerciales' },
-  { key: 'crm_tareas', group: 'CRM & Operaciones', label: 'Tareas Kanban' },
-  { key: 'crm_calendar_events', group: 'CRM & Operaciones', label: 'Eventos calendario' },
-  { key: 'crm_pedidos_proveedor', group: 'CRM & Operaciones', label: 'Pedidos proveedor' },
-  { key: 'crm_order_shortages', group: 'CRM & Operaciones', label: 'Faltantes de stock' },
-  { key: 'crm_expenses', group: 'CRM & Operaciones', label: 'Gastos CRM' },
-  { key: 'crm_sales', group: 'CRM & Operaciones', label: 'Cierres CRM previos' },
-  { key: 'crm_contacts', group: 'CRM & Operaciones', label: 'Base contactos' },
-  { key: 'crm_sizing_campaigns', group: 'CRM & Operaciones', label: 'Campañas de talles' },
-  { key: 'crm_employee_sizes', group: 'CRM & Operaciones', label: 'Talles cargados' },
+  { key: 'crm_orders', group: 'Gestión & Operaciones', label: 'Seguimiento pedidos' },
+  { key: 'crm_deleted_orders', group: 'Gestión & Operaciones', label: 'Historial / cerrados pedidos' },
+  { key: 'crm_leads_visitas', group: 'Gestión & Operaciones', label: 'Visitas comerciales' },
+  { key: 'crm_tareas', group: 'Gestión & Operaciones', label: 'Tareas Kanban' },
+  { key: 'crm_calendar_events', group: 'Gestión & Operaciones', label: 'Eventos calendario' },
+  { key: 'crm_pedidos_proveedor', group: 'Gestión & Operaciones', label: 'Pedidos proveedor' },
+  { key: 'crm_order_shortages', group: 'Gestión & Operaciones', label: 'Faltantes de stock' },
+  { key: 'crm_expenses', group: 'Gestión & Operaciones', label: 'Gastos de Gestión' },
+  { key: 'crm_sales', group: 'Gestión & Operaciones', label: 'Cierres de Gestión previos' },
+  { key: 'crm_contacts', group: 'Gestión & Operaciones', label: 'Base contactos' },
+  { key: 'crm_sizing_campaigns', group: 'Gestión & Operaciones', label: 'Campañas de talles' },
+  { key: 'crm_employee_sizes', group: 'Gestión & Operaciones', label: 'Talles cargados' },
   { key: 'sales_batches', group: 'Módulo Venta', label: 'Lotes Base_General' },
   { key: 'sales_no_ventas', group: 'Módulo Venta', label: 'Base_No_Ventas' },
   { key: 'sales_cuenta_corriente', group: 'Módulo Venta', label: 'Cuenta_Corriente activa' },
@@ -8859,7 +8859,7 @@ export interface ResettableModuleGroup {
 export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
   {
     id: 'crm',
-    title: 'Gestión / CRM',
+    title: 'Gestión',
     subtitle: 'Pedidos, seguimiento Kanban, visitas, tareas, faltantes y curva de talles',
     datasets: [
       {
@@ -8897,8 +8897,8 @@ export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
       {
         id: 'crm_calendar',
         moduleId: 'crm',
-        label: 'Eventos de Calendario CRM',
-        description: 'Recordatorios y eventos agendados en CRM.',
+        label: 'Eventos de Calendario de Gestión',
+        description: 'Recordatorios y eventos agendados en Gestión.',
         collections: ['crm_calendar_events'],
         localStorageKeys: ['pampero_crm_calendar_events'],
       },
@@ -8914,7 +8914,7 @@ export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
         id: 'crm_shortages',
         moduleId: 'crm',
         label: 'Faltantes de Stock en Pedidos',
-        description: 'Pendientes de mercadería asociados a fichas CRM.',
+        description: 'Pendientes de mercadería asociados a fichas de Gestión.',
         collections: ['crm_order_shortages'],
         localStorageKeys: ['pampero_crm_order_shortages'],
       },
@@ -8929,8 +8929,8 @@ export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
       {
         id: 'crm_legacy',
         moduleId: 'crm',
-        label: 'Gastos y Cierres CRM Anteriores',
-        description: 'Registros históricos de cierres y gastos del CRM.',
+        label: 'Gastos y Cierres de Gestión Anteriores',
+        description: 'Registros históricos de cierres y gastos de Gestión.',
         collections: ['crm_expenses', 'crm_sales'],
         localStorageKeys: ['pampero_crm_expenses', 'pampero_crm_sales'],
       },

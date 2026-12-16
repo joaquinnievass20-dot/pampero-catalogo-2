@@ -419,7 +419,7 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
 
         <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>Tasa de Cierre a CRM</span>
+            <span>Tasa de Cierre a Gestión</span>
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
           </div>
           <p className="text-lg font-black text-emerald-400 tabular-nums mt-1">
@@ -465,7 +465,7 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
               Embudo de Cotizaciones (Funnel de Aprobación y Cierre)
             </h4>
             <p className="text-[11px] text-neutral-400">
-              Distribución por etapa desde Borrador hasta Pedido CRM
+              Distribución por etapa desde Borrador hasta Pedido en Gestión
             </p>
           </div>
           <div className="space-y-2.5">
@@ -504,7 +504,7 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
                 <span className="w-2.5 h-2.5 rounded-xs bg-[#FDB813] inline-block" /> Cotizado
               </span>
               <span className="flex items-center gap-1 text-neutral-300">
-                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> Ganado CRM
+                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> Ganado Gestión
               </span>
             </div>
           </div>

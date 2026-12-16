@@ -55,6 +55,8 @@ import { exportVisitsToExcel, importVisitsFromExcel } from '../../utils/kanbanEx
 import { normalizeLeadVisit } from '../../utils/crmNormalizers';
 import { CRMObservationsModal } from './CRMObservationsModal';
 import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
+import { HistoryFolderBrowser } from './HistoryFolderBrowser';
+import { buildDateBranchHistoryFolders } from '../../utils/historyFolders';
 import {
   matchesVisitFilters,
   VisitDelayFilter,
@@ -828,6 +830,13 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       return tb - ta;
     });
 
+  const historyVisitFolders = buildDateBranchHistoryFolders<LeadVisit>(historyFilteredVisits, {
+    configuredBranchNames,
+    getDateIso: (v) => v.archivedAt || v.date || v.updatedAt,
+    getBranch: (v) => v.branch,
+    getUnits: (v) => Number(v.estimatedUnits) || 0,
+  });
+
   const handleReactivateVisitFromHistory = async (visit: LeadVisit) => {
     const auth = await ensureBranchOperatorSession(
       userSession,
@@ -1164,13 +1173,16 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
         <div>
           <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Sucursal</label>
           <select
-            value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            disabled={crmScope === 'branch_only'}
-            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C] disabled:bg-neutral-100 disabled:text-neutral-500"
+            value={crmScope !== 'all' && assignedBranch ? assignedBranch : branchFilter}
+            onChange={(e) => {
+              if (crmScope !== 'all') return;
+              setBranchFilter(e.target.value);
+            }}
+            disabled={crmScope !== 'all'}
+            className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2.5 py-1.5 outline-none font-medium bg-white text-[#18231C] disabled:bg-neutral-100 disabled:text-neutral-500 disabled:cursor-not-allowed"
           >
-            <option value="todos">Todas las sucursales</option>
-            {configuredBranchNames.map((b) => (
+            {crmScope === 'all' && <option value="todos">Todas las sucursales</option>}
+            {(crmScope !== 'all' && assignedBranch ? [assignedBranch] : configuredBranchNames).map((b) => (
               <option key={b} value={b}>
                 {b}
               </option>
@@ -1180,24 +1192,22 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       </CompactFilterBar>
 
       {visitSubTab === 'history' ? (
-        <div className="bg-white border border-[#DCD4C9] rounded-xs shadow-2xs overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#DCD4C9] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
-                <Archive className="w-4 h-4 text-[#B9522F]" />
-                <span>Historial de Visitas Comerciales Convertidas ({historyFilteredVisits.length})</span>
-              </h4>
-              <p className="text-[11px] text-[#6F6860] mt-0.5">
-                Empresas que superaron la prospección y avanzaron en Seguimiento de Pedidos. Conservá su ficha para futuros contactos comerciales.
-              </p>
-            </div>
-          </div>
-
-          {historyFilteredVisits.length === 0 ? (
-            <div className="p-10 text-center text-xs text-[#6F6860]">
-              Todavía no hay visitas archivadas en el historial con los filtros actuales.
-            </div>
-          ) : (
+        <HistoryFolderBrowser<LeadVisit>
+          testId="visits-history-folders"
+          title="Historial de Visitas Comerciales"
+          subtitle="Explorá las visitas archivadas o convertidas primero por carpeta de fecha (mes y año) y luego por carpeta de local."
+          totalCount={historyFilteredVisits.length}
+          itemLabelSingular="visita"
+          itemLabelPlural="visitas"
+          topLevelKind="date"
+          subLevelKind="branch"
+          topLevelLabelPlural="períodos"
+          subLevelLabelPlural="locales"
+          folders={historyVisitFolders}
+          allItems={historyFilteredVisits}
+          emptyMessage="Todavía no hay visitas archivadas en el historial con los filtros actuales."
+          showUnitsSummary
+          renderItems={(items) => (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
@@ -1211,7 +1221,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECE5DC]">
-                  {historyFilteredVisits.map((v) => {
+                  {items.map((v) => {
                     const cleanPhone = String(v.phone || '').replace(/\D/g, '');
                     return (
                       <tr key={v.id} className="hover:bg-[#FAF8F5]">
@@ -1326,7 +1336,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
               </table>
             </div>
           )}
-        </div>
+        />
       ) : (
       /* Kanban Board with Dynamic Columns */
       <div className="flex-1 overflow-x-auto pb-4">

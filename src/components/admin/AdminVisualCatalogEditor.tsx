@@ -294,8 +294,8 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
     { key: 'order_tracking', label: '12. Estado de Pedido', icon: Package, targetView: 'quote' },
     { key: 'auth_modal', label: '13. Modal Login / Acceso', icon: Lock, targetView: 'login' },
     { key: 'hub_admin', label: '14. Hub Colaboradores / Admin', icon: Compass, targetView: 'hub' },
-    { key: 'crm_board', label: '15. Tablero & Cabecera CRM', icon: Kanban, targetView: 'crm' },
-    { key: 'crm_card', label: '16. Ficha de Pedido en CRM', icon: FileText, targetView: 'crm' },
+    { key: 'crm_board', label: '15. Tablero & Cabecera Gestión', icon: Kanban, targetView: 'crm' },
+    { key: 'crm_card', label: '16. Ficha de Pedido en Gestión', icon: FileText, targetView: 'crm' },
     { key: 'footer', label: '17. Pie de Página (Footer)', icon: MapPin, targetView: 'catalog' },
     { key: 'global_buttons', label: '18. Botones & Tipografía Global', icon: Palette, targetView: 'catalog' },
   ];
@@ -1176,13 +1176,13 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[10px] font-bold text-[#6F6860] uppercase block mb-0.5">Tarjeta CRM</label>
+                    <label className="text-[10px] font-bold text-[#6F6860] uppercase block mb-0.5">Tarjeta Gestión</label>
                     <input
                       type="text"
                       value={resolvedTexts.hubCrmCardText || ''}
                       onChange={(e) => updateSiteText('hubCrmCardText', e.target.value)}
                       className="w-full px-2 py-1 text-xs bg-white border border-[#DCD4C9] rounded-xs"
-                      placeholder="Gestión / CRM"
+                      placeholder="Gestión"
                     />
                   </div>
                   <div>
@@ -1204,13 +1204,13 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
           {activeSection === 'crm_board' && (
             <div className="space-y-4 animate-fadeIn">
               <ColorPickerRow
-                label="Fondo de la Cabecera CRM"
+                label="Fondo de la Cabecera Gestión"
                 value={localTheme.crmHeaderBgColor}
                 defaultValue="#18231C"
                 onChange={(c) => updateField('crmHeaderBgColor', c)}
               />
               <ColorPickerRow
-                label="Texto de la Cabecera CRM"
+                label="Texto de la Cabecera Gestión"
                 value={localTheme.crmHeaderTextColor}
                 defaultValue="#F5F2EC"
                 onChange={(c) => updateField('crmHeaderTextColor', c)}
@@ -1223,10 +1223,10 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
               />
               <div className="p-3 bg-[#FAF8F5] rounded-xs border border-[#DCD4C9] space-y-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#18231C] block">
-                  Textos de Cabecera y Pestañas CRM
+                  Textos de Cabecera y Pestañas Gestión
                 </span>
                 <div>
-                  <label className="text-[10px] font-bold text-[#6F6860] uppercase block mb-0.5">Título CRM</label>
+                  <label className="text-[10px] font-bold text-[#6F6860] uppercase block mb-0.5">Título Gestión</label>
                   <input
                     type="text"
                     value={resolvedTexts.crmTitle || ''}
@@ -1265,19 +1265,19 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
           {activeSection === 'crm_card' && (
             <div className="space-y-4 animate-fadeIn">
               <ColorPickerRow
-                label="Fondo de la Tarjeta de Pedido en CRM"
+                label="Fondo de la Tarjeta de Pedido en Gestión"
                 value={localTheme.crmCardBgColor}
                 defaultValue="#FFFFFF"
                 onChange={(c) => updateField('crmCardBgColor', c)}
               />
               <ColorPickerRow
-                label="Texto de la Tarjeta en CRM"
+                label="Texto de la Tarjeta en Gestión"
                 value={localTheme.crmCardTextColor}
                 defaultValue="#18231C"
                 onChange={(c) => updateField('crmCardTextColor', c)}
               />
               <ColorPickerRow
-                label="Borde de la Tarjeta en CRM"
+                label="Borde de la Tarjeta en Gestión"
                 value={localTheme.crmCardBorderColor}
                 defaultValue="#DCD4C9"
                 onChange={(c) => updateField('crmCardBorderColor', c)}
@@ -1425,7 +1425,7 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
                 { id: 'lookbook', label: 'Lookbook' },
                 { id: 'login', label: 'Login' },
                 { id: 'hub', label: 'Hub' },
-                { id: 'crm', label: 'CRM' },
+                { id: 'crm', label: 'Gestión' },
               ].map((v) => (
                 <button
                   key={v.id}
@@ -1991,7 +1991,7 @@ export const AdminVisualCatalogEditor: React.FC<AdminVisualCatalogEditorProps> =
                 className="p-5 bg-[#FAF8F5] space-y-4"
               >
                 <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: localTheme.cardBorderColor || '#DCD4C9' }}>
-                  <h3 className="font-black text-sm uppercase">CRM Gestión Comercial</h3>
+                  <h3 className="font-black text-sm uppercase">Gestión Comercial</h3>
                   <span className="text-xs font-bold text-emerald-700 font-mono">12 Órdenes Activas</span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">

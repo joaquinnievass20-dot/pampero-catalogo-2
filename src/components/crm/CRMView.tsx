@@ -19,6 +19,7 @@ import {
   PriceListItem,
   PriceQuoteRecord,
   PricingModuleConfig,
+  QuoteExpectedPaymentMethod,
 } from '../../types';
 import { 
   subscribeToCRMOrders, 
@@ -57,6 +58,8 @@ import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { formatDateTime } from '../../utils/dateUtils';
 import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
+import { HistoryFolderBrowser } from './HistoryFolderBrowser';
+import { buildDateBranchHistoryFolders } from '../../utils/historyFolders';
 import { 
   LayoutDashboard, 
   Filter, 
@@ -104,6 +107,7 @@ import {
   Archive,
   RotateCcw,
   BarChart3,
+  CreditCard,
 } from 'lucide-react';
 import { exportOrdersToExcel, importOrdersFromExcel } from '../../utils/kanbanExcelUtils';
 import {
@@ -136,10 +140,18 @@ import {
   OrderQuoteFilter,
 } from '../../utils/crmFilterHelpers';
 import {
+  savePriceQuote,
   subscribeToPriceListItems,
   subscribeToPriceQuotes,
   subscribeToPricingModuleConfig,
 } from '../../services/pricingFirebase';
+import {
+  EXPECTED_PAYMENT_METHOD_OPTIONS,
+  formatExpectedPaymentSummary,
+  getExpectedPaymentOption,
+  mapExpectedPaymentToCrmPaymentMethod,
+  normalizeExpectedPaymentMethod,
+} from '../../utils/paymentMethodHelpers';
 import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
 import {
   DashboardHubSectionKey,
@@ -416,16 +428,21 @@ export const CRMView: React.FC<CRMViewProps> = ({
     [userSession, currentEmployee, assignedBranch, configuredBranches]
   );
 
-  // CRM Visibility Scope: 'admin', 'encargado', 'all' o usuario de Casa Central ven tablero completo
+  // Visibilidad de Gestión: 'admin', 'encargado' o usuario de Casa Central ven tablero completo;
+  // las cuentas de sucursal NO Casa Central (Maipú, Luján) quedan estrictamente bloqueadas a su sucursal.
   const crmScope: 'all' | 'branch_only' | 'own_only' =
     userSession?.role === 'admin' ||
-    effectiveSellerRole === 'encargado' ||
-    (userSession as any)?.crmScope === 'all' ||
-    currentEmployee?.crmScope === 'all' ||
-    isAllBranchesUser ||
-    isHeadquartersUser
+    (!isCurrentBranchAccount && effectiveSellerRole === 'encargado') ||
+    isHeadquartersUser ||
+    (!isCurrentBranchAccount &&
+      isAllBranchesUser &&
+      ((userSession as any)?.crmScope === 'all' || currentEmployee?.crmScope === 'all' || isAllBranchesUser))
       ? 'all'
-      : ((userSession as any)?.crmScope || currentEmployee?.crmScope || 'branch_only');
+      : isCurrentBranchAccount
+        ? 'branch_only'
+        : ((userSession as any)?.crmScope === 'own_only' || currentEmployee?.crmScope === 'own_only'
+            ? 'own_only'
+            : 'branch_only');
 
   const assignedSellerName =
     (userSession as any)?.sellerName || currentEmployee?.sellerName || userSession?.clientData?.fullName || '';
@@ -714,11 +731,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
     }
     const amt = Math.max(0, Number(viewingOrder.amountPaid) || 0);
     const isPaidInit = amt > 0 || viewingOrder.paymentStatus === 'parcial' || viewingOrder.paymentStatus === 'total';
+    const linkedQ = findLinkedQuoteForOrder(viewingOrder, priceQuotes);
+    const expectedMapped = mapExpectedPaymentToCrmPaymentMethod(
+      viewingOrder.expectedPaymentMethod || linkedQ?.expectedPaymentMethod
+    );
     setQuickPaidChecked(isPaidInit);
     setQuickAmountPaid(amt > 0 ? String(amt) : '');
-    setQuickPaymentMethod(viewingOrder.paymentMethod || 'Transferencia');
+    setQuickPaymentMethod(viewingOrder.paymentMethod || expectedMapped || 'Transferencia');
     setQuickPaymentFeedback(null);
-  }, [viewingOrder?.id, viewingOrder?.amountPaid, viewingOrder?.paymentStatus, viewingOrder?.paymentMethod]);
+  }, [viewingOrder?.id, viewingOrder?.amountPaid, viewingOrder?.paymentStatus, viewingOrder?.paymentMethod, viewingOrder?.expectedPaymentMethod]);
   const [showShortagesModal, setShowShortagesModal] = useState(false);
   const [selectedOrderForDetail, setSelectedOrderForDetail] = useState<CRMOrder | null>(null);
   const [excelNotice, setExcelNotice] = useState<string | null>(null);
@@ -1832,6 +1853,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
     return { isApproved, hasInvoice, displayAmount, amountLabel, shortTag, billingLabel };
   };
 
+  const historyOrderFolders = buildDateBranchHistoryFolders<CRMOrder>(historyOrders, {
+    configuredBranchNames,
+    getDateIso: (ord) => ord.retiredAt || ord.archivedAt || ord.date || ord.updatedAt,
+    getBranch: (ord) => ord.branch,
+    getUnits: (ord) => Number(ord.totalUnits) || 0,
+    getAmount: (ord) => getOrderMoneyInfo(ord).displayAmount,
+  });
+
   const getOrderPaymentInfo = (ord: CRMOrder) => {
     const mi = getOrderMoneyInfo(ord);
     const refTotal = Math.max(0, Number(mi.displayAmount) || 0);
@@ -2728,24 +2757,23 @@ export const CRMView: React.FC<CRMViewProps> = ({
             )}
 
             {boardSubTab === 'history' ? (
-              <div className="bg-white border border-[#DCD4C9] rounded-xs shadow-2xs overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#DCD4C9] bg-[#FAF8F5] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
-                      <Archive className="w-4 h-4 text-[#B9522F]" />
-                      <span>Historial de Pedidos Retirados / Cerrados ({historyOrders.length})</span>
-                    </h4>
-                    <p className="text-[11px] text-[#6F6860] mt-0.5">
-                      Consultá pedidos ya entregados para saber cuándo compraron por última vez, re-contactar por WhatsApp o generar un nuevo pedido.
-                    </p>
-                  </div>
-                </div>
-
-                {historyOrders.length === 0 ? (
-                  <div className="p-10 text-center text-xs text-[#6F6860]">
-                    No hay pedidos cerrados o retirados en el historial con los filtros actuales.
-                  </div>
-                ) : (
+              <HistoryFolderBrowser<CRMOrder>
+                testId="orders-history-folders"
+                title="Historial de Pedidos Retirados / Cerrados"
+                subtitle="Explorá los seguimientos cerrados primero por carpeta de fecha (mes y año) y luego por carpeta de local."
+                totalCount={historyOrders.length}
+                itemLabelSingular="pedido"
+                itemLabelPlural="pedidos"
+                topLevelKind="date"
+                subLevelKind="branch"
+                topLevelLabelPlural="períodos"
+                subLevelLabelPlural="locales"
+                folders={historyOrderFolders}
+                allItems={historyOrders}
+                emptyMessage="No hay pedidos cerrados o retirados en el historial con los filtros actuales."
+                showUnitsSummary
+                showMoneySummary
+                renderItems={(items) => (
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs text-left">
                       <thead>
@@ -2759,7 +2787,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#ECE5DC]">
-                        {historyOrders.map((ord) => {
+                        {items.map((ord) => {
                           const moneyInfo = getOrderMoneyInfo(ord);
                           const retiredIso = ord.retiredAt || ord.archivedAt || ord.updatedAt;
                           const cleanPhone = String(ord.clientPhone || '').replace(/\D/g, '');
@@ -2872,7 +2900,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                     </table>
                   </div>
                 )}
-              </div>
+              />
             ) : (
             <>
             {/* Top Horizontal Scrollbar Controls for Kanban */}
@@ -3229,6 +3257,36 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                     </span>
                                   </div>
                                 )}
+
+                                {(() => {
+                                  const linkedQuoteForCard = findLinkedQuoteForOrder(order, priceQuotes);
+                                  const effPayMethod = normalizeExpectedPaymentMethod(
+                                    order.expectedPaymentMethod || linkedQuoteForCard?.expectedPaymentMethod
+                                  );
+                                  const effPayNotes = (
+                                    order.expectedPaymentNotes ||
+                                    linkedQuoteForCard?.expectedPaymentNotes ||
+                                    ''
+                                  ).trim();
+                                  if (effPayMethod === 'a_definir' && !effPayNotes) return null;
+                                  const payOpt = getExpectedPaymentOption(effPayMethod);
+                                  return (
+                                    <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                                      <span
+                                        title={`Medio de pago previsto: ${formatExpectedPaymentSummary(effPayMethod, effPayNotes)}`}
+                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 border rounded-xs text-[9px] font-bold uppercase ${payOpt.badgeClass}`}
+                                      >
+                                        <CreditCard className="w-2.5 h-2.5 shrink-0" />
+                                        <span>{payOpt.shortLabel}</span>
+                                        {effPayNotes && (
+                                          <span className="normal-case font-semibold opacity-80 truncate max-w-[120px]">
+                                            · {effPayNotes}
+                                          </span>
+                                        )}
+                                      </span>
+                                    </div>
+                                  );
+                                })()}
 
                                 {/* Prep tags solo activos en Producción (Etapa 3) */}
                                 {inPrepStage && effectivePrepTags.length > 0 && (
@@ -3757,9 +3815,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
                           >
                             <option value="Transferencia">Transferencia</option>
                             <option value="Efectivo">Efectivo</option>
+                            <option value="Cheque al día">Cheque al día</option>
+                            <option value="Cheque diferido">Cheque diferido</option>
                             <option value="Cheque">Cheque</option>
+                            <option value="Tarjeta de Débito">Tarjeta de Débito</option>
+                            <option value="Tarjeta de Crédito">Tarjeta de Crédito</option>
                             <option value="Tarjeta">Tarjeta</option>
                             <option value="Cuenta Corriente">Cuenta Corriente</option>
+                            <option value="Mixto">Mixto</option>
                             <option value="Otro">Otro</option>
                           </select>
                         </div>
@@ -3968,7 +4031,24 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
               {(() => {
                 const linkedQuote = findLinkedQuoteForOrder(viewingOrder, priceQuotes);
-                if (!linkedQuote) return null;
+                if (!linkedQuote) {
+                  const effPayMethod = normalizeExpectedPaymentMethod(viewingOrder.expectedPaymentMethod);
+                  const effPayNotes = (viewingOrder.expectedPaymentNotes || '').trim();
+                  if (effPayMethod === 'a_definir' && !effPayNotes) return null;
+                  const payOpt = getExpectedPaymentOption(effPayMethod);
+                  return (
+                    <div className={`p-2.5 rounded-xs border text-xs flex flex-wrap items-center justify-between gap-2 ${payOpt.panelClass}`}>
+                      <span className="inline-flex items-center gap-1.5 font-bold">
+                        <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                        <span>Medio de pago previsto:</span>
+                        <span>{formatExpectedPaymentSummary(effPayMethod, effPayNotes)}</span>
+                      </span>
+                      <span className="text-[10px] font-bold uppercase opacity-85">
+                        {payOpt.commercialHeadline}
+                      </span>
+                    </div>
+                  );
+                }
                 return (
                   <CompanyQuoteRevisionCard
                     order={viewingOrder}
@@ -4252,6 +4332,21 @@ export const CRMView: React.FC<CRMViewProps> = ({
             setOrders((prev) => [cleanUpdated, ...prev.filter((o) => o.id !== cleanUpdated.id)]);
             try {
               await saveCRMOrder(cleanUpdated);
+              const linkedQ = findLinkedQuoteForOrder(cleanUpdated, priceQuotes);
+              if (
+                linkedQ &&
+                ((cleanUpdated.expectedPaymentMethod || 'a_definir') !== (linkedQ.expectedPaymentMethod || 'a_definir') ||
+                  (cleanUpdated.expectedPaymentNotes || '').trim() !== (linkedQ.expectedPaymentNotes || '').trim())
+              ) {
+                const syncedQuote: PriceQuoteRecord = sanitizeObjectEncoding({
+                  ...linkedQ,
+                  expectedPaymentMethod: cleanUpdated.expectedPaymentMethod || 'a_definir',
+                  expectedPaymentNotes: (cleanUpdated.expectedPaymentNotes || '').trim(),
+                  updatedAt: new Date().toISOString(),
+                });
+                savePriceQuote(syncedQuote).catch(() => {});
+                setPriceQuotes((prev) => [syncedQuote, ...prev.filter((q) => q.id !== syncedQuote.id)]);
+              }
               await archiveOriginVisitOnOrderAdvance(cleanUpdated, resolvedCol);
               if (cleanUpdated.archivedToHistory && !updated.archivedToHistory) {
                 setExcelNotice(
@@ -4294,14 +4389,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
             const operatorLabel = (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser;
             setOrders((prev) => prev.filter((o) => o.id !== id));
             try {
-              await deleteCRMOrder(id, 'Eliminado desde Gestión CRM', ord, operatorLabel);
+              await deleteCRMOrder(id, 'Eliminado desde Gestión', ord, operatorLabel);
               recordAuditLog({
                 userEmail: userSession?.email || 'operador@pampero.com.ar',
                 userName: operatorLabel,
                 userRole: userSession?.role || 'employee',
-                module: 'CRM',
+                module: 'Gestión',
                 action: 'Eliminar',
-                details: `Eliminó pedido ${ord?.orderNumber || id} (${ord?.clientName || 'Cliente'}) del CRM`,
+                details: `Eliminó pedido ${ord?.orderNumber || id} (${ord?.clientName || 'Cliente'}) de Gestión`,
               });
             } catch (err) {
               console.error('Error al eliminar orden:', err);
@@ -4387,7 +4482,17 @@ const OrderDetailModal: React.FC<{
   const [amountPaid, setAmountPaid] = useState<string>(
     (Number(order.amountPaid) || 0) > 0 ? String(order.amountPaid) : ''
   );
-  const [paymentMethod, setPaymentMethod] = useState<string>(order.paymentMethod || 'Transferencia');
+  const [paymentMethod, setPaymentMethod] = useState<string>(
+    order.paymentMethod ||
+      mapExpectedPaymentToCrmPaymentMethod(order.expectedPaymentMethod) ||
+      'Transferencia'
+  );
+  const [expectedPaymentMethod, setExpectedPaymentMethod] = useState<QuoteExpectedPaymentMethod>(
+    normalizeExpectedPaymentMethod(order.expectedPaymentMethod)
+  );
+  const [expectedPaymentNotes, setExpectedPaymentNotes] = useState<string>(
+    order.expectedPaymentNotes || ''
+  );
   const [prepTags, setPrepTags] = useState<('en_taller' | 'en_bordados' | 'esperando_pedido')[]>(
     Array.isArray(order.prepTags) ? order.prepTags : []
   );
@@ -4541,6 +4646,8 @@ const OrderDetailModal: React.FC<{
       paymentStatus: nextPaymentStatus,
       paidAt: parsedAmountPaid > 0 ? (order.paidAt || new Date().toISOString()) : undefined,
       paymentMethod: parsedAmountPaid > 0 ? (paymentMethod || 'Transferencia') : undefined,
+      expectedPaymentMethod,
+      expectedPaymentNotes: expectedPaymentNotes.trim() || undefined,
       prepTags: isStage3Produccion ? prepTags : (Array.isArray(order.prepTags) ? order.prepTags : []),
       blockReason: blockReason.trim() || undefined,
       observations: cleanObs || undefined,
@@ -5217,9 +5324,14 @@ const OrderDetailModal: React.FC<{
                         >
                           <option value="Transferencia">Transferencia</option>
                           <option value="Efectivo">Efectivo</option>
+                          <option value="Cheque al día">Cheque al día</option>
+                          <option value="Cheque diferido">Cheque diferido</option>
                           <option value="Cheque">Cheque</option>
+                          <option value="Tarjeta de Débito">Tarjeta de Débito</option>
+                          <option value="Tarjeta de Crédito">Tarjeta de Crédito</option>
                           <option value="Tarjeta">Tarjeta</option>
                           <option value="Cuenta Corriente">Cuenta Corriente</option>
+                          <option value="Mixto">Mixto</option>
                           <option value="Otro">Otro</option>
                         </select>
                       </div>
@@ -5244,6 +5356,50 @@ const OrderDetailModal: React.FC<{
                     )}
                   </>
                 )}
+              </div>
+            );
+          })()}
+
+          {/* Medio de Pago Previsto (Análisis Comercial · Sincronizado con Cotizador) */}
+          {(() => {
+            const payOpt = getExpectedPaymentOption(expectedPaymentMethod);
+            return (
+              <div className={`p-3 border rounded-xs space-y-2 ${payOpt.panelClass}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5">
+                    <CreditCard className="w-3.5 h-3.5" />
+                    Medio de Pago Previsto por la Empresa
+                  </span>
+                  <span className="text-[10px] font-bold opacity-85">
+                    Sincronizado con Cotizador
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    value={expectedPaymentMethod}
+                    onChange={(e) => {
+                      const next = e.target.value as QuoteExpectedPaymentMethod;
+                      setExpectedPaymentMethod(next);
+                      const mapped = mapExpectedPaymentToCrmPaymentMethod(next);
+                      if (mapped && !isPaid) setPaymentMethod(mapped);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs font-bold border border-[#DCD4C9] rounded-xs bg-white text-[#18231C] outline-none"
+                  >
+                    {EXPECTED_PAYMENT_METHOD_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={expectedPaymentNotes}
+                    onChange={(e) => setExpectedPaymentNotes(e.target.value)}
+                    placeholder="Detalle / plazos / cuotas (opcional)"
+                    className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white text-[#18231C] outline-none"
+                  />
+                </div>
+                <p className="text-[10px] font-semibold opacity-90">{payOpt.commercialHeadline}</p>
               </div>
             );
           })()}
@@ -5367,7 +5523,7 @@ const OrderDetailModal: React.FC<{
             <button
               type="button"
               onClick={() => {
-                if (confirm('¿Eliminar este pedido del CRM?')) onDelete(order.id);
+                if (confirm('¿Eliminar este pedido de Gestión?')) onDelete(order.id);
               }}
               className="px-3 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 rounded-xs cursor-pointer"
             >
