@@ -7,29 +7,122 @@ export interface DynamicSizeCatalog {
   unique: string[];
 }
 
-// Localized Spanish scale used by Pampero (CH, M, G, MG, XG, etc.)
+// Localized Spanish scale used by Pampero (2MCH, MMCH, MCH, CH, M, G, MG, MMG, 2MG, 3MG, 4MG)
 export const DEFAULT_SIZES: DynamicSizeCatalog = {
-  letters: ['XCH', 'CH', 'M', 'G', 'MG', 'XG', 'XXG', '3XG', 'Especial'],
-  pants: ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60'],
-  shoes: ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48'],
+  letters: ['2MCH', 'MMCH', 'MCH', 'CH', 'M', 'G', 'MG', 'MMG', '2MG', '3MG', '4MG', 'Especial'],
+  pants: ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60', '62', '64', '66', '68'],
+  shoes: ['33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48'],
   unique: ['Talle Único', 'Ajustable', '35 Litros', 'Único'],
 };
 
-const STORAGE_KEY = 'pampero_custom_sizes_v2';
+const STORAGE_KEY = 'pampero_custom_sizes_v3';
+const LEGACY_STORAGE_KEY = 'pampero_custom_sizes_v2';
+
+function dedupeSizes(list: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  list.forEach((item) => {
+    const clean = String(item || '').trim();
+    if (!clean) return;
+    const key = clean.toUpperCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  });
+  return out;
+}
+
+/** Migra catálogos guardados de v2 para incluir 2MCH, MMCH, MCH (antes de CH) y 62, 64 sin borrar talles propios */
+export function migrateStoredSizes(parsed: Partial<DynamicSizeCatalog> | null | undefined): DynamicSizeCatalog {
+  if (!parsed || typeof parsed !== 'object') {
+    return {
+      letters: [...DEFAULT_SIZES.letters],
+      pants: [...DEFAULT_SIZES.pants],
+      shoes: [...DEFAULT_SIZES.shoes],
+      unique: [...DEFAULT_SIZES.unique],
+    };
+  }
+
+  let letters = Array.isArray(parsed.letters) && parsed.letters.length > 0
+    ? dedupeSizes(parsed.letters)
+    : [...DEFAULT_SIZES.letters];
+
+  // Si venía del esquema viejo sin 2MCH/MMCH/MCH, insertarlos antes de MCH o CH respetando el orden: 2MCH < MMCH < MCH
+  const upperLetters = letters.map((s) => s.toUpperCase());
+  const missingSmall: string[] = [];
+  if (!upperLetters.includes('2MCH')) missingSmall.push('2MCH');
+  if (!upperLetters.includes('MMCH')) missingSmall.push('MMCH');
+  if (!upperLetters.includes('MCH')) missingSmall.push('MCH');
+  if (missingSmall.length > 0) {
+    const mchIdx = letters.findIndex((s) => s.toUpperCase() === 'MCH');
+    const chIdx = letters.findIndex((s) => s.toUpperCase() === 'CH');
+    const insertAt = mchIdx >= 0 ? mchIdx : chIdx >= 0 ? chIdx : 0;
+    letters = dedupeSizes([
+      ...letters.slice(0, insertAt),
+      ...missingSmall,
+      ...letters.slice(insertAt),
+    ]);
+  }
+
+  let pants = Array.isArray(parsed.pants) && parsed.pants.length > 0
+    ? dedupeSizes(parsed.pants)
+    : [...DEFAULT_SIZES.pants];
+
+  // Si venía del esquema viejo que cortaba en 60, agregar 62 y 64 al final
+  const upperPants = pants.map((s) => s.toUpperCase());
+  if (upperPants.includes('60')) {
+    const additions = ['62', '64'].filter((n) => !upperPants.includes(n));
+    if (additions.length > 0) {
+      const idx60 = upperPants.indexOf('60');
+      pants = dedupeSizes([
+        ...pants.slice(0, idx60 + 1),
+        ...additions,
+        ...pants.slice(idx60 + 1),
+      ]);
+    }
+  }
+
+  const shoes = Array.isArray(parsed.shoes) && parsed.shoes.length > 0
+    ? dedupeSizes(parsed.shoes)
+    : [...DEFAULT_SIZES.shoes];
+  const unique = Array.isArray(parsed.unique) && parsed.unique.length > 0
+    ? dedupeSizes(parsed.unique)
+    : [...DEFAULT_SIZES.unique];
+
+  return { letters, pants, shoes, unique };
+}
 
 export function getStoredSizes(): DynamicSizeCatalog {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SIZES;
-    const parsed = JSON.parse(raw);
+    const rawV3 = localStorage.getItem(STORAGE_KEY);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3);
+      return {
+        letters: Array.isArray(parsed.letters) && parsed.letters.length > 0 ? parsed.letters : [...DEFAULT_SIZES.letters],
+        pants: Array.isArray(parsed.pants) && parsed.pants.length > 0 ? parsed.pants : [...DEFAULT_SIZES.pants],
+        shoes: Array.isArray(parsed.shoes) && parsed.shoes.length > 0 ? parsed.shoes : [...DEFAULT_SIZES.shoes],
+        unique: Array.isArray(parsed.unique) && parsed.unique.length > 0 ? parsed.unique : [...DEFAULT_SIZES.unique],
+      };
+    }
+    const rawV2 = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (rawV2) {
+      const migrated = migrateStoredSizes(JSON.parse(rawV2));
+      saveStoredSizes(migrated);
+      return migrated;
+    }
     return {
-      letters: Array.isArray(parsed.letters) && parsed.letters.length > 0 ? parsed.letters : DEFAULT_SIZES.letters,
-      pants: Array.isArray(parsed.pants) && parsed.pants.length > 0 ? parsed.pants : DEFAULT_SIZES.pants,
-      shoes: Array.isArray(parsed.shoes) && parsed.shoes.length > 0 ? parsed.shoes : DEFAULT_SIZES.shoes,
-      unique: Array.isArray(parsed.unique) && parsed.unique.length > 0 ? parsed.unique : DEFAULT_SIZES.unique,
+      letters: [...DEFAULT_SIZES.letters],
+      pants: [...DEFAULT_SIZES.pants],
+      shoes: [...DEFAULT_SIZES.shoes],
+      unique: [...DEFAULT_SIZES.unique],
     };
   } catch {
-    return DEFAULT_SIZES;
+    return {
+      letters: [...DEFAULT_SIZES.letters],
+      pants: [...DEFAULT_SIZES.pants],
+      shoes: [...DEFAULT_SIZES.shoes],
+      unique: [...DEFAULT_SIZES.unique],
+    };
   }
 }
 
@@ -42,17 +135,58 @@ export function saveStoredSizes(config: DynamicSizeCatalog): void {
 }
 
 export function resetToDefaultSizes(): DynamicSizeCatalog {
-  saveStoredSizes(DEFAULT_SIZES);
-  return DEFAULT_SIZES;
+  const fresh: DynamicSizeCatalog = {
+    letters: [...DEFAULT_SIZES.letters],
+    pants: [...DEFAULT_SIZES.pants],
+    shoes: [...DEFAULT_SIZES.shoes],
+    unique: [...DEFAULT_SIZES.unique],
+  };
+  saveStoredSizes(fresh);
+  return fresh;
 }
 
-export function addSizeToCatalog(group: keyof DynamicSizeCatalog, size: string): DynamicSizeCatalog {
+export function addSizeToCatalog(
+  group: keyof DynamicSizeCatalog,
+  size: string,
+  position: 'start' | 'end' | number = 'end'
+): DynamicSizeCatalog {
   const current = getStoredSizes();
   const trimmed = size.trim().toUpperCase();
-  if (!trimmed || current[group].includes(trimmed)) return current;
+  if (!trimmed) return current;
+  const filtered = current[group].filter((s) => s.trim().toUpperCase() !== trimmed);
+  let nextList: string[];
+  if (position === 'start') {
+    nextList = [trimmed, ...filtered];
+  } else if (position === 'end') {
+    nextList = [...filtered, trimmed];
+  } else {
+    const safeIdx = Math.max(0, Math.min(filtered.length, Math.floor(position)));
+    nextList = [...filtered.slice(0, safeIdx), trimmed, ...filtered.slice(safeIdx)];
+  }
   const updated = {
     ...current,
-    [group]: [...current[group], trimmed],
+    [group]: nextList,
+  };
+  saveStoredSizes(updated);
+  return updated;
+}
+
+export function moveSizeInCatalog(
+  group: keyof DynamicSizeCatalog,
+  index: number,
+  delta: -1 | 1
+): DynamicSizeCatalog {
+  const current = getStoredSizes();
+  const list = [...current[group]];
+  const target = index + delta;
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) {
+    return current;
+  }
+  const [moved] = list.splice(index, 1);
+  list.splice(target, 0, moved);
+  const updated = {
+    ...current,
+    [group]: list,
   };
   saveStoredSizes(updated);
   return updated;

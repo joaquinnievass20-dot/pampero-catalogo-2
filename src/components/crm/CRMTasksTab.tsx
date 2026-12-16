@@ -49,13 +49,16 @@ import {
   canCollaboratorModifyTask,
   getSelectedBranchResponsibles,
   getTaskRegisteredByBranchList,
-  getTodayLocalIsoDate,
   isBranchResponsibleName,
-  resolveBranchShiftCollaboratorsForDate,
   resolveDefaultTaskAssignees,
-  resolveFixedBranchShiftSnapshot,
   sanitizeTaskSecondaryCollaborators,
 } from '../../utils/taskResponsibles';
+import {
+  filterAssigneeOptionsForViewer,
+  filterVisibleTasksForUser,
+  getTaskVisibilityBadge,
+  resolveTaskViewerContext,
+} from '../../utils/taskVisibility';
 import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
 import {
   isTaskBlocked,
@@ -433,12 +436,42 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     return (assignedSellerName || activeStaffUser || 'Personal Pampero').trim();
   }, [assignedSellerName, activeStaffUser]);
 
-  const canFilterAnyBranch = Boolean(
-    userSession?.role === 'admin' ||
-      crmScope === 'all' ||
-      isHeadquartersUser ||
-      !assignedBranch ||
-      assignedBranch.toLowerCase() === 'todas'
+  const viewerContext = useMemo(
+    () =>
+      resolveTaskViewerContext({
+        userSession,
+        assignedBranch,
+        assignedSellerName: currentUserLabel,
+        crmScope,
+        employees,
+        registeredUsers,
+        staffAccounts: realStaffAccounts,
+        branches: configuredBranches,
+        configuredBranchNames,
+      }),
+    [
+      userSession,
+      assignedBranch,
+      currentUserLabel,
+      crmScope,
+      employees,
+      registeredUsers,
+      realStaffAccounts,
+      configuredBranches,
+      configuredBranchNames,
+    ]
+  );
+
+  const canFilterAnyBranch = viewerContext.canViewAllBranches;
+
+  const visibleAssigneeFilterOptions = useMemo(
+    () =>
+      filterAssigneeOptionsForViewer({
+        staffAccounts: realStaffAccounts,
+        configuredBranchNames,
+        viewerContext,
+      }),
+    [realStaffAccounts, configuredBranchNames, viewerContext]
   );
 
   // Filtros
@@ -485,11 +518,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     createdAt?: string;
   } | null>(null);
 
-  const liveViewingTask = useMemo(() => {
-    if (!viewingTask) return null;
-    return tasks.find((t) => t.id === viewingTask.id) || viewingTask;
-  }, [viewingTask, tasks]);
-
   // Form states
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [title, setTitle] = useState('');
@@ -498,8 +526,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [importance, setImportance] = useState<CRMTaskImportance>('media');
   const [assignedToList, setAssignedToList] = useState<string[]>([]);
   const [secondaryCollaborators, setSecondaryCollaborators] = useState<string[]>([]);
-  const [editingFixedShiftResponsibles, setEditingFixedShiftResponsibles] = useState<string[]>([]);
-  const [editingFixedShiftDate, setEditingFixedShiftDate] = useState<string>('');
   const [branch, setBranch] = useState(() =>
     assignedBranch && assignedBranch.toLowerCase() !== 'todas'
       ? resolveConfiguredBranch(assignedBranch, true)
@@ -539,45 +565,43 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     return columns[0]?.id || 'pendiente';
   };
 
-  // Visibilidad por rol + soporte multi-responsable
-  const roleScopedTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      if (userSession?.role === 'admin' || crmScope === 'all' || isHeadquartersUser) return true;
+  // Visibilidad estricta por rol, sucursal y Casa Central:
+  // - Tareas de Administradores -> SOLO Administradores
+  // - Tareas de Encargados -> SOLO Administradores y Encargados
+  // - Tareas de Sucursal / Operativas -> Admin, Encargados, Casa Central (todas las sucursales) y sucursal/personal asociado
+  const roleScopedTasks = useMemo(
+    () =>
+      filterVisibleTasksForUser(tasks, {
+        userSession,
+        assignedBranch,
+        assignedSellerName: currentUserLabel,
+        crmScope,
+        employees,
+        registeredUsers,
+        staffAccounts: realStaffAccounts,
+        branches: configuredBranches,
+        configuredBranchNames,
+      }),
+    [
+      tasks,
+      userSession,
+      assignedBranch,
+      currentUserLabel,
+      crmScope,
+      employees,
+      registeredUsers,
+      realStaffAccounts,
+      configuredBranches,
+      configuredBranchNames,
+    ]
+  );
 
-      const taskBranch = (t.branch || '').toLowerCase();
-      const myBranch = (assignedBranch || '').toLowerCase();
-      const targetBranchesMatch = Array.isArray(t.targetBranches) && myBranch
-        ? t.targetBranches.some((tb) => branchMatches(tb, assignedBranch))
-        : false;
-
-      if (isManager || hasControlPermission) {
-        if (!myBranch || myBranch === 'todas' || taskBranch === 'todas' || targetBranchesMatch) return true;
-        return branchMatches(t.branch, assignedBranch);
-      }
-
-      const myEmail = (userSession?.email || '').toLowerCase();
-      const myName = currentUserLabel.toLowerCase();
-      const taskAssignees = [
-        t.assignedTo || '',
-        ...(Array.isArray(t.assignedToList) ? t.assignedToList : []),
-        ...(Array.isArray(t.fixedBranchShiftResponsibles) ? t.fixedBranchShiftResponsibles : []),
-      ]
-        .join(' ')
-        .toLowerCase();
-
-      const isMine =
-        taskAssignees.includes(myName) ||
-        (t.createdBy || '').toLowerCase().includes(myName) ||
-        (myEmail &&
-          ((t.assignedToEmail || '').toLowerCase() === myEmail ||
-            (t.createdByEmail || '').toLowerCase() === myEmail));
-
-      if (crmScope === 'own_only') return isMine;
-
-      if (!myBranch || myBranch === 'todas' || taskBranch === 'todas' || targetBranchesMatch) return true;
-      return branchMatches(t.branch, assignedBranch) || isMine;
-    });
-  }, [tasks, userSession?.role, userSession?.email, isManager, hasControlPermission, assignedBranch, crmScope, isHeadquartersUser, currentUserLabel]);
+  const liveViewingTask = useMemo(() => {
+    if (!viewingTask) return null;
+    const found = roleScopedTasks.find((t) => t.id === viewingTask.id);
+    if (found) return found;
+    return tasks.some((t) => t.id === viewingTask.id) ? null : viewingTask;
+  }, [viewingTask, roleScopedTasks, tasks]);
 
   const scheduledFutureCount = useMemo(
     () => roleScopedTasks.filter((t) => !isTaskActiveForDate(t)).length,
@@ -610,17 +634,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         Array.isArray(t.assignedToList) && t.assignedToList.length > 0
           ? t.assignedToList
           : [t.assignedTo || 'Sin asignar'];
-      const fixedShiftList = Array.isArray(t.fixedBranchShiftResponsibles)
-        ? t.fixedBranchShiftResponsibles
-            .map((x) => fixUtf8Encoding(String(x || '').trim()))
-            .filter(Boolean)
-        : [];
       const secondaryList = getTaskRegisteredByBranchList(t);
       const nonBranchAssignees = rawAssignees
         .map((x) => fixUtf8Encoding(x || 'Sin asignar'))
         .filter((x) => !isBranchOrGenericAccountName(x, employees) && x.toLowerCase() !== 'sin asignar');
       const combinedIndividuals = Array.from(
-        new Set([...nonBranchAssignees, ...fixedShiftList, ...secondaryList])
+        new Set([...nonBranchAssignees, ...secondaryList])
       );
       const whoList =
         combinedIndividuals.length > 0
@@ -663,7 +682,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       const assignees = [
         t.assignedTo || '',
         ...(Array.isArray(t.assignedToList) ? t.assignedToList : []),
-        ...(Array.isArray(t.fixedBranchShiftResponsibles) ? t.fixedBranchShiftResponsibles : []),
         t.secondaryCollaborator || '',
         ...(Array.isArray(t.secondaryCollaborators) ? t.secondaryCollaborators : []),
       ].map((x) => x.toLowerCase());
@@ -762,8 +780,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     });
     setAssignedToList(defaultAssignees);
     setSecondaryCollaborators(isBranchPC && resolvedActiveOperator ? [resolvedActiveOperator] : []);
-    setEditingFixedShiftResponsibles([]);
-    setEditingFixedShiftDate('');
     setBranch(
       assignedBranch && assignedBranch.toLowerCase() !== 'todas'
         ? resolveConfiguredBranch(assignedBranch, true)
@@ -812,14 +828,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     );
     setAssignedToList(initialList);
     setSecondaryCollaborators(getTaskRegisteredByBranchList(task));
-    setEditingFixedShiftResponsibles(
-      Array.isArray(task.fixedBranchShiftResponsibles)
-        ? task.fixedBranchShiftResponsibles
-            .map((x) => fixUtf8Encoding(String(x || '').trim()))
-            .filter(Boolean)
-        : []
-    );
-    setEditingFixedShiftDate(task.fixedBranchShiftDate || '');
     setBranch(resolveConfiguredBranch(task.branch || assignedBranch || '', true));
     setTaskScope(task.taskScope || 'local');
     const hasMulti = Array.isArray(task.targetBranches) && task.targetBranches.length > 1;
@@ -867,55 +875,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       return next;
     });
   };
-
-  // Previsualización en vivo (antes de crear) o snapshot fijo (en edición) de los turnos diarios RRHH
-  const targetShiftDateStr =
-    scheduleType === 'specific_date' && activationDate
-      ? activationDate
-      : getTodayLocalIsoDate();
-
-  const selectedBranchResponsibles = useMemo(
-    () => getSelectedBranchResponsibles(assignedToList, configuredBranchNames),
-    [assignedToList, configuredBranchNames]
-  );
-
-  const isEditingSameBranchResponsibles = useMemo(() => {
-    if (!editingTask) return false;
-    const prevAssignees =
-      Array.isArray(editingTask.assignedToList) && editingTask.assignedToList.length > 0
-        ? editingTask.assignedToList
-        : [editingTask.assignedTo || ''];
-    const prevBranches = getSelectedBranchResponsibles(prevAssignees, configuredBranchNames);
-    return (
-      prevBranches.length > 0 &&
-      prevBranches.length === selectedBranchResponsibles.length &&
-      prevBranches.every((pb) => selectedBranchResponsibles.some((nb) => branchMatches(pb, nb))) &&
-      Array.isArray(editingTask.fixedBranchShiftResponsibles)
-    );
-  }, [editingTask, selectedBranchResponsibles, configuredBranchNames]);
-
-  const liveBranchShiftPreview = useMemo(() => {
-    if (selectedBranchResponsibles.length === 0) return null;
-    const allCollabPool = Array.from(new Set([...teamMembers, ...individualCollaborators]));
-    return resolveBranchShiftCollaboratorsForDate({
-      selectedAssignees: selectedBranchResponsibles,
-      configuredBranchNames,
-      branches: configuredBranches,
-      dateStr: targetShiftDateStr,
-      employees,
-      legajos,
-      allCollaborators: allCollabPool,
-    });
-  }, [
-    selectedBranchResponsibles,
-    configuredBranchNames,
-    configuredBranches,
-    targetShiftDateStr,
-    employees,
-    legajos,
-    teamMembers,
-    individualCollaborators,
-  ]);
 
   const handleAddAdvanceLogInline = async () => {
     const cleanNote = newAdvanceNote.trim();
@@ -998,7 +957,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   };
 
   const canUploadPhotosToTask = (task?: CRMTask | null): boolean => {
-    if (hasControlPermission) return true;
     if (!task) return true; // Al crear una tarea nueva
     return canCollaboratorModifyTask({
       task,
@@ -1007,6 +965,9 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       hasControlPermission,
       assignedBranch,
       configuredBranchNames,
+      employees,
+      registeredUsers,
+      branches: configuredBranches,
     });
   };
 
@@ -1163,10 +1124,13 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         hasControlPermission,
         assignedBranch,
         configuredBranchNames,
+        employees,
+        registeredUsers,
+        branches: configuredBranches,
       })
     ) {
       showPermissionAlert(
-        `Solo los responsables asignados (o el turno fijo de la sucursal) y administradores pueden modificar esta tarea.`
+        `Solo los responsables asignados y administradores pueden modificar esta tarea.`
       );
       return;
     }
@@ -1221,7 +1185,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       return;
     }
     const finalAssignees = [...assignedToList];
-    const allCollabPool = Array.from(new Set([...teamMembers, ...individualCollaborators]));
     const sanitizedSecondary = sanitizeTaskSecondaryCollaborators({
       isNewTask: !editingTask,
       isBranchPC,
@@ -1241,16 +1204,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
               resolvedBr,
             ]
           : finalAssignees;
-        const dupShiftSnap = resolveFixedBranchShiftSnapshot({
-          existingTask: null,
-          finalAssignees: dupAssignees,
-          configuredBranchNames,
-          branches: configuredBranches,
-          targetDateStr: targetShiftDateStr,
-          employees,
-          legajos,
-          allCollaborators: allCollabPool,
-        });
         const item: CRMTask = sanitizeObjectEncoding({
           id: `TSK-${Date.now().toString().slice(-6)}-${idx + 1}`,
           title: title.trim(),
@@ -1259,8 +1212,8 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           importance,
           assignedTo: dupAssignees[0],
           assignedToList: dupAssignees,
-          fixedBranchShiftResponsibles: dupShiftSnap.fixedBranchShiftResponsibles,
-          fixedBranchShiftDate: dupShiftSnap.fixedBranchShiftDate,
+          fixedBranchShiftResponsibles: undefined,
+          fixedBranchShiftDate: undefined,
           secondaryCollaborator: sanitizedSecondary.secondaryCollaborator,
           secondaryCollaborators: sanitizedSecondary.secondaryCollaborators,
           activityLog: appendTaskActivityEntry([], {
@@ -1351,17 +1304,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           )
         : basePct;
 
-    const fixedShiftSnap = resolveFixedBranchShiftSnapshot({
-      existingTask: editingTask,
-      finalAssignees,
-      configuredBranchNames,
-      branches: configuredBranches,
-      targetDateStr: targetShiftDateStr,
-      employees,
-      legajos,
-      allCollaborators: allCollabPool,
-    });
-
     const chosenColTitle = columns.find((c) => c.id === chosenCol)?.title || chosenCol;
     const prevColTitle = editingTask
       ? columns.find((c) => c.id === getEffectiveColumnId(editingTask))?.title || editingTask.columnId
@@ -1401,8 +1343,8 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       importance,
       assignedTo: finalAssignees[0],
       assignedToList: finalAssignees,
-      fixedBranchShiftResponsibles: fixedShiftSnap.fixedBranchShiftResponsibles,
-      fixedBranchShiftDate: fixedShiftSnap.fixedBranchShiftDate,
+      fixedBranchShiftResponsibles: undefined,
+      fixedBranchShiftDate: undefined,
       secondaryCollaborator: sanitizedSecondary.secondaryCollaborator,
       secondaryCollaborators: sanitizedSecondary.secondaryCollaborators,
       activityLog: nextActivityLog,
@@ -1487,10 +1429,13 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         hasControlPermission,
         assignedBranch,
         configuredBranchNames,
+        employees,
+        registeredUsers,
+        branches: configuredBranches,
       })
     ) {
       showPermissionAlert(
-        `Solo los responsables asignados (o el turno fijo de la sucursal) y administradores pueden actualizar el avance de esta tarea.`
+        `Solo los responsables asignados y administradores pueden actualizar el avance de esta tarea.`
       );
       return;
     }
@@ -1554,10 +1499,13 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
         hasControlPermission,
         assignedBranch,
         configuredBranchNames,
+        employees,
+        registeredUsers,
+        branches: configuredBranches,
       })
     ) {
       showPermissionAlert(
-        `Solo los responsables asignados (o el turno fijo de la sucursal) y administradores pueden mover esta tarea.`
+        `Solo los responsables asignados y administradores pueden mover esta tarea.`
       );
       return;
     }
@@ -1862,13 +1810,13 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
             onClearAll={clearAllTaskFilters}
             quickActions={
               <>
-                {isHeadquartersUser && (
+                {viewerContext.viewerIsHeadquarters && (
                   <span
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-xs bg-[#18231C] text-[#FDB813] text-[10px] font-black uppercase tracking-wider"
-                    title="Casa Central: acceso global con filtro libre por sucursal"
+                    title="Casa Central: visualiza las tareas operativas de todas las sucursales (las tareas de Administradores y Encargados son privadas)"
                   >
                     <Star className="w-3 h-3 fill-[#FDB813] text-[#FDB813]" />
-                    <span>Casa Central · Vista Global</span>
+                    <span>Casa Central · Todas las sucursales</span>
                   </span>
                 )}
                 {canFilterAnyBranch && (
@@ -1985,12 +1933,12 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                 className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
               >
                 <option value="todos">Todos los responsables</option>
-                {teamMembers.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
+                {visibleAssigneeFilterOptions.staffOptions.map((acc) => (
+                  <option key={acc.email || acc.name} value={acc.name}>
+                    {acc.name}
                   </option>
                 ))}
-                {configuredBranchNames.map((b) => (
+                {visibleAssigneeFilterOptions.branchOptions.map((b) => (
                   <option key={`br-${b}`} value={b}>
                     Sucursal: {b}
                   </option>
@@ -2190,12 +2138,56 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                               <span>{imp.shortLabel}</span>
                             </span>
 
-                            <span
-                              title={fixUtf8Encoding(task.branch || 'Maipú')}
-                              className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] text-[#6F6860] min-w-0 max-w-full truncate"
-                            >
-                              {formatCompactBranchLabel(fixUtf8Encoding(task.branch || 'Maipú'))}
-                            </span>
+                            {(() => {
+                              const visBadge = getTaskVisibilityBadge(task, {
+                                employees,
+                                registeredUsers,
+                                staffAccounts: realStaffAccounts,
+                                branches: configuredBranches,
+                                configuredBranchNames,
+                              });
+                              if (visBadge.tier === 'admin_only') {
+                                return (
+                                  <span
+                                    title={visBadge.description}
+                                    className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-[#18231C] border border-[#18231C] text-[#FDB813] inline-flex items-center gap-1 shrink-0"
+                                  >
+                                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Solo Admin</span>
+                                  </span>
+                                );
+                              }
+                              if (visBadge.tier === 'encargado_and_admin') {
+                                return (
+                                  <span
+                                    title={visBadge.description}
+                                    className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-emerald-950/10 border border-emerald-700/30 text-emerald-900 inline-flex items-center gap-1 shrink-0"
+                                  >
+                                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Admin y Enc.</span>
+                                  </span>
+                                );
+                              }
+                              if (visBadge.tier === 'personal_individual') {
+                                return (
+                                  <span
+                                    title={visBadge.description}
+                                    className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-sky-50 border border-sky-300 text-sky-900 inline-flex items-center gap-1 shrink-0"
+                                  >
+                                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Individual</span>
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span
+                                  title={fixUtf8Encoding(task.branch || 'Maipú')}
+                                  className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] text-[#6F6860] min-w-0 max-w-full truncate"
+                                >
+                                  {formatCompactBranchLabel(fixUtf8Encoding(task.branch || 'Maipú'))}
+                                </span>
+                              );
+                            })()}
                           </div>
 
                           {/* Line 2: Title, Description & Quiet Tags */}
@@ -2339,15 +2331,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                               <span className="text-[10px] font-bold text-[#18231C] truncate">
                                 {assignees.join(', ') || 'Sin asignar'}
                               </span>
-                              {Array.isArray(task.fixedBranchShiftResponsibles) &&
-                                task.fixedBranchShiftResponsibles.length > 0 && (
-                                  <span
-                                    className="text-[9px] font-bold text-amber-950 bg-amber-50 border border-amber-300 px-1.5 py-0.2 rounded-xs truncate"
-                                    title={`Turno fijo asignado al crear${task.fixedBranchShiftDate ? ` (${task.fixedBranchShiftDate.split('-').reverse().join('/')})` : ''}: ${task.fixedBranchShiftResponsibles.join(', ')}`}
-                                  >
-                                    Turno: {task.fixedBranchShiftResponsibles.join(', ')}
-                                  </span>
-                                )}
                               {getTaskRegisteredByBranchList(task).map((sec) => (
                                 <span
                                   key={sec}
@@ -2697,12 +2680,51 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
               {/* Múltiples Responsables (Sucursales por turno diario + Equipo individual) */}
               <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <label className="text-[11px] font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-[#B9522F]" />
-                    <span>Responsables Asignados ({assignedToList.length})</span>
-                  </label>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <label className="text-[11px] font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-[#B9522F]" />
+                      <span>Responsables Asignados ({assignedToList.length})</span>
+                    </label>
+                    {(() => {
+                      const previewVis = getTaskVisibilityBadge(
+                        {
+                          assignedTo: assignedToList[0] || '',
+                          assignedToList,
+                          branch,
+                          targetBranches: sendToMultiBranch ? selectedBranches : undefined,
+                          taskScope,
+                          createdBy: editingTask?.createdBy || currentUserLabel,
+                          createdByEmail: editingTask?.createdByEmail || userSession?.email,
+                        },
+                        {
+                          employees,
+                          registeredUsers,
+                          staffAccounts: realStaffAccounts,
+                          branches: configuredBranches,
+                          configuredBranchNames,
+                        }
+                      );
+                      return (
+                        <span
+                          title={previewVis.description}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
+                            previewVis.tier === 'admin_only'
+                              ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                              : previewVis.tier === 'encargado_and_admin'
+                              ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                              : previewVis.tier === 'personal_individual'
+                              ? 'bg-sky-50 text-sky-900 border-sky-300'
+                              : 'bg-white text-[#5C534A] border-[#DCD4C9]'
+                          }`}
+                        >
+                          <Lock className="w-2.5 h-2.5 shrink-0" />
+                          <span>Visibilidad: {previewVis.label}</span>
+                        </span>
+                      );
+                    })()}
+                  </div>
                   <span className="text-[10px] text-[#6F6860]">
-                    Podés elegir solo una sucursal (habilita al turno diario), personas o combinar ambos
+                    Admin: solo Admin · Encargados: Admin y Encargados · Individual: asignado, su sucursal y superiores · Sucursales: sucursal y superiores
                   </span>
                 </div>
 
@@ -2801,81 +2823,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                       ))}
                   </div>
                 </div>
-
-                {/* Panel informativo de responsables por turno diario (Variable antes de crear / FIJO una vez creada) */}
-                {selectedBranchResponsibles.length > 0 && (
-                  isEditingSameBranchResponsibles ? (
-                    <div className="p-2.5 rounded-xs bg-emerald-50/90 border border-emerald-300 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-950 flex items-center gap-1.5">
-                          <Lock className="w-3 h-3 text-emerald-700" />
-                          <span>
-                            Responsables del turno fijados al crear
-                            {editingFixedShiftDate
-                              ? ` (${editingFixedShiftDate.split('-').reverse().join('/')})`
-                              : ''}
-                          </span>
-                        </span>
-                        <span className="text-[10px] font-semibold text-emerald-800">
-                          Quedan fijos aunque luego roten los turnos
-                        </span>
-                      </div>
-                      {editingFixedShiftResponsibles.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {editingFixedShiftResponsibles.map((person) => (
-                            <span
-                              key={person}
-                              className="px-2 py-0.5 rounded-xs text-[10px] font-bold bg-emerald-800 text-white"
-                            >
-                              {person}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-[11px] text-emerald-900">
-                          Sin colaboradores cargados en el turno de esa fecha en RRHH (pueden operarla quienes trabajen en esa sucursal).
-                        </p>
-                      )}
-                    </div>
-                  ) : liveBranchShiftPreview && (
-                    <div className="p-2.5 rounded-xs bg-amber-50/90 border border-amber-300 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
-                          <CalendarClock className="w-3 h-3 text-amber-700" />
-                          <span>
-                            Turno diario RRHH ({liveBranchShiftPreview.dateStr.split('-').reverse().join('/')})
-                          </span>
-                        </span>
-                        <span className="text-[10px] font-semibold text-amber-900">
-                          Variable antes de crear · Quedará FIJO al guardar
-                        </span>
-                      </div>
-                      {liveBranchShiftPreview.resolvedShiftCollaborators.length > 0 ? (
-                        <div className="flex flex-wrap gap-1.5">
-                          {liveBranchShiftPreview.byBranch.map((entry) =>
-                            entry.collaborators.map((c) => (
-                              <span
-                                key={`${entry.branchName}-${c.name}`}
-                                className="px-2 py-0.5 rounded-xs text-[10px] font-bold bg-[#18231C] text-[#FDB813]"
-                                title={`${entry.branchName}${c.shiftLabel ? ` · ${c.shiftLabel}` : ''}`}
-                              >
-                                {c.name}
-                                {liveBranchShiftPreview.byBranch.length > 1
-                                  ? ` (${formatCompactBranchLabel(entry.branchName)})`
-                                  : ''}
-                              </span>
-                            ))
-                          )}
-                        </div>
-                      ) : (
-                        <p className="text-[11px] text-amber-950">
-                          No hay colaboradores asignados en el turno de RRHH para esa fecha en{' '}
-                          <strong>{liveBranchShiftPreview.selectedBranchNames.join(', ')}</strong>. Podrán modificarla los colaboradores de esa sucursal.
-                        </p>
-                      )}
-                    </div>
-                  )
-                )}
               </div>
 
               {/* Trazabilidad transparente: quiénes crearon, movieron o modificaron desde sucursal (inmutable) */}
@@ -3578,19 +3525,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                     <span className="font-bold text-[#18231C]">
                       {assignees.join(', ') || 'Sin asignar'}
                     </span>
-                    {Array.isArray(viewingTask.fixedBranchShiftResponsibles) &&
-                      viewingTask.fixedBranchShiftResponsibles.length > 0 && (
-                        <span className="block text-[11px] font-bold text-amber-900 mt-1">
-                          Turno diario fijo
-                          {viewingTask.fixedBranchShiftDate
-                            ? ` (${viewingTask.fixedBranchShiftDate.split('-').reverse().join('/')})`
-                            : ''}
-                          :{' '}
-                          {viewingTask.fixedBranchShiftResponsibles
-                            .map((s) => fixUtf8Encoding(s))
-                            .join(', ')}
-                        </span>
-                      )}
                     <span className="block text-[11px] text-[#6F6860] mt-1">
                       Creada por: <strong className="text-[#18231C]">{fixUtf8Encoding(viewingTask.createdBy || 'Sistema')}</strong>{' '}
                       ({formatDateTime(viewingTask.createdAt)})

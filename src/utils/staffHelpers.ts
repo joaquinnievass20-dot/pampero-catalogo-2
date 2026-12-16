@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { EmployeeAccount, RRHHEmployeeRecord, Seller, UserSession } from '../types';
-import { subscribeToFirestoreEmployees, subscribeToRRHHLegajos } from '../services/firebase';
+import { EmployeeAccount, RegisteredUser, RRHHEmployeeRecord, Seller, UserSession } from '../types';
+import {
+  subscribeToFirestoreEmployees,
+  subscribeToFirestoreUsers,
+  subscribeToRRHHLegajos,
+} from '../services/firebase';
 import { fixUtf8Encoding } from './encodingUtils';
+import {
+  collectRealStaffAccounts,
+  isBranchOrGenericAccountName,
+  RealStaffAccountOption,
+} from './teamAccountsRules';
 import {
   BRANCH_OPERATOR_TIMEOUT_STORAGE_KEY,
   DEFAULT_OPERATOR_IDLE_TIMEOUT_SECONDS,
@@ -255,16 +264,33 @@ export function getStoredLegajosSnapshot(): RRHHEmployeeRecord[] {
   }
 }
 
+export function getStoredRegisteredUsersSnapshot(): RegisteredUser[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem('pampero_registered_users');
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function collectIndividualCollaborators(
   employees: EmployeeAccount[] = [],
   legajos: RRHHEmployeeRecord[] = [],
-  sellers: Seller[] = []
+  _sellers: Seller[] = [],
+  registeredUsers: RegisteredUser[] = []
 ): string[] {
+  const realAccounts = collectRealStaffAccounts(employees, registeredUsers);
+  if (realAccounts.length > 0) {
+    return realAccounts.map((a) => a.name);
+  }
+
   const byNorm = new Map<string, string>();
   const addCandidate = (raw?: string) => {
     const clean = fixUtf8Encoding(String(raw || '')).trim();
     if (!clean) return;
-    if (isBranchAccountName(clean, employees)) return;
+    if (isBranchAccountName(clean, employees) || isBranchOrGenericAccountName(clean, employees)) return;
     const norm = normalizePersonKey(clean);
     if (!norm || norm === 'sin asignar' || norm === 'todas' || norm === 'todos') return;
     if (!byNorm.has(norm)) {
@@ -277,13 +303,6 @@ export function collectIndividualCollaborators(
     if (e.active === false) return;
     if (e.isBranchAccount) return;
     addCandidate(e.name);
-    if (e.sellerName && !isBranchAccountName(e.sellerName, employees)) {
-      addCandidate(e.sellerName);
-    }
-  });
-  sellers.forEach((s) => {
-    if (s.active === false) return;
-    addCandidate(s.name);
   });
 
   return Array.from(byNorm.values()).sort((a, b) =>
@@ -291,19 +310,52 @@ export function collectIndividualCollaborators(
   );
 }
 
+/**
+ * Suscripción en tiempo real a las cuentas personales activas (Administradores, Encargados y Empleados)
+ * unificadas desde Firestore ('empleados' y 'usuarios_registrados').
+ */
+export function useRealStaffAccounts(): {
+  staffAccounts: RealStaffAccountOption[];
+  employees: EmployeeAccount[];
+  registeredUsers: RegisteredUser[];
+} {
+  const [employees, setEmployees] = useState<EmployeeAccount[]>(getStoredEmployeesSnapshot);
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(
+    getStoredRegisteredUsersSnapshot
+  );
+
+  useEffect(() => {
+    const unsubEmp = subscribeToFirestoreEmployees((list) => {
+      if (Array.isArray(list)) {
+        setEmployees(list);
+      }
+    });
+    const unsubUsers = subscribeToFirestoreUsers((list) => {
+      if (Array.isArray(list)) {
+        setRegisteredUsers(list);
+      }
+    });
+    return () => {
+      unsubEmp();
+      unsubUsers();
+    };
+  }, []);
+
+  const staffAccounts = useMemo(
+    () => collectRealStaffAccounts(employees, registeredUsers),
+    [employees, registeredUsers]
+  );
+
+  return { staffAccounts, employees, registeredUsers };
+}
+
 export function useIndividualCollaborators(options?: { trackCountdown?: boolean }) {
   const trackCountdown = Boolean(options?.trackCountdown);
   const [employees, setEmployees] = useState<EmployeeAccount[]>(getStoredEmployeesSnapshot);
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(
+    getStoredRegisteredUsersSnapshot
+  );
   const [legajos, setLegajos] = useState<RRHHEmployeeRecord[]>(getStoredLegajosSnapshot);
-  const [sellers] = useState<Seller[]>(() => {
-    try {
-      const raw = localStorage.getItem('pampero_sellers');
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
   const [activeOperator, setOperatorState] = useState<string>(() =>
     isActivePcOperatorValid() ? getActivePcOperator() : ''
   );
@@ -315,6 +367,11 @@ export function useIndividualCollaborators(options?: { trackCountdown?: boolean 
     const unsubEmp = subscribeToFirestoreEmployees((list) => {
       if (Array.isArray(list)) {
         setEmployees(list);
+      }
+    });
+    const unsubUsers = subscribeToFirestoreUsers((list) => {
+      if (Array.isArray(list)) {
+        setRegisteredUsers(list);
       }
     });
     const unsubLeg = subscribeToRRHHLegajos((list) => {
@@ -350,6 +407,7 @@ export function useIndividualCollaborators(options?: { trackCountdown?: boolean 
 
     return () => {
       unsubEmp();
+      unsubUsers();
       unsubLeg();
       window.removeEventListener(OPERATOR_CHANGED_EVENT, syncOperatorState);
       window.removeEventListener(OPERATOR_EXPIRED_EVENT, syncOperatorState);
@@ -385,9 +443,14 @@ export function useIndividualCollaborators(options?: { trackCountdown?: boolean 
     return () => window.clearInterval(ticker);
   }, [trackCountdown, activeOperator]);
 
+  const staffAccounts = useMemo(
+    () => collectRealStaffAccounts(employees, registeredUsers),
+    [employees, registeredUsers]
+  );
+
   const collaborators = useMemo(
-    () => collectIndividualCollaborators(employees, legajos, sellers),
-    [employees, legajos, sellers]
+    () => collectIndividualCollaborators(employees, legajos, [], registeredUsers),
+    [employees, legajos, registeredUsers]
   );
 
   const updateActiveOperator = (name: string) => {
@@ -407,7 +470,9 @@ export function useIndividualCollaborators(options?: { trackCountdown?: boolean 
 
   return {
     collaborators,
+    staffAccounts,
     employees,
+    registeredUsers,
     legajos,
     activeOperator,
     remainingSeconds,

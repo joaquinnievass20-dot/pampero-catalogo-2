@@ -1,0 +1,34 @@
+[
+  {
+    "id": "coup-edemsa",
+    "code": "edemsa12026",
+    "description": "Descuento corporativo exclusivo EDEMSA - Mendoza",
+    "discountType": "percentage",
+    "discountValue": 15,
+    "expiresAt": "2026-12-31",
+    "assignedCompany": "EDEMSA",
+    "usageCount": 3,
+    "isActive": true
+  },
+  {
+    "id": "coup-pampero10",
+    "code": "PAMPERO2026",
+    "description": "Beneficio clientes registrados Pampero Mendoza",
+    "discountType": "percentage",
+    "discountValue": 10,
+    "expiresAt": "2026-12-31",
+    "usageCount": 12,
+    "isActive": true
+  },
+  {
+    "id": "coup-bono25k",
+    "code": "BONO25K",
+    "description": "Bono fijo $25.000 para pedidos mayores a $200.000",
+    "discountType": "fixed",
+    "discountValue": 25000,
+    "minOrderAmount": 200000,
+    "expiresAt": "2026-08-31",
+    "usageCount": 5,
+    "isActive": true
+  }
+]

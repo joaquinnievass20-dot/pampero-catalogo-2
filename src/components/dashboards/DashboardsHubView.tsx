@@ -84,6 +84,7 @@ import {
   branchMatches,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
+import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import {
   computeGrossMarginPct,
   DEFAULT_PRICING_MODULE_CONFIG,
@@ -208,7 +209,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [dashMonth, setDashMonth] = useState<string>(currentMonthStr);
   const [dashBranch, setDashBranch] = useState<string>('todas');
 
-  const { employees, activeOperator } = useIndividualCollaborators();
+  const { employees, registeredUsers, staffAccounts, activeOperator } = useIndividualCollaborators();
   const actorName = resolveActorDisplayName(userSession, activeOperator, employees);
 
   // Live data stores (only subscribed for permitted areas)
@@ -696,9 +697,26 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       (acc, o) => acc + (Number(o.totalEstimated) || 0),
       0
     );
-    const pendingTasksCount = tasks.filter(
-      (t) => t.status !== 'completado' && t.status !== 'cerrado'
-    ).length;
+    const visibleTasks = filterVisibleTasksForUser(tasks, {
+      userSession,
+      assignedBranch,
+      assignedSellerName: assignedSellerName || actorName,
+      crmScope: scope,
+      employees,
+      registeredUsers,
+      staffAccounts,
+      branches: liveBranches,
+    });
+
+    const pendingTasksCount = visibleTasks.filter((t) => {
+      const col = String(t.columnId || '').toLowerCase();
+      return (
+        col !== 'completada' &&
+        col !== 'completado' &&
+        col !== 'cerrado' &&
+        Number(t.progressPercent || 0) < 100
+      );
+    }).length;
 
     return {
       scope,
@@ -707,10 +725,21 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       allowedCrmTabs,
       activeOrdersCount: activeOrders.length,
       activeOrdersTotal,
+      visibleTasks,
       pendingTasksCount,
       visitsCount: visits.length,
     };
-  }, [userSession, liveBranches, orders, tasks, visits]);
+  }, [
+    userSession,
+    liveBranches,
+    orders,
+    tasks,
+    visits,
+    actorName,
+    employees,
+    registeredUsers,
+    staffAccounts,
+  ]);
 
   // Pricing / Cotizaciones quick snapshot for Executive Summary & sidebar badge
   const pricingSnapshot = useMemo(() => {
@@ -1858,7 +1887,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
             <CRMDarkDashboardTab
               orders={orders}
               visits={visits}
-              tasks={tasks}
+              tasks={crmScopeData.visibleTasks}
               shortages={shortages}
               supplierOrders={supplierOrders}
               visitColumns={visitColumns}

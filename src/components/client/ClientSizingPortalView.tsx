@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   ArrowLeft, 
   Shirt, 
@@ -18,6 +18,7 @@ import {
   saveEmployeeSizeEntry, 
   subscribeToEmployeeSizeEntries 
 } from '../../services/firebase';
+import { getStoredSizes } from '../../utils/sizeUtils';
 
 interface ClientSizingPortalViewProps {
   onBackToHome: () => void;
@@ -47,6 +48,17 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
     ''
   ).trim();
 
+  // Dynamic size options synced with Panel de Control (includes 2MCH, MMCH, MCH, 62, 64...)
+  const sizeCatalog = useMemo(() => getStoredSizes(), []);
+  const letterSizeOptions = useMemo(
+    () => sizeCatalog.letters.filter((s) => s.toLowerCase() !== 'especial'),
+    [sizeCatalog.letters]
+  );
+  const shirtSizeOptions = useMemo(() => {
+    const merged = [...sizeCatalog.pants, ...letterSizeOptions];
+    return Array.from(new Set(merged));
+  }, [sizeCatalog.pants, letterSizeOptions]);
+
   // Employee Entry Form
   const [empName, setEmpName] = useState('');
   const [empDni, setEmpDni] = useState('');
@@ -55,7 +67,7 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
   const [empShirt, setEmpShirt] = useState('42');
   const [empPants, setEmpPants] = useState('44');
   const [empFootwear, setEmpFootwear] = useState('42');
-  const [empJacket, setEmpJacket] = useState('L');
+  const [empJacket, setEmpJacket] = useState('G');
   const [empNotes, setEmpNotes] = useState('');
 
   useEffect(() => {
@@ -356,7 +368,7 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
                   onChange={(e) => setEmpShirt(e.target.value)}
                   className="w-full p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs outline-none font-bold text-[#B9522F]"
                 >
-                  {['38', '40', '42', '44', '46', '48', '50', '52', '54', 'S', 'M', 'L', 'XL', '2XL', '3XL'].map((s) => (
+                  {shirtSizeOptions.map((s) => (
                     <option key={s} value={s}>Talle {s}</option>
                   ))}
                 </select>
@@ -371,7 +383,7 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
                   onChange={(e) => setEmpPants(e.target.value)}
                   className="w-full p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs outline-none font-bold text-[#B9522F]"
                 >
-                  {['38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60'].map((s) => (
+                  {sizeCatalog.pants.map((s) => (
                     <option key={s} value={s}>Talle {s}</option>
                   ))}
                 </select>
@@ -386,7 +398,7 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
                   onChange={(e) => setEmpFootwear(e.target.value)}
                   className="w-full p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs outline-none font-bold text-[#B9522F]"
                 >
-                  {['36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '47', '48'].map((s) => (
+                  {sizeCatalog.shoes.map((s) => (
                     <option key={s} value={s}>N° {s}</option>
                   ))}
                 </select>
@@ -401,7 +413,7 @@ export const ClientSizingPortalView: React.FC<ClientSizingPortalViewProps> = ({
                   onChange={(e) => setEmpJacket(e.target.value)}
                   className="w-full p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs outline-none font-bold text-[#B9522F]"
                 >
-                  {['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'].map((s) => (
+                  {letterSizeOptions.map((s) => (
                     <option key={s} value={s}>Talle {s}</option>
                   ))}
                 </select>

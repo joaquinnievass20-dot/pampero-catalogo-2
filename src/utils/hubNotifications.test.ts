@@ -235,3 +235,104 @@ test('admin all mode shows routine items too and non-admin sees their own branch
   assert.ok(sellerRes.items.some((i) => i.id === 'hub-crm-new-ord-new'));
   assert.ok(!sellerRes.items.some((i) => i.id.includes('ord-arrived')));
 });
+
+test('Hub notifications strictly hide Admin and Encargado tasks from unauthorized roles', () => {
+  const employees = [
+    {
+      id: 'enc-1',
+      name: 'Carolina Gómez',
+      sellerName: 'Carolina Gómez',
+      email: 'carolina@pampero.com',
+      role: 'employee' as const,
+      sellerRole: 'encargado' as const,
+      branch: 'Pampero Maipú',
+      allowedTabs: ['crm'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      active: true,
+    },
+    {
+      id: 'emp-1',
+      name: 'Lucas Pérez',
+      sellerName: 'Lucas Pérez',
+      email: 'lucas@pampero.com',
+      role: 'employee' as const,
+      sellerRole: 'vendedor' as const,
+      branch: 'Pampero Maipú',
+      allowedTabs: ['crm'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      active: true,
+    },
+  ];
+
+  const privateTasks: CRMTask[] = [
+    {
+      id: 'task-admin-private',
+      title: 'Balance confidencial',
+      importance: 'alta',
+      columnId: 'pendiente',
+      dueDate: '2026-12-08',
+      branch: 'Pampero Maipú',
+      assignedTo: 'Joaquín Nievas',
+      assignedToList: ['Joaquín Nievas'],
+      createdBy: 'Joaquín Nievas',
+      createdByEmail: 'joaquinnievass20@gmail.com',
+      progressPercent: 0,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    },
+    {
+      id: 'task-encargado-private',
+      title: 'Planilla de encargados',
+      importance: 'alta',
+      columnId: 'pendiente',
+      dueDate: '2026-12-08',
+      branch: 'Pampero Maipú',
+      assignedTo: 'Carolina Gómez',
+      assignedToList: ['Carolina Gómez'],
+      createdBy: 'Carolina Gómez',
+      createdByEmail: 'carolina@pampero.com',
+      progressPercent: 0,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    },
+  ];
+
+  const encargadoSession: UserSession = {
+    id: 'enc-1',
+    name: 'Carolina Gómez',
+    email: 'carolina@pampero.com',
+    role: 'employee',
+    sellerRole: 'encargado',
+    branch: 'Pampero Maipú',
+  };
+
+  const base = {
+    activeOperator: null,
+    employees,
+    pendingWithdrawals: [],
+    pendingApprovalQuotes: [],
+    unreadChatThreads: [],
+    crmOrders: [],
+    crmTasks: privateTasks,
+    companyColumns: sampleColumns,
+    canSeeCRM: true,
+    canSeePricing: false,
+    isQuoteApprover: false,
+    adminManagementMode: 'all' as const,
+    staleDays: 4,
+    now,
+  };
+
+  const adminNotifs = buildHubNotifications({ ...base, userSession: adminSession });
+  assert.ok(adminNotifs.items.some((i) => i.id.includes('task-admin-private')));
+  assert.ok(adminNotifs.items.some((i) => i.id.includes('task-encargado-private')));
+
+  const encNotifs = buildHubNotifications({ ...base, userSession: encargadoSession });
+  assert.ok(!encNotifs.items.some((i) => i.id.includes('task-admin-private')));
+  assert.ok(encNotifs.items.some((i) => i.id.includes('task-encargado-private')));
+
+  const sellerNotifs = buildHubNotifications({ ...base, userSession: sellerSession });
+  assert.ok(!sellerNotifs.items.some((i) => i.id.includes('task-admin-private')));
+  assert.ok(!sellerNotifs.items.some((i) => i.id.includes('task-encargado-private')));
+});
+

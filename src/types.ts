@@ -1523,6 +1523,7 @@ export interface RRHHScheduleEntry {
   secondEndTime?: string; // HH:mm
   dailyHours?: number; // Override opcional de horas efectivas para ese día
   isOffDay?: boolean;
+  isCustom?: boolean; // True cuando se personalizó ese día desde el legajo/calendario (protegido frente a auto-sync de sucursales)
   note?: string;
 }
 
@@ -2308,6 +2309,25 @@ export interface PricingModuleAppearanceConfig {
   updatedAt?: string;
 }
 
+export type QuoteSizeMatrixGroupKey = Exclude<QuoteSizeMatrixType, 'none'>;
+
+export interface QuoteSizeMatricesConfig {
+  letters: string[];
+  pants: string[];
+  kids: string[];
+  footwear: string[];
+  gloves: string[];
+}
+
+export interface QuoteSheetHeaderConfig {
+  companyTitle: string;
+  addressesLine: string;
+  phonesLine: string;
+  emailLine: string;
+  sellerSignatureLabel?: string;
+  clientSignatureLabel?: string;
+}
+
 export interface PricingModuleConfig {
   usdRate: number; // e.g. 1500
   lista1Recargo: number; // e.g. 0.08
@@ -2323,6 +2343,8 @@ export interface PricingModuleConfig {
   hiddenColumns?: PriceListColumnKey[];
   columnLabels?: Partial<Record<PriceListColumnKey, string>>;
   syncPriceColumn?: SyncablePriceColumnKey;
+  quoteSizeMatrices?: QuoteSizeMatricesConfig;
+  quoteSheetHeader?: QuoteSheetHeaderConfig;
   appearance: PricingModuleAppearanceConfig;
   updatedAt?: string;
 }

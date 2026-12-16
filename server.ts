@@ -13,6 +13,11 @@ import {
 import { INITIAL_LOOKBOOK } from './src/data/initialLookbook';
 import { DEFAULT_COLOR_CODES } from './src/utils/colorUtils';
 import { INITIAL_CATEGORY_HIERARCHY } from './src/data/categories';
+import {
+  MAX_MEDIA_PROXY_BYTES,
+  isAllowedMediaContentType,
+  validateAllowedPamperoMediaUrl,
+} from './src/utils/mediaProxyAllowlist';
 
 function resolveServerPort(): number {
   const portFlagIdx = process.argv.indexOf('--port');
@@ -193,6 +198,46 @@ async function startServer() {
       updatedAt: catalogUpdatedAt,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Strict allowlisted proxy for Pampero Firebase Storage images/PDFs during Google Drive backup sync
+  app.get('/api/media-proxy', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const safeUrl = validateAllowedPamperoMediaUrl(rawUrl);
+    if (!safeUrl) {
+      return res.status(403).json({ error: 'URL de archivo no autorizada.' });
+    }
+    try {
+      const upstream = await fetch(safeUrl, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!upstream.ok) {
+        return res.status(upstream.status === 404 ? 404 : 502).json({
+          error: `No se pudo descargar el archivo (${upstream.status}).`,
+        });
+      }
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      if (!isAllowedMediaContentType(contentType)) {
+        return res.status(415).json({ error: 'Tipo de archivo no admitido.' });
+      }
+      const declaredLen = Number(upstream.headers.get('content-length') || '0');
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_MEDIA_PROXY_BYTES) {
+        return res.status(413).json({ error: 'Archivo demasiado grande.' });
+      }
+      const arrayBuffer = await upstream.arrayBuffer();
+      if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > MAX_MEDIA_PROXY_BYTES) {
+        return res.status(413).json({ error: 'Tamaño de archivo fuera de rango.' });
+      }
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', String(arrayBuffer.byteLength));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return res.status(200).send(Buffer.from(arrayBuffer));
+    } catch {
+      return res.status(502).json({ error: 'No se pudo obtener el archivo desde Firebase Storage.' });
+    }
   });
 
   // ==========================================
@@ -999,6 +1044,82 @@ async function startServer() {
       : null;
 
   if (process.env.NODE_ENV !== 'production') {
+    if (process.env.DISABLE_HMR === 'true') {
+      const noHmrViteClientModule = `
+const sheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    sheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+}
+const cspNonce =
+  typeof document !== 'undefined'
+    ? document.querySelector('meta[property=csp-nonce]')?.nonce
+    : undefined;
+let lastInsertedStyle;
+
+export function updateStyle(id, content) {
+  if (typeof document === 'undefined') return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    if (cspNonce) style.setAttribute('nonce', cspNonce);
+    if (!lastInsertedStyle) {
+      document.head.appendChild(style);
+      setTimeout(() => {
+        lastInsertedStyle = undefined;
+      }, 0);
+    } else {
+      lastInsertedStyle.insertAdjacentElement('afterend', style);
+    }
+    lastInsertedStyle = style;
+  } else {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style && style.parentNode) {
+    style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+
+export class ErrorOverlay {}
+`;
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.status(200).send(noHmrViteClientModule);
+      });
+    }
+
     app.use((req, res, next) => {
       if (viteServer) {
         return viteServer.middlewares(req, res, next);
@@ -1028,18 +1149,19 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     import('vite')
       .then(({ createServer: createViteServer }) =>
         createViteServer({
           server: {
             middlewareMode: true,
-            hmr: process.env.DISABLE_HMR === 'true' ? false : { server },
-            watch:
-              process.env.DISABLE_HMR === 'true'
-                ? null
-                : {
-                    ignored: ['**/data_storage/**', '**/.playwright-cli/**', '**/public/uploads/**'],
-                  },
+            hmr: disableHmr ? false : { server },
+            ws: disableHmr ? false : undefined,
+            watch: disableHmr
+              ? null
+              : {
+                  ignored: ['**/data_storage/**', '**/.playwright-cli/**', '**/public/uploads/**'],
+                },
           },
           appType: 'spa',
         })

@@ -16,6 +16,8 @@ import {
 } from '../../utils/salesHelpers';
 import { branchMatches } from '../../utils/rrhhBranches';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
+import { useRealStaffAccounts } from '../../utils/staffHelpers';
+import { resolveCanonicalSellerName } from '../../utils/teamAccountsRules';
 import {
   AlertTriangle,
   Building2,
@@ -68,6 +70,7 @@ export const CRMDarkDashboardTab: React.FC<CRMDarkDashboardTabProps> = ({
   const todayIso = getTodayIsoLocal();
 
   const [branchFilter, setBranchFilter] = useState<string>('todas');
+  const { staffAccounts } = useRealStaffAccounts();
 
   const scopedOrders = useMemo(
     () => orders.filter((o) => !o.deletedFromCRM && branchMatches(o.branch, branchFilter)),
@@ -277,7 +280,15 @@ export const CRMDarkDashboardTab: React.FC<CRMDarkDashboardTabProps> = ({
     const map = new Map<string, { visits: number; promoted: number; orders: number; ordersTotal: number }>();
 
     scopedVisits.forEach((v) => {
-      const sel = fixUtf8Encoding(v.seller || 'Sin asignar').trim();
+      const sel = resolveCanonicalSellerName(
+        fixUtf8Encoding(v.seller || ''),
+        staffAccounts,
+        {
+          fallback: 'Sin asignar',
+          configuredBranchNames: branchOptions,
+          includeBranchLabels: true,
+        }
+      );
       const cur = map.get(sel) || { visits: 0, promoted: 0, orders: 0, ordersTotal: 0 };
       cur.visits += 1;
       if (v.promotedOrderId || v.status === 'cerrada' || v.status === 'presupuesto_enviado') {
@@ -287,7 +298,15 @@ export const CRMDarkDashboardTab: React.FC<CRMDarkDashboardTabProps> = ({
     });
 
     scopedOrders.forEach((o) => {
-      const sel = fixUtf8Encoding(o.seller || 'Sin asignar').trim();
+      const sel = resolveCanonicalSellerName(
+        fixUtf8Encoding(o.seller || ''),
+        staffAccounts,
+        {
+          fallback: 'Sin asignar',
+          configuredBranchNames: branchOptions,
+          includeBranchLabels: true,
+        }
+      );
       const cur = map.get(sel) || { visits: 0, promoted: 0, orders: 0, ordersTotal: 0 };
       cur.orders += 1;
       cur.ordersTotal += Number(o.totalEstimated) || 0;
@@ -301,7 +320,7 @@ export const CRMDarkDashboardTab: React.FC<CRMDarkDashboardTabProps> = ({
         convPct: v.visits > 0 ? Math.min(100, (v.promoted / v.visits) * 100) : 0,
       }))
       .sort((a, b) => b.ordersTotal - a.ordersTotal);
-  }, [scopedVisits, scopedOrders]);
+  }, [scopedVisits, scopedOrders, staffAccounts, branchOptions]);
 
   return (
     <div

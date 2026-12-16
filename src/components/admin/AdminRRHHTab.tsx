@@ -24,6 +24,11 @@ import {
   resolveDayScheduleEntry,
   RRHHScheduleCalendar,
 } from '../rrhh/RRHHScheduleCalendar';
+import { LegajoWeeklyScheduleEditor } from '../rrhh/LegajoWeeklyScheduleEditor';
+import {
+  computeWeeklyScheduleSummary,
+  prepareLegajoForSave,
+} from '../../utils/rrhhLegajoSchedule';
 import {
   buildWeeklyScheduleFromBranch,
   calcScheduleEntryMinutes,
@@ -384,9 +389,10 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
     if (!editingLegajo || !editingLegajo.fullName.trim()) return;
     setSaving(true);
     try {
-      await saveRRHHLegajo(editingLegajo);
+      const normalizedToSave = prepareLegajoForSave(editingLegajo, configuredBranches);
+      await saveRRHHLegajo(normalizedToSave);
       triggerSaveNotice?.();
-      showToast(`Legajo y calendario actualizado para ${editingLegajo.fullName}`);
+      showToast(`Legajo y horarios actualizados para ${normalizedToSave.fullName}`);
       setEditingLegajo(null);
     } finally {
       setSaving(false);
@@ -505,13 +511,6 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
     setConfirmDeleteCheckInId(null);
     triggerSaveNotice?.();
     showToast('Registro de fichaje eliminado');
-  };
-
-  const handleToggleDay = (day: string) => {
-    if (!editingLegajo) return;
-    const current = editingLegajo.workDays || DEFAULT_WORK_DAYS;
-    const next = current.includes(day) ? current.filter((d) => d !== day) : [...current, day];
-    setEditingLegajo({ ...editingLegajo, workDays: next });
   };
 
   // --- Config / Custom Fields Management ---
@@ -1145,18 +1144,26 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               rec,
                               configuredBranches
                             );
+                            const weeklySum = computeWeeklyScheduleSummary(rec, configuredBranches);
                             return (
                               <>
                                 <div className="font-mono font-bold text-[#18231C] tabular-nums flex items-center gap-1 flex-wrap">
                                   <Clock className="w-3 h-3 text-[#B9522F] shrink-0" />
                                   <span>{schedSummary.rangeLabel}</span>
                                   <span className="px-1.5 py-0.2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-bold text-[#5C534A]">
-                                    {schedSummary.hoursLabel}/día
+                                    {weeklySum.totalHoursLabel}/sem
                                   </span>
                                 </div>
-                                <div className="text-[10px] text-[#6F6860] mt-0.5">
-                                  {(rec.workDays || DEFAULT_WORK_DAYS).join(', ')}
-                                  {schedSummary.isSplit ? ' · Horario cortado' : ''}
+                                <div className="text-[10px] text-[#6F6860] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                  <span>
+                                    {(rec.workDays || DEFAULT_WORK_DAYS).join(', ')}
+                                    {schedSummary.isSplit ? ' · Cortado' : ''}
+                                  </span>
+                                  {weeklySum.hasVariableDayHours && (
+                                    <span className="px-1.5 py-0.2 rounded-xs bg-amber-50 border border-amber-300 text-amber-900 font-bold">
+                                      Horarios por día
+                                    </span>
+                                  )}
                                 </div>
                               </>
                             );
@@ -2370,7 +2377,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       {/* Modal Editar Legajo y Calendario */}
       {editingLegajo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-fadeIn">
-          <div className="bg-white border border-[#DCD4C9] rounded-xs max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-white border border-[#DCD4C9] rounded-xs max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
             <div className="bg-[#18231C] px-5 py-3.5 flex items-center justify-between text-white">
               <div className="flex items-center gap-3">
                 <h4 className="font-bold text-sm uppercase tracking-wider text-[#FDB813]">
@@ -2765,32 +2772,11 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                           </div>
                         </div>
 
-                        <div>
-                          <label className="block font-semibold text-[#4A453F] mb-1.5">
-                            Días Laborales Habituales
-                          </label>
-                          <div className="flex flex-wrap gap-1.5">
-                            {ALL_WEEK_DAYS.map((day) => {
-                              const active = (editingLegajo.workDays || DEFAULT_WORK_DAYS).includes(
-                                day
-                              );
-                              return (
-                                <button
-                                  key={day}
-                                  type="button"
-                                  onClick={() => handleToggleDay(day)}
-                                  className={`px-2.5 py-1 rounded-xs border text-[11px] font-bold cursor-pointer transition-colors ${
-                                    active
-                                      ? 'bg-[#18231C] border-[#18231C] text-[#FDB813]'
-                                      : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
-                                  }`}
-                                >
-                                  {day}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
+                        <LegajoWeeklyScheduleEditor
+                          legajo={editingLegajo}
+                          branches={configuredBranches}
+                          onChange={(updated) => setEditingLegajo(updated)}
+                        />
                       </div>
                     );
                   })()}

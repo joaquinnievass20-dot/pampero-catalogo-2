@@ -11,6 +11,8 @@ export interface RealStaffAccountOption {
   branch?: string;
 }
 
+export type TeamAccountMember = RealStaffAccountOption;
+
 const ROLE_ORDER: Record<StaffAccountRoleLabel, number> = {
   Administrador: 0,
   Encargado: 1,
@@ -227,3 +229,303 @@ export function collectRealStaffAccounts(
     return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
   });
 }
+
+function cleanToken(token: string): string {
+  return token.replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Formatea una sucursal configurada (ej. "Pampero Luján de Cuyo") a etiqueta compacta
+ * para selectores/tablas comerciales ("Suc. Luján de Cuyo", "Suc. Ciudad", "Suc. Maipú").
+ */
+export function formatCompactBranchSellerLabel(branchName?: string): string {
+  const clean = fixUtf8Encoding(String(branchName || '')).trim();
+  const norm = normKey(clean);
+  if (!norm) return '';
+  if (norm.includes('lujan')) return 'Suc. Luján de Cuyo';
+  if (norm.includes('ciudad') || norm.includes('centro')) return 'Suc. Ciudad';
+  if (norm.includes('maipu')) return 'Suc. Maipú';
+  const stripped = clean
+    .replace(/^(pampero|suc\.?|sucursal|local|ventas|operador)\s+/i, '')
+    .trim();
+  return stripped ? `Suc. ${stripped}` : clean;
+}
+
+/**
+ * Si el texto corresponde a una cuenta de sucursal o cuenta genérica/legacy de sucursal
+ * (ej. "SUC. CIUDAD", "Operador Ciudad Mendoza", "Ventas Ciudad", "Ventas Luján",
+ * "Operador Luján de Cuyo", "Suc. Maipú"), lo unifica a su etiqueta canónica ("Suc. Ciudad",
+ * "Suc. Luján de Cuyo", "Suc. Maipú"). Si no es sucursal, devuelve null.
+ */
+export function resolveCanonicalBranchSellerLabel(
+  rawName?: string,
+  configuredBranchNames: string[] = []
+): string | null {
+  const norm = normKey(rawName);
+  if (!norm) return null;
+
+  const looksLikeBranch =
+    norm.startsWith('suc.') ||
+    norm.startsWith('suc ') ||
+    norm.startsWith('sucursal') ||
+    norm.startsWith('local ') ||
+    norm.startsWith('ventas ') ||
+    norm.startsWith('operador ') ||
+    norm.startsWith('caja ') ||
+    norm.startsWith('pampero ') ||
+    norm.includes('suc. ') ||
+    norm.includes('sucursal ') ||
+    norm.includes('ventas pampero') ||
+    norm.includes('ventas lujan') ||
+    norm.includes('ventas ciudad') ||
+    norm.includes('ventas maipu') ||
+    norm.includes('operador ciudad') ||
+    norm.includes('operador lujan') ||
+    norm.includes('operador maipu') ||
+    norm === 'ciudad' ||
+    norm === 'maipu' ||
+    norm === 'lujan' ||
+    norm === 'lujan de cuyo';
+
+  if (!looksLikeBranch) return null;
+
+  if (norm.includes('lujan')) return 'Suc. Luján de Cuyo';
+  if (norm.includes('ciudad') || norm.includes('centro')) return 'Suc. Ciudad';
+  if (norm.includes('maipu')) return 'Suc. Maipú';
+
+  for (const br of configuredBranchNames) {
+    const brNorm = normKey(br);
+    const brShort = normKey(br.replace(/^pampero\s+/i, ''));
+    if (brNorm && (norm === brNorm || (brShort && norm.includes(brShort)))) {
+      return formatCompactBranchSellerLabel(br);
+    }
+  }
+
+  return formatCompactBranchSellerLabel(rawName);
+}
+
+/**
+ * Resuelve un nombre de vendedor/colaborador proveniente de Dragonfish, Excel, ventas históricas,
+ * CRM o cotizaciones contra las cuentas personales reales y activas.
+ * Ejemplos:
+ * - "ROMINA G" -> "Romina Geminian"
+ * - "AGUSTIN ABATTE" / "AGUSTIN" / "Agustin" -> "Agustín Abatte"
+ * - "GUADALUPE" / "Guada" / "Guadalupe Gonzalez" -> "Guadalupe Gonzalez"
+ * - "Itatí" / "ITATI" -> "Itatí Diaz"
+ * - "LUZ" -> "Luz Bertolo"
+ * - "SUC. CIUDAD" / "Operador Ciudad Mendoza" / "Ventas Ciudad" -> "Suc. Ciudad" (si includeBranchLabels !== false)
+ */
+export function resolveCanonicalSellerName(
+  rawName: string | undefined,
+  staffAccounts: RealStaffAccountOption[] = [],
+  options?: {
+    fallback?: string;
+    configuredBranchNames?: string[];
+    includeBranchLabels?: boolean;
+  }
+): string {
+  const fallback = options?.fallback ?? '';
+  const includeBranchLabels = options?.includeBranchLabels !== false;
+  const clean = fixUtf8Encoding(String(rawName || '')).replace(/\s+/g, ' ').trim();
+  const norm = normKey(clean);
+
+  if (!norm || norm === '-' || norm === 'sin asignar' || norm === 'sin vendedor') {
+    return fallback;
+  }
+  if (norm === 'general') {
+    return 'General';
+  }
+
+  // 1. Cuentas de sucursal o legacy de sucursal ("Operador Ciudad Mendoza", "Ventas Luján", "SUC. CIUDAD")
+  const branchLabel = resolveCanonicalBranchSellerLabel(clean, options?.configuredBranchNames);
+  if (branchLabel) {
+    return includeBranchLabels ? branchLabel : fallback || 'General';
+  }
+  if (isBranchOrGenericAccountName(clean)) {
+    return fallback || 'General';
+  }
+
+  const activeStaff = (staffAccounts || []).filter((s) => s && s.name);
+  if (activeStaff.length === 0) {
+    return clean;
+  }
+
+  const staffIndexed = activeStaff.map((s) => {
+    const n = normKey(s.name);
+    const tokens = n.split(' ').map(cleanToken).filter(Boolean);
+    const emailNorm = String(s.email || '').toLowerCase().trim();
+    const emailLocal = emailNorm.includes('@') ? cleanToken(emailNorm.split('@')[0]) : '';
+    return {
+      name: s.name,
+      norm: n,
+      tokens,
+      emailNorm,
+      emailLocal,
+    };
+  });
+
+  // 2a. Coincidencia exacta por nombre completo o email (sin tildes ni mayúsculas)
+  const exactHit = staffIndexed.find(
+    (s) => s.norm === norm || (s.emailNorm && s.emailNorm === norm)
+  );
+  if (exactHit) return exactHit.name;
+
+  const rawTokens = norm.split(' ').map(cleanToken).filter(Boolean);
+  if (rawTokens.length === 0) return fallback || clean;
+
+  // 2b. Coincidencia por Nombre + Inicial/Prefijo de Apellido (ej. "ROMINA G" -> "Romina Geminian")
+  if (rawTokens.length >= 2) {
+    const [rawFirst, rawSecond] = rawTokens;
+    const twoTokenMatches = staffIndexed.filter((s) => {
+      if (s.tokens.length < 2) return false;
+      const [stFirst, ...stRest] = s.tokens;
+      const firstMatches =
+        stFirst === rawFirst ||
+        (rawFirst.length >= 4 && stFirst.startsWith(rawFirst)) ||
+        (stFirst.length >= 4 && rawFirst.startsWith(stFirst));
+      if (!firstMatches) return false;
+      return stRest.some(
+        (part) =>
+          part === rawSecond ||
+          (rawSecond.length >= 1 && part.startsWith(rawSecond)) ||
+          (part.length >= 2 && rawSecond.startsWith(part))
+      );
+    });
+    if (twoTokenMatches.length === 1) {
+      return twoTokenMatches[0].name;
+    }
+
+    // También soportar formato invertido "APELLIDO NOMBRE" (ej. "ABATTE AGUSTIN")
+    const reversedMatches = staffIndexed.filter((s) => {
+      if (s.tokens.length < 2) return false;
+      const [stFirst, ...stRest] = s.tokens;
+      return (
+        stRest.some((part) => part === rawFirst || (rawFirst.length >= 4 && part.startsWith(rawFirst))) &&
+        (stFirst === rawSecond || (rawSecond.length >= 3 && stFirst.startsWith(rawSecond)))
+      );
+    });
+    if (reversedMatches.length === 1) {
+      return reversedMatches[0].name;
+    }
+  }
+
+  // 2c. Coincidencia única por primer nombre exacto (ej. "AGUSTIN" -> "Agustín Abatte", sin confundir con "Agustina")
+  if (rawTokens.length === 1) {
+    const single = rawTokens[0];
+    const exactFirstMatches = staffIndexed.filter((s) => s.tokens[0] === single);
+    if (exactFirstMatches.length === 1) {
+      return exactFirstMatches[0].name;
+    }
+
+    // 2d. Coincidencia única por apodo/prefijo de nombre (ej. "Guada" -> "Guadalupe Gonzalez", "Romi" -> "Romina Geminian")
+    if (single.length >= 4) {
+      const prefixFirstMatches = staffIndexed.filter((s) => s.tokens[0]?.startsWith(single));
+      if (prefixFirstMatches.length === 1) {
+        return prefixFirstMatches[0].name;
+      }
+    }
+
+    // 2e. Coincidencia única por apellido exacto (ej. "ABATTE" -> "Agustín Abatte")
+    if (single.length >= 4) {
+      const exactLastMatches = staffIndexed.filter((s) =>
+        s.tokens.slice(1).some((part) => part === single)
+      );
+      if (exactLastMatches.length === 1) {
+        return exactLastMatches[0].name;
+      }
+    }
+
+    // 2f. Coincidencia por prefijo de email si es único
+    if (single.length >= 4) {
+      const emailMatches = staffIndexed.filter((s) => s.emailLocal === single);
+      if (emailMatches.length === 1) {
+        return emailMatches[0].name;
+      }
+    }
+  }
+
+  return clean;
+}
+
+/**
+ * Construye la lista limpia y sincronizada de opciones de vendedores para selectores/filtros:
+ * - Solo cuentas personales reales y activas (Admins, Encargados y Empleados).
+ * - Opcionalmente agrega las sucursales configuradas en formato canónico ("Suc. Ciudad",
+ *   "Suc. Luján de Cuyo", "Suc. Maipú").
+ * - NUNCA incluye cuentas fantasma ("Ventas Ciudad", "Operador Ciudad Mendoza", "Operador Luján de Cuyo", etc.)
+ *   ni apodos duplicados ("Guada", "Itatí", "Carolina").
+ */
+export function buildSyncedSellerFilterOptions(params: {
+  staffAccounts: RealStaffAccountOption[];
+  configuredBranchNames?: string[];
+  includeBranches?: boolean;
+}): string[] {
+  const { staffAccounts, configuredBranchNames = [], includeBranches = true } = params;
+  const seen = new Set<string>();
+  const personal: string[] = [];
+
+  (staffAccounts || []).forEach((s) => {
+    const clean = fixUtf8Encoding(String(s?.name || '')).trim();
+    const k = normKey(clean);
+    if (!k || seen.has(k)) return;
+    if (isBranchOrGenericAccountName(clean)) return;
+    seen.add(k);
+    personal.push(clean);
+  });
+
+  personal.sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+
+  if (!includeBranches) {
+    return personal;
+  }
+
+  const branchSource =
+    configuredBranchNames.length > 0
+      ? configuredBranchNames
+      : ['Pampero Ciudad de Mendoza', 'Pampero Luján de Cuyo', 'Pampero Maipú'];
+
+  const branchLabels: string[] = [];
+  branchSource.forEach((b) => {
+    const label = formatCompactBranchSellerLabel(b);
+    const k = normKey(label);
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      branchLabels.push(label);
+    }
+  });
+  branchLabels.sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+
+  return [...personal, ...branchLabels];
+}
+
+/**
+ * Compara un vendedor guardado en un registro (ej. "AGUSTIN", "Guada", "SUC. CIUDAD",
+ * "Ventas Luján") contra el vendedor seleccionado en un filtro sincronizado
+ * (ej. "Agustín Abatte", "Guadalupe Gonzalez", "Suc. Ciudad", "Suc. Luján de Cuyo").
+ */
+export function sellerMatchesFilter(
+  rawSeller: string | undefined,
+  selectedFilter: string,
+  staffAccounts: RealStaffAccountOption[],
+  configuredBranchNames: string[] = []
+): boolean {
+  const filterNorm = normKey(selectedFilter);
+  if (!filterNorm || filterNorm === 'todos' || filterNorm === 'todas') return true;
+
+  const canonicalRow = resolveCanonicalSellerName(rawSeller, staffAccounts, {
+    fallback: '',
+    configuredBranchNames,
+    includeBranchLabels: true,
+  });
+  const canonicalFilter = resolveCanonicalSellerName(selectedFilter, staffAccounts, {
+    fallback: selectedFilter,
+    configuredBranchNames,
+    includeBranchLabels: true,
+  });
+
+  const rowKey = normKey(canonicalRow);
+  const targetKey = normKey(canonicalFilter);
+  if (!rowKey || !targetKey) return false;
+  return rowKey === targetKey;
+}
+

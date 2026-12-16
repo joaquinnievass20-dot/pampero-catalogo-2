@@ -5,6 +5,7 @@ import {
   CRMTask,
   LeadVisit,
   SupplierOrder,
+  UserSession,
 } from '../../types';
 import { KanbanColumnConfig } from '../../services/firebase';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
@@ -12,6 +13,7 @@ import { branchMatches } from '../../utils/rrhhBranches';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import { normalizeCRMDateValue } from '../../utils/crmNormalizers';
 import { isBranchAccountName, useIndividualCollaborators } from '../../utils/staffHelpers';
+import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import {
   AlertTriangle,
   Archive,
@@ -29,6 +31,7 @@ import {
 } from 'lucide-react';
 
 interface CRMOverviewTabProps {
+  userSession?: UserSession | null;
   orders: CRMOrder[];
   visits: LeadVisit[];
   tasks: CRMTask[];
@@ -67,6 +70,7 @@ function formatMonthLabel(ym: string): string {
 }
 
 export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
+  userSession,
   orders,
   visits,
   tasks,
@@ -83,8 +87,38 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
   onNavigateTab,
   onSelectOrder,
 }) => {
-  const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
-  const { employees } = useIndividualCollaborators();
+  const {
+    branches: configuredBranches,
+    branchNames: configuredBranchNames,
+    resolveBranch: resolveConfiguredBranch,
+  } = useConfiguredBranches();
+  const { employees, registeredUsers, staffAccounts } = useIndividualCollaborators();
+
+  const visibleTasks = useMemo(() => {
+    if (!userSession) return tasks;
+    return filterVisibleTasksForUser(tasks, {
+      userSession,
+      assignedBranch,
+      assignedSellerName,
+      crmScope,
+      employees,
+      registeredUsers,
+      staffAccounts,
+      branches: configuredBranches,
+      configuredBranchNames,
+    });
+  }, [
+    tasks,
+    userSession,
+    assignedBranch,
+    assignedSellerName,
+    crmScope,
+    employees,
+    registeredUsers,
+    staffAccounts,
+    configuredBranches,
+    configuredBranchNames,
+  ]);
 
   const [branchFilter, setBranchFilter] = useState<string>(() => {
     if (crmScope !== 'all' && assignedBranch && assignedBranch.toLowerCase() !== 'todas') {
@@ -118,12 +152,12 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
       const m = parseDateMonthKey(o.date || o.createdAt);
       if (m) set.add(m);
     });
-    tasks.forEach((t) => {
+    visibleTasks.forEach((t) => {
       const m = parseDateMonthKey(t.dueDate || t.createdAt);
       if (m) set.add(m);
     });
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [visits, orders, tasks]);
+  }, [visits, orders, visibleTasks]);
 
   const matchesDateRange = (raw?: string): boolean => {
     if (monthFilter === 'todos' && !fromDate && !toDate) return true;
@@ -198,12 +232,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
   }, [orders, crmScope, assignedBranch, assignedSellerName, branchFilter, monthFilter, fromDate, toDate]);
 
   const filteredTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      if (crmScope === 'branch_only' && assignedBranch) {
-        const tb = (t.branch || '').toLowerCase();
-        const isTargetBranch = Array.isArray(t.targetBranches) && t.targetBranches.some((b) => branchMatches(b, assignedBranch));
-        if (tb !== 'todas' && !branchMatches(t.branch, assignedBranch) && !isTargetBranch) return false;
-      }
+    return visibleTasks.filter((t) => {
       if (branchFilter !== 'todos') {
         const tb = (t.branch || '').toLowerCase();
         const isTargetBranch = Array.isArray(t.targetBranches) && t.targetBranches.some((b) => branchMatches(b, branchFilter));
@@ -212,7 +241,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
       if (!matchesDateRange(t.dueDate || t.createdAt)) return false;
       return true;
     });
-  }, [tasks, crmScope, assignedBranch, branchFilter, monthFilter, fromDate, toDate]);
+  }, [visibleTasks, branchFilter, monthFilter, fromDate, toDate]);
 
   const lastTaskColId = taskColumns[taskColumns.length - 1]?.id || 'completada';
   const lastOrderColId = companyColumns[companyColumns.length - 1]?.id || 'entregado';
@@ -473,7 +502,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
       entry.orders += 1;
       entry.ordersAmount += Number(o.totalInvoiced) > 0 ? Number(o.totalInvoiced) : Number(o.totalEstimated) || 0;
     });
-    tasks.forEach((t) => {
+    visibleTasks.forEach((t) => {
       if (branchFilter !== 'todos') {
         const tb = (t.branch || '').toLowerCase();
         if (tb !== 'todas' && !branchMatches(t.branch, branchFilter)) return;
@@ -484,7 +513,7 @@ export const CRMOverviewTab: React.FC<CRMOverviewTabProps> = ({
     });
 
     return Array.from(map.values()).sort((a, b) => b.month.localeCompare(a.month)).slice(0, 8);
-  }, [visits, orders, tasks, branchFilter]);
+  }, [visits, orders, visibleTasks, branchFilter]);
 
   const totalOrdersAmount = useMemo(
     () =>

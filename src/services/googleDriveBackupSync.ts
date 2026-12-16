@@ -7,6 +7,7 @@ import {
   buildTabularBackupSheets,
   extractBackupMediaAssets,
 } from '../utils/backupExportEngine';
+import { validateAllowedPamperoMediaUrl } from '../utils/mediaProxyAllowlist';
 
 export class GoogleWorkspaceAuthExpiredError extends Error {
   constructor(message = 'La sesión de Google Drive venció. Volvé a conectar tu cuenta para continuar.') {
@@ -237,17 +238,37 @@ function dataUrlToBlob(dataUrl: string, fallbackMime: string): Blob | null {
   }
 }
 
+async function fetchValidBlob(url: string, init?: RequestInit): Promise<Blob | null> {
+  try {
+    const res = await fetch(url, init);
+    if (!res.ok) return null;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    // Never mistake an SPA HTML fallback page for an image or PDF
+    if (ct.includes('text/html') || ct.includes('application/json')) return null;
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) return null;
+    return blob;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveAssetBlob(asset: BackupMediaAsset): Promise<Blob | null> {
   if (asset.isDataUrl) {
     return dataUrlToBlob(asset.sourceUrl, asset.mimeType);
   }
-  try {
-    const res = await fetch(asset.sourceUrl, { mode: 'cors' });
-    if (!res.ok) return null;
-    return await res.blob();
-  } catch {
-    return null;
+
+  // Firebase Storage buckets without custom CORS headers block direct browser fetches;
+  // route Pampero Storage URLs through our allowlisted same-origin /api/media-proxy first.
+  const isPamperoStorageUrl = Boolean(validateAllowedPamperoMediaUrl(asset.sourceUrl));
+  if (isPamperoStorageUrl) {
+    const proxied = await fetchValidBlob(
+      `/api/media-proxy?url=${encodeURIComponent(asset.sourceUrl)}`
+    );
+    if (proxied) return proxied;
   }
+
+  return fetchValidBlob(asset.sourceUrl, { mode: 'cors' });
 }
 
 function escapeSheetTitleForA1(title: string): string {
@@ -681,44 +702,60 @@ export async function syncFullBackupToGoogleDrive(params: {
         existingNamesByFolder.set(folderKey, existingNames);
       }
 
-      for (let i = 0; i < assets.length; i++) {
-        const asset = assets[i];
-        const pct = 80 + Math.round(((i + 1) / assets.length) * 18);
+      const pendingAssets: BackupMediaAsset[] = [];
+      for (const asset of assets) {
         const existingNames = existingNamesByFolder.get(asset.folder);
         if (existingNames?.has(asset.fileName.toLowerCase())) {
           mediaAlreadyExisted++;
-          continue;
+        } else {
+          pendingAssets.push(asset);
         }
+      }
 
-        const targetFolderId = subfolderIdMap.get(asset.folder);
-        if (!targetFolderId) continue;
+      const UPLOAD_CONCURRENCY = 3;
+      let processedNew = 0;
 
-        onProgress?.({
-          stage: 'Fotos y Archivos',
-          detail: `Subiendo archivo nuevo (${i + 1}/${assets.length}): ${asset.fileName}...`,
-          percent: pct,
-        });
+      for (let start = 0; start < pendingAssets.length; start += UPLOAD_CONCURRENCY) {
+        const batch = pendingAssets.slice(start, start + UPLOAD_CONCURRENCY);
+        await Promise.all(
+          batch.map(async (asset) => {
+            const targetFolderId = subfolderIdMap.get(asset.folder);
+            if (!targetFolderId) return;
 
-        const blob = await resolveAssetBlob(asset);
-        if (!blob) {
-          mediaSkippedCors++;
-          continue;
-        }
+            const blob = await resolveAssetBlob(asset);
+            processedNew++;
+            const pct =
+              80 +
+              Math.round(
+                ((mediaAlreadyExisted + processedNew) / Math.max(assets.length, 1)) * 18
+              );
+            onProgress?.({
+              stage: 'Fotos y Archivos',
+              detail: `Respaldando foto/archivo (${processedNew}/${pendingAssets.length}): ${asset.fileName}...`,
+              percent: pct,
+            });
 
-        try {
-          await uploadBlobToDrive(
-            accessToken,
-            asset.fileName,
-            asset.mimeType || blob.type || 'application/octet-stream',
-            targetFolderId,
-            blob
-          );
-          mediaUploaded++;
-          existingNames?.add(asset.fileName.toLowerCase());
-        } catch (err) {
-          if (err instanceof GoogleWorkspaceAuthExpiredError) throw err;
-          mediaSkippedCors++;
-        }
+            if (!blob) {
+              mediaSkippedCors++;
+              return;
+            }
+
+            try {
+              await uploadBlobToDrive(
+                accessToken,
+                asset.fileName,
+                asset.mimeType || blob.type || 'application/octet-stream',
+                targetFolderId,
+                blob
+              );
+              mediaUploaded++;
+              existingNamesByFolder.get(asset.folder)?.add(asset.fileName.toLowerCase());
+            } catch (err) {
+              if (err instanceof GoogleWorkspaceAuthExpiredError) throw err;
+              mediaSkippedCors++;
+            }
+          })
+        );
       }
     }
   }

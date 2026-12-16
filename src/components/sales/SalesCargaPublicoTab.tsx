@@ -64,6 +64,10 @@ import {
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import {
+  collectRealStaffAccounts,
+  resolveCanonicalSellerName,
+} from '../../utils/teamAccountsRules';
+import {
   AlertTriangle,
   Banknote,
   Bell,
@@ -108,8 +112,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   cashWithdrawals = [],
 }) => {
   const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
-  const { collaborators, employees, activeOperator } = useIndividualCollaborators();
-  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
+  const { collaborators, employees, activeOperator, staffAccounts: hookStaffAccounts, registeredUsers: hookRegisteredUsers } =
+    useIndividualCollaborators();
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(hookRegisteredUsers);
 
   useEffect(() => {
     const unsubUsers = subscribeToFirestoreUsers((list) => {
@@ -117,6 +122,27 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     });
     return () => unsubUsers();
   }, []);
+
+  const realStaffAccounts = useMemo(
+    () =>
+      hookStaffAccounts.length > 0
+        ? hookStaffAccounts
+        : collectRealStaffAccounts(employees, registeredUsers),
+    [hookStaffAccounts, employees, registeredUsers]
+  );
+
+  const [selectedLocal, setSelectedLocal] = useState<string>('');
+  const [vendedor, setVendedor] = useState<string>('General');
+
+  const resolveDragonfishSeller = useMemo(
+    () => (rawSeller: string) =>
+      resolveCanonicalSellerName(rawSeller, realStaffAccounts, {
+        fallback: vendedor || 'General',
+        configuredBranchNames: branchDisplayNames,
+        includeBranchLabels: false,
+      }),
+    [realStaffAccounts, vendedor, branchDisplayNames]
+  );
   const defaultLocal = useMemo(() => {
     if (branchNames.length > 0) return normalizeSalesLocal(branchNames[0]);
     return 'CIUDAD';
@@ -128,8 +154,6 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     return Array.from(set);
   }, [branchNames]);
 
-  const [selectedLocal, setSelectedLocal] = useState<string>('');
-  const [vendedor, setVendedor] = useState<string>('General');
   const [fallbackDate, setFallbackDate] = useState<string>(getTodayIsoLocal());
   const [rawPaste, setRawPaste] = useState<string>('');
   const [uploadedMatrix, setUploadedMatrix] = useState<unknown[][] | null>(null);
@@ -189,8 +213,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       fallbackDateIso: fallbackDate || getTodayIsoLocal(),
       productDict: productDict.byCode,
       parserConfig,
+      resolveSellerName: resolveDragonfishSeller,
     });
-  }, [activeMatrix, selectedLocal, defaultLocal, vendedor, fallbackDate, productDict, parserConfig]);
+  }, [activeMatrix, selectedLocal, defaultLocal, vendedor, fallbackDate, productDict, parserConfig, resolveDragonfishSeller]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -217,6 +242,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         fallbackDateIso: fallbackDate,
         productDict: productDict.byCode,
         parserConfig,
+        resolveSellerName: resolveDragonfishSeller,
       });
       if (!selectedLocal && parsedDetect.detectedBranches.length > 0) {
         const hit = parsedDetect.detectedBranches[0];
@@ -257,6 +283,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       fallbackDateIso: fallbackDate || getTodayIsoLocal(),
       productDict: productDict.byCode,
       parserConfig,
+      resolveSellerName: resolveDragonfishSeller,
     });
 
     if (parsed.rows.length === 0) {
@@ -915,7 +942,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
 
             <div>
               <label className="block text-[10px] font-black uppercase tracking-wider text-[#6F6860] mb-1">
-                Vendedor (opcional · por defecto General)
+                Vendedor respaldo (si el reporte no trae Nombre)
               </label>
               <input
                 type="text"
@@ -1078,6 +1105,12 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               {previewResult.diagnostics.skippedVueltoLines > 0 && (
                 <span>· {previewResult.diagnostics.skippedVueltoLines} líneas de <strong>VUELTO</strong> ignoradas</span>
               )}
+              {previewResult.diagnostics.detectedVendedorColumn && (
+                <span className="text-emerald-700 font-bold">
+                  · 👤 Vendedor detectado automáticamente en {previewResult.diagnostics.detectedSellersCount}{' '}
+                  comprobantes (sincronizado con cuentas personales)
+                </span>
+              )}
               {previewResult.diagnostics.unrecognizedPaymentLines.length > 0 && (
                 <span className="text-red-700 font-bold">
                   · ⚠️ {previewResult.diagnostics.unrecognizedPaymentLines.length} líneas de pago sin regla conocida (revisar en Panel de Control &gt; Módulo Venta)
@@ -1124,6 +1157,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                     <th className="py-1.5 px-2">Fecha</th>
                     <th className="py-1.5 px-2">Hora</th>
                     <th className="py-1.5 px-2">Comprobante</th>
+                    <th className="py-1.5 px-2">Vendedor</th>
                     <th className="py-1.5 px-2">Cliente</th>
                     <th className="py-1.5 px-2">Código</th>
                     <th className="py-1.5 px-2">Detalle</th>
@@ -1137,6 +1171,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                       <td className="py-1 px-2 whitespace-nowrap">{r.fecha}</td>
                       <td className="py-1 px-2 font-mono">{r.hora || '-'}</td>
                       <td className="py-1 px-2 font-mono font-semibold">{r.factura}</td>
+                      <td className="py-1 px-2 font-semibold text-[#18231C] truncate max-w-[140px]">
+                        {r.vendedor || 'General'}
+                      </td>
                       <td className="py-1 px-2 truncate max-w-[140px]">{r.cliente}</td>
                       <td className="py-1 px-2 font-mono">{r.codigo}</td>
                       <td className="py-1 px-2 truncate max-w-[200px]">{r.detalle}</td>

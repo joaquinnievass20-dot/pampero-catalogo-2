@@ -1,9 +1,11 @@
 import { jsPDF } from 'jspdf';
-import { PriceQuoteRecord } from '../types';
+import { PriceQuoteRecord, PricingModuleConfig } from '../types';
 import {
+  buildExcelQuoteSizeRows,
   DEFAULT_QUOTE_CONDITIONS,
-  EXCEL_QUOTE_SIZE_ROWS,
-  mapQuoteLineSizesTo17Cols,
+  ExcelQuoteSizeGrid,
+  mapQuoteLineSizesToCols,
+  resolveQuoteSheetHeader,
 } from './pricingEngine';
 import { formatCompactBranchLabel } from './rrhhBranches';
 import {
@@ -98,13 +100,13 @@ function drawQuoteTableHeader(
   colWidths: number[],
   sizeX0: number,
   sizeColW: number,
-  hdrRowH: number
+  hdrRowH: number,
+  sizeGrid: ExcelQuoteSizeGrid
 ): number {
-  const topSizeRows = [
-    EXCEL_QUOTE_SIZE_ROWS.row1,
-    EXCEL_QUOTE_SIZE_ROWS.row2,
-    EXCEL_QUOTE_SIZE_ROWS.row3,
-  ];
+  const topSizeRows = [sizeGrid.row1, sizeGrid.row2, sizeGrid.row3];
+  const topSizeFontPt = sizeGrid.colCount >= 21 ? 4.4 : sizeGrid.colCount >= 19 ? 4.8 : 5.4;
+  const row4SizeFontPt = sizeGrid.colCount >= 21 ? 4.1 : sizeGrid.colCount >= 19 ? 4.5 : 5.1;
+
   topSizeRows.forEach((rowArr, rIdx) => {
     const ry = tableTopY + rIdx * hdrRowH;
     rowArr.forEach((lbl, cIdx) => {
@@ -116,7 +118,7 @@ function drawQuoteTableHeader(
       doc.rect(cxCell, ry, sizeColW, hdrRowH, 'FD');
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(5.4);
+      doc.setFontSize(topSizeFontPt);
       doc.setTextColor(255, 255, 255);
       doc.text(lbl, cxCell + sizeColW / 2, ry + hdrRowH * 0.72, { align: 'center' });
     });
@@ -140,17 +142,19 @@ function drawQuoteTableHeader(
     curX += w;
   });
 
-  EXCEL_QUOTE_SIZE_ROWS.row4.forEach((lbl, cIdx) => {
+  sizeGrid.row4.forEach((lbl, cIdx) => {
     const cxCell = sizeX0 + cIdx * sizeColW;
     doc.setFillColor(17, 17, 17);
     doc.setDrawColor(55, 55, 55);
     doc.setLineWidth(0.14);
     doc.rect(cxCell, row4Y, sizeColW, row4H, 'FD');
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(5.1);
-    doc.setTextColor(255, 255, 255);
-    doc.text(lbl, cxCell + sizeColW / 2, row4Y + row4H * 0.71, { align: 'center' });
+    if (lbl) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(lbl.length >= 4 ? Math.max(3.8, row4SizeFontPt - 0.5) : row4SizeFontPt);
+      doc.setTextColor(255, 255, 255);
+      doc.text(lbl, cxCell + sizeColW / 2, row4Y + row4H * 0.71, { align: 'center' });
+    }
   });
 
   return row4Y + row4H;
@@ -163,10 +167,15 @@ function drawQuoteTableHeader(
  * - Cabecera exacta de 3 bloques alineados (Datos | Logo oficial | Tabla de 4 filas)
  * - Cuadro de cliente blanco limpio con guías alineadas entre izquierda y derecha
  * - Columna COLOR sincronizada (código y nombre únicamente, sin bloques de color)
- * - Sólo filas con contenido real, grilla de talles compacta y totales sin recortes
+ * - Sólo filas con contenido real, grilla de talles dinámica y totales sin recortes
  * - Franja vertical derecha (#333333) flush desde el tope hasta la base del pie
  */
-export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
+export function generateQuoteExcelPdfDataUrl(
+  quote: PriceQuoteRecord,
+  pricingConfig?: Partial<PricingModuleConfig> | null
+): string {
+  const sizeGrid = buildExcelQuoteSizeRows(pricingConfig);
+  const sheetHeader = resolveQuoteSheetHeader(pricingConfig);
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -190,18 +199,18 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
   // === TOP HEADER (altura unificada 18.8mm: datos izq | logo centro | tabla 4 filas der) ===
   const headerH = 18.8;
 
-  // Izquierda: Datos comerciales Pampero Gran Mendoza
+  // Izquierda: Datos comerciales Pampero Gran Mendoza (configurables desde Panel de Control)
   doc.setTextColor(17, 17, 17);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.6);
-  doc.text('PAMPERO GRAN MENDOZA', contentX + 0.3, topY + 3.8);
+  doc.text(sheetHeader.companyTitle, contentX + 0.3, topY + 3.8);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.4);
   doc.setTextColor(80, 80, 80);
-  doc.text('San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.', contentX + 0.3, topY + 8.6);
-  doc.text('0261-4933530 / 2615276713', contentX + 0.3, topY + 13.0);
-  doc.text('ventas@pamperomaipu.com.ar', contentX + 0.3, topY + 17.4);
+  doc.text(sheetHeader.addressesLine, contentX + 0.3, topY + 8.6);
+  doc.text(sheetHeader.phonesLine, contentX + 0.3, topY + 13.0);
+  doc.text(sheetHeader.emailLine, contentX + 0.3, topY + 17.4);
 
   // Derecha: Tabla de metadatos exacta de 4 filas (alineada al ras con el bloque derecho)
   const metaW = 79.0;
@@ -329,18 +338,21 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
 
   // === MAIN TABLE (SOLO FILAS CON CONTENIDO + COLUMNA COLOR SIN BLOQUES VISUALES) ===
   const tableTopY = clientY + clientH + 2.2;
+  const extraSizeCols = Math.max(0, sizeGrid.colCount - 17);
+  const descTrim = Math.min(8.5, extraSizeCols * 2.2);
+  const colorTrim = Math.min(4.0, extraSizeCols * 1.1);
   const colWidths = [
     17.5, // COD.
-    62.5, // DESCRIPCION
-    28.5, // COLOR (código + nombre únicamente)
+    62.5 - descTrim, // DESCRIPCION
+    28.5 - colorTrim, // COLOR (código + nombre únicamente)
     11.0, // CANT.
     20.0, // PRECIO
     12.0, // LOGO
     24.5, // TOTAL (margen holgado antes de la grilla de talles)
   ];
-  const leftColsTotalW = colWidths.reduce((a, b) => a + b, 0); // 176.0mm (64.2% exacto como Sheets)
-  const sizeColsTotalW = contentW - leftColsTotalW; // 98.2mm (35.8%)
-  const sizeColW = sizeColsTotalW / 17; // ~5.78mm por talle
+  const leftColsTotalW = colWidths.reduce((a, b) => a + b, 0);
+  const sizeColsTotalW = contentW - leftColsTotalW;
+  const sizeColW = sizeColsTotalW / sizeGrid.colCount;
   const hdrRowH = 3.45;
   const sizeX0 = contentX + leftColsTotalW;
 
@@ -367,7 +379,8 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
     colWidths,
     sizeX0,
     sizeColW,
-    hdrRowH
+    hdrRowH,
+    sizeGrid
   );
 
   const rowsToRender = populatedItems;
@@ -393,8 +406,8 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
     doc.setLineWidth(0.14);
     doc.line(contentX, ry + rowH, contentX + leftColsTotalW, ry + rowH);
 
-    // Derecha (17 columnas de talles): gris clarito limpio con grilla fina como Sheets
-    for (let s = 0; s < 17; s++) {
+    // Derecha (columnas dinámicas de talles): gris clarito limpio con grilla fina como Sheets
+    for (let s = 0; s < sizeGrid.colCount; s++) {
       const sx = sizeX0 + s * sizeColW;
       doc.setFillColor(isAlt ? 229 : 241, isAlt ? 229 : 241, isAlt ? 229 : 241);
       doc.setDrawColor(202, 202, 202);
@@ -464,10 +477,10 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
       align: 'right',
     });
 
-    // 17 columnas de talles
-    const mappedSizes = mapQuoteLineSizesTo17Cols(item);
+    // Columnas dinámicas de talles
+    const mappedSizes = mapQuoteLineSizesToCols(item, pricingConfig);
     doc.setFont('helvetica', rIdx === 0 ? 'bold' : 'normal');
-    doc.setFontSize(6.2);
+    doc.setFontSize(sizeGrid.colCount >= 20 ? 5.6 : 6.2);
     doc.setTextColor(26, 26, 26);
     mappedSizes.forEach((qty, sIdx) => {
       if (qty && qty > 0) {
@@ -511,7 +524,8 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
         colWidths,
         sizeX0,
         sizeColW,
-        hdrRowH
+        hdrRowH,
+        sizeGrid
       );
       curBodyY = p2HeaderBottom;
       const maxRowsThisPage = Math.max(
@@ -655,11 +669,11 @@ export function generateQuoteExcelPdfDataUrl(quote: PriceQuoteRecord): string {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6.3);
   doc.setTextColor(17, 17, 17);
-  doc.text('FIRMA VENDEDOR', sigStartX + sigLineW / 2, sigY + 3.4, { align: 'center' });
+  doc.text(sheetHeader.sellerSignatureLabel, sigStartX + sigLineW / 2, sigY + 3.4, { align: 'center' });
 
   const sig2X = sigStartX + sigLineW + sigGap;
   doc.line(sig2X, sigY, sig2X + sigLineW, sigY);
-  doc.text('FIRMA CLIENTE', sig2X + sigLineW / 2, sigY + 3.4, { align: 'center' });
+  doc.text(sheetHeader.clientSignatureLabel, sig2X + sigLineW / 2, sigY + 3.4, { align: 'center' });
 
   // === FRANJA VERTICAL DERECHA AJUSTADA EXACTAMENTE DESDE EL TOPE HASTA LA BASE DEL PIE ===
   const spineBottomY = Math.max(footerY + footerH, footerY + finRows.length * finRowH);

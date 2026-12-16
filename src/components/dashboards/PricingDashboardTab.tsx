@@ -15,6 +15,13 @@ import {
 import { computeGrossMarginPct } from '../../utils/pricingEngine';
 import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
+import { useRealStaffAccounts } from '../../utils/staffHelpers';
+import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
+import {
+  buildSyncedSellerFilterOptions,
+  resolveCanonicalSellerName,
+  sellerMatchesFilter,
+} from '../../utils/teamAccountsRules';
 import {
   CheckCircle2,
   Clock,
@@ -70,6 +77,8 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
 
   const [monthFilter, setMonthFilter] = useState<string>('TODOS');
   const [sellerFilter, setSellerFilter] = useState<string>('TODOS');
+  const { staffAccounts } = useRealStaffAccounts();
+  const { branchNames: configuredBranchNames } = useConfiguredBranches();
 
   const availableMonths = useMemo(() => {
     const set = new Set<string>();
@@ -80,24 +89,30 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [quotes]);
 
-  const availableSellers = useMemo(() => {
-    const set = new Set<string>();
-    quotes.forEach((q) => {
-      const s = fixUtf8Encoding(q.createdBySeller || q.createdBy || '').trim();
-      if (s) set.add(s);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [quotes]);
+  const availableSellers = useMemo(
+    () =>
+      buildSyncedSellerFilterOptions({
+        staffAccounts,
+        configuredBranchNames,
+        includeBranches: true,
+      }),
+    [staffAccounts, configuredBranchNames]
+  );
 
   const filteredQuotes = useMemo(() => {
     return quotes.filter((q) => {
       const ym = (q.dateIso || q.createdAt || '').slice(0, 7);
       if (monthFilter !== 'TODOS' && ym !== monthFilter) return false;
       const seller = fixUtf8Encoding(q.createdBySeller || q.createdBy || '').trim();
-      if (sellerFilter !== 'TODOS' && seller !== sellerFilter) return false;
+      if (
+        sellerFilter !== 'TODOS' &&
+        !sellerMatchesFilter(seller, sellerFilter, staffAccounts, configuredBranchNames)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [quotes, monthFilter, sellerFilter]);
+  }, [quotes, monthFilter, sellerFilter, staffAccounts, configuredBranchNames]);
 
   // 1. KPIs + Embudo de Cotizaciones (Funnel)
   const funnelStats = useMemo(() => {
@@ -210,7 +225,15 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
     >();
 
     filteredQuotes.forEach((q) => {
-      const seller = fixUtf8Encoding(q.createdBySeller || q.createdBy || 'Sin asignar').trim();
+      const seller = resolveCanonicalSellerName(
+        fixUtf8Encoding(q.createdBySeller || q.createdBy || ''),
+        staffAccounts,
+        {
+          fallback: 'Sin asignar',
+          configuredBranchNames,
+          includeBranchLabels: true,
+        }
+      );
       const cur = map.get(seller) || {
         total: 0,
         count: 0,
@@ -243,7 +266,7 @@ export const PricingDashboardTab: React.FC<PricingDashboardTabProps> = ({
         obsPct: v.count > 0 ? (v.observed / v.count) * 100 : 0,
       }))
       .sort((a, b) => b.total - a.total);
-  }, [filteredQuotes]);
+  }, [filteredQuotes, staffAccounts, configuredBranchNames]);
 
   // 4. Evolución de Listas, Aumentos por Proveedor y Márgenes por Rubro
   const catalogStats = useMemo(() => {

@@ -36,47 +36,7 @@ export const AVAILABLE_TABS_FOR_EMPLOYEE = [
   ...ADMIN_PANEL_TAB_DEFINITIONS.map((t) => ({ id: t.key, label: `Panel · ${t.label}` })),
 ];
 
-export const INITIAL_EMPLOYEES: EmployeeAccount[] = [
-  {
-    id: 'emp-1',
-    name: 'Ventas Pampero Maipú',
-    email: 'ventas@pamperomaipu.com.ar',
-    password: 'ventas_pampero',
-    role: 'employee',
-    branch: 'Maipú',
-    sellerName: 'Ventas Maipú',
-    crmScope: 'branch_only',
-    allowedTabs: ['products', 'variants', 'prices', 'mass_images', 'promos', 'quotes', 'crm'],
-    createdAt: '2025-01-10',
-    active: true,
-  },
-  {
-    id: 'emp-2',
-    name: 'Operador Ciudad Mendoza',
-    email: 'ventas.ciudad@pampero.com.ar',
-    password: 'pampero_ciudad',
-    role: 'employee',
-    branch: 'Ciudad',
-    sellerName: 'Ventas Ciudad',
-    crmScope: 'branch_only',
-    allowedTabs: ['products', 'variants', 'prices', 'quotes', 'crm'],
-    createdAt: '2025-02-15',
-    active: true,
-  },
-  {
-    id: 'emp-3',
-    name: 'Operador Luján de Cuyo',
-    email: 'ventas.lujan@pampero.com.ar',
-    password: 'pampero_lujan',
-    role: 'employee',
-    branch: 'Luján',
-    sellerName: 'Ventas Luján',
-    crmScope: 'branch_only',
-    allowedTabs: ['products', 'variants', 'prices', 'quotes', 'crm'],
-    createdAt: '2025-03-01',
-    active: true,
-  },
-];
+export const INITIAL_EMPLOYEES: EmployeeAccount[] = [];
 
 export const AdminEmployeesTab: React.FC<AdminEmployeesTabProps> = ({ triggerSaveNotice }) => {
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();

@@ -1,0 +1,74 @@
+[
+  {
+    "code": "C1",
+    "name": "Arena / Beige",
+    "hex": "#D8C8B8",
+    "description": "Tono arena pampeano clásico"
+  },
+  {
+    "code": "C2",
+    "name": "Verde Oliva",
+    "hex": "#4F5D38",
+    "description": "Verde militar / rural"
+  },
+  {
+    "code": "C3",
+    "name": "Negro",
+    "hex": "#1C1917",
+    "description": "Negro trabajo reforzado"
+  },
+  {
+    "code": "C4",
+    "name": "Azul Francia",
+    "hex": "#1D4ED8",
+    "description": "Azul francia industrial Pampero"
+  },
+  {
+    "code": "C5",
+    "name": "Terracota / Ladrillo",
+    "hex": "#B9522F",
+    "description": "Terracota distintivo Pampero"
+  },
+  {
+    "code": "C6",
+    "name": "Gris Piedra",
+    "hex": "#78716C",
+    "description": "Gris neutro de trabajo"
+  },
+  {
+    "code": "C7",
+    "name": "Blanco",
+    "hex": "#F8FAFC",
+    "description": "Blanco sanitario y gastronómico"
+  },
+  {
+    "code": "C8",
+    "name": "Azul Trabajo / Marino",
+    "hex": "#1E293B",
+    "description": "Azul marino clásico gabardina"
+  },
+  {
+    "code": "C9",
+    "name": "Marrón Suela",
+    "hex": "#78350F",
+    "description": "Marrón cuero vacuno / calzado"
+  },
+  {
+    "code": "C10",
+    "name": "Naranja / Amarillo Vial",
+    "hex": "#F59E0B",
+    "description": "Alta visibilidad reglamentaria"
+  },
+  {
+    "code": "C11",
+    "name": "Rojo Trabajo",
+    "hex": "#DC2626",
+    "description": "Rojo brigada / industrial"
+  },
+  {
+    "code": "C12",
+    "name": "Bordo / Vino",
+    "hex": "#881337",
+    "description": "Bordo cuyano"
+  }
+]

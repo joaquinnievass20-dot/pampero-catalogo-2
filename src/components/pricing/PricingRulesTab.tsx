@@ -24,6 +24,7 @@ import {
   syncPriceListItemsToSalesBase,
 } from '../../services/pricingFirebase';
 import { Check, Link2, RefreshCw, RotateCcw, Save, Sliders } from 'lucide-react';
+import { QuoteTemplateAndSizesEditor } from '../admin/QuoteTemplateAndSizesEditor';
 
 interface PricingRulesTabProps {
   config: PricingModuleConfig;
@@ -467,6 +468,13 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Editor de Plantilla de Cotización & Curvas de Talles */}
+      <QuoteTemplateAndSizesEditor
+        externalConfig={draft}
+        showHeaderEditor={true}
+        onSaved={(savedCfg) => setDraft(savedCfg)}
+      />
     </div>
   );
 };

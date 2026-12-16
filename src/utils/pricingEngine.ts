@@ -11,6 +11,9 @@ import {
   PricingSectorRule,
   PricingSupplier,
   Product,
+  QuoteSheetHeaderConfig,
+  QuoteSizeMatricesConfig,
+  QuoteSizeMatrixGroupKey,
   QuoteSizeMatrixType,
   SyncablePriceColumnKey,
 } from '../types';
@@ -321,50 +324,240 @@ export const DEFAULT_PRICING_MODULE_CONFIG: PricingModuleConfig = {
   hiddenSectors: [],
   hiddenColumns: [],
   syncPriceColumn: DEFAULT_SYNC_PRICE_COLUMN,
+  quoteSizeMatrices: {
+    letters: ['2MCH', 'MMCH', 'MCH', 'CH', 'M', 'G', 'MG', 'MMG', '2MG', '3MG', '4MG'],
+    pants: ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60', '62', '64', '66', '68'],
+    kids: ['2', '4', '6', '8', '10', '12', '14', '16'],
+    footwear: ['33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'],
+    gloves: ['17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30'],
+  },
+  quoteSheetHeader: {
+    companyTitle: 'PAMPERO GRAN MENDOZA',
+    addressesLine: 'San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.',
+    phonesLine: '0261-4933530 / 2615276713',
+    emailLine: 'ventas@pamperomaipu.com.ar',
+    sellerSignatureLabel: 'FIRMA VENDEDOR',
+    clientSignatureLabel: 'FIRMA CLIENTE',
+  },
   appearance: DEFAULT_PRICING_APPEARANCE,
 };
 
+export const DEFAULT_QUOTE_SIZE_MATRICES: QuoteSizeMatricesConfig = {
+  letters: ['2MCH', 'MMCH', 'MCH', 'CH', 'M', 'G', 'MG', 'MMG', '2MG', '3MG', '4MG'],
+  pants: ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60', '62', '64', '66', '68'],
+  kids: ['2', '4', '6', '8', '10', '12', '14', '16'],
+  footwear: ['33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'],
+  gloves: ['17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30'],
+};
+
+export const DEFAULT_QUOTE_SHEET_HEADER: Required<QuoteSheetHeaderConfig> = {
+  companyTitle: 'PAMPERO GRAN MENDOZA',
+  addressesLine: 'San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.',
+  phonesLine: '0261-4933530 / 2615276713',
+  emailLine: 'ventas@pamperomaipu.com.ar',
+  sellerSignatureLabel: 'FIRMA VENDEDOR',
+  clientSignatureLabel: 'FIRMA CLIENTE',
+};
+
 export const QUOTE_SIZE_MATRICES: Record<
-  Exclude<QuoteSizeMatrixType, 'none'>,
+  QuoteSizeMatrixGroupKey,
   { label: string; sizes: string[] }
 > = {
   letters: {
-    label: 'Letras (MCH a 4MG / S a 4XL)',
-    sizes: ['MCH', 'CH', 'M', 'G', 'MG', 'MMG', '2MG', '3MG', '4MG'],
+    label: 'Letras (2MCH a 4MG / S a 4XL)',
+    sizes: [...DEFAULT_QUOTE_SIZE_MATRICES.letters],
   },
   pants: {
     label: 'Pantalones / Bombachas (36 a 68)',
-    sizes: ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60', '62', '64', '66', '68'],
+    sizes: [...DEFAULT_QUOTE_SIZE_MATRICES.pants],
   },
   kids: {
     label: 'Niños / Pares (2 a 16)',
-    sizes: ['2', '4', '6', '8', '10', '12', '14', '16'],
+    sizes: [...DEFAULT_QUOTE_SIZE_MATRICES.kids],
   },
   footwear: {
     label: 'Calzado (33 a 46)',
-    sizes: ['33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'],
+    sizes: [...DEFAULT_QUOTE_SIZE_MATRICES.footwear],
   },
   gloves: {
     label: 'Guantes / Chicos (17 a 30)',
-    sizes: ['17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30'],
+    sizes: [...DEFAULT_QUOTE_SIZE_MATRICES.gloves],
   },
 };
 
-export const EXCEL_QUOTE_SIZE_ROWS = {
-  row1: ['17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '', '', ''],
-  row2: ['33', '34', '35', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46', '', '', ''],
-  row3: ['36', '38', '40', '42', '44', '46', '48', '50', '52', '54', '56', '58', '60', '62', '64', '66', '68'],
-  row4: ['2', '4', '6', '8', '10', '12', '14', '16', 'MCH', 'CH', 'M', 'G', 'MG', 'MMG', '2MG', '3MG', '4MG'],
-} as const;
+export function normalizeQuoteSizeToken(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+}
+
+export function normalizeQuoteSizeList(raw: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  raw.forEach((item) => {
+    const clean = normalizeQuoteSizeToken(item);
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push(clean);
+  });
+  return out.length > 0 ? out : [...fallback];
+}
+
+export function resolveQuoteSizeMatricesConfig(
+  config?: Partial<PricingModuleConfig> | null
+): QuoteSizeMatricesConfig {
+  const raw = config?.quoteSizeMatrices;
+  return {
+    letters: normalizeQuoteSizeList(raw?.letters, DEFAULT_QUOTE_SIZE_MATRICES.letters),
+    pants: normalizeQuoteSizeList(raw?.pants, DEFAULT_QUOTE_SIZE_MATRICES.pants),
+    kids: normalizeQuoteSizeList(raw?.kids, DEFAULT_QUOTE_SIZE_MATRICES.kids),
+    footwear: normalizeQuoteSizeList(raw?.footwear, DEFAULT_QUOTE_SIZE_MATRICES.footwear),
+    gloves: normalizeQuoteSizeList(raw?.gloves, DEFAULT_QUOTE_SIZE_MATRICES.gloves),
+  };
+}
+
+function formatRangeSummary(sizes: string[]): string {
+  if (!sizes.length) return '';
+  if (sizes.length === 1) return sizes[0];
+  return `${sizes[0]} a ${sizes[sizes.length - 1]}`;
+}
+
+export function resolveQuoteSizeMatrices(
+  config?: Partial<PricingModuleConfig> | null
+): Record<QuoteSizeMatrixGroupKey, { label: string; shortLabel: string; sizes: string[] }> {
+  const cfg = resolveQuoteSizeMatricesConfig(config);
+  return {
+    letters: {
+      label: `Letras (${formatRangeSummary(cfg.letters)})`,
+      shortLabel: `Letras (${cfg.letters[0]}..${cfg.letters[cfg.letters.length - 1]})`,
+      sizes: cfg.letters,
+    },
+    pants: {
+      label: `Pantalones / Bombachas (${formatRangeSummary(cfg.pants)})`,
+      shortLabel: `Pantalones / Bombachas (${cfg.pants[0]}..${cfg.pants[cfg.pants.length - 1]})`,
+      sizes: cfg.pants,
+    },
+    kids: {
+      label: `Niños / Pares (${formatRangeSummary(cfg.kids)})`,
+      shortLabel: `Niños / Pares (${cfg.kids[0]}..${cfg.kids[cfg.kids.length - 1]})`,
+      sizes: cfg.kids,
+    },
+    footwear: {
+      label: `Calzado (${formatRangeSummary(cfg.footwear)})`,
+      shortLabel: `Calzado (${cfg.footwear[0]}..${cfg.footwear[cfg.footwear.length - 1]})`,
+      sizes: cfg.footwear,
+    },
+    gloves: {
+      label: `Guantes / Chicos (${formatRangeSummary(cfg.gloves)})`,
+      shortLabel: `Guantes / Chicos (${cfg.gloves[0]}..${cfg.gloves[cfg.gloves.length - 1]})`,
+      sizes: cfg.gloves,
+    },
+  };
+}
+
+export function resolveQuoteSheetHeader(
+  config?: Partial<PricingModuleConfig> | null
+): Required<QuoteSheetHeaderConfig> {
+  const raw = config?.quoteSheetHeader;
+  return {
+    companyTitle: String(raw?.companyTitle ?? '').trim() || DEFAULT_QUOTE_SHEET_HEADER.companyTitle,
+    addressesLine: String(raw?.addressesLine ?? '').trim() || DEFAULT_QUOTE_SHEET_HEADER.addressesLine,
+    phonesLine: String(raw?.phonesLine ?? '').trim() || DEFAULT_QUOTE_SHEET_HEADER.phonesLine,
+    emailLine: String(raw?.emailLine ?? '').trim() || DEFAULT_QUOTE_SHEET_HEADER.emailLine,
+    sellerSignatureLabel:
+      String(raw?.sellerSignatureLabel ?? '').trim() || DEFAULT_QUOTE_SHEET_HEADER.sellerSignatureLabel,
+    clientSignatureLabel:
+      String(raw?.clientSignatureLabel ?? '').trim() || DEFAULT_QUOTE_SHEET_HEADER.clientSignatureLabel,
+  };
+}
+
+export function insertQuoteSize(
+  list: string[],
+  rawSize: string,
+  position: 'start' | 'end' | number = 'end'
+): string[] {
+  const clean = normalizeQuoteSizeToken(rawSize);
+  if (!clean) return [...list];
+  const filtered = list.filter((s) => normalizeQuoteSizeToken(s) !== clean);
+  if (position === 'start') return [clean, ...filtered];
+  if (position === 'end') return [...filtered, clean];
+  const safeIdx = Math.max(0, Math.min(filtered.length, Math.floor(position)));
+  return [...filtered.slice(0, safeIdx), clean, ...filtered.slice(safeIdx)];
+}
+
+export function moveQuoteSize(list: string[], index: number, delta: -1 | 1): string[] {
+  const target = index + delta;
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) {
+    return [...list];
+  }
+  const next = [...list];
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  return next;
+}
+
+export function removeQuoteSize(list: string[], size: string): string[] {
+  const target = normalizeQuoteSizeToken(size);
+  const next = list.filter((s) => normalizeQuoteSizeToken(s) !== target);
+  return next.length > 0 ? next : [...list];
+}
+
+export interface ExcelQuoteSizeGrid {
+  colCount: number;
+  row1: string[]; // gloves
+  row2: string[]; // footwear
+  row3: string[]; // pants
+  row4: string[]; // kids + letters
+  kidsCount: number;
+}
+
+function padRow(items: string[], colCount: number): string[] {
+  if (items.length >= colCount) return items.slice(0, colCount);
+  return [...items, ...Array(colCount - items.length).fill('')];
+}
+
+export function buildExcelQuoteSizeRows(
+  config?: Partial<PricingModuleConfig> | null
+): ExcelQuoteSizeGrid {
+  const cfg = resolveQuoteSizeMatricesConfig(config);
+  const row4Raw = [...cfg.kids, ...cfg.letters];
+  const colCount = Math.max(
+    17,
+    cfg.gloves.length,
+    cfg.footwear.length,
+    cfg.pants.length,
+    row4Raw.length
+  );
+  return {
+    colCount,
+    row1: padRow(cfg.gloves, colCount),
+    row2: padRow(cfg.footwear, colCount),
+    row3: padRow(cfg.pants, colCount),
+    row4: padRow(row4Raw, colCount),
+    kidsCount: cfg.kids.length,
+  };
+}
+
+export const EXCEL_QUOTE_SIZE_ROWS = buildExcelQuoteSizeRows();
 
 /**
- * Mapea los talles de una línea de presupuesto exactamente a las 17 columnas de la planilla Excel.
+ * Mapea los talles de una línea de presupuesto exactamente a las columnas dinámicas de la planilla Excel/PDF.
  */
-export function mapQuoteLineSizesTo17Cols(item: PriceQuoteLineItem): Array<number | null> {
-  const cols: Array<number | null> = Array(17).fill(null);
+export function mapQuoteLineSizesToCols(
+  item: PriceQuoteLineItem,
+  config?: Partial<PricingModuleConfig> | null
+): Array<number | null> {
+  const grid = buildExcelQuoteSizeRows(config);
+  const cols: Array<number | null> = Array(grid.colCount).fill(null);
   if (!item.sizes || item.sizeMatrixType === 'none') return cols;
 
   const letterAliases: Record<string, string> = {
+    '3XS': '2MCH',
+    XXXS: '2MCH',
+    '2XS': 'MMCH',
+    XXS: 'MMCH',
     XS: 'MCH',
     S: 'CH',
     M: 'M',
@@ -379,29 +572,45 @@ export function mapQuoteLineSizesTo17Cols(item: PriceQuoteLineItem): Array<numbe
   Object.entries(item.sizes).forEach(([rawKey, rawQty]) => {
     const qty = Number(rawQty || 0);
     if (qty <= 0) return;
-    const key = String(rawKey).trim().toUpperCase();
+    const key = normalizeQuoteSizeToken(rawKey);
     let colIdx = -1;
 
     if (item.sizeMatrixType === 'gloves') {
       const normalized = key.includes('/') ? key.split('/')[0].trim() : key;
-      colIdx = EXCEL_QUOTE_SIZE_ROWS.row1.indexOf(normalized as never);
+      colIdx = grid.row1.indexOf(normalized);
     } else if (item.sizeMatrixType === 'footwear') {
-      colIdx = EXCEL_QUOTE_SIZE_ROWS.row2.indexOf(key as never);
+      colIdx = grid.row2.indexOf(key);
     } else if (item.sizeMatrixType === 'pants') {
-      colIdx = EXCEL_QUOTE_SIZE_ROWS.row3.indexOf(key as never);
+      colIdx = grid.row3.indexOf(key);
     } else if (item.sizeMatrixType === 'kids') {
-      colIdx = EXCEL_QUOTE_SIZE_ROWS.row4.indexOf(key as never);
+      const idx = grid.row4.slice(0, grid.kidsCount).indexOf(key);
+      colIdx = idx >= 0 ? idx : grid.row4.indexOf(key);
     } else if (item.sizeMatrixType === 'letters') {
       const mapped = letterAliases[key] || key;
-      colIdx = EXCEL_QUOTE_SIZE_ROWS.row4.indexOf(mapped as never);
+      const lettersSlice = grid.row4.slice(grid.kidsCount);
+      const exactIdx = lettersSlice.indexOf(key);
+      if (exactIdx >= 0) {
+        colIdx = grid.kidsCount + exactIdx;
+      } else {
+        const mappedIdx = lettersSlice.indexOf(mapped);
+        colIdx = mappedIdx >= 0 ? grid.kidsCount + mappedIdx : grid.row4.indexOf(mapped);
+      }
     }
 
-    if (colIdx >= 0 && colIdx < 17) {
+    if (colIdx >= 0 && colIdx < grid.colCount) {
       cols[colIdx] = (cols[colIdx] || 0) + qty;
     }
   });
 
   return cols;
+}
+
+/** Alias retrocompatible para consumidores existentes */
+export function mapQuoteLineSizesTo17Cols(
+  item: PriceQuoteLineItem,
+  config?: Partial<PricingModuleConfig> | null
+): Array<number | null> {
+  return mapQuoteLineSizesToCols(item, config);
 }
 
 export const KNOWN_QUOTE_SELLERS = [

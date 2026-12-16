@@ -36,6 +36,8 @@ import {
 import { SalesPlantilla3Tab } from './SalesPlantilla3Tab';
 import { SalesPlantilla4Tab } from './SalesPlantilla4Tab';
 import { CustomSalesChartBody } from './CustomSalesChartRenderer';
+import { useRealStaffAccounts } from '../../utils/staffHelpers';
+import { resolveCanonicalSellerName } from '../../utils/teamAccountsRules';
 
 interface SalesDashboardsTabProps {
   allRows: SalesGeneralRow[];
@@ -333,6 +335,16 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   const [mesAnioFilter, setMesAnioFilter] = useState<string>('TODOS');
   const [hourlySalesMetric, setHourlySalesMetric] = useState<'tickets' | 'amount'>('tickets');
   const [customCharts, setCustomCharts] = useState<CustomSalesChartConfig[]>([]);
+  const { staffAccounts } = useRealStaffAccounts();
+
+  const resolveSellerDisplay = React.useCallback(
+    (rawSeller?: string, fallback = 'General') =>
+      resolveCanonicalSellerName(rawSeller, staffAccounts, {
+        fallback,
+        includeBranchLabels: false,
+      }),
+    [staffAccounts]
+  );
 
   useEffect(() => {
     const unsub = subscribeToCustomSalesCharts(setCustomCharts);
@@ -473,7 +485,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       // Cross-filters activos
       if (subFilters.local && rowLocal !== subFilters.local) return false;
       if (subFilters.tipoCliente && r.tipoCliente !== subFilters.tipoCliente) return false;
-      if (subFilters.vendedor && ((r.vendedor || 'General').trim() || 'General') !== subFilters.vendedor) return false;
+      if (subFilters.vendedor && resolveSellerDisplay(r.vendedor, 'General') !== subFilters.vendedor) return false;
       if (subFilters.dia && (r.dia || '') !== subFilters.dia) return false;
       if (subFilters.mesYm && !r.dateIso.startsWith(subFilters.mesYm)) return false;
       if (subFilters.horaGraf && String(r.horaGraf || '').trim().padStart(2, '0') !== subFilters.horaGraf) {
@@ -489,7 +501,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       }
       return true;
     });
-  }, [allRows, branchFilter, mesAnioFilter, dateRangeBounds, subFilters]);
+  }, [allRows, branchFilter, mesAnioFilter, dateRangeBounds, subFilters, resolveSellerDisplay]);
 
   const filteredNoVentas = useMemo(() => {
     return noVentas.filter((nv) => {
@@ -502,7 +514,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       // Cross-filters activos
       if (subFilters.local && nvLocal !== subFilters.local) return false;
       if (subFilters.mesYm && !nv.dateIso.startsWith(subFilters.mesYm)) return false;
-      if (subFilters.vendedor && (nv.vendedor || '').trim() !== subFilters.vendedor) return false;
+      if (subFilters.vendedor && resolveSellerDisplay(nv.vendedor, '') !== subFilters.vendedor) return false;
       if (subFilters.horaGraf && String(nv.horaGraf || '').trim().padStart(2, '0') !== subFilters.horaGraf) {
         return false;
       }
@@ -514,7 +526,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       }
       return true;
     });
-  }, [noVentas, branchFilter, mesAnioFilter, dateRangeBounds, subFilters]);
+  }, [noVentas, branchFilter, mesAnioFilter, dateRangeBounds, subFilters, resolveSellerDisplay]);
 
   // ============================================
   // MÉTRICAS COMUNES Y PLANTILLA 1
@@ -573,14 +585,14 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
   const sellerRanking = useMemo(() => {
     const map = new Map<string, number>();
     filteredRows.forEach((r) => {
-      const seller = (r.vendedor || 'General').trim() || 'General';
+      const seller = resolveSellerDisplay(r.vendedor, 'General');
       map.set(seller, (map.get(seller) || 0) + (Number(r.total) || 0));
     });
     return Array.from(map.entries())
       .map(([name, total]) => ({ name, total }))
       .sort((a, b) => b.total - a.total)
-      .slice(0, 8);
-  }, [filteredRows]);
+      .slice(0, 12);
+  }, [filteredRows, resolveSellerDisplay]);
 
   const paymentByBranch = useMemo(() => {
     const map = new Map<string, Record<string, number>>();
@@ -1820,6 +1832,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                     noVentaRows={filteredNoVentas}
                     appearanceConfig={app}
                     onCrossFilter={triggerCustomCrossFilter}
+                    staffAccounts={staffAccounts}
                   />
                 </div>
               ))}
@@ -1992,6 +2005,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
                     noVentaRows={filteredNoVentas}
                     appearanceConfig={app}
                     onCrossFilter={triggerCustomCrossFilter}
+                    staffAccounts={staffAccounts}
                   />
                 </div>
               ))}
@@ -2015,6 +2029,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           onToggleSubFilter={toggleSubFilter}
           appearanceConfig={app}
           customCharts={plantilla3Charts}
+          staffAccounts={staffAccounts}
         />
       )}
 
@@ -2034,6 +2049,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
           branchNames={localOptions}
           selectedGlobalBranch={branchFilter}
           appearanceConfig={app}
+          staffAccounts={staffAccounts}
         />
       )}
     </div>

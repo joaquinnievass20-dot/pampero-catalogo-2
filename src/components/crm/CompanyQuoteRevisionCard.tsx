@@ -2,8 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   Calculator,
   Check,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   History,
+  Layers,
   Minus,
   Plus,
   Search,
@@ -18,9 +21,14 @@ import {
   PriceQuoteLineItem,
   PriceQuoteRecord,
   PricingModuleConfig,
+  QuoteSizeMatrixType,
   UserSession,
 } from '../../types';
-import { inferSizeMatrixForSector, recalculateQuoteTotals } from '../../utils/pricingEngine';
+import {
+  inferSizeMatrixForSector,
+  recalculateQuoteTotals,
+  resolveQuoteSizeMatrices,
+} from '../../utils/pricingEngine';
 import { getSyncedItemPrice, resolveSyncPriceColumn } from '../../utils/pricingSyncColumn';
 import {
   buildUpdatedQuoteWithRevision,
@@ -74,7 +82,13 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
   const [reason, setReason] = useState('');
   const [itemSearch, setItemSearch] = useState('');
   const [saving, setSaving] = useState(false);
+  const [expandedSizesLineId, setExpandedSizesLineId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const quoteSizeMatrices = useMemo(
+    () => resolveQuoteSizeMatrices(pricingConfig),
+    [pricingConfig]
+  );
 
   const isApprover = useMemo(
     () => canApprovePriceQuotes(userSession, activeOperator, employees),
@@ -85,6 +99,7 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
     setDraftItems(linkedQuote.items.map((it) => ({ ...it, sizes: { ...(it.sizes || {}) } })));
     setReason('');
     setItemSearch('');
+    setExpandedSizesLineId(null);
     setFeedback(null);
     setIsEditing(true);
   };
@@ -121,6 +136,30 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
         // Si tenía curva de talles cargada, al ajustar cantidad general limpiamos curva para evitar desfase
         return { ...it, quantity: safeQty, sizes: {} };
       })
+    );
+  };
+
+  const handlePatchLineSize = (lineId: string, sizeKey: string, qty: number) => {
+    const safeVal = Math.max(0, Math.round(Number(qty) || 0));
+    setDraftItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== lineId) return it;
+        const nextSizes: Record<string, number> = { ...(it.sizes || {}) };
+        if (safeVal > 0) nextSizes[sizeKey] = safeVal;
+        else delete nextSizes[sizeKey];
+        const sumSizes: number = Object.values(nextSizes).reduce<number>((acc, v) => acc + (Number(v) || 0), 0);
+        return {
+          ...it,
+          sizes: nextSizes,
+          quantity: sumSizes > 0 ? sumSizes : it.quantity,
+        };
+      })
+    );
+  };
+
+  const handleChangeSizeMatrix = (lineId: string, nextMatrix: QuoteSizeMatrixType) => {
+    setDraftItems((prev) =>
+      prev.map((it) => (it.id === lineId ? { ...it, sizeMatrixType: nextMatrix, sizes: {} } : it))
     );
   };
 
@@ -391,92 +430,176 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
           </div>
 
           {/* Lista editable de ítems */}
-          <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
-            {previewQuote.items.map((it) => (
-              <div
-                key={it.id}
-                className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px]"
-              >
-                <div className="min-w-0 flex-1">
-                  {it.code === 'MANUAL' ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={it.name}
-                        onChange={(e) =>
-                          setDraftItems((prev) =>
-                            prev.map((x) => (x.id === it.id ? { ...x, name: e.target.value } : x))
-                          )
-                        }
-                        className="flex-1 px-1.5 py-0.5 text-[11px] font-bold bg-white border border-[#DCD4C9] rounded-xs"
-                      />
+          <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+            {previewQuote.items.map((it) => {
+              const isSizesOpen = expandedSizesLineId === it.id;
+              const activeSizes = Object.entries(it.sizes || {}).filter(([, c]) => Number(c) > 0);
+              const matrixMeta =
+                it.sizeMatrixType && it.sizeMatrixType !== 'none'
+                  ? quoteSizeMatrices[it.sizeMatrixType]
+                  : null;
+              const matrixSizes = matrixMeta
+                ? [
+                    ...matrixMeta.sizes,
+                    ...Object.keys(it.sizes || {}).filter(
+                      (k) =>
+                        Number(it.sizes?.[k] || 0) > 0 &&
+                        !matrixMeta.sizes.some((s) => s.toUpperCase() === k.toUpperCase())
+                    ),
+                  ]
+                : [];
+              return (
+                <div
+                  key={it.id}
+                  className="p-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] space-y-2"
+                >
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      {it.code === 'MANUAL' ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={it.name}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((x) => (x.id === it.id ? { ...x, name: e.target.value } : x))
+                              )
+                            }
+                            className="flex-1 px-1.5 py-0.5 text-[11px] font-bold bg-white border border-[#DCD4C9] rounded-xs"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            value={it.manualUnitPrice ?? it.unitPrice}
+                            onChange={(e) => {
+                              const p = Math.max(0, Number(e.target.value) || 0);
+                              setDraftItems((prev) =>
+                                prev.map((x) =>
+                                  x.id === it.id ? { ...x, manualUnitPrice: p, unitPrice: p } : x
+                                )
+                              );
+                            }}
+                            className="w-20 px-1.5 py-0.5 text-[11px] font-mono bg-white border border-[#DCD4C9] rounded-xs"
+                            title="Precio unitario manual"
+                          />
+                        </div>
+                      ) : (
+                        <>
+                          <div className="font-bold text-[#18231C] truncate">
+                            <span className="font-mono text-[#6F6860] mr-1">{it.code}</span>
+                            {it.name}
+                          </div>
+                          <div className="text-[10px] text-[#6F6860] font-mono">
+                            Unit.: {formatArs(it.unitPrice + (it.logoUnitCost || 0))} · Subtotal:{' '}
+                            <strong className="text-[#18231C]">{formatArs(it.totalLine)}</strong>
+                            {activeSizes.length > 0 && (
+                              <span className="ml-2 text-amber-800">
+                                ({activeSizes.map(([s, c]) => `${s}:${c}`).join(' ')})
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedSizesLineId(isSizesOpen ? null : it.id)}
+                        className={`px-2 py-1 border rounded-xs text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer ${
+                          activeSizes.length > 0
+                            ? 'bg-amber-50 border-amber-300 text-amber-950'
+                            : 'bg-white border-[#DCD4C9] text-[#18231C] hover:bg-neutral-100'
+                        }`}
+                        title="Editar desglose de talles"
+                      >
+                        <Layers className="w-3 h-3" />
+                        <span>Talles</span>
+                        {isSizesOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAdjustQty(it.id, it.quantity - 1)}
+                        className="p-1 bg-white hover:bg-neutral-100 border border-[#DCD4C9] rounded-xs cursor-pointer"
+                        aria-label={`Restar cantidad a ${it.name}`}
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
                       <input
                         type="number"
-                        min={0}
-                        value={it.manualUnitPrice ?? it.unitPrice}
-                        onChange={(e) => {
-                          const p = Math.max(0, Number(e.target.value) || 0);
-                          setDraftItems((prev) =>
-                            prev.map((x) =>
-                              x.id === it.id ? { ...x, manualUnitPrice: p, unitPrice: p } : x
-                            )
-                          );
-                        }}
-                        className="w-20 px-1.5 py-0.5 text-[11px] font-mono bg-white border border-[#DCD4C9] rounded-xs"
-                        title="Precio unitario manual"
+                        min={1}
+                        value={it.quantity}
+                        onChange={(e) => handleAdjustQty(it.id, Number(e.target.value))}
+                        className="w-12 text-center py-0.5 text-xs font-mono font-bold bg-white border border-[#DCD4C9] rounded-xs"
+                        aria-label={`Cantidad de ${it.name}`}
                       />
+                      <button
+                        type="button"
+                        onClick={() => handleAdjustQty(it.id, it.quantity + 1)}
+                        className="p-1 bg-white hover:bg-neutral-100 border border-[#DCD4C9] rounded-xs cursor-pointer"
+                        aria-label={`Sumar cantidad a ${it.name}`}
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(it.id)}
+                        className="p-1 ml-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-xs cursor-pointer"
+                        title="Quitar artículo"
+                        aria-label={`Quitar ${it.name}`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
                     </div>
-                  ) : (
-                    <>
-                      <div className="font-bold text-[#18231C] truncate">
-                        <span className="font-mono text-[#6F6860] mr-1">{it.code}</span>
-                        {it.name}
+                  </div>
+
+                  {isSizesOpen && (
+                    <div className="bg-white border border-[#DCD4C9] rounded-xs p-2 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-black uppercase text-[#18231C]">
+                          Curva de talles
+                        </span>
+                        <select
+                          value={it.sizeMatrixType || 'none'}
+                          onChange={(e) =>
+                            handleChangeSizeMatrix(it.id, e.target.value as QuoteSizeMatrixType)
+                          }
+                          className="px-2 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[10px] font-bold"
+                        >
+                          <option value="letters">{quoteSizeMatrices.letters.shortLabel}</option>
+                          <option value="pants">{quoteSizeMatrices.pants.shortLabel}</option>
+                          <option value="kids">{quoteSizeMatrices.kids.shortLabel}</option>
+                          <option value="footwear">{quoteSizeMatrices.footwear.shortLabel}</option>
+                          <option value="gloves">{quoteSizeMatrices.gloves.shortLabel}</option>
+                          <option value="none">Sin desglose</option>
+                        </select>
                       </div>
-                      <div className="text-[10px] text-[#6F6860] font-mono">
-                        Unit.: {formatArs(it.unitPrice + (it.logoUnitCost || 0))} · Subtotal:{' '}
-                        <strong className="text-[#18231C]">{formatArs(it.totalLine)}</strong>
-                      </div>
-                    </>
+                      {matrixMeta ? (
+                        <div className="grid grid-cols-5 sm:grid-cols-9 gap-1">
+                          {matrixSizes.map((sz) => (
+                            <div key={sz} className="border border-[#DCD4C9] rounded-xs p-1 bg-[#FAF8F5] text-center">
+                              <span className="block text-[9px] font-black text-[#18231C]">{sz}</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={it.sizes?.[sz] || ''}
+                                placeholder="0"
+                                onChange={(e) => handlePatchLineSize(it.id, sz, Number(e.target.value))}
+                                className="w-full mt-0.5 px-0.5 py-0.5 bg-white border border-[#DCD4C9] rounded-xs text-center font-mono text-[11px] font-bold"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[10px] text-[#6F6860]">
+                          Elegí una curva arriba para cargar cantidades por talle.
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleAdjustQty(it.id, it.quantity - 1)}
-                    className="p-1 bg-white hover:bg-neutral-100 border border-[#DCD4C9] rounded-xs cursor-pointer"
-                    aria-label={`Restar cantidad a ${it.name}`}
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <input
-                    type="number"
-                    min={1}
-                    value={it.quantity}
-                    onChange={(e) => handleAdjustQty(it.id, Number(e.target.value))}
-                    className="w-12 text-center py-0.5 text-xs font-mono font-bold bg-white border border-[#DCD4C9] rounded-xs"
-                    aria-label={`Cantidad de ${it.name}`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleAdjustQty(it.id, it.quantity + 1)}
-                    className="p-1 bg-white hover:bg-neutral-100 border border-[#DCD4C9] rounded-xs cursor-pointer"
-                    aria-label={`Sumar cantidad a ${it.name}`}
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveItem(it.id)}
-                    className="p-1 ml-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-xs cursor-pointer"
-                    title="Quitar artículo"
-                    aria-label={`Quitar ${it.name}`}
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Motivo del ajuste */}

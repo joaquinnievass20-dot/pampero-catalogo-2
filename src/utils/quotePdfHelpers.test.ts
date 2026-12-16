@@ -12,7 +12,9 @@ import {
   getPopulatedQuoteItems,
   resolveQuoteConditionsText,
 } from './quotePdfHelpers';
-import { PriceQuoteLineItem } from '../types';
+import { PriceQuoteLineItem, PriceQuoteRecord } from '../types';
+import { generateQuoteExcelPdfDataUrl } from './pdfGenerators';
+import { DEFAULT_PRICING_MODULE_CONFIG, DEFAULT_QUOTE_SIZE_MATRICES } from './pricingEngine';
 
 const makeLine = (overrides: Partial<PriceQuoteLineItem> = {}): PriceQuoteLineItem => ({
   id: 'line-1',
@@ -132,4 +134,69 @@ describe('quotePdfHelpers', () => {
     assert.equal(options.filter((o) => o.value === 'C3 - Negro').length, 1);
     assert.ok(options.some((o) => o.value === 'C4 - Azul Francia' && !o.isProductColor));
   });
+
+  it('generates a valid quote PDF with 2MCH, MMCH, 62, 64 and custom expanded size curves', () => {
+    const quote: PriceQuoteRecord = {
+      id: 'q-pdf-test',
+      quoteNumber: '000099',
+      dateIso: '2026-12-15',
+      companyName: 'Bodega Mendoza S.A.',
+      createdBySeller: 'Guadalupe',
+      branch: 'Maipú',
+      validityText: '15 DÍAS',
+      priceMode: 'auto_escala',
+      applyIva: true,
+      ivaRate: 0.21,
+      advancePct: 0.5,
+      defaultLogoUnitCost: 0,
+      conditionsText: 'Validez de la oferta: 15 DÍAS.',
+      status: 'enviada',
+      items: [
+        makeLine({
+          id: 'l-1',
+          code: '111138002',
+          name: 'CHOMBA PIQUE',
+          sizeMatrixType: 'letters',
+          sizes: { '2MCH': 2, MMCH: 3, MCH: 4, M: 5 },
+          quantity: 14,
+          unitPrice: 25000,
+          totalLine: 350000,
+        }),
+        makeLine({
+          id: 'l-2',
+          code: '11111001Q',
+          name: 'PANTALON CARGO',
+          sizeMatrixType: 'pants',
+          sizes: { '60': 2, '62': 4, '64': 3, '70': 1 },
+          quantity: 10,
+          unitPrice: 38000,
+          totalLine: 380000,
+        }),
+      ],
+      totalUnits: 24,
+      subtotal: 730000,
+      ivaAmount: 153300,
+      total: 883300,
+      advanceAmount: 441650,
+      balanceAmount: 441650,
+      createdAt: '2026-12-15T10:00:00Z',
+      updatedAt: '2026-12-15T10:00:00Z',
+    };
+
+    const defaultPdf = generateQuoteExcelPdfDataUrl(quote, DEFAULT_PRICING_MODULE_CONFIG);
+    assert.ok(defaultPdf.startsWith('data:application/pdf'));
+    assert.ok(defaultPdf.length > 1000);
+
+    const expandedPdf = generateQuoteExcelPdfDataUrl(quote, {
+      ...DEFAULT_PRICING_MODULE_CONFIG,
+      quoteSizeMatrices: {
+        ...DEFAULT_QUOTE_SIZE_MATRICES,
+        letters: ['3MCH', ...DEFAULT_QUOTE_SIZE_MATRICES.letters, '5MG'],
+        pants: [...DEFAULT_QUOTE_SIZE_MATRICES.pants, '70'],
+      },
+    });
+    assert.ok(expandedPdf.startsWith('data:application/pdf'));
+    assert.ok(expandedPdf.length > 1000);
+  });
 });
+

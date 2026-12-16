@@ -56,6 +56,7 @@ import { applyOrderedFilter } from '../../utils/customOrderHelpers';
 import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { formatDateTime } from '../../utils/dateUtils';
+import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import { 
   LayoutDashboard, 
   Filter, 
@@ -152,6 +153,10 @@ import {
   requestBranchOperatorUnlock,
   resolveActorDisplayName,
 } from '../../utils/staffHelpers';
+import {
+  buildSyncedSellerFilterOptions,
+  sellerMatchesFilter,
+} from '../../utils/teamAccountsRules';
 import { formatOperatorIdleTimeoutLabel } from '../../utils/branchOperatorTimeout';
 import {
   AdminManagementNotifMode,
@@ -398,21 +403,31 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const assignedSellerName =
     (userSession as any)?.sellerName || currentEmployee?.sellerName || userSession?.clientData?.fullName || '';
 
-  // Dynamic sellers list from localStorage / store
-  const sellersList: Seller[] = React.useMemo(() => {
-    try {
-      const saved = localStorage.getItem('pampero_sellers');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {}
-    return [
-      { id: 'sel-1', name: 'Itatí', branch: 'Pampero Maipú', active: true },
-      { id: 'sel-2', name: 'Guada', branch: 'Pampero Ciudad de Mendoza', active: true },
-      { id: 'sel-3', name: 'Carolina', branch: 'Pampero Luján de Cuyo', active: true },
-    ];
-  }, []);
+  const {
+    collaborators: individualCollaborators,
+    employees: allStaffEmployees,
+    staffAccounts,
+    registeredUsers,
+    activeOperator,
+    remainingSeconds,
+    lockOperatorNow,
+  } = useIndividualCollaborators({ trackCountdown: true });
+  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
+  const activeStaffUser = resolveActorDisplayName(userSession, activeOperator, allStaffEmployees);
+
+  // Lista sincronizada de vendedores activos a partir de cuentas personales reales
+  const sellersList: Seller[] = React.useMemo(
+    () =>
+      staffAccounts.map((acc) => ({
+        id: acc.id,
+        name: acc.name,
+        email: acc.email || undefined,
+        branch: acc.branch || '',
+        active: true,
+        role: acc.sellerRole || (acc.role === 'admin' ? 'admin' : 'vendedor'),
+      })),
+    [staffAccounts]
+  );
 
   // Detectar si el usuario activo es Administrador, Encargado General o Encargado del Local
   const isManager = React.useMemo(() => {
@@ -428,26 +443,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
     );
     if (matchedSeller?.role === 'local' || matchedSeller?.role === 'encargado' || matchedSeller?.role === 'admin') return true;
 
-    try {
-      const regUsers: any[] = JSON.parse(localStorage.getItem('pampero_registered_users') || '[]');
-      const regMatch = regUsers.find(
-        (u) => emailLow && (u.email || '').toLowerCase() === emailLow
-      );
-      if (regMatch?.sellerRole === 'local' || regMatch?.sellerRole === 'encargado' || regMatch?.role === 'admin') return true;
-    } catch {}
+    const regMatch = registeredUsers.find(
+      (u) => emailLow && (u.email || '').toLowerCase() === emailLow
+    );
+    if (regMatch?.sellerRole === 'local' || regMatch?.sellerRole === 'encargado' || regMatch?.role === 'admin') return true;
 
     return false;
-  }, [userSession, effectiveSellerRole, assignedSellerName, sellersList]);
-
-  const {
-    collaborators: individualCollaborators,
-    employees: allStaffEmployees,
-    activeOperator,
-    remainingSeconds,
-    lockOperatorNow,
-  } = useIndividualCollaborators({ trackCountdown: true });
-  const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
-  const activeStaffUser = resolveActorDisplayName(userSession, activeOperator, allStaffEmployees);
+  }, [userSession, effectiveSellerRole, assignedSellerName, sellersList, registeredUsers]);
   const isCurrentBranchAccount = isBranchAccountSession(userSession, allStaffEmployees);
 
   // Allowed CRM tabs based on Admin or Employee Permissions
@@ -518,7 +520,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
   }, [allowedCrmTabs, activeTab]);
 
   const [sellerFilter, setSellerFilter] = useState(() => {
-    if (crmScope === 'own_only' && assignedSellerName) return assignedSellerName.toLowerCase();
+    if (crmScope === 'own_only' && assignedSellerName) return assignedSellerName;
     return 'todos';
   });
 
@@ -1496,10 +1498,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
         return false;
       }
     } else if (crmScope === 'own_only' && assignedSellerName) {
-      const target = assignedSellerName.toLowerCase();
       if (
-        (o.seller || '').toLowerCase() !== target &&
-        (o.secondaryCollaborator || '').toLowerCase() !== target
+        !sellerMatchesFilter(o.seller, assignedSellerName, staffAccounts, configuredBranchNames) &&
+        !sellerMatchesFilter(o.secondaryCollaborator, assignedSellerName, staffAccounts, configuredBranchNames)
       ) {
         return false;
       }
@@ -1508,8 +1509,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
     // 2. Interactive UI Filters
     const matchesSeller =
       sellerFilter === 'todos' ||
-      (o.seller || '').toLowerCase().includes(sellerFilter.toLowerCase()) ||
-      (o.secondaryCollaborator || '').toLowerCase().includes(sellerFilter.toLowerCase());
+      sellerMatchesFilter(o.seller, sellerFilter, staffAccounts, configuredBranchNames) ||
+      sellerMatchesFilter(o.secondaryCollaborator, sellerFilter, staffAccounts, configuredBranchNames);
     const matchesBranch = branchFilter === 'todos' || branchMatches(o.branch, branchFilter);
     if (!matchesSeller || !matchesBranch) return false;
 
@@ -1549,27 +1550,16 @@ export const CRMView: React.FC<CRMViewProps> = ({
       return tb - ta;
     });
 
-  // Lista combinada de vendedores para filtros & selects (incluye nombres libres de Excel y colaboradores secundarios)
-  const allOrderSellerNames = React.useMemo(() => {
-    const map = new Map<string, string>();
-    sellersList.forEach((s) => {
-      if (s?.name) map.set(s.name.toLowerCase(), fixUtf8Encoding(s.name));
-    });
-    individualCollaborators.forEach((c) => {
-      if (c) map.set(c.toLowerCase(), fixUtf8Encoding(c));
-    });
-    orders.forEach((o) => {
-      const nm = String(o.seller || '').trim();
-      if (nm && nm.toLowerCase() !== 'sin asignar') {
-        map.set(nm.toLowerCase(), fixUtf8Encoding(nm));
-      }
-      const sec = String(o.secondaryCollaborator || '').trim();
-      if (sec) {
-        map.set(sec.toLowerCase(), fixUtf8Encoding(sec));
-      }
-    });
-    return Array.from(map.values());
-  }, [sellersList, individualCollaborators, orders]);
+  // Lista sincronizada de vendedores para filtros & selects: SOLO cuentas personales activas + sucursales configuradas
+  const allOrderSellerNames = React.useMemo(
+    () =>
+      buildSyncedSellerFilterOptions({
+        staffAccounts,
+        configuredBranchNames,
+        includeBranches: true,
+      }),
+    [staffAccounts, configuredBranchNames]
+  );
 
   // Create manual order with guaranteed columnId, structured tracking code, and immediate local React update
   const handleCreateManualOrder = async (formData: any) => {
@@ -2295,9 +2285,20 @@ export const CRMView: React.FC<CRMViewProps> = ({
         {/* === OVERVIEW: TABLERO GENERAL === */}
         {activeTab === 'overview' && (
           <CRMOverviewTab
+            userSession={userSession}
             orders={orders}
             visits={visits}
-            tasks={tasks}
+            tasks={filterVisibleTasksForUser(tasks, {
+              userSession,
+              assignedBranch,
+              assignedSellerName: assignedSellerName || activeStaffUser,
+              crmScope,
+              employees: allStaffEmployees,
+              registeredUsers,
+              staffAccounts,
+              branches: configuredBranches,
+              configuredBranchNames,
+            })}
             shortages={allShortages}
             supplierOrders={supplierOrders}
             visitColumns={visitColumns}
@@ -2637,7 +2638,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                     >
                       {crmScope !== 'own_only' && <option value="todos">Todos los vendedores</option>}
                       {allOrderSellerNames.map((name) => (
-                        <option key={name} value={name.toLowerCase()}>
+                        <option key={name} value={name}>
                           {name}
                         </option>
                       ))}
@@ -4216,6 +4217,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
           isBranchAccount={isCurrentBranchAccount}
           collaboratorOptions={individualCollaborators}
           sellersList={sellersList}
+          sellerOptions={allOrderSellerNames}
           companyColumns={companyColumns}
           branchOptions={configuredBranchNames}
           resolveBranch={(val) => resolveConfiguredBranch(val, true)}
@@ -4304,6 +4306,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
           activeOperatorName={isCurrentBranchAccount ? activeOperator : ''}
           isBranchAccount={isCurrentBranchAccount}
           collaboratorOptions={individualCollaborators}
+          sellerOptions={allOrderSellerNames}
+          defaultSeller={assignedSellerName || individualCollaborators[0] || ''}
         />
       )}
     </div>
@@ -4324,10 +4328,11 @@ const OrderDetailModal: React.FC<{
   isBranchAccount?: boolean;
   collaboratorOptions?: string[];
   sellersList?: Seller[];
+  sellerOptions?: string[];
   companyColumns: KanbanColumnConfig[];
   branchOptions: string[];
   resolveBranch: (val?: string) => string;
-}> = ({ order, onClose, onSave, onDelete, theme, activeStaffUser = 'Personal Pampero', activeOperatorName = '', isBranchAccount = false, collaboratorOptions = [], sellersList = [], companyColumns, branchOptions, resolveBranch }) => {
+}> = ({ order, onClose, onSave, onDelete, theme, activeStaffUser = 'Personal Pampero', activeOperatorName = '', isBranchAccount = false, collaboratorOptions = [], sellersList = [], sellerOptions = [], companyColumns, branchOptions, resolveBranch }) => {
   const resolveCol = (raw?: string): string => {
     const val = String(raw || '').trim();
     const norm = val.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
@@ -4780,13 +4785,9 @@ const OrderDetailModal: React.FC<{
               />
               <datalist id="order-detail-sellers-datalist">
                 {activeStaffUser && <option value={activeStaffUser} />}
-                {sellersList.map((s) => (
-                  <option key={s.id} value={s.name} />
+                {(sellerOptions.length > 0 ? sellerOptions : sellersList.map((s) => s.name)).map((name) => (
+                  <option key={name} value={name} />
                 ))}
-                <option value="Itatí" />
-                <option value="Guada" />
-                <option value="Carolina" />
-                <option value="Gustavo" />
                 <option value="Sin asignar" />
               </datalist>
             </div>
@@ -5392,12 +5393,14 @@ const NewOrderModal: React.FC<{
   activeOperatorName?: string;
   isBranchAccount?: boolean;
   collaboratorOptions?: string[];
-}> = ({ onClose, onSave, branchOptions, activeOperatorName = '', isBranchAccount = false, collaboratorOptions = [] }) => {
+  sellerOptions?: string[];
+  defaultSeller?: string;
+}> = ({ onClose, onSave, branchOptions, activeOperatorName = '', isBranchAccount = false, collaboratorOptions = [], sellerOptions = [], defaultSeller = '' }) => {
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientType, setClientType] = useState<'empresa' | 'consumidor_final'>('empresa');
-  const [seller, setSeller] = useState('Itatí');
+  const [seller, setSeller] = useState(defaultSeller || collaboratorOptions[0] || '');
   const [secondaryCollaborator, setSecondaryCollaborator] = useState(activeOperatorName || '');
   const [branch, setBranch] = useState(branchOptions[0] || 'Pampero Maipú');
   const [companyLocation, setCompanyLocation] = useState('');
@@ -5498,10 +5501,9 @@ const NewOrderModal: React.FC<{
                 className="w-full px-3 py-2 text-xs border border-[#DCD4C9] rounded-xs outline-none bg-white"
               />
               <datalist id="new-order-sellers-datalist">
-                <option value="Itatí" />
-                <option value="Guada" />
-                <option value="Carolina" />
-                <option value="Gustavo" />
+                {(sellerOptions.length > 0 ? sellerOptions : collaboratorOptions).map((name) => (
+                  <option key={name} value={name} />
+                ))}
               </datalist>
             </div>
           </div>

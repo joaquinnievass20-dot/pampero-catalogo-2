@@ -303,7 +303,6 @@ export function extractBackupMediaAssets(backup: FullSystemBackupFile): BackupMe
   };
 
   const skipMirrors = new Set<string>();
-  if (Object.keys(backup.collections?.productos || {}).length > 0) skipMirrors.add('products');
   if (Object.keys(backup.collections?.employees || {}).length > 0) skipMirrors.add('empleados');
   if (Object.keys(backup.collections?.users || {}).length > 0) skipMirrors.add('usuarios');
 
@@ -344,9 +343,14 @@ export function extractBackupMediaAssets(backup: FullSystemBackupFile): BackupMe
     Object.entries(docs || {}).forEach(([docId, docData]) => {
       if (!docData || typeof docData !== 'object') return;
       const d = docData as Record<string, unknown>;
-      const labelHint = String(
-        d.code || d.name || d.title || d.clientName || d.companyName || d.fullName || docId
-      ).trim();
+      const isCatalogCol = colKey === 'productos' || colKey === 'products';
+      const codePart = String(d.code || '').trim();
+      const namePart = String(d.name || '').trim();
+      const labelHint = isCatalogCol && codePart && namePart
+        ? `${codePart}_${namePart}`
+        : String(
+            d.code || d.name || d.title || d.clientName || d.companyName || d.fullName || docId
+          ).trim();
       walk(d, colKey, docId, '', labelHint, 0);
     });
   });

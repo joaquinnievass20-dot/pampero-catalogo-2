@@ -19,6 +19,8 @@ import {
   DEFAULT_PRICING_APPEARANCE,
   DEFAULT_PRICING_MODULE_CONFIG,
   DEFAULT_SECTOR_RULES,
+  resolveQuoteSheetHeader,
+  resolveQuoteSizeMatricesConfig,
   resolveSyncPriceColumn,
 } from '../utils/pricingEngine';
 import { priceListItemToSalesBaseItem } from '../utils/salesHelpers';
@@ -568,6 +570,8 @@ export function mergePricingModuleConfig(
     hiddenSectors: Array.isArray(raw?.hiddenSectors) ? raw.hiddenSectors : [],
     hiddenColumns: Array.isArray(raw?.hiddenColumns) ? raw.hiddenColumns : [],
     syncPriceColumn: resolveSyncPriceColumn(raw),
+    quoteSizeMatrices: resolveQuoteSizeMatricesConfig(raw),
+    quoteSheetHeader: resolveQuoteSheetHeader(raw),
     appearance: {
       ...DEFAULT_PRICING_APPEARANCE,
       ...(raw?.appearance || {}),

@@ -17,16 +17,17 @@ import {
   UserSession,
 } from '../../types';
 import {
+  buildExcelQuoteSizeRows,
   DEFAULT_QUOTE_CONDITIONS,
   DEFAULT_SECTOR_RULES,
-  EXCEL_QUOTE_SIZE_ROWS,
   formatArs,
   inferSectorFromCatalogProduct,
   inferSizeMatrixForSector,
   KNOWN_QUOTE_SELLERS,
-  mapQuoteLineSizesTo17Cols,
-  QUOTE_SIZE_MATRICES,
+  mapQuoteLineSizesToCols,
   recalculateQuoteTotals,
+  resolveQuoteSheetHeader,
+  resolveQuoteSizeMatrices,
   resolveQuoteUnitPrice,
 } from '../../utils/pricingEngine';
 import {
@@ -101,6 +102,7 @@ import {
   Clock,
   Copy,
   Download,
+  Edit3,
   FilePlus2,
   FileText,
   History,
@@ -584,6 +586,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     () => canApprovePriceQuotes(userSession, activeOperator, employees),
     [userSession, activeOperator, employees]
   );
+
+  const quoteSizeMatrices = useMemo(() => resolveQuoteSizeMatrices(config), [config]);
+  const quoteSheetHeader = useMemo(() => resolveQuoteSheetHeader(config), [config]);
+  const excelSizeGrid = useMemo(() => buildExcelQuoteSizeRows(config), [config]);
 
   const pendingApprovalQuotes = useMemo(
     () =>
@@ -1654,7 +1660,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         companyContactId: ensured.contactId || calculatedQuote.companyContactId,
       };
 
-      const pdfDataUrl = generateQuoteExcelPdfDataUrl(canonicalQuote);
+      const pdfDataUrl = generateQuoteExcelPdfDataUrl(canonicalQuote, config);
       const pdfFileName = `Presupuesto_${canonicalQuote.quoteNumber}_${(canonicalQuote.companyName || 'Empresa').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}.pdf`;
       const nowIso = new Date().toISOString();
 
@@ -1707,7 +1713,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   const handleDownloadExcelPdf = () => {
     if (!guardApprovedBeforeOutbound()) return;
-    const dataUrl = generateQuoteExcelPdfDataUrl(calculatedQuote);
+    const dataUrl = generateQuoteExcelPdfDataUrl(calculatedQuote, config);
     const link = document.createElement('a');
     link.href = dataUrl;
     link.download = `Presupuesto_${calculatedQuote.quoteNumber}_${(calculatedQuote.companyName || 'Pampero').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}.pdf`;
@@ -2129,9 +2135,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         setQuote(selectedControlQuote);
                         setSubView('builder');
                       }}
-                      className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-neutral-200 border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider cursor-pointer"
+                      className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-neutral-200 border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      Abrir en Cotizador
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Editar en Cotizador
                     </button>
                   </div>
 
@@ -2595,9 +2602,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                   setQuote(item);
                                   setSubView('builder');
                                 }}
-                                className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
                               >
-                                Abrir
+                                <Edit3 className="w-3 h-3" />
+                                Editar
                               </button>
                               <button
                                 type="button"
@@ -3313,7 +3321,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     {calculatedQuote.items.map((line) => {
                       const isExpanded = expandedMatrixLineId === line.id;
                       const matrixMeta =
-                        line.sizeMatrixType !== 'none' ? QUOTE_SIZE_MATRICES[line.sizeMatrixType] : null;
+                        line.sizeMatrixType !== 'none' ? quoteSizeMatrices[line.sizeMatrixType] : null;
+                      const matrixSizesToRender = matrixMeta
+                        ? [
+                            ...matrixMeta.sizes,
+                            ...Object.keys(line.sizes || {}).filter(
+                              (k) =>
+                                Number(line.sizes?.[k] || 0) > 0 &&
+                                !matrixMeta.sizes.some((s) => s.toUpperCase() === k.toUpperCase())
+                            ),
+                          ]
+                        : [];
                       const activeSizesList = Object.entries(line.sizes || {}).filter(([, c]) => Number(c) > 0);
                       const colorOptions = buildSyncedColorOptionsForLine(line.code, line.name, products);
                       const productColorOpts = colorOptions.filter((o) => o.isProductColor);
@@ -3477,11 +3495,11 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                         }
                                         className="px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] font-bold"
                                       >
-                                        <option value="letters">Letras (MCH..4MG)</option>
-                                        <option value="pants">Pantalones / Bombachas (36..68)</option>
-                                        <option value="kids">Niños / Pares (2..16)</option>
-                                        <option value="footwear">Calzado (33..46)</option>
-                                        <option value="gloves">Guantes / Chicos (17..30)</option>
+                                        <option value="letters">{quoteSizeMatrices.letters.shortLabel}</option>
+                                        <option value="pants">{quoteSizeMatrices.pants.shortLabel}</option>
+                                        <option value="kids">{quoteSizeMatrices.kids.shortLabel}</option>
+                                        <option value="footwear">{quoteSizeMatrices.footwear.shortLabel}</option>
+                                        <option value="gloves">{quoteSizeMatrices.gloves.shortLabel}</option>
                                         <option value="none">Sin desglose (Cantidad directa)</option>
                                       </select>
                                       <button
@@ -3495,8 +3513,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                   </div>
 
                                   {matrixMeta ? (
-                                    <div className="grid grid-cols-4 sm:grid-cols-8 lg:grid-cols-10 gap-1.5">
-                                      {matrixMeta.sizes.map((sz) => {
+                                    <div className="grid grid-cols-4 sm:grid-cols-8 lg:grid-cols-11 gap-1.5">
+                                      {matrixSizesToRender.map((sz) => {
                                         const val = line.sizes?.[sz] || 0;
                                         return (
                                           <div key={sz} className="border border-[#DCD4C9] rounded-xs p-1 bg-[#FAF8F5] text-center">
@@ -3804,11 +3822,11 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       <div className="grid grid-cols-12 items-stretch gap-2">
                         <div className="col-span-4 flex flex-col justify-between leading-[1.35] text-[10.5px] text-[#505050] py-0.5">
                           <div className="font-bold text-[13px] tracking-wide text-[#111111]">
-                            PAMPERO GRAN MENDOZA
+                            {quoteSheetHeader.companyTitle}
                           </div>
-                          <div>San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.</div>
-                          <div>0261-4933530 / 2615276713</div>
-                          <div>ventas@pamperomaipu.com.ar</div>
+                          <div>{quoteSheetHeader.addressesLine}</div>
+                          <div>{quoteSheetHeader.phonesLine}</div>
+                          <div>{quoteSheetHeader.emailLine}</div>
                         </div>
 
                         <div className="col-span-4 flex items-center justify-center">
@@ -3913,30 +3931,30 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       {/* Main Table: 4-Row Multi-Size Header + Synced Text-Only COLOR Column + ONLY Populated Body Rows */}
                       <table className="w-full border-collapse text-[9.5px] table-fixed">
                         <thead>
-                          {/* Row 1: 17..30 */}
+                          {/* Row 1: Guantes / Chicos */}
                           <tr>
                             <th colSpan={7} className="bg-white border-0 p-0" />
-                            {EXCEL_QUOTE_SIZE_ROWS.row1.map((sz, idx) =>
+                            {excelSizeGrid.row1.map((sz, idx) =>
                               sz ? (
                                 <th
                                   key={`r1-${idx}`}
-                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 w-[23px] text-[8px]"
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 w-[22px] text-[7.5px]"
                                 >
                                   {sz}
                                 </th>
                               ) : (
-                                <th key={`r1-${idx}`} className="bg-white border-0 p-0 w-[23px]" />
+                                <th key={`r1-${idx}`} className="bg-white border-0 p-0 w-[22px]" />
                               )
                             )}
                           </tr>
-                          {/* Row 2: 33..46 */}
+                          {/* Row 2: Calzado */}
                           <tr>
                             <th colSpan={7} className="bg-white border-0 p-0" />
-                            {EXCEL_QUOTE_SIZE_ROWS.row2.map((sz, idx) =>
+                            {excelSizeGrid.row2.map((sz, idx) =>
                               sz ? (
                                 <th
                                   key={`r2-${idx}`}
-                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 text-[8px]"
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 text-[7.5px]"
                                 >
                                   {sz}
                                 </th>
@@ -3945,31 +3963,37 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               )
                             )}
                           </tr>
-                          {/* Row 3: 36..68 */}
+                          {/* Row 3: Pantalones / Bombachas */}
                           <tr>
                             <th colSpan={7} className="bg-white border-0 p-0" />
-                            {EXCEL_QUOTE_SIZE_ROWS.row3.map((sz, idx) => (
-                              <th
-                                key={`r3-${idx}`}
-                                className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 text-[8px]"
-                              >
-                                {sz}
-                              </th>
-                            ))}
+                            {excelSizeGrid.row3.map((sz, idx) =>
+                              sz ? (
+                                <th
+                                  key={`r3-${idx}`}
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 text-[7.5px]"
+                                >
+                                  {sz}
+                                </th>
+                              ) : (
+                                <th key={`r3-${idx}`} className="bg-white border-0 p-0" />
+                              )
+                            )}
                           </tr>
                           {/* Row 4: Full solid black header */}
                           <tr className="bg-[#111111] text-white font-bold">
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[66px]">COD.</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[62px]">COD.</th>
                             <th className="border border-[#2A2A2A] py-1 px-1.5 text-center">DESCRIPCION</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[104px]">COLOR</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[42px]">CANT.</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[74px]">PRECIO</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[48px]">LOGO</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[86px]">TOTAL</th>
-                            {EXCEL_QUOTE_SIZE_ROWS.row4.map((sz, idx) => (
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[96px]">COLOR</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[40px]">CANT.</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[70px]">PRECIO</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[46px]">LOGO</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[82px]">TOTAL</th>
+                            {excelSizeGrid.row4.map((sz, idx) => (
                               <th
                                 key={`r4-${idx}`}
-                                className="border border-[#383838] py-1 px-0 text-center text-[7.5px]"
+                                className={`border border-[#383838] py-1 px-0 text-center ${
+                                  sz.length >= 4 ? 'text-[6.5px]' : 'text-[7.2px]'
+                                }`}
                               >
                                 {sz}
                               </th>
@@ -3979,7 +4003,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         <tbody>
                           {populatedQuoteItems.map((it, rIdx) => {
                             const isAlt = rIdx % 2 === 1;
-                            const mappedSizes = mapQuoteLineSizesTo17Cols(it);
+                            const mappedSizes = mapQuoteLineSizesToCols(it, config);
                             const rowBg = isAlt ? 'bg-[#F4F4F4]' : 'bg-white';
                             const colorText = formatQuoteColorText(it.color).toUpperCase();
                             return (
@@ -4026,7 +4050,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                             <td className="py-1 px-1 text-center font-bold text-[10px] tabular-nums">
                               {calculatedQuote.totalUnits}
                             </td>
-                            <td colSpan={20} />
+                            <td colSpan={3 + excelSizeGrid.colCount} />
                           </tr>
                         </tbody>
                       </table>
@@ -4088,8 +4112,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         </div>
 
                         <div className="col-span-4 grid grid-cols-2 gap-6 pt-[66px] px-2 text-center text-[9.5px] font-bold">
-                          <div className="border-t border-[#282828] pt-1">FIRMA VENDEDOR</div>
-                          <div className="border-t border-[#282828] pt-1">FIRMA CLIENTE</div>
+                          <div className="border-t border-[#282828] pt-1">{quoteSheetHeader.sellerSignatureLabel}</div>
+                          <div className="border-t border-[#282828] pt-1">{quoteSheetHeader.clientSignatureLabel}</div>
                         </div>
                       </div>
                     </div>

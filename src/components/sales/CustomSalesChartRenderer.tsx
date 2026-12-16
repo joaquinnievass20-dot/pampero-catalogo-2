@@ -14,6 +14,10 @@ import {
   normalizeSalesLocal,
 } from '../../utils/salesHelpers';
 import { TrendingDown, TrendingUp } from 'lucide-react';
+import {
+  resolveCanonicalSellerName,
+  TeamAccountMember,
+} from '../../utils/teamAccountsRules';
 
 export const CUSTOM_CHART_GROUP_OPTIONS_VENTAS: Array<{
   value: CustomSalesChartGroupBy;
@@ -216,7 +220,8 @@ export const computeCustomChartData = (
   cfg: CustomSalesChartConfig,
   rawSalesRows: SalesGeneralRow[],
   rawNoVentaRows: SalesNoVentaRecord[],
-  skipYearFilter = false
+  skipYearFilter = false,
+  staffAccounts: TeamAccountMember[] = []
 ): CustomChartItem[] => {
   const { sales: salesRows, noVentas: noVentaRows } = applyConfigRowFilters(
     cfg,
@@ -236,7 +241,10 @@ export const computeCustomChartData = (
           label = key;
           break;
         case 'vendedor':
-          key = (nv.vendedor || 'Sin vendedor').trim() || 'Sin vendedor';
+          key = resolveCanonicalSellerName(nv.vendedor, staffAccounts, {
+            fallback: 'Sin vendedor',
+            includeBranchLabels: false,
+          });
           label = key;
           break;
         case 'anio':
@@ -317,7 +325,10 @@ export const computeCustomChartData = (
         label = key;
         break;
       case 'vendedor':
-        key = (r.vendedor || 'General').trim() || 'General';
+        key = resolveCanonicalSellerName(r.vendedor, staffAccounts, {
+          fallback: 'General',
+          includeBranchLabels: false,
+        });
         label = key;
         break;
       case 'anio':
@@ -415,7 +426,8 @@ export interface CustomComparisonSummary {
 export const computeCustomChartComparison = (
   cfg: CustomSalesChartConfig,
   rawSalesRows: SalesGeneralRow[],
-  rawNoVentaRows: SalesNoVentaRecord[]
+  rawNoVentaRows: SalesNoVentaRecord[],
+  staffAccounts: TeamAccountMember[] = []
 ): CustomComparisonSummary | null => {
   const mode = cfg.comparisonMode;
   if (!mode || mode === 'none') return null;
@@ -428,7 +440,8 @@ export const computeCustomChartComparison = (
       { ...cfg, sortOrder: 'chrono', topLimit: 0 },
       sales,
       noVentas,
-      true
+      true,
+      staffAccounts
     );
     const enriched: CustomChartItem[] = monthly.map((m, idx) => {
       const prev = idx > 0 ? monthly[idx - 1].value : 0;
@@ -522,13 +535,15 @@ export const computeCustomChartComparison = (
     { ...cfg, topLimit: 0 },
     periodASales,
     periodANv,
-    true
+    true,
+    staffAccounts
   );
   const listB = computeCustomChartData(
     { ...cfg, topLimit: 0 },
     periodBSales,
     periodBNv,
-    true
+    true,
+    staffAccounts
   );
 
   const mapA = new Map<string, CustomChartItem>(listA.map((x) => [x.key, x]));
@@ -585,6 +600,7 @@ interface CustomSalesChartBodyProps {
   noVentaRows: SalesNoVentaRecord[];
   appearanceConfig?: SalesModuleAppearanceConfig;
   onCrossFilter?: (groupBy: CustomSalesChartGroupBy, itemKey: string) => void;
+  staffAccounts?: TeamAccountMember[];
 }
 
 export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
@@ -593,6 +609,7 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
   noVentaRows,
   appearanceConfig,
   onCrossFilter,
+  staffAccounts = [],
 }) => {
   const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
   const primaryColor = cfg.accentColor || app.chartPrimaryColor || '#FDB813';
@@ -600,8 +617,10 @@ export const CustomSalesChartBody: React.FC<CustomSalesChartBodyProps> = ({
   const posColor = app.positiveColor || '#34D399';
   const negColor = app.negativeColor || '#F87171';
 
-  const comparison = computeCustomChartComparison(cfg, salesRows, noVentaRows);
-  const items = comparison ? comparison.items : computeCustomChartData(cfg, salesRows, noVentaRows);
+  const comparison = computeCustomChartComparison(cfg, salesRows, noVentaRows, staffAccounts);
+  const items = comparison
+    ? comparison.items
+    : computeCustomChartData(cfg, salesRows, noVentaRows, false, staffAccounts);
 
   if (items.length === 0) {
     return (

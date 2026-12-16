@@ -1,9 +1,11 @@
 import {
+  BranchLocation,
   CRMOrder,
   CRMTask,
   EmployeeAccount,
   InternalChatThread,
   PriceQuoteRecord,
+  RegisteredUser,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
   UserSession,
@@ -12,6 +14,7 @@ import type { KanbanColumnConfig } from '../services/firebase';
 import { fixUtf8Encoding } from './encodingUtils';
 import { formatARS } from './salesHelpers';
 import { branchMatches } from './rrhhBranches';
+import { filterVisibleTasksForUser } from './taskVisibility';
 import {
   ClosingComparisonSummary,
   buildClosingComparisonSummaries,
@@ -76,6 +79,8 @@ export interface BuildHubNotificationsParams {
   userSession: UserSession;
   activeOperator: string | null;
   employees: EmployeeAccount[];
+  registeredUsers?: RegisteredUser[];
+  branches?: BranchLocation[];
   pendingWithdrawals: SalesCashWithdrawalRecord[];
   pendingApprovalQuotes: PriceQuoteRecord[];
   unreadChatThreads: InternalChatThread[];
@@ -413,11 +418,14 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
       }
     });
 
-    // 4G. Tareas internas vencidas o completadas recientes
-    const scopedTasks = crmTasks.filter((t) => {
-      if (!t) return false;
-      if (userBranch && t.branch && !branchMatches(t.branch, userBranch)) return false;
-      return true;
+    // 4G. Tareas internas vencidas o completadas recientes (con regla estricta de privacidad por rol/sucursal/Casa Central)
+    const scopedTasks = filterVisibleTasksForUser(crmTasks, {
+      userSession,
+      assignedBranch: userBranch,
+      assignedSellerName: userSession.sellerName || userSession.name,
+      employees: params.employees,
+      registeredUsers: params.registeredUsers,
+      branches: params.branches,
     });
 
     scopedTasks.forEach((t) => {

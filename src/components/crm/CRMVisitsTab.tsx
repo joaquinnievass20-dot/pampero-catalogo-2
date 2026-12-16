@@ -70,6 +70,10 @@ import {
   ensureBranchOperatorSession,
   requestBranchOperatorUnlock,
 } from '../../utils/staffHelpers';
+import {
+  buildSyncedSellerFilterOptions,
+  sellerMatchesFilter,
+} from '../../utils/teamAccountsRules';
 
 interface CRMVisitsTabProps {
   visits: LeadVisit[];
@@ -135,7 +139,12 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
 }) => {
   const st = theme?.siteTexts;
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
-  const { collaborators: hookCollaborators, employees, activeOperator: hookActiveOperator } = useIndividualCollaborators();
+  const {
+    collaborators: hookCollaborators,
+    employees,
+    staffAccounts,
+    activeOperator: hookActiveOperator,
+  } = useIndividualCollaborators();
   const isBranchPC = isBranchAccountSession(userSession, employees);
   const resolvedActiveOperator = isBranchPC ? (activeOperatorName || hookActiveOperator || '').trim() : '';
   const resolvedCollaboratorOptions = React.useMemo(() => {
@@ -289,35 +298,16 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     };
   }, [localVisits, onVisitsUpdated]);
 
-  // Lista dinámica de vendedores (conservando nombres cargados por Excel o manualmente)
-  const sellerOptions = React.useMemo(() => {
-    const map = new Map<string, string>();
-    const seed = ['Itatí', 'Guada', 'Carolina', 'Gustavo'];
-    seed.forEach((n) => map.set(n.toLowerCase(), n));
-    try {
-      const savedSellers = JSON.parse(localStorage.getItem('pampero_sellers') || '[]');
-      if (Array.isArray(savedSellers)) {
-        savedSellers.forEach((s: any) => {
-          const nm = String(s?.name || '').trim();
-          if (nm) map.set(nm.toLowerCase(), fixUtf8Encoding(nm));
-        });
-      }
-    } catch {}
-    resolvedCollaboratorOptions.forEach((n) => {
-      if (n) map.set(n.toLowerCase(), fixUtf8Encoding(n));
-    });
-    localVisits.forEach((v) => {
-      const nm = String(v.seller || '').trim();
-      if (nm && nm.toLowerCase() !== 'sin asignar') {
-        map.set(nm.toLowerCase(), fixUtf8Encoding(nm));
-      }
-      const sec = String(v.secondaryCollaborator || '').trim();
-      if (sec && sec.toLowerCase() !== 'sin asignar') {
-        map.set(sec.toLowerCase(), fixUtf8Encoding(sec));
-      }
-    });
-    return Array.from(map.values());
-  }, [localVisits, resolvedCollaboratorOptions]);
+  // Lista sincronizada con cuentas personales activas y sucursales configuradas (sin cuentas fantasma)
+  const sellerOptions = React.useMemo(
+    () =>
+      buildSyncedSellerFilterOptions({
+        staffAccounts,
+        configuredBranchNames,
+        includeBranches: true,
+      }),
+    [staffAccounts, configuredBranchNames]
+  );
 
   const handleExportVisits = () => {
     exportVisitsToExcel(localVisits);
@@ -352,7 +342,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [email, setEmail] = useState('');
   const [companyLocation, setCompanyLocation] = useState('');
   const [locationUrl, setLocationUrl] = useState('');
-  const [seller, setSeller] = useState('Itatí');
+  const [seller, setSeller] = useState(assignedSellerName || '');
   const [secondaryCollaborator, setSecondaryCollaborator] = useState('');
   const [branch, setBranch] = useState(() => configuredBranchNames[0] || 'Pampero Maipú');
   const [step, setStep] = useState<VisitKanbanStep>('primer_contacto');
@@ -397,7 +387,7 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     setEmail('');
     setCompanyLocation('');
     setLocationUrl('');
-    setSeller(assignedSellerName || 'Itatí');
+    setSeller(assignedSellerName || resolvedCollaboratorOptions[0] || '');
     setSecondaryCollaborator(resolvedActiveOperator || '');
     setBranch(
       assignedBranch && assignedBranch.toLowerCase() !== 'todas'
@@ -726,15 +716,15 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     if (
       crmScope === 'own_only' &&
       assignedSellerName &&
-      String(v.seller ?? '').toLowerCase() !== assignedSellerName.toLowerCase() &&
-      String(v.secondaryCollaborator ?? '').toLowerCase() !== assignedSellerName.toLowerCase()
+      !sellerMatchesFilter(v.seller, assignedSellerName, staffAccounts, configuredBranchNames) &&
+      !sellerMatchesFilter(v.secondaryCollaborator, assignedSellerName, staffAccounts, configuredBranchNames)
     ) {
       return false;
     }
     const matchesSeller =
       sellerFilter === 'todos' ||
-      String(v.seller ?? '').toLowerCase() === sellerFilter.toLowerCase() ||
-      String(v.secondaryCollaborator ?? '').toLowerCase() === sellerFilter.toLowerCase();
+      sellerMatchesFilter(v.seller, sellerFilter, staffAccounts, configuredBranchNames) ||
+      sellerMatchesFilter(v.secondaryCollaborator, sellerFilter, staffAccounts, configuredBranchNames);
     const matchesBranch = branchFilter === 'todos' || branchMatches(v.branch, branchFilter);
     if (!matchesSeller || !matchesBranch) return false;
 

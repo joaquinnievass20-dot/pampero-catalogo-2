@@ -313,3 +313,68 @@ test('isDragonfishComprobante rejects product descriptions containing hyphens an
   assert.equal(fullPlan.batchesToUpdate.length, 0);
 });
 
+test('Dragonfish Foto 1: extracts Nombre seller per invoice (including left-shifted $0 exchange rows) without overwriting Cliente desc.', async () => {
+  const { resolveCanonicalSellerName } = await import('./teamAccountsRules');
+  const staff = [
+    { id: '1', name: 'Romina Geminian', email: 'romina@pampero.com', role: 'employee' as const, roleLabel: 'Empleado' as const },
+    { id: '2', name: 'Agustín Abatte', email: 'agustin@pampero.com', role: 'employee' as const, roleLabel: 'Empleado' as const },
+  ];
+
+  // Exact layout from Foto 1:
+  // Row 1 (CAMBIO $0): Subtotal bruto & Dtos. empty, so 09:25:35 and ROMINA G shift left
+  // Row 2 (MELISA TREBIS $73.000): 73.340,00 | -340,00 | 12:00:05 | AGUSTIN ABATTE aligned under Nombre
+  const matrix: unknown[][] = [
+    ['Fecha', 'Comprobante', 'Cliente', 'Cliente desc.', 'Subtotal bruto', 'Dtos.', 'Hora alta', 'Nombre'],
+    ['15/12/26', 'FCV B 0001-00003536', '674', 'CAMBIO', '09:25:35', 'ROMINA G', '', ''],
+    ['Artículo', 'Artículo descripción', 'Cantidad', 'Precio', 'Bruto', 'Rec.', 'Total'],
+    ['411140214', 'REMERA RUTA 40', -1, '', '', '', ''],
+    ['411122220', 'REMERA TIMBO', 1, '', '', '', ''],
+    ['Totale', '', 0, '', '', '', ''],
+    ['Valor', 'Descripción', 'Recibido', '% Rec', 'Monto recargo', 'Total'],
+    ['Totale'],
+    ['Fecha', 'Comprobante', 'Cliente', 'Cliente desc.', 'Subtotal bruto', 'Dtos.', 'Hora alta', 'Nombre'],
+    ['15/12/26', 'FCV B 0001-00003537', '39591426', 'MELISA TREBIS', '73.340,00', '-340,00', '12:00:05', 'AGUSTIN ABATTE'],
+    ['Artículo', 'Artículo descripción', 'Cantidad', 'Precio', 'Bruto', 'Rec.', 'Total'],
+    ['411122237', 'POLO RAÍCES', 1, '77.200,00', '73.340,00', '73.000,00'],
+    ['Totale', '', 1],
+    ['Valor', 'Descripción', 'Recibido', '% Rec', 'Monto recargo', 'Total'],
+    ['0', 'PESOS', '73.000,00', '', '73.000,00', '73.000,00'],
+    ['Totale', '', '', '0,00', '73.000,00'],
+  ];
+
+  const parsed = parseDragonfishReport(matrix, {
+    batchId: 'batch-foto1',
+    local: 'CIUDAD',
+    vendedor: 'General',
+    fallbackDateIso: '2026-12-15',
+    resolveSellerName: (raw) =>
+      resolveCanonicalSellerName(raw, staff, { fallback: raw, includeBranchLabels: false }),
+  });
+
+  assert.equal(parsed.diagnostics.detectedVendedorColumn, true);
+  assert.equal(parsed.diagnostics.detectedSellersCount, 2);
+  assert.equal(parsed.invoices.length, 2);
+
+  // Invoice 1: CAMBIO exchange handled by Romina Geminian (resolved from "ROMINA G")
+  assert.equal(parsed.invoices[0].cliente, 'CAMBIO');
+  assert.equal(parsed.invoices[0].vendedor, 'Romina Geminian');
+  assert.equal(parsed.invoices[0].hora, '09:25:35');
+
+  // Invoice 2: MELISA TREBIS sale handled by Agustín Abatte (resolved from "AGUSTIN ABATTE")
+  assert.equal(parsed.invoices[1].cliente, 'MELISA TREBIS');
+  assert.equal(parsed.invoices[1].vendedor, 'Agustín Abatte');
+  assert.equal(parsed.invoices[1].hora, '12:00:05');
+
+  // Output rows carry their respective resolved sellers into the vendedor column
+  const rowMelisa = parsed.rows.find((r) => r.factura === 'FCV B 0001-00003537');
+  assert.ok(rowMelisa);
+  assert.equal(rowMelisa.cliente, 'MELISA TREBIS');
+  assert.equal(rowMelisa.vendedor, 'Agustín Abatte');
+
+  const rowsCambio = parsed.rows.filter((r) => r.factura === 'FCV B 0001-00003536');
+  assert.ok(rowsCambio.length >= 1);
+  rowsCambio.forEach((r) => {
+    assert.equal(r.vendedor, 'Romina Geminian');
+  });
+});
+

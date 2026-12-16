@@ -650,15 +650,18 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   ) => {
     if (!editable || !onUpdateLegajo) return;
     const currentWeekly = { ...(legajo.weeklySchedule || {}) };
-    currentWeekly[dayKey] = buildEditedEntry(
-      branchVal,
-      startVal,
-      endVal,
-      isSplitVal,
-      secondStartVal,
-      secondEndVal,
-      dailyHoursVal
-    );
+    currentWeekly[dayKey] = {
+      ...buildEditedEntry(
+        branchVal,
+        startVal,
+        endVal,
+        isSplitVal,
+        secondStartVal,
+        secondEndVal,
+        dailyHoursVal
+      ),
+      isCustom: true,
+    };
 
     const nextWorkDays = WEEKDAY_MON_FIRST.filter((d) => {
       const w = currentWeekly[d];

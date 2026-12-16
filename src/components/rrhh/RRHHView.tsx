@@ -26,6 +26,7 @@ import {
   resolveDayScheduleEntry,
   RRHHScheduleCalendar,
 } from './RRHHScheduleCalendar';
+import { LegajoWeeklyScheduleEditor } from './LegajoWeeklyScheduleEditor';
 import {
   buildWeeklyScheduleFromBranch,
   calcScheduleEntryMinutes,
@@ -1413,6 +1414,13 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                     })()}
                   </div>
                 </div>
+
+                {/* Per-Day Weekly Schedule Summary (Read-Only for Employee) */}
+                <LegajoWeeklyScheduleEditor
+                  legajo={effectiveLegajo}
+                  branches={configuredBranches}
+                  readOnly
+                />
 
                 {/* Configurable Custom Fields */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">

@@ -488,6 +488,8 @@ export function normalizeScheduleEntryWithBranch(
   if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') {
     return entry;
   }
+  // Si el día fue personalizado explícitamente desde el legajo/calendario, respetarlo tal cual
+  if (entry.isCustom) return entry;
   if (!branch) return entry;
 
   const parsed = parseBranchOpeningHours(branch);
@@ -573,6 +575,11 @@ export function calcScheduleEntryMinutes(
     calcHHMMDurationMinutes(normalized.startTime, normalized.endTime) +
     calcHHMMDurationMinutes(normalized.secondStartTime, normalized.secondEndTime);
 
+  // Cuando el día tiene un horario personalizado en el legajo, usar las horas reales de ese turno
+  if (entry.isCustom && actualMinutes > 0) {
+    return actualMinutes;
+  }
+
   if (typeof legajoDailyHours === 'number' && Number.isFinite(legajoDailyHours) && legajoDailyHours > 0) {
     const targetMins = Math.round(legajoDailyHours * 60);
     // Si es media jornada (ej. Sábado 09:00-13:00 = 4 hs o un turno de mañana de 4 hs),
@@ -652,8 +659,10 @@ const ALL_SYNC_DAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as con
 export function syncLegajoScheduleWithBranchHours(
   legajo: RRHHEmployeeRecord,
   branches: BranchLocation[],
-  targetBranchName?: string
+  targetBranchName?: string,
+  options?: { forceOverwriteCustom?: boolean }
 ): { updated: RRHHEmployeeRecord; changed: boolean } {
+  const forceOverwriteCustom = Boolean(options?.forceOverwriteCustom);
   const configured = getConfiguredBranchList(branches);
   const resolvedBase = resolveConfiguredBranchName(legajo.assignedBranch, configured, true);
   const baseIsConcrete =
@@ -668,6 +677,10 @@ export function syncLegajoScheduleWithBranchHours(
     weeklySchedule: { ...(legajo.weeklySchedule || {}) },
   };
 
+  const hasAnyCustomDay =
+    !forceOverwriteCustom &&
+    Object.values(legajo.weeklySchedule || {}).some((entry) => Boolean(entry?.isCustom));
+
   let changed = resolvedBase !== legajo.assignedBranch;
 
   const baseMatchesTarget =
@@ -677,20 +690,21 @@ export function syncLegajoScheduleWithBranchHours(
     const baseBranchObj = findConfiguredBranch(resolvedBase, configured);
     if (baseBranchObj) {
       const built = buildWeeklyScheduleFromBranch(baseBranchObj, 'full');
+      const nextWorkDays = hasAnyCustomDay ? next.workDays : built.workDays;
       if (
         next.scheduledStart !== built.scheduledStart ||
         next.scheduledEnd !== built.scheduledEnd ||
         (next.scheduledSecondStart || undefined) !== built.scheduledSecondStart ||
         (next.scheduledSecondEnd || undefined) !== built.scheduledSecondEnd ||
         next.dailyHours !== built.dailyHours ||
-        JSON.stringify(next.workDays || []) !== JSON.stringify(built.workDays)
+        JSON.stringify(next.workDays || []) !== JSON.stringify(nextWorkDays || [])
       ) {
         next.scheduledStart = built.scheduledStart;
         next.scheduledEnd = built.scheduledEnd;
         next.scheduledSecondStart = built.scheduledSecondStart;
         next.scheduledSecondEnd = built.scheduledSecondEnd;
         next.dailyHours = built.dailyHours;
-        next.workDays = built.workDays;
+        next.workDays = nextWorkDays;
         changed = true;
       }
 
@@ -703,12 +717,14 @@ export function syncLegajoScheduleWithBranchHours(
   }
 
   // Sincronizar cada día laboral de la plantilla semanal con el horario actual de su sucursal
+  // (respetando días marcados como personalizados `isCustom` salvo que se fuerce explícitamente)
   const currentWeekly = next.weeklySchedule || {};
   const syncedWeekly: Record<string, RRHHScheduleEntry> = { ...currentWeekly };
 
   ALL_SYNC_DAYS.forEach((dayKey) => {
     const entry = currentWeekly[dayKey];
     if (!entry) return;
+    if (!forceOverwriteCustom && entry.isCustom) return;
     const bNorm = stripAccents(entry.branch || '');
     if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') return;
 

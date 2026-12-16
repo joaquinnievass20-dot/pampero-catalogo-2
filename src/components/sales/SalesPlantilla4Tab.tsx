@@ -19,6 +19,10 @@ import {
 import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import {
+  resolveCanonicalSellerName,
+  TeamAccountMember,
+} from '../../utils/teamAccountsRules';
+import {
   AlertTriangle,
   Building2,
   Clock,
@@ -45,6 +49,7 @@ interface SalesPlantilla4TabProps {
   branchNames?: string[];
   selectedGlobalBranch?: string;
   appearanceConfig?: SalesModuleAppearanceConfig;
+  staffAccounts?: TeamAccountMember[];
 }
 
 const MONTH_SHORT_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -84,6 +89,7 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
   branchNames = [],
   selectedGlobalBranch = 'TODOS',
   appearanceConfig,
+  staffAccounts = [],
 }) => {
   const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
   const cardBg = app.cardBgColor || '#121212';
@@ -124,7 +130,11 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
     filteredRows.forEach((r) => {
       const tk = getTicketKey(r);
       const local = normalizeSalesLocal(r.local || 'SIN LOCAL');
-      const vendedor = fixUtf8Encoding(r.vendedor || 'General').trim() || 'General';
+      const vendedor = resolveCanonicalSellerName(
+        fixUtf8Encoding(r.vendedor || ''),
+        staffAccounts,
+        { fallback: 'General', includeBranchLabels: false }
+      );
       const ym = (r.dateIso || '').slice(0, 7);
       const hour = String(r.horaGraf || (r.hora || '').slice(0, 2) || '').padStart(2, '0');
       const cur = ticketMap.get(tk) || { total: 0, units: 0, local, vendedor, ym, hour };
@@ -182,7 +192,11 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
       loc.noVentas += 1;
       byLocal.set(local, loc);
 
-      const vendedor = fixUtf8Encoding(nv.vendedor || 'General').trim() || 'General';
+      const vendedor = resolveCanonicalSellerName(
+        fixUtf8Encoding(nv.vendedor || ''),
+        staffAccounts,
+        { fallback: 'General', includeBranchLabels: false }
+      );
       const sel = bySeller.get(vendedor) || { tickets: 0, amount: 0, units: 0, noVentas: 0 };
       sel.noVentas += 1;
       bySeller.set(vendedor, sel);
@@ -288,7 +302,7 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
       hourlyConversion,
       topLostReasons,
     };
-  }, [filteredRows, filteredNoVentas]);
+  }, [filteredRows, filteredNoVentas, staffAccounts]);
 
   // =========================================================================
   // 2. MIX SALÓN VS EMPRESAS & CARTERA NUEVA VS CARTERA VIEJA

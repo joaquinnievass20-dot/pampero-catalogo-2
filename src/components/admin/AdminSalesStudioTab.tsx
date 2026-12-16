@@ -42,6 +42,8 @@ import {
   rawInputToMatrix,
   renderClosingSummaryTemplate,
 } from '../../utils/salesHelpers';
+import { useRealStaffAccounts } from '../../utils/staffHelpers';
+import { resolveCanonicalSellerName } from '../../utils/teamAccountsRules';
 import {
   AlertTriangle,
   ArrowDown,
@@ -168,6 +170,7 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
   // Dragonfish Paste Analyzer state
   const [sampleText, setSampleText] = useState<string>('');
   const [sampleBranch, setSampleBranch] = useState<string>('CIUDAD');
+  const { staffAccounts } = useRealStaffAccounts();
 
   useEffect(() => {
     const unsubB = subscribeToSalesBatches(setBatches);
@@ -354,8 +357,13 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
       fallbackDateIso: getTodayIsoLocal(),
       productDict: productMap,
       parserConfig,
+      resolveSellerName: (raw) =>
+        resolveCanonicalSellerName(raw, staffAccounts, {
+          fallback: raw,
+          includeBranchLabels: false,
+        }),
     });
-  }, [sampleText, sampleBranch, productMap, parserConfig]);
+  }, [sampleText, sampleBranch, productMap, parserConfig, staffAccounts]);
 
   const handleAssignTokenToPaymentRule = async (
     rawLineText: string,

@@ -2,9 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_PRICING_MODULE_CONFIG,
+  DEFAULT_QUOTE_SIZE_MATRICES,
   DEFAULT_SECTOR_RULES,
+  buildExcelQuoteSizeRows,
+  insertQuoteSize,
+  mapQuoteLineSizesToCols,
+  moveQuoteSize,
   recalculatePriceListItem,
   recalculateQuoteTotals,
+  removeQuoteSize,
+  resolveQuoteSheetHeader,
+  resolveQuoteSizeMatrices,
   resolveQuoteUnitPrice,
 } from './pricingEngine';
 import { getColumnDefaultLabelWithSync } from './pricingSyncColumn';
@@ -167,3 +175,120 @@ test('recalculateQuoteTotals preserves quantity = 0 for newly added lines withou
   assert.equal(calc.subtotal, 0);
   assert.equal(calc.total, 0);
 });
+
+test('DEFAULT_QUOTE_SIZE_MATRICES includes 2MCH and MMCH before MCH (smallest first) and 62, 64 in pants', () => {
+  const letters = DEFAULT_QUOTE_SIZE_MATRICES.letters;
+  assert.equal(letters[0], '2MCH');
+  assert.equal(letters[1], 'MMCH');
+  assert.equal(letters[2], 'MCH');
+  assert.equal(letters[3], 'CH');
+
+  const pants = DEFAULT_QUOTE_SIZE_MATRICES.pants;
+  assert.ok(pants.includes('60'));
+  assert.ok(pants.includes('62'));
+  assert.ok(pants.includes('64'));
+  assert.equal(pants.indexOf('62'), pants.indexOf('60') + 1);
+  assert.equal(pants.indexOf('64'), pants.indexOf('62') + 1);
+});
+
+test('buildExcelQuoteSizeRows and mapQuoteLineSizesToCols support 2MCH, MMCH, 62, 64 and custom added sizes', () => {
+  const defaultGrid = buildExcelQuoteSizeRows();
+  // 8 kids + 11 letters = 19 columns by default
+  assert.equal(defaultGrid.colCount, 19);
+  assert.equal(defaultGrid.row4[defaultGrid.kidsCount], '2MCH');
+  assert.equal(defaultGrid.row4[defaultGrid.kidsCount + 1], 'MMCH');
+  assert.equal(defaultGrid.row4[defaultGrid.kidsCount + 2], 'MCH');
+  assert.ok(defaultGrid.row3.includes('62'));
+  assert.ok(defaultGrid.row3.includes('64'));
+
+  const mappedLetters = mapQuoteLineSizesToCols({
+    id: 'l-let',
+    code: '11111',
+    name: 'Chomba',
+    sector: '1-INDUSTRIA',
+    sectorCode: 1,
+    sizeMatrixType: 'letters',
+    sizes: { '2MCH': 2, MMCH: 3, MCH: 4, '3XS': 1 },
+    quantity: 10,
+    unitPrice: 10000,
+    logoUnitCost: 0,
+    totalLine: 100000,
+    baseEmpSinIva: 10000,
+    basePublico: 15000,
+    baseLista: 18000,
+  });
+  assert.equal(mappedLetters[defaultGrid.kidsCount], 3); // 2MCH (2) + alias 3XS (1)
+  assert.equal(mappedLetters[defaultGrid.kidsCount + 1], 3); // MMCH
+  assert.equal(mappedLetters[defaultGrid.kidsCount + 2], 4); // MCH
+
+  const customConfig = {
+    ...DEFAULT_PRICING_MODULE_CONFIG,
+    quoteSizeMatrices: {
+      ...DEFAULT_QUOTE_SIZE_MATRICES,
+      letters: insertQuoteSize(DEFAULT_QUOTE_SIZE_MATRICES.letters, '5MG', 'end'),
+      pants: insertQuoteSize(DEFAULT_QUOTE_SIZE_MATRICES.pants, '70', 'end'),
+    },
+  };
+  const customGrid = buildExcelQuoteSizeRows(customConfig);
+  assert.equal(customGrid.colCount, 20);
+  assert.equal(customGrid.row4[19], '5MG');
+  assert.ok(customGrid.row3.includes('70'));
+
+  const mappedPants = mapQuoteLineSizesToCols(
+    {
+      id: 'l-p',
+      code: '22222',
+      name: 'Pantalón',
+      sector: '1-INDUSTRIA',
+      sectorCode: 1,
+      sizeMatrixType: 'pants',
+      sizes: { '62': 5, '64': 2, '70': 1 },
+      quantity: 8,
+      unitPrice: 20000,
+      logoUnitCost: 0,
+      totalLine: 160000,
+      baseEmpSinIva: 20000,
+      basePublico: 30000,
+      baseLista: 35000,
+    },
+    customConfig
+  );
+  assert.equal(mappedPants[customGrid.row3.indexOf('62')], 5);
+  assert.equal(mappedPants[customGrid.row3.indexOf('64')], 2);
+  assert.equal(mappedPants[customGrid.row3.indexOf('70')], 1);
+});
+
+test('insertQuoteSize, moveQuoteSize, removeQuoteSize, and resolveQuoteSheetHeader work cleanly', () => {
+  const insertedStart = insertQuoteSize(['MCH', 'CH'], '2MCH', 'start');
+  assert.deepEqual(insertedStart, ['2MCH', 'MCH', 'CH']);
+
+  const insertedMiddle = insertQuoteSize(insertedStart, 'MMCH', 1);
+  assert.deepEqual(insertedMiddle, ['2MCH', 'MMCH', 'MCH', 'CH']);
+
+  const moved = moveQuoteSize(insertedMiddle, 2, -1);
+  assert.deepEqual(moved, ['2MCH', 'MCH', 'MMCH', 'CH']);
+
+  const removed = removeQuoteSize(moved, 'MMCH');
+  assert.deepEqual(removed, ['2MCH', 'MCH', 'CH']);
+
+  // Cannot remove the last remaining size
+  assert.deepEqual(removeQuoteSize(['ÚNICO'], 'ÚNICO'), ['ÚNICO']);
+
+  const matrices = resolveQuoteSizeMatrices(DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(matrices.letters.sizes[0], '2MCH');
+  assert.ok(matrices.pants.sizes.includes('64'));
+
+  const header = resolveQuoteSheetHeader({
+    quoteSheetHeader: {
+      companyTitle: 'PAMPERO CUSTOM MENDOZA',
+      addressesLine: 'Dirección Custom',
+      phonesLine: '261-0000000',
+      emailLine: 'custom@pampero.com',
+      sellerSignatureLabel: 'Firma Vendedor',
+      clientSignatureLabel: 'Firma Cliente',
+    },
+  });
+  assert.equal(header.companyTitle, 'PAMPERO CUSTOM MENDOZA');
+  assert.equal(header.emailLine, 'custom@pampero.com');
+});
+

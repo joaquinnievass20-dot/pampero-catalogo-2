@@ -36,6 +36,7 @@ import {
 } from '../utils/staffHelpers';
 import { formatOperatorIdleTimeoutLabel } from '../utils/branchOperatorTimeout';
 import { getPendingWithdrawalsForUser } from '../utils/withdrawalHelpers';
+import { useConfiguredBranches } from '../utils/useConfiguredBranches';
 import { formatARS } from '../utils/salesHelpers';
 import { WithdrawalConfirmNotificationModal } from './sales/WithdrawalConfirmNotificationModal';
 import { SystemUpdatesModal } from './SystemUpdatesModal';
@@ -145,7 +146,8 @@ export const HubView: React.FC<HubViewProps> = ({
   const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() => hasUnseenSystemUpdate());
-  const { collaborators, employees, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators({ trackCountdown: true });
+  const { collaborators, employees, registeredUsers, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators({ trackCountdown: true });
+  const { branches: configuredBranches } = useConfiguredBranches();
   const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
 
   useEffect(() => {
@@ -249,6 +251,8 @@ export const HubView: React.FC<HubViewProps> = ({
         userSession,
         activeOperator,
         employees,
+        registeredUsers,
+        branches: configuredBranches,
         pendingWithdrawals: myPendingWithdrawals,
         pendingApprovalQuotes,
         unreadChatThreads,
@@ -267,6 +271,8 @@ export const HubView: React.FC<HubViewProps> = ({
       userSession,
       activeOperator,
       employees,
+      registeredUsers,
+      configuredBranches,
       myPendingWithdrawals,
       pendingApprovalQuotes,
       unreadChatThreads,

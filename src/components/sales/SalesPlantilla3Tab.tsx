@@ -22,6 +22,10 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { CustomSalesChartBody, formatChartNumber } from './CustomSalesChartRenderer';
+import {
+  resolveCanonicalSellerName,
+  TeamAccountMember,
+} from '../../utils/teamAccountsRules';
 
 export interface Plantilla3SubFiltersBridge {
   local?: string;
@@ -50,6 +54,7 @@ interface SalesPlantilla3TabProps {
   ) => void;
   appearanceConfig?: SalesModuleAppearanceConfig;
   customCharts?: CustomSalesChartConfig[];
+  staffAccounts?: TeamAccountMember[];
 }
 
 const MONTHS_LABELS_ES = [
@@ -95,7 +100,10 @@ interface PeriodSummaryMetrics {
   bySeller: Map<string, number>;
 }
 
-const computePeriodMetrics = (rows: SalesGeneralRow[]): PeriodSummaryMetrics => {
+const computePeriodMetrics = (
+  rows: SalesGeneralRow[],
+  staffAccounts: TeamAccountMember[] = []
+): PeriodSummaryMetrics => {
   let total = 0;
   let units = 0;
   const tickets = new Set<string>();
@@ -107,7 +115,10 @@ const computePeriodMetrics = (rows: SalesGeneralRow[]): PeriodSummaryMetrics => 
     const amt = Number(r.total) || 0;
     const qty = Number(r.cantidad) || 0;
     const loc = normalizeSalesLocal(r.local);
-    const seller = (r.vendedor || 'General').trim() || 'General';
+    const seller = resolveCanonicalSellerName(r.vendedor, staffAccounts, {
+      fallback: 'General',
+      includeBranchLabels: false,
+    });
     const fac = (r.factura || r.id || '').trim();
 
     total += amt;
@@ -142,6 +153,7 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
   onToggleSubFilter,
   appearanceConfig,
   customCharts = [],
+  staffAccounts = [],
 }) => {
   const app = appearanceConfig || DEFAULT_SALES_APPEARANCE_CONFIG;
   const cardBg = app.dashboardCardBgColor || '#252525';
@@ -184,12 +196,18 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
       if (branchFilter !== 'TODOS' && loc !== branchFilter) return false;
       if (subFilters.local && loc !== subFilters.local) return false;
       if (subFilters.tipoCliente && r.tipoCliente !== subFilters.tipoCliente) return false;
-      if (subFilters.vendedor && ((r.vendedor || 'General').trim() || 'General') !== subFilters.vendedor) {
+      if (
+        subFilters.vendedor &&
+        resolveCanonicalSellerName(r.vendedor, staffAccounts, {
+          fallback: 'General',
+          includeBranchLabels: false,
+        }) !== subFilters.vendedor
+      ) {
         return false;
       }
       return true;
     });
-  }, [allRows, branchFilter, subFilters.local, subFilters.tipoCliente, subFilters.vendedor]);
+  }, [allRows, branchFilter, subFilters.local, subFilters.tipoCliente, subFilters.vendedor, staffAccounts]);
 
   // Presets rápidos de comparación de 2 períodos
   const applyTwoPeriodPreset = (
@@ -250,8 +268,8 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
     const rowsB = comparisonRows.filter(
       (r) => (!periodBFrom || r.dateIso >= periodBFrom) && (!periodBTo || r.dateIso <= periodBTo)
     );
-    const mA = computePeriodMetrics(rowsA);
-    const mB = computePeriodMetrics(rowsB);
+    const mA = computePeriodMetrics(rowsA, staffAccounts);
+    const mB = computePeriodMetrics(rowsB, staffAccounts);
 
     const calcPct = (base: number, curr: number): number | null =>
       base > 0 ? ((curr - base) / base) * 100 : null;
@@ -1417,6 +1435,7 @@ export const SalesPlantilla3Tab: React.FC<SalesPlantilla3TabProps> = ({
                   noVentaRows={filteredNoVentas}
                   appearanceConfig={appearanceConfig}
                   onCrossFilter={triggerCustomCrossFilter}
+                  staffAccounts={staffAccounts}
                 />
               </div>
             ))}

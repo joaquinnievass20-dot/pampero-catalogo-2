@@ -29,6 +29,8 @@ import {
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import { branchMatches } from '../../utils/rrhhBranches';
+import { useIndividualCollaborators } from '../../utils/staffHelpers';
+import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -227,7 +229,16 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<CalendarCategoryKey>('all');
   const [showHolidays, setShowHolidays] = useState<boolean>(true);
   const [showCompleted, setShowCompleted] = useState<boolean>(false);
-  const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
+  const {
+    branches: configuredBranches,
+    branchNames: configuredBranchNames,
+    resolveBranch: resolveConfiguredBranch,
+  } = useConfiguredBranches();
+  const {
+    employees: allStaffEmployees,
+    registeredUsers,
+    staffAccounts,
+  } = useIndividualCollaborators();
   const [branchFilter, setBranchFilter] = useState<string>(() => {
     if (
       userSession?.role !== 'admin' &&
@@ -373,26 +384,20 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     const viewedMonth = anchorDate.getMonth();
     const daysInViewedMonth = new Date(viewedYear, viewedMonth + 1, 0).getDate();
 
-    // 1. Tareas
-    tasks.forEach((task) => {
-      if (
-        userSession?.role !== 'admin' &&
-        crmScope === 'branch_only' &&
-        assignedBranch &&
-        task.branch &&
-        task.branch.toLowerCase() !== 'todas' &&
-        !branchMatches(task.branch, assignedBranch) &&
-        !(Array.isArray(task.targetBranches) && task.targetBranches.some((tb) => branchMatches(tb, assignedBranch)))
-      ) {
-        return;
-      }
-      if (userSession?.role !== 'admin' && crmScope === 'own_only' && assignedSellerName) {
-        const respList =
-          Array.isArray(task.assignedToList) && task.assignedToList.length > 0
-            ? task.assignedToList
-            : [task.assignedTo];
-        if (!respList.some((r) => normalizeStr(r) === normalizeStr(assignedSellerName))) return;
-      }
+    // 1. Tareas (con regla estricta de privacidad por rol, sucursal y Casa Central)
+    const visibleTasks = filterVisibleTasksForUser(tasks, {
+      userSession,
+      assignedBranch,
+      assignedSellerName: assignedSellerName || activeStaffUser,
+      crmScope: crmScope as 'all' | 'branch_only' | 'own_only',
+      employees: allStaffEmployees,
+      registeredUsers,
+      staffAccounts,
+      branches: configuredBranches,
+      configuredBranchNames,
+    });
+
+    visibleTasks.forEach((task) => {
 
       const respDisplay =
         Array.isArray(task.assignedToList) && task.assignedToList.length > 0
@@ -711,10 +716,16 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
     holidays,
     calendarConfig,
     anchorDate,
-    userSession?.role,
+    userSession,
     crmScope,
     assignedBranch,
     assignedSellerName,
+    activeStaffUser,
+    allStaffEmployees,
+    registeredUsers,
+    staffAccounts,
+    configuredBranches,
+    configuredBranchNames,
     todayStr,
     currentUserIdentifiers,
   ]);

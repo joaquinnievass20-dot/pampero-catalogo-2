@@ -1,0 +1,32 @@
+[
+  {
+    "id": "rule-corp-10",
+    "name": "Venta Corporativa (+10 unidades)",
+    "minQuantity": 10,
+    "discountPercentage": 15,
+    "category": "Venta Corporativa",
+    "subCategory": "Todas",
+    "active": true,
+    "description": "15% OFF a partir de 10 unidades en compras de la línea corporativa e industrial"
+  },
+  {
+    "id": "rule-general-20",
+    "name": "Mayorista General (+20 unidades)",
+    "minQuantity": 20,
+    "discountPercentage": 20,
+    "category": "Todas",
+    "subCategory": "Todas",
+    "active": true,
+    "description": "20% de descuento directo en el pedido superando las 20 unidades totales"
+  },
+  {
+    "id": "rule-bombachas-5",
+    "name": "Especial Bombachas de Campo (5+ unid)",
+    "minQuantity": 5,
+    "discountPercentage": 10,
+    "category": "Hombre",
+    "subCategory": "Bombachas",
+    "active": true,
+    "description": "10% OFF automático llevando 5 o más bombachas tradicionales"
+  }
+]

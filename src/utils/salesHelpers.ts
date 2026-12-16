@@ -619,6 +619,7 @@ export interface ParsedDragonfishInvoice {
   comprobante: string;
   cliente: string;
   cuit: string;
+  vendedor?: string;
   items: ParsedDragonfishInvoiceItem[];
   pagos: {
     ef: number;
@@ -650,6 +651,8 @@ export interface DragonfishParseResult {
   detectedBranches: string[];
   diagnostics: {
     detectedBrutoColumn: boolean;
+    detectedVendedorColumn: boolean;
+    detectedSellersCount: number;
     skippedVueltoLines: number;
     unrecognizedPaymentLines: Array<{ lineNumber: number; text: string; amount: number }>;
     unmappedProductCodes: Array<{ code: string; originalDesc: string }>;
@@ -714,6 +717,32 @@ export const sanitizeDragonfishClientName = (
   return trimmed;
 };
 
+const SELLER_HEADER_BLACKLIST_REGEX =
+  /^(nombre|vendedor|vend\.?|hora(\s+alta)?|subtotal(\s+bruto)?|dtos\.?|total|totale|rec\.?|cliente(\s+desc\.?)?|observaciones?)$/i;
+
+/**
+ * Limpia y valida una celda candidata a nombre de vendedor en reportes Dragonfish
+ * (ej. "ROMINA G", "AGUSTIN ABATTE"). Rechaza fechas, horas, importes numéricos y encabezados.
+ */
+export const sanitizeDragonfishSellerName = (raw: unknown): string => {
+  if (raw === null || raw === undefined) return '';
+  if (raw instanceof Date) return '';
+  if (typeof raw === 'number') return '';
+
+  const trimmed = String(raw).replace(/\s+/g, ' ').trim();
+  if (!trimmed || trimmed === '-' || trimmed === '0') return '';
+  if (TIME_ONLY_REGEX.test(trimmed)) return '';
+  if (DATE_ONLY_REGEX.test(trimmed)) return '';
+  if (COMPROBANTE_LIKE_REGEX.test(trimmed)) return '';
+  if (SELLER_HEADER_BLACKLIST_REGEX.test(trimmed)) return '';
+
+  // Rechazar valores puramente numéricos o montos formateados (ej. "73.340,00", "-340,00")
+  const lettersOnly = trimmed.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+  if (lettersOnly.length < 2) return '';
+
+  return trimmed;
+};
+
 /**
  * Valida que una celda sea realmente un comprobante Dragonfish (ej. "FCV B 0001-00007190",
  * "FEN B 0006-00002904", "NC B 0001-00000123") y nunca un nombre de producto con guion
@@ -757,6 +786,7 @@ export const parseDragonfishReport = (
     fallbackDateIso: string;
     productDict?: Map<string, SalesBaseProductoItem>;
     parserConfig?: DragonfishParserConfig;
+    resolveSellerName?: (rawSeller: string) => string;
   }
 ): DragonfishParseResult => {
   const cfg: DragonfishParserConfig = {
@@ -778,8 +808,11 @@ export const parseDragonfishReport = (
   let colBruto = -1;
   let colCliDesc = -1;
   let colCliCuit = -1;
+  let colVendedor = -1;
 
   let detectedBrutoColumn = false;
+  let detectedVendedorColumn = false;
+  let detectedSellersCount = 0;
   let skippedVueltoLines = 0;
   const unrecognizedPaymentLines: Array<{ lineNumber: number; text: string; amount: number }> = [];
   const unmappedMap = new Map<string, string>();
@@ -841,7 +874,7 @@ export const parseDragonfishReport = (
       }
     }
 
-    // Detectar cabecera de cliente
+    // Detectar cabecera de cliente y vendedor (ej. "Fecha | Comprobante | Cliente | Cliente desc. | Subtotal bruto | Dtos. | Hora alta | Nombre")
     if (
       txt.includes('CLIENTE DESC') ||
       (txt.includes('CLIENTE') &&
@@ -850,6 +883,27 @@ export const parseDragonfishReport = (
           txt.includes('RAZON') ||
           txt.includes('RAZÓN')))
     ) {
+      let rowHasExplicitClientDesc = false;
+      let rowHoraCol = -1;
+      for (let c = 0; c < fila.length; c++) {
+        const cellHdr = String(fila[c] ?? '').trim().toUpperCase();
+        if (!cellHdr) continue;
+        if (
+          cellHdr === 'CLIENTE DESC.' ||
+          cellHdr === 'CLIENTE DESC' ||
+          cellHdr === 'DESC. CLIENTE' ||
+          cellHdr === 'DESC CLIENTE' ||
+          cellHdr === 'NOMBRE CLIENTE' ||
+          cellHdr === 'RAZON SOCIAL' ||
+          cellHdr === 'RAZÓN SOCIAL'
+        ) {
+          rowHasExplicitClientDesc = true;
+        }
+        if (cellHdr.includes('HORA')) {
+          rowHoraCol = c;
+        }
+      }
+
       for (let c = 0; c < fila.length; c++) {
         const cellCli = String(fila[c] ?? '').trim().toUpperCase();
         if (!cellCli || cellCli.includes('OBS') || cellCli.includes('HORA')) continue;
@@ -860,10 +914,34 @@ export const parseDragonfishReport = (
           cellCli === 'DESC CLIENTE' ||
           cellCli === 'NOMBRE CLIENTE' ||
           cellCli === 'RAZON SOCIAL' ||
-          cellCli === 'RAZÓN SOCIAL' ||
-          cellCli === 'NOMBRE'
+          cellCli === 'RAZÓN SOCIAL'
         ) {
           colCliDesc = c;
+        } else if (
+          cellCli === 'VENDEDOR' ||
+          cellCli === 'NOMBRE VENDEDOR' ||
+          cellCli === 'VENDEDOR NOMBRE' ||
+          cellCli === 'VEND.' ||
+          cellCli === 'ASESOR' ||
+          cellCli === 'EMPLEADO'
+        ) {
+          colVendedor = c;
+          detectedVendedorColumn = true;
+        } else if (cellCli === 'NOMBRE') {
+          // En Dragonfish, cuando ya existe "Cliente desc." (o "Nombre" aparece tras "Hora alta" / "Subtotal"),
+          // la columna "Nombre" corresponde al VENDEDOR de la factura, nunca al cliente.
+          if (
+            rowHasExplicitClientDesc ||
+            colCliDesc !== -1 ||
+            (rowHoraCol !== -1 && c > rowHoraCol) ||
+            txt.includes('SUBTOTAL') ||
+            txt.includes('DTOS')
+          ) {
+            colVendedor = c;
+            detectedVendedorColumn = true;
+          } else {
+            colCliDesc = c;
+          }
         }
         if (
           cellCli === 'CLIENTE' ||
@@ -915,10 +993,12 @@ export const parseDragonfishReport = (
 
       // Hora exacta (HH:mm:ss)
       let horaEncontrada = '';
+      let horaColIdx = -1;
       for (let h = 0; h < fila.length; h++) {
         const hStr = excelTimeFractionToStr(fila[h]);
         if (hStr) {
           horaEncontrada = hStr;
+          horaColIdx = h;
           break;
         }
       }
@@ -939,12 +1019,40 @@ export const parseDragonfishReport = (
         cuitCli = String(fila[colCliCuit]).trim() || '-';
       }
 
+      // Detectar vendedor de la factura (columna "Nombre" / "Vendedor" en Dragonfish)
+      let rawInvoiceSeller = '';
+      if (colVendedor !== -1) {
+        rawInvoiceSeller = sanitizeDragonfishSellerName(fila[colVendedor]);
+        // En filas de cambio / $0 de Dragonfish donde Subtotal bruto y Dtos. vienen vacíos,
+        // Hora alta y Nombre pueden aparecer corridos a la izquierda justo después de la hora.
+        if (!rawInvoiceSeller && horaColIdx !== -1) {
+          for (let sc = horaColIdx + 1; sc < fila.length; sc++) {
+            if (sc === colCliDesc || sc === colCliCuit) continue;
+            const candidate = sanitizeDragonfishSellerName(fila[sc]);
+            if (candidate) {
+              rawInvoiceSeller = candidate;
+              break;
+            }
+          }
+        }
+      }
+
+      let invoiceVendedor = vendedorFinal;
+      if (rawInvoiceSeller) {
+        detectedSellersCount++;
+        const resolved = options.resolveSellerName
+          ? options.resolveSellerName(rawInvoiceSeller)
+          : rawInvoiceSeller;
+        invoiceVendedor = String(resolved || rawInvoiceSeller).trim() || vendedorFinal;
+      }
+
       facActual = {
         dateIso,
         hora: horaEncontrada,
         comprobante: compFound,
         cliente: nombreCli,
         cuit: cuitCli,
+        vendedor: invoiceVendedor,
         items: [],
         pagos: { ef: 0, db: 0, cr: 0, mp: 0, md: 0, cc: 0, ch: 0 },
         enPagos: false,
@@ -1110,7 +1218,7 @@ export const parseDragonfishReport = (
         dateIso: f.dateIso,
         fecha: toSalesDisplayDate(f.dateIso),
         local: localNorm,
-        vendedor: vendedorFinal,
+        vendedor: f.vendedor || vendedorFinal,
         factura: f.comprobante,
         tipoCliente: 'Salón',
         cliente: f.cliente,
@@ -1147,6 +1255,8 @@ export const parseDragonfishReport = (
     detectedBranches: Array.from(detectedBranchesSet),
     diagnostics: {
       detectedBrutoColumn,
+      detectedVendedorColumn,
+      detectedSellersCount,
       skippedVueltoLines,
       unrecognizedPaymentLines,
       unmappedProductCodes: Array.from(unmappedMap.entries()).map(([code, originalDesc]) => ({

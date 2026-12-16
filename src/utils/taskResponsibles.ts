@@ -2,6 +2,7 @@ import {
   BranchLocation,
   CRMTask,
   EmployeeAccount,
+  RegisteredUser,
   RRHHEmployeeRecord,
   UserSession,
 } from '../types';
@@ -11,6 +12,7 @@ import {
   getBranchScheduledCollaborators,
   resolveConfiguredBranchName,
 } from './rrhhBranches';
+import { classifyTaskVisibility, resolveTaskViewerContext } from './taskVisibility';
 
 function normText(raw?: string): string {
   return fixUtf8Encoding(String(raw || ''))
@@ -143,7 +145,7 @@ export function resolveBranchShiftCollaboratorsForDate(params: {
  *   salvo que se haya quitado por completo la sucursal de responsables o se hayan
  *   agregado nuevas sucursales explícitamente.
  */
-export function resolveFixedBranchShiftSnapshot(params: {
+export function resolveFixedBranchShiftSnapshot(_params: {
   existingTask: CRMTask | null;
   finalAssignees: string[];
   configuredBranchNames: string[];
@@ -156,63 +158,10 @@ export function resolveFixedBranchShiftSnapshot(params: {
   fixedBranchShiftResponsibles?: string[];
   fixedBranchShiftDate?: string;
 } {
-  const {
-    existingTask,
-    finalAssignees,
-    configuredBranchNames,
-    branches,
-    targetDateStr,
-    employees,
-    legajos,
-    allCollaborators,
-  } = params;
-
-  const nextSelectedBranches = getSelectedBranchResponsibles(
-    finalAssignees,
-    configuredBranchNames
-  );
-
-  // Si no quedó ninguna sucursal seleccionada como responsable, limpiar snapshot
-  if (nextSelectedBranches.length === 0) {
-    return {
-      fixedBranchShiftResponsibles: undefined,
-      fixedBranchShiftDate: undefined,
-    };
-  }
-
-  // Si la tarea YA existe y ya tenía responsables de turno fijados al crear,
-  // y las sucursales responsables no cambiaron, MANTENER FIJO sin recalcular por rotación.
-  if (existingTask) {
-    const prevAssignees = Array.isArray(existingTask.assignedToList) && existingTask.assignedToList.length > 0
-      ? existingTask.assignedToList
-      : [existingTask.assignedTo || ''];
-    const prevBranches = getSelectedBranchResponsibles(prevAssignees, configuredBranchNames);
-    const sameBranches =
-      prevBranches.length === nextSelectedBranches.length &&
-      prevBranches.every((pb) => nextSelectedBranches.some((nb) => branchMatches(pb, nb)));
-
-    if (sameBranches && Array.isArray(existingTask.fixedBranchShiftResponsibles)) {
-      return {
-        fixedBranchShiftResponsibles: existingTask.fixedBranchShiftResponsibles,
-        fixedBranchShiftDate: existingTask.fixedBranchShiftDate,
-      };
-    }
-  }
-
-  // Nueva tarea (o sucursal responsable recién agregada): calcular y congelar snapshot
-  const resolved = resolveBranchShiftCollaboratorsForDate({
-    selectedAssignees: nextSelectedBranches,
-    configuredBranchNames,
-    branches,
-    dateStr: targetDateStr,
-    employees,
-    legajos,
-    allCollaborators,
-  });
-
+  // Desactivado: ya no se fijan ni agregan responsables automáticos por turno diario RRHH en las tareas.
   return {
-    fixedBranchShiftResponsibles: resolved.resolvedShiftCollaborators,
-    fixedBranchShiftDate: targetDateStr,
+    fixedBranchShiftResponsibles: undefined,
+    fixedBranchShiftDate: undefined,
   };
 }
 
@@ -345,6 +294,9 @@ export function canCollaboratorModifyTask(params: {
   hasControlPermission: boolean;
   assignedBranch?: string;
   configuredBranchNames: string[];
+  employees?: EmployeeAccount[];
+  registeredUsers?: RegisteredUser[];
+  branches?: BranchLocation[];
 }): boolean {
   const {
     task,
@@ -353,9 +305,35 @@ export function canCollaboratorModifyTask(params: {
     hasControlPermission,
     assignedBranch,
     configuredBranchNames,
+    employees,
+    registeredUsers,
+    branches,
   } = params;
 
-  if (hasControlPermission || userSession?.role === 'admin') return true;
+  const viewer = resolveTaskViewerContext({
+    userSession,
+    assignedBranch,
+    assignedSellerName: actorName,
+    employees,
+    registeredUsers,
+    branches,
+    configuredBranchNames,
+  });
+
+  if (viewer.viewerTier === 'admin' || userSession?.role === 'admin') return true;
+
+  const taskVis = classifyTaskVisibility(task, {
+    employees,
+    registeredUsers,
+    branches,
+    configuredBranchNames,
+  });
+  if (taskVis.tier === 'admin_only') return false;
+  if (taskVis.tier === 'encargado_and_admin' && viewer.viewerTier !== 'encargado') {
+    return false;
+  }
+
+  if (viewer.viewerTier === 'encargado' && hasControlPermission) return true;
 
   const actorNorm = normText(actorName);
   const myEmail = (userSession?.email || '').toLowerCase().trim();
@@ -379,21 +357,34 @@ export function canCollaboratorModifyTask(params: {
   );
 
   // Coincidencia directa por nombre individual
-  if (actorNorm && rawAssignees.some((a) => normText(a) === actorNorm)) {
+  if (
+    actorNorm &&
+    (rawAssignees.some((a) => normText(a) === actorNorm) ||
+      taskVis.assigneeNamesNormalized.includes(actorNorm))
+  ) {
     return true;
   }
 
-  // Coincidencia con el snapshot FIJO de turno diario de la sucursal
-  const fixedShift = Array.isArray(task.fixedBranchShiftResponsibles)
-    ? task.fixedBranchShiftResponsibles
-    : [];
-  if (actorNorm && fixedShift.some((p) => normText(p) === actorNorm)) {
-    return true;
+  // Tareas individuales: además del asignado, las puede gestionar su Sucursal (PC), Casa Central (PC), Encargados y Admins
+  if (taskVis.tier === 'personal_individual') {
+    if (viewer.viewerTier === 'encargado') return true;
+    if (viewer.viewerTier === 'branch_pc') {
+      if (viewer.viewerIsHeadquarters) return true;
+      if (
+        viewer.viewerBranch &&
+        taskVis.branchTargets.some((br) => branchMatches(br, viewer.viewerBranch))
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  // Tareas asignadas a una sucursal que no tenían snapshot de turno cargado en RRHH
+  if (hasControlPermission) return true;
+
+  // Tareas asignadas a una sucursal: puede modificarla cualquier colaborador de esa sucursal
   const branchResponsibles = getSelectedBranchResponsibles(rawAssignees, configuredBranchNames);
-  if (branchResponsibles.length > 0 && fixedShift.length === 0) {
+  if (branchResponsibles.length > 0) {
     if (!assignedBranch || assignedBranch.toLowerCase() === 'todas') return true;
     const resolvedMyBranch = resolveConfiguredBranchName(assignedBranch, undefined, true);
     if (branchResponsibles.some((br) => branchMatches(br, resolvedMyBranch))) {

@@ -7,6 +7,7 @@ import {
   saveStoredSizes, 
   resetToDefaultSizes, 
   addSizeToCatalog, 
+  moveSizeInCatalog,
   removeSizeFromCatalog, 
   DynamicSizeCatalog,
   DEFAULT_SIZES 
@@ -24,7 +25,9 @@ import {
   Tag, 
   Sparkles,
   Info,
-  RotateCcw
+  RotateCcw,
+  ArrowLeft,
+  ArrowRight
 } from 'lucide-react';
 
 interface AdminVariantsTabProps {
@@ -60,6 +63,7 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
   const [showSizeManager, setShowSizeManager] = useState(false);
   const [selectedSizeGroup, setSelectedSizeGroup] = useState<keyof DynamicSizeCatalog>('letters');
   const [newSizeInput, setNewSizeInput] = useState('');
+  const [newSizePosition, setNewSizePosition] = useState<'end' | 'start'>('end');
 
   // Global color codes dictionary
   const [colorDefs, setColorDefs] = useState<ColorCodeDef[]>(() => getSavedColorCodes());
@@ -104,7 +108,13 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
       const sizes = currentProduct.availableSizes || [];
       if (sizes.length === 1 && (sizes[0] === 'Talle Único' || sizes[0] === 'Único' || sizes[0] === 'Ajustable')) {
         setSizeFormat('unique');
-      } else if (sizes.some((s) => ['CH', 'M', 'G', 'MG', 'XG', 'XXG', 'XCH', 'S', 'L', 'XL'].includes(s.toUpperCase()))) {
+      } else if (
+        sizes.some((s) =>
+          ['2MCH', 'MMCH', 'MCH', 'CH', 'M', 'G', 'MG', 'MMG', '2MG', '3MG', '4MG', 'XG', 'XXG', 'XCH', 'S', 'L', 'XL'].includes(
+            s.toUpperCase()
+          )
+        )
+      ) {
         setSizeFormat('letters');
       } else if (
         currentProduct.section?.toLowerCase().includes('calzado') ||
@@ -121,9 +131,16 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
   const handleAddSizeToCatalog = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newSizeInput.trim()) return;
-    const updated = addSizeToCatalog(selectedSizeGroup, newSizeInput);
+    const updated = addSizeToCatalog(selectedSizeGroup, newSizeInput, newSizePosition);
     setSizeCatalog(updated);
     setNewSizeInput('');
+    triggerSaveNotice();
+  };
+
+  // Handle moving a size left/right inside catalog
+  const handleMoveSizeInCatalog = (group: keyof DynamicSizeCatalog, index: number, delta: -1 | 1) => {
+    const updated = moveSizeInCatalog(group, index, delta);
+    setSizeCatalog(updated);
     triggerSaveNotice();
   };
 
@@ -324,7 +341,7 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
               className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-xs font-bold uppercase tracking-wider text-[#18231C] rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Ruler className="w-3.5 h-3.5 text-[#B9522F]" />
-              {showSizeManager ? 'Ocultar Catálogo de Talles' : 'Administrar Catálogo de Talles (CH, M, G...)'}
+              {showSizeManager ? 'Ocultar Catálogo de Talles' : 'Administrar Catálogo de Talles (2MCH, MMCH, MCH, 62, 64...)'}
             </button>
             <button
               type="button"
@@ -350,7 +367,7 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
                   Administrador Dinámico de Talles Oficiales Pampero
                 </h4>
                 <p className="text-[11px] text-[#6F6860] mt-0.5">
-                  Gestioná los talles de la escala oficial en español (CH, M, G, MG, XG...), pantalones, calzado y talles únicos. Los cambios se aplicarán de inmediato a todo el sistema.
+                  Gestioná los talles oficiales (2MCH, MMCH, MCH, CH, M, G, MG... y pantalones hasta 62, 64, 68), ordenalos con las flechas o agregá nuevos talles al principio o al final.
                 </p>
               </div>
 
@@ -368,9 +385,9 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
             {/* Size Category Tabs */}
             <div className="flex items-center gap-2 border-b border-[#DCD4C9] pb-2 flex-wrap">
               {[
-                { key: 'letters' as const, label: 'Letras (CH, M, G, MG, XG...)' },
-                { key: 'pants' as const, label: 'Pantalones / Bombachas (36, 38, 40...)' },
-                { key: 'shoes' as const, label: 'Calzado / Borcegos (36 a 48)' },
+                { key: 'letters' as const, label: 'Letras (2MCH, MMCH, MCH, CH, M, G...)' },
+                { key: 'pants' as const, label: 'Pantalones / Bombachas (36 a 68)' },
+                { key: 'shoes' as const, label: 'Calzado / Borcegos (33 a 48)' },
                 { key: 'unique' as const, label: 'Talle Único & Accesorios' },
               ].map((tab) => (
                 <button
@@ -391,17 +408,38 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
             {/* Current Group Sizes List */}
             <div className="space-y-3">
               <div className="flex flex-wrap gap-2 items-center">
-                {sizeCatalog[selectedSizeGroup].map((size) => (
+                {sizeCatalog[selectedSizeGroup].map((size, idx, arr) => (
                   <div
                     key={size}
-                    className="inline-flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-xs border border-[#DCD4C9] shadow-2xs group"
+                    className="inline-flex items-center gap-1 bg-white px-2.5 py-1.5 rounded-xs border border-[#DCD4C9] shadow-2xs group"
                   >
-                    <span className="text-xs font-bold text-[#18231C]">{size}</span>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => handleMoveSizeInCatalog(selectedSizeGroup, idx, -1)}
+                      className="text-[#8C827A] hover:text-[#18231C] disabled:opacity-25 p-0.5 rounded-xs cursor-pointer disabled:cursor-not-allowed"
+                      title={`Mover ${size} a la izquierda`}
+                      aria-label={`Mover ${size} a la izquierda`}
+                    >
+                      <ArrowLeft className="w-3 h-3" />
+                    </button>
+                    <span className="text-xs font-bold text-[#18231C] px-0.5">{size}</span>
+                    <button
+                      type="button"
+                      disabled={idx === arr.length - 1}
+                      onClick={() => handleMoveSizeInCatalog(selectedSizeGroup, idx, 1)}
+                      className="text-[#8C827A] hover:text-[#18231C] disabled:opacity-25 p-0.5 rounded-xs cursor-pointer disabled:cursor-not-allowed"
+                      title={`Mover ${size} a la derecha`}
+                      aria-label={`Mover ${size} a la derecha`}
+                    >
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleRemoveSizeFromCatalog(selectedSizeGroup, size)}
-                      className="text-[#8C827A] hover:text-red-600 transition-colors p-0.5 rounded-xs cursor-pointer ml-1"
+                      className="text-[#8C827A] hover:text-red-600 transition-colors p-0.5 rounded-xs cursor-pointer ml-0.5"
                       title={`Eliminar talle ${size}`}
+                      aria-label={`Eliminar talle ${size}`}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -410,23 +448,32 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
               </div>
 
               {/* Add New Size to This Group Form */}
-              <form onSubmit={handleAddSizeToCatalog} className="flex items-center gap-2 max-w-sm pt-2">
+              <form onSubmit={handleAddSizeToCatalog} className="flex flex-wrap items-center gap-2 max-w-xl pt-2">
                 <input
                   type="text"
                   required
                   placeholder={`Nuevo talle para ${
                     selectedSizeGroup === 'letters'
-                      ? 'letras (ej. 4XG)'
+                      ? 'letras (ej. 3MCH o 5MG)'
                       : selectedSizeGroup === 'pants'
-                      ? 'pantalón (ej. 62)'
+                      ? 'pantalón (ej. 70)'
                       : selectedSizeGroup === 'shoes'
                       ? 'calzado (ej. 49)'
                       : 'accesorios (ej. 45 Litros)'
                   }`}
                   value={newSizeInput}
                   onChange={(e) => setNewSizeInput(e.target.value)}
-                  className="flex-1 px-3 py-1.5 text-xs bg-white rounded-xs border border-[#DCD4C9] outline-none font-medium"
+                  className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white rounded-xs border border-[#DCD4C9] outline-none font-medium"
                 />
+                <select
+                  value={newSizePosition}
+                  onChange={(e) => setNewSizePosition(e.target.value as 'end' | 'start')}
+                  aria-label="Posición del nuevo talle"
+                  className="px-2.5 py-1.5 text-xs bg-white rounded-xs border border-[#DCD4C9] font-semibold text-[#18231C] outline-none"
+                >
+                  <option value="end">Al final</option>
+                  <option value="start">Al principio (más chico)</option>
+                </select>
                 <button
                   type="submit"
                   className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-xs font-bold rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
@@ -739,7 +786,7 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
                           : 'bg-[#FAF8F5] text-[#4A453F] border-[#DCD4C9]'
                       }`}
                     >
-                      Letras (CH, M, G, MG...)
+                      Letras (2MCH, MMCH, MCH, CH...)
                     </button>
                     <button
                       type="button"
@@ -750,7 +797,7 @@ export const AdminVariantsTab: React.FC<AdminVariantsTabProps> = ({
                           : 'bg-[#FAF8F5] text-[#4A453F] border-[#DCD4C9]'
                       }`}
                     >
-                      Pantalones (40, 42...)
+                      Pantalones (36 a 68)
                     </button>
                     <button
                       type="button"
