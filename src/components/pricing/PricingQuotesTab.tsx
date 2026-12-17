@@ -100,6 +100,7 @@ import {
   normalizeExpectedPaymentMethod,
   PaymentCommercialEvaluation,
 } from '../../utils/paymentMethodHelpers';
+import { resolveQuoteIvaSummary } from '../../utils/quoteIvaHelpers';
 import {
   AlertTriangle,
   Building2,
@@ -679,6 +680,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const [showClientPicker, setShowClientPicker] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('ALL');
+  const [historyIvaFilter, setHistoryIvaFilter] = useState<'ALL' | 'CON_IVA' | 'SIN_IVA'>('ALL');
   const [confirmDeleteQuoteId, setConfirmDeleteQuoteId] = useState<string | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1756,6 +1758,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     const q = historySearch.trim().toLowerCase();
     return quotes.filter((item) => {
       if (historyStatusFilter !== 'ALL' && item.status !== historyStatusFilter) return false;
+      if (historyIvaFilter === 'CON_IVA' && !item.applyIva) return false;
+      if (historyIvaFilter === 'SIN_IVA' && Boolean(item.applyIva)) return false;
       if (!q) return true;
       return (
         (item.quoteNumber || '').toLowerCase().includes(q) ||
@@ -1765,7 +1769,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         (item.branch || '').toLowerCase().includes(q)
       );
     });
-  }, [quotes, historySearch, historyStatusFilter]);
+  }, [quotes, historySearch, historyStatusFilter, historyIvaFilter]);
 
   return (
     <div className="space-y-4">
@@ -2049,6 +2053,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   const stMeta = STATUS_LABEL_MAP[item.status] || STATUS_LABEL_MAP.borrador;
                   const hasHighAlert = quickAudit.alerts.some((a) => a.severity === 'high');
                   const hasWarnAlert = quickAudit.alerts.length > 0;
+                  const itemIva = resolveQuoteIvaSummary(quickAudit.calc);
                   return (
                     <button
                       key={item.id}
@@ -2059,9 +2064,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-black text-xs text-[#18231C]">
-                          #{item.quoteNumber}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono font-black text-xs text-[#18231C]">
+                            #{item.quoteNumber}
+                          </span>
+                          <span
+                            title={itemIva.detailLabel}
+                            className={`px-1.5 py-0.5 border rounded-xs text-[9px] font-black uppercase tracking-wider ${itemIva.badgeClass}`}
+                          >
+                            {itemIva.shortLabel}
+                          </span>
+                        </div>
                         <span className={`px-1.5 py-0.5 border rounded-xs text-[10px] font-bold uppercase ${stMeta.cls}`}>
                           {stMeta.label}
                         </span>
@@ -2125,6 +2138,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         >
                           {(STATUS_LABEL_MAP[selectedControlQuote.status] || STATUS_LABEL_MAP.borrador).label}
                         </span>
+                        {(() => {
+                          const ctrlIva = resolveQuoteIvaSummary(selectedControlAudit.calc);
+                          return (
+                            <span
+                              title={ctrlIva.detailLabel}
+                              className={`px-2 py-0.5 border rounded-xs text-[10px] font-black uppercase tracking-wider ${ctrlIva.badgeClass}`}
+                            >
+                              {ctrlIva.shortLabel}
+                            </span>
+                          );
+                        })()}
                       </div>
                       <h3 className="text-lg font-black text-[#18231C] mt-0.5">
                         {selectedControlQuote.companyName || 'Sin empresa'}
@@ -2238,20 +2262,34 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       </span>
                     </div>
 
-                    <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
-                        Total · Pago · IVA
-                      </span>
-                      <span className="text-base font-mono font-black text-[#18231C] tabular-nums block mt-0.5">
-                        {formatArs(selectedControlAudit.calc.total)}
-                      </span>
-                      <span className="text-[10px] text-[#6F6860] block">
-                        Adelanto {Math.round(selectedControlAudit.calc.advancePct * 100)}% ({formatArs(selectedControlAudit.calc.advanceAmount)}) ·{' '}
-                        {selectedControlAudit.calc.applyIva
-                          ? `IVA ${Math.round(selectedControlAudit.calc.ivaRate * 100)}%`
-                          : 'SIN IVA'}
-                      </span>
-                    </div>
+                    {(() => {
+                      const ctrlIva = resolveQuoteIvaSummary(selectedControlAudit.calc);
+                      return (
+                        <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860]">
+                              Total · Pago · IVA
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 border rounded-xs text-[9px] font-black uppercase ${ctrlIva.badgeClass}`}
+                            >
+                              {ctrlIva.shortLabel}
+                            </span>
+                          </div>
+                          <span className="text-base font-mono font-black text-[#18231C] tabular-nums block mt-0.5">
+                            {formatArs(selectedControlAudit.calc.total)}
+                          </span>
+                          <span className="text-[10px] text-[#6F6860] block">
+                            {ctrlIva.hasIva
+                              ? `Subt. ${formatArs(selectedControlAudit.calc.subtotal)} + IVA ${formatArs(ctrlIva.ivaAmount)}`
+                              : `Sin IVA discriminado (Neto ${formatArs(selectedControlAudit.calc.subtotal)})`}
+                          </span>
+                          <span className="text-[10px] text-[#6F6860] block">
+                            Adelanto {Math.round(selectedControlAudit.calc.advancePct * 100)}% ({formatArs(selectedControlAudit.calc.advanceAmount)})
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {isApprover && (
                       <div className="p-3 bg-[#18231C] text-[#F5F2EC] border border-[#18231C] rounded-xs">
@@ -2548,6 +2586,16 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               <option value="crm_enviada">Enviadas a Gestión</option>
               <option value="vencida">Vencidas</option>
             </select>
+            <select
+              value={historyIvaFilter}
+              onChange={(e) => setHistoryIvaFilter(e.target.value as 'ALL' | 'CON_IVA' | 'SIN_IVA')}
+              aria-label="Filtrar presupuestos por IVA"
+              className="px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+            >
+              <option value="ALL">IVA: Todos</option>
+              <option value="CON_IVA">Solo CON IVA</option>
+              <option value="SIN_IVA">Solo SIN IVA</option>
+            </select>
           </div>
 
           {filteredHistory.length === 0 ? (
@@ -2574,6 +2622,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     <th className="py-3 px-3">Empresa / Cliente</th>
                     <th className="py-3 px-3">Sucursal / Cotizado por</th>
                     <th className="py-3 px-3 text-right">Unidades</th>
+                    <th className="py-3 px-3 text-center">IVA</th>
                     <th className="py-3 px-3 text-right">Total Final</th>
                     <th className="py-3 px-3">Estado</th>
                     <th className="py-3 px-3 text-right">Acciones</th>
@@ -2582,6 +2631,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 <tbody className="divide-y divide-[#DCD4C9]">
                   {filteredHistory.map((item) => {
                     const stMeta = STATUS_LABEL_MAP[item.status] || STATUS_LABEL_MAP.borrador;
+                    const ivaMeta = resolveQuoteIvaSummary(item);
                     const itemRevCount = Array.isArray(item.revisionHistory) ? item.revisionHistory.length : 0;
                     const itemVer = Math.max(1, Number(item.revisionNumber) || 1);
                     const isRevOpen = expandedHistoryRevQuoteId === item.id;
@@ -2622,6 +2672,23 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                             <div className="font-semibold text-[#18231C] text-xs">{item.createdBySeller}</div>
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">{item.totalUnits}</td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <span
+                              title={ivaMeta.detailLabel}
+                              className={`inline-block px-2 py-0.5 border rounded-xs text-[10px] font-black uppercase tracking-wider ${ivaMeta.badgeClass}`}
+                            >
+                              {ivaMeta.shortLabel}
+                            </span>
+                            {ivaMeta.hasIva && ivaMeta.ivaAmount > 0 ? (
+                              <span className="block text-[10px] font-mono text-emerald-800 mt-0.5 tabular-nums">
+                                +{formatArs(ivaMeta.ivaAmount)}
+                              </span>
+                            ) : (
+                              <span className="block text-[10px] text-red-700/80 mt-0.5">
+                                No incluido
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums">
                             {formatArs(item.total)}
                           </td>
@@ -2720,7 +2787,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         </tr>
                         {isRevOpen && (
                           <tr className="bg-indigo-50/40">
-                            <td colSpan={8} className="p-3 border-t border-indigo-200">
+                            <td colSpan={9} className="p-3 border-t border-indigo-200">
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between text-[11px]">
                                   <span className="font-black uppercase tracking-wider text-indigo-950">
@@ -2761,6 +2828,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               <span className="font-bold text-[#18231C]">
                 Control de Revisiones · Presupuesto #{calculatedQuote.quoteNumber}
               </span>
+              {(() => {
+                const activeIva = resolveQuoteIvaSummary(calculatedQuote);
+                return (
+                  <span
+                    title={activeIva.detailLabel}
+                    className={`px-2 py-0.5 border rounded-xs text-[10px] font-black uppercase tracking-wider ${activeIva.badgeClass}`}
+                  >
+                    {activeIva.shortLabel}
+                  </span>
+                );
+              })()}
               <span className="text-[11px] text-[#6F6860]">
                 ({Array.isArray(calculatedQuote.revisionHistory) ? calculatedQuote.revisionHistory.length : 0} modificaciones registradas)
               </span>
@@ -3753,77 +3831,120 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
               className="lg:col-span-5 p-4 rounded-xs border space-y-3"
             >
-              <div className="flex items-center justify-between border-b border-[#DCD4C9] pb-2">
-                <span className="text-xs font-black uppercase tracking-wider text-[#18231C]">Resumen Financiero</span>
-                <span className="font-mono font-black text-xs text-[#B9522F] tabular-nums">
-                  TOTAL UNIDADES: {calculatedQuote.totalUnits}
-                </span>
-              </div>
-
-              <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-[#6F6860] font-semibold">Sub-Total Neto</span>
-                  <span className="font-mono font-bold text-[#18231C] tabular-nums">
-                    {formatArs(calculatedQuote.subtotal)}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-2 text-[#6F6860] font-semibold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={quote.applyIva}
-                      onChange={(e) =>
-                        updateQuoteCommercial((p) => ({ ...p, applyIva: e.target.checked }))
-                      }
-                      className="accent-[#18231C]"
-                    />
-                    <span>Discriminar IVA ({Math.round((quote.ivaRate || 0.21) * 100)}%)</span>
-                  </label>
-                  <span className="font-mono font-bold text-[#18231C] tabular-nums">
-                    {formatArs(calculatedQuote.ivaAmount)}
-                  </span>
-                </div>
-
-                <div className="pt-2 border-t-2 border-[#18231C] flex items-center justify-between">
-                  <span className="text-sm font-black uppercase text-[#18231C]">TOTAL PRESUPUESTO</span>
-                  <span className="text-xl font-mono font-black text-[#18231C] tabular-nums">
-                    {formatArs(calculatedQuote.total)}
-                  </span>
-                </div>
-
-                <div className="pt-2 border-t border-[#DCD4C9] grid grid-cols-2 gap-2">
-                  <div className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                    <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                      <span>Adelanto (%)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={Math.round((quote.advancePct ?? 0.5) * 100)}
-                        onChange={(e) =>
-                          updateQuoteCommercial((p) => ({
-                            ...p,
-                            advancePct: Math.max(0, Math.min(100, Number(e.target.value))) / 100,
-                          }))
-                        }
-                        className="w-12 px-1 py-0.5 bg-white border border-[#DCD4C9] rounded-xs text-right font-mono text-[10px]"
-                      />
+              {(() => {
+                const finIva = resolveQuoteIvaSummary(calculatedQuote);
+                return (
+                  <>
+                    <div className="flex items-center justify-between border-b border-[#DCD4C9] pb-2 gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-black uppercase tracking-wider text-[#18231C]">Resumen Financiero</span>
+                        <span
+                          title={finIva.detailLabel}
+                          className={`px-2 py-0.5 border rounded-xs text-[10px] font-black uppercase tracking-wider ${finIva.badgeClass}`}
+                        >
+                          {finIva.shortLabel}
+                        </span>
+                      </div>
+                      <span className="font-mono font-black text-xs text-[#B9522F] tabular-nums">
+                        TOTAL UNIDADES: {calculatedQuote.totalUnits}
+                      </span>
                     </div>
-                    <span className="font-mono font-black text-sm text-emerald-700 tabular-nums">
-                      {formatArs(calculatedQuote.advanceAmount)}
-                    </span>
-                  </div>
-                  <div className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                    <span className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                      Saldo contra Entrega
-                    </span>
-                    <span className="font-mono font-black text-sm text-[#B9522F] tabular-nums">
-                      {formatArs(calculatedQuote.balanceAmount)}
-                    </span>
-                  </div>
-                </div>
-              </div>
+
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#6F6860] font-semibold">Sub-Total Neto</span>
+                        <span className="font-mono font-bold text-[#18231C] tabular-nums">
+                          {formatArs(calculatedQuote.subtotal)}
+                        </span>
+                      </div>
+
+                      <div
+                        className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xs border ${
+                          finIva.hasIva
+                            ? 'bg-emerald-50/70 border-emerald-300'
+                            : 'bg-red-50/70 border-red-300'
+                        }`}
+                      >
+                        <label className="inline-flex items-center gap-2 font-bold cursor-pointer text-[#18231C]">
+                          <input
+                            type="checkbox"
+                            checked={quote.applyIva}
+                            onChange={(e) =>
+                              updateQuoteCommercial((p) => ({ ...p, applyIva: e.target.checked }))
+                            }
+                            className="accent-[#18231C] w-4 h-4 cursor-pointer"
+                          />
+                          <span>
+                            Discriminar IVA ({Math.round((quote.ivaRate || 0.21) * 100)}%)
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-xs text-[9px] font-black uppercase ${
+                              finIva.hasIva
+                                ? 'bg-emerald-700 text-white'
+                                : 'bg-red-700 text-white'
+                            }`}
+                          >
+                            {finIva.hasIva ? 'Incluido' : 'No incluido'}
+                          </span>
+                        </label>
+                        <span className="font-mono font-black text-[#18231C] tabular-nums">
+                          {formatArs(calculatedQuote.ivaAmount)}
+                        </span>
+                      </div>
+
+                      {finIva.possibleDoubleIvaWarning && (
+                        <div className="text-[10px] font-semibold text-amber-900 bg-amber-50 border border-amber-300 rounded-xs px-2.5 py-1.5">
+                          Atención: estás usando tarifa de <strong>Precio Lista</strong> con <strong>IVA sumado aparte</strong>. Verificá si corresponde destildar IVA o usar "Precio Lista - IVA".
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t-2 border-[#18231C] flex items-center justify-between">
+                        <div>
+                          <span className="text-sm font-black uppercase text-[#18231C] block">TOTAL PRESUPUESTO</span>
+                          <span className={`text-[10px] font-bold uppercase ${finIva.hasIva ? 'text-emerald-800' : 'text-red-700'}`}>
+                            {finIva.hasIva ? `Incluye IVA (${finIva.ivaPct}%)` : 'Importe SIN IVA'}
+                          </span>
+                        </div>
+                        <span className="text-xl font-mono font-black text-[#18231C] tabular-nums">
+                          {formatArs(calculatedQuote.total)}
+                        </span>
+                      </div>
+
+                      <div className="pt-2 border-t border-[#DCD4C9] grid grid-cols-2 gap-2">
+                        <div className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                          <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                            <span>Adelanto (%)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={Math.round((quote.advancePct ?? 0.5) * 100)}
+                              onChange={(e) =>
+                                updateQuoteCommercial((p) => ({
+                                  ...p,
+                                  advancePct: Math.max(0, Math.min(100, Number(e.target.value))) / 100,
+                                }))
+                              }
+                              className="w-12 px-1 py-0.5 bg-white border border-[#DCD4C9] rounded-xs text-right font-mono text-[10px]"
+                            />
+                          </div>
+                          <span className="font-mono font-black text-sm text-emerald-700 tabular-nums">
+                            {formatArs(calculatedQuote.advanceAmount)}
+                          </span>
+                        </div>
+                        <div className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                          <span className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                            Saldo contra Entrega
+                          </span>
+                          <span className="font-mono font-black text-sm text-[#B9522F] tabular-nums">
+                            {formatArs(calculatedQuote.balanceAmount)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>

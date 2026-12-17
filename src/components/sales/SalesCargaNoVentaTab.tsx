@@ -224,7 +224,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
         </div>
 
         <datalist id="sales-noventa-codes">
-          {productDict.list.slice(0, 600).map((it) => (
+          {productDict.list.map((it) => (
             <option key={it.code} value={it.code}>
               {it.name} ({it.sector})
             </option>

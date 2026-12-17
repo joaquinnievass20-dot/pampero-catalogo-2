@@ -43,6 +43,7 @@ import {
   isQuoteStatusApproved,
   syncCRMOrderFromRevisedQuote,
 } from '../../utils/quoteRevisionEngine';
+import { resolveQuoteIvaSummary } from '../../utils/quoteIvaHelpers';
 import { savePriceQuote } from '../../services/pricingFirebase';
 import { recordAuditLog, saveCRMOrder } from '../../services/firebase';
 import { ensureBranchOperatorSession, resolveActorDisplayName } from '../../utils/staffHelpers';
@@ -344,6 +345,17 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
           <span className={`px-1.5 py-0.5 rounded-xs border text-[10px] font-bold uppercase ${stMeta.cls}`}>
             {stMeta.label}
           </span>
+          {(() => {
+            const crmIva = resolveQuoteIvaSummary(previewQuote);
+            return (
+              <span
+                title={crmIva.detailLabel}
+                className={`px-1.5 py-0.5 rounded-xs border text-[10px] font-black uppercase tracking-wider ${crmIva.badgeClass}`}
+              >
+                {crmIva.shortLabel}
+              </span>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-1.5">

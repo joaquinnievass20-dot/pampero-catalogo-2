@@ -11,7 +11,10 @@ import {
   SalesModuleAppearanceConfig,
   SyncablePriceColumnKey,
 } from '../types';
-import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from './pricingSyncColumn';
+import {
+  DEFAULT_SYNC_PRICE_COLUMN,
+  getEffectivePrecioLista,
+} from './pricingSyncColumn';
 
 export const DEFAULT_CLOSING_SUMMARY_TEMPLATE =
   `¡Cierre de {local} procesado con éxito!\n\n` +
@@ -514,13 +517,20 @@ export const mapSalesSectorToPriceSectorKey = (sector?: string): PriceSectorKey 
   return '1-INDUSTRIA';
 };
 
+const LIQUIDACION_PRICE_SECTORS = new Set([
+  'LIQ_INVIERNO',
+  'LIQ_VERANO',
+  'WEEK_SALE',
+  'LIQ_CALZADO',
+]);
+
 export const priceListItemToSalesBaseItem = (
   item: PriceListItem,
   syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
 ): SalesBaseProductoItem => {
   const code = String(item.code || '').trim();
-  const syncedVal = getSyncedItemPrice(item, syncColumn);
-  const pricePublic = syncedVal || Number(item.lista) || Number(item.publico) || undefined;
+  const effectivePrecioLista = getEffectivePrecioLista(item, syncColumn);
+  const pricePublic = effectivePrecioLista > 0 ? effectivePrecioLista : undefined;
   const priceCorp = Number(item.empSinIva) || Number(item.empresa) || undefined;
   return {
     code,
@@ -536,74 +546,60 @@ export const priceListItemToSalesBaseItem = (
 
 export interface UnifiedProductDictionary {
   byCode: Map<string, SalesBaseProductoItem>;
+  priceItemByCode: Map<string, PriceListItem>;
   list: SalesBaseProductoItem[];
 }
 
-export const buildProductDictionary = (
-  baseProducto: SalesBaseProductoItem[],
-  catalogProducts: Product[],
+/**
+ * Construye el diccionario de productos de Ventas tomando EXCLUSIVAMENTE la Lista de Precios
+ * oficial (sincronizado en vivo con el Precio Lista de cada lista).
+ * Si un mismo código aparece en más de una pestaña, prioriza artículos visibles y listas regulares
+ * sobre ocultos o liquidaciones.
+ */
+export const buildPriceListProductDictionary = (
   priceListItems: PriceListItem[] = [],
   syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
 ): UnifiedProductDictionary => {
   const byCode = new Map<string, SalesBaseProductoItem>();
+  const priceItemByCode = new Map<string, PriceListItem>();
 
-  // 1. Catálogo Público primero (base de respaldo)
-  (catalogProducts || []).forEach((p) => {
-    const code = String(p.code || p.id || '').trim();
-    if (!code) return;
-    byCode.set(code.toUpperCase(), {
-      code,
-      name: String(p.name || '').trim(),
-      sector: mapCategoryToSector(p.category || p.section),
-      price: Number(p.price) || undefined,
-      corpPrice: Number(p.corporatePrice || p.price) || undefined,
-      source: 'catalog',
-    });
-  });
+  const itemPriority = (item: PriceListItem): number => {
+    let score = 0;
+    if (!item.hidden) score += 100;
+    if (!LIQUIDACION_PRICE_SECTORS.has(String(item.sector || '').toUpperCase())) score += 20;
+    if (getEffectivePrecioLista(item, syncColumn) > 0) score += 10;
+    return score;
+  };
 
-  // 2. Base_Producto (planilla subida / carga manual en Ventas)
-  (baseProducto || []).forEach((bp) => {
-    const code = String(bp.code || '').trim();
-    if (!code) return;
-    const key = code.toUpperCase();
-    const existing = byCode.get(key);
-    byCode.set(key, {
-      code,
-      name: String(bp.name || '').trim() || existing?.name || '',
-      sector: bp.sector ? mapCategoryToSector(bp.sector) : existing?.sector || 'GENERAL',
-      price: bp.price ?? existing?.price,
-      corpPrice: bp.corpPrice ?? existing?.corpPrice,
-      source: bp.source || 'manual',
-      priceListSector: bp.priceListSector || existing?.priceListSector,
-      updatedAt: bp.updatedAt || existing?.updatedAt,
-    });
-  });
-
-  // 3. Lista de Precios Maestra (price_list_items) — MÁXIMA PRIORIDAD y sincronización automática en vivo
   (priceListItems || []).forEach((item) => {
     const code = String(item.code || '').trim();
     if (!code) return;
     const key = code.toUpperCase();
-    const existing = byCode.get(key);
+    const existingRaw = priceItemByCode.get(key);
+    if (existingRaw && itemPriority(existingRaw) > itemPriority(item)) {
+      return;
+    }
     const mapped = priceListItemToSalesBaseItem(item, syncColumn);
-    byCode.set(key, {
-      code,
-      name: mapped.name || existing?.name || '',
-      sector: mapped.sector || existing?.sector || 'GENERAL',
-      price: mapped.price ?? existing?.price,
-      corpPrice: mapped.corpPrice ?? existing?.corpPrice,
-      source: 'price_list',
-      priceListSector: item.sector,
-      updatedAt: item.updatedAt || existing?.updatedAt,
-    });
+    priceItemByCode.set(key, item);
+    byCode.set(key, mapped);
   });
 
   return {
     byCode,
+    priceItemByCode,
     list: Array.from(byCode.values()).sort((a, b) =>
       a.code.localeCompare(b.code, 'es', { numeric: true })
     ),
   };
+};
+
+export const buildProductDictionary = (
+  _baseProducto: SalesBaseProductoItem[],
+  _catalogProducts: Product[],
+  priceListItems: PriceListItem[] = [],
+  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+): UnifiedProductDictionary => {
+  return buildPriceListProductDictionary(priceListItems, syncColumn);
 };
 
 export interface ParsedDragonfishInvoiceItem {

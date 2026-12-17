@@ -1,46 +1,26 @@
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  PriceListItem,
-  SalesBaseProductoItem,
   SalesBatchRecord,
   SalesGeneralRow,
   SalesNoVentaRecord,
-  SyncablePriceColumnKey,
   UserSession,
 } from '../../types';
 import {
   deleteSalesBatchesBulk,
   deleteSalesNoVenta,
   deleteSalesNoVentasBulk,
-  saveSalesBaseProducto,
   saveSalesBatch,
   saveSalesBatchesBulk,
   saveSalesNoVenta,
   saveSalesNoVentasBulk,
 } from '../../services/firebase';
 import {
-  savePriceListItem,
-  syncFullPriceListToSalesBase,
-} from '../../services/pricingFirebase';
-import {
-  DEFAULT_PRICING_MODULE_CONFIG,
-  DEFAULT_SECTOR_RULES,
-  recalculatePriceListItem,
-} from '../../utils/pricingEngine';
-import {
-  DEFAULT_SYNC_PRICE_COLUMN,
-  getSyncPriceColumnMeta,
-} from '../../utils/pricingSyncColumn';
-import {
   findDuplicateInvoiceBatchIds,
   formatARS,
   formatSalesLocalDisplay,
   getTodayIsoLocal,
-  mapCategoryToSector,
-  mapSalesSectorToPriceSectorKey,
   normalizeSalesLocal,
-  parseArgentineNumber,
   SALES_NO_VENTA_REASONS,
   SALES_SECTORS,
   UnifiedProductDictionary,
@@ -51,18 +31,15 @@ import {
   findLatestNoVentasImportBatch,
   isSalesBaseAdmin,
   parseBaseGeneralMatrix,
-  parseBaseProductoMatrix,
 } from '../../utils/salesBaseMaintenance';
 import {
   applyBaseGeneralCellEdit,
   applyBaseNoVentaCellEdit,
-  applyBaseProductoCellEdit,
   applyColumnFiltersAndSort,
   ColumnFilterMap,
   ColumnSortState,
   EditableGeneralField,
   EditableNoVentaField,
-  EditableProductoField,
   getColumnUniqueValues,
   planBatchUpdatesForRowDeletion,
 } from '../../utils/salesBaseTableHelpers';
@@ -72,18 +49,11 @@ import { ExcelColumnHeader } from './ExcelColumnHeader';
 import { InlineEditableCell } from './InlineEditableCell';
 import {
   AlertTriangle,
-  ArrowUpRight,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Database,
   Download,
   FileSpreadsheet,
   FilterX,
-  Link2,
   Pencil,
-  Plus,
-  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -91,14 +61,11 @@ import {
 } from 'lucide-react';
 
 interface SalesBasesTabProps {
-  initialSubTab?: 'base_general' | 'base_no_ventas' | 'base_producto';
+  initialSubTab?: 'base_general' | 'base_no_ventas';
   batches: SalesBatchRecord[];
   allRows: SalesGeneralRow[];
   noVentas: SalesNoVentaRecord[];
-  baseProducto: SalesBaseProductoItem[];
-  priceListItems?: PriceListItem[];
   productDict: UnifiedProductDictionary;
-  syncPriceColumn?: SyncablePriceColumnKey;
   userSession: UserSession;
   branchDisplayNames?: string[];
   ignoreCreditNotesInDuplicateCheck?: boolean;
@@ -109,43 +76,23 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   batches,
   allRows,
   noVentas,
-  baseProducto,
-  priceListItems = [],
   productDict,
-  syncPriceColumn = DEFAULT_SYNC_PRICE_COLUMN,
   userSession,
   branchDisplayNames = [],
   ignoreCreditNotesInDuplicateCheck = true,
 }) => {
   const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
-  const [subTab, setSubTab] = useState<'base_general' | 'base_no_ventas' | 'base_producto'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'base_general' | 'base_no_ventas'>(initialSubTab);
   const [search, setSearch] = useState('');
   const [branchFilter, setBranchFilter] = useState('TODOS');
   const [typeFilter, setTypeFilter] = useState('TODOS');
   const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false);
   const [duplicateAlert, setDuplicateAlert] = useState<string | null>(null);
   const [importNotice, setImportNotice] = useState<string | null>(null);
-  const [pasteProdText, setPasteProdText] = useState('');
   const [pageLimit, setPageLimit] = useState(150);
-
-  // Estados específicos de sincronización Base_Producto <-> Lista de Precios
-  const [prodSectorFilter, setProdSectorFilter] = useState('TODOS');
-  const [prodSourceFilter, setProdSourceFilter] = useState<'TODOS' | 'price_list' | 'manual' | 'catalog'>('TODOS');
-  const [prodPageLimit, setProdPageLimit] = useState(200);
-  const [isSyncingPriceList, setIsSyncingPriceList] = useState(false);
-  const [showExternalImport, setShowExternalImport] = useState(false);
-  const [promotingCode, setPromotingCode] = useState<string | null>(null);
-  const [quickCode, setQuickCode] = useState('');
-  const [quickName, setQuickName] = useState('');
-  const [quickSector, setQuickSector] = useState<string>('INDUSTRIA');
-  const [quickPrice, setQuickPrice] = useState('');
-  const [quickCost, setQuickCost] = useState('');
-  const [syncNewToPriceList, setSyncNewToPriceList] = useState(true);
-  const [isSavingQuickProduct, setIsSavingQuickProduct] = useState(false);
 
   const baseGenFileRef = useRef<HTMLInputElement | null>(null);
   const baseNoVentasFileRef = useRef<HTMLInputElement | null>(null);
-  const baseProdFileRef = useRef<HTMLInputElement | null>(null);
 
   type PendingImportState =
     | {
@@ -158,11 +105,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         fileName: string;
         rows: SalesGeneralRow[];
         batches: SalesBatchRecord[];
-      }
-    | {
-        kind: 'base_producto';
-        fileName: string;
-        items: SalesBaseProductoItem[];
       };
 
   const [pendingImport, setPendingImport] = useState<PendingImportState | null>(null);
@@ -179,7 +121,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const [confirmBulkSelectedDelete, setConfirmBulkSelectedDelete] = useState(false);
   const [isDeletingSelected, setIsDeletingSelected] = useState(false);
 
-  const handleSwitchSubTab = (nextTab: 'base_general' | 'base_no_ventas' | 'base_producto') => {
+  const handleSwitchSubTab = (nextTab: 'base_general' | 'base_no_ventas') => {
     setSubTab(nextTab);
     setColumnFilters({});
     setSortState(null);
@@ -357,6 +299,17 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const noVentasNumericCols = useMemo(() => new Set(['horaGraf']), []);
   const noVentasDateCols = useMemo(() => new Set(['fecha']), []);
 
+  const productSectorOptions = useMemo(() => {
+    const set = new Set<string>(['INDUMENTARIA', 'CALZADO', 'ACCESORIOS', 'OTROS']);
+    for (const item of productDict.list || []) {
+      if (item.sector && item.sector.trim()) set.add(item.sector.trim().toUpperCase());
+    }
+    for (const nv of noVentas) {
+      if (nv.sector && nv.sector.trim()) set.add(nv.sector.trim().toUpperCase());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [productDict.list, noVentas]);
+
   const noVentasPreColumnFilter = useMemo(() => {
     const q = search.toLowerCase().trim();
     return noVentas.filter((nv) => {
@@ -398,129 +351,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     ]
   );
 
-  const priceListCodeSet = useMemo(() => {
-    const s = new Set<string>();
-    priceListItems.forEach((it) => {
-      const c = String(it.code || '').trim().toUpperCase();
-      if (c) s.add(c);
-    });
-    return s;
-  }, [priceListItems]);
-
-  const priceListByCode = useMemo(() => {
-    const m = new Map<string, PriceListItem>();
-    priceListItems.forEach((it) => {
-      const c = String(it.code || '').trim().toUpperCase();
-      if (c) m.set(c, it);
-    });
-    return m;
-  }, [priceListItems]);
-
-  const persistedBaseCodeSet = useMemo(() => {
-    const s = new Set<string>();
-    baseProducto.forEach((bp) => {
-      const c = String(bp.code || '').trim().toUpperCase();
-      if (c) s.add(c);
-    });
-    return s;
-  }, [baseProducto]);
-
-  const productSyncStats = useMemo(() => {
-    let fromPriceList = 0;
-    let manualOnly = 0;
-    let catalogOnly = 0;
-    productDict.list.forEach((p) => {
-      const codeKey = p.code.toUpperCase();
-      if (p.source === 'price_list' || priceListCodeSet.has(codeKey)) fromPriceList++;
-      else if (p.source === 'catalog') catalogOnly++;
-      else manualOnly++;
-    });
-    let pendingPersistCount = 0;
-    priceListCodeSet.forEach((code) => {
-      if (!persistedBaseCodeSet.has(code)) pendingPersistCount++;
-    });
-    return {
-      total: productDict.list.length,
-      fromPriceList,
-      manualOnly,
-      catalogOnly,
-      pendingPersistCount,
-    };
-  }, [productDict.list, priceListCodeSet, persistedBaseCodeSet]);
-
-  const productSectorOptions = useMemo(() => {
-    const set = new Set<string>(SALES_SECTORS as readonly string[]);
-    productDict.list.forEach((p) => {
-      if (p.sector) set.add(p.sector);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [productDict.list]);
-
-  const productColumnGetters = useMemo<Record<string, (p: SalesBaseProductoItem) => string>>(
-    () => ({
-      code: (p) => p.code || '',
-      name: (p) => p.name || '',
-      sector: (p) => p.sector || '',
-      origin: (p) =>
-        p.source === 'price_list' || priceListCodeSet.has(p.code.toUpperCase())
-          ? 'Lista Precios'
-          : p.source === 'catalog'
-            ? 'Catálogo'
-            : 'Base Manual',
-      price: (p) => (p.price ? formatARS(p.price) : ''),
-      corpPrice: (p) => (p.corpPrice ? formatARS(p.corpPrice) : ''),
-    }),
-    [priceListCodeSet]
-  );
-
-  const productNumericCols = useMemo(() => new Set(['price', 'corpPrice']), []);
-
-  const productsPreColumnFilter = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    return productDict.list.filter((p) => {
-      const resolvedSource: 'price_list' | 'manual' | 'catalog' =
-        p.source === 'price_list' || priceListCodeSet.has(p.code.toUpperCase())
-          ? 'price_list'
-          : p.source === 'catalog'
-            ? 'catalog'
-            : 'manual';
-
-      if (prodSectorFilter !== 'TODOS' && p.sector !== prodSectorFilter) return false;
-      if (prodSourceFilter !== 'TODOS' && resolvedSource !== prodSourceFilter) return false;
-      if (
-        q &&
-        !p.code.toLowerCase().includes(q) &&
-        !p.name.toLowerCase().includes(q) &&
-        !p.sector.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [productDict.list, search, prodSectorFilter, prodSourceFilter, priceListCodeSet]);
-
-  const filteredProducts = useMemo(
-    () =>
-      subTab === 'base_producto'
-        ? applyColumnFiltersAndSort(
-            productsPreColumnFilter,
-            columnFilters,
-            sortState,
-            productColumnGetters,
-            { numericKeys: productNumericCols }
-          )
-        : productsPreColumnFilter,
-    [
-      subTab,
-      productsPreColumnFilter,
-      columnFilters,
-      sortState,
-      productColumnGetters,
-      productNumericCols,
-    ]
-  );
-
-  // Handlers de Edición en Línea (Solo Admin) para las 3 Bases
+  // Handlers de Edición en Línea (Solo Admin) para las Bases
   const handleEditGeneralCell = async (
     row: SalesGeneralRow,
     field: EditableGeneralField,
@@ -555,65 +386,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     if (res && res.success === false) {
       setImportNotice(`❌ Error guardando No Venta: ${res.error || 'Error desconocido'}`);
     }
-  };
-
-  const handleEditProductoCell = async (
-    item: SalesBaseProductoItem,
-    field: EditableProductoField,
-    newVal: string
-  ) => {
-    if (!isAdmin) return;
-    const updated = applyBaseProductoCellEdit(item, field, newVal);
-    const oldCodeKey = item.code.toUpperCase();
-    const newCodeKey = updated.code.toUpperCase();
-
-    // 1. Si proviene de Lista de Precios, sincronizamos también el ítem oficial
-    const linkedPriceItem = priceListByCode.get(oldCodeKey);
-    if (linkedPriceItem) {
-      const nextSyncedPrice = updated.price ?? linkedPriceItem[syncPriceColumn];
-      const nextEmpSinIva = updated.corpPrice ?? linkedPriceItem.empSinIva;
-      const nextPriceSector =
-        field === 'sector'
-          ? mapSalesSectorToPriceSectorKey(updated.sector)
-          : linkedPriceItem.sector;
-      const patchedPrice: PriceListItem = {
-        ...linkedPriceItem,
-        code: updated.code,
-        name: updated.name,
-        sector: nextPriceSector,
-        [syncPriceColumn]: nextSyncedPrice,
-        ...(syncPriceColumn === 'lista'
-          ? {
-              publico: nextSyncedPrice > 0 ? Math.round(nextSyncedPrice / 1.21) : linkedPriceItem.publico,
-              lista1:
-                nextSyncedPrice > 0
-                  ? Math.round(
-                      nextSyncedPrice *
-                        (1 + (DEFAULT_SECTOR_RULES[nextPriceSector]?.lista1Recargo ?? 0.08))
-                    )
-                  : linkedPriceItem.lista1,
-            }
-          : {}),
-        empSinIva: nextEmpSinIva,
-        empresa:
-          syncPriceColumn === 'empresa'
-            ? nextSyncedPrice
-            : nextEmpSinIva > 0
-              ? Math.round(nextEmpSinIva * 1.21)
-              : linkedPriceItem.empresa,
-        updatedAt: updated.updatedAt,
-      };
-      await savePriceListItem(patchedPrice);
-    }
-
-    // 2. Actualizar/upsert en Base_Producto persistida
-    const mergedMap = new Map<string, SalesBaseProductoItem>();
-    baseProducto.forEach((bp) => mergedMap.set(bp.code.toUpperCase(), bp));
-    if (oldCodeKey !== newCodeKey) {
-      mergedMap.delete(oldCodeKey);
-    }
-    mergedMap.set(newCodeKey, updated);
-    await saveSalesBaseProducto(Array.from(mergedMap.values()));
   };
 
   // Selección múltiple y borrado de filas seleccionadas (Admin)
@@ -663,7 +435,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     try {
       if (subTab === 'base_general') {
         await handleDeleteGeneralRowsByIds(selectedIds);
-      } else if (subTab === 'base_no_ventas') {
+      } else {
         const ids: string[] = Array.from(selectedIds);
         const res = await deleteSalesNoVentasBulk(ids);
         if (res && res.success === false) {
@@ -671,20 +443,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
           return;
         }
         setImportNotice(`✅ Se eliminaron ${ids.length.toLocaleString('es-AR')} registros de Base_No_Ventas.`);
-      } else {
-        const selectedUpper = new Set<string>(Array.from<string>(selectedIds).map((c) => c.toUpperCase()));
-        const remaining = baseProducto.filter((bp) => !selectedUpper.has(bp.code.toUpperCase()));
-        const removedCount = baseProducto.length - remaining.length;
-        if (removedCount === 0) {
-          setImportNotice(
-            '⚠️ Los códigos seleccionados provienen de Lista de Precios o Catálogo (no son entradas manuales de Base_Producto).'
-          );
-        } else {
-          await saveSalesBaseProducto(remaining);
-          setImportNotice(
-            `✅ Se eliminaron ${removedCount.toLocaleString('es-AR')} código(s) manuales de Base_Producto.`
-          );
-        }
       }
       setSelectedIds(new Set());
       setConfirmBulkSelectedDelete(false);
@@ -692,126 +450,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       setImportNotice(`❌ Error eliminando seleccionados: ${err?.message || String(err)}`);
     } finally {
       setIsDeletingSelected(false);
-    }
-  };
-
-  const handleSyncAllFromPriceList = async () => {
-    if (priceListItems.length === 0) {
-      setImportNotice('No hay artículos cargados en Lista de Precios todavía para sincronizar.');
-      return;
-    }
-    setIsSyncingPriceList(true);
-    setImportNotice(null);
-    try {
-      const syncColLabel = getSyncPriceColumnMeta(syncPriceColumn).label;
-      const res = await syncFullPriceListToSalesBase(priceListItems, baseProducto, syncPriceColumn);
-      if (res.success) {
-        setImportNotice(
-          `✅ Sincronización completa (Precio Lista · origen "${syncColLabel}"): ${res.syncedCount} artículos de Lista de Precios guardados en Base_Producto (${res.totalCount} códigos unificados).`
-        );
-      } else {
-        setImportNotice(`❌ No se pudo sincronizar: ${res.error || 'Error desconocido'}`);
-      }
-    } finally {
-      setIsSyncingPriceList(false);
-    }
-  };
-
-  const handleQuickAddProduct = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanCode = quickCode.trim();
-    const cleanName = quickName.trim();
-    if (!cleanCode || !cleanName) return;
-
-    setIsSavingQuickProduct(true);
-    setImportNotice(null);
-    try {
-      const parsedLista = quickPrice ? parseArgentineNumber(quickPrice) : 0;
-      const parsedCosto = quickCost ? parseArgentineNumber(quickCost) : 0;
-      const normalizedSector = mapCategoryToSector(quickSector);
-      const nowIso = new Date().toISOString();
-
-      if (syncNewToPriceList) {
-        const priceSector = mapSalesSectorToPriceSectorKey(normalizedSector);
-        const rawPriceItem: PriceListItem = {
-          id: `PLI-${priceSector}-${cleanCode.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}`,
-          sector: priceSector,
-          sectorCode: DEFAULT_PRICING_MODULE_CONFIG.sectorRules[priceSector]?.sectorCode || 1,
-          code: cleanCode,
-          name: cleanName,
-          costo: parsedCosto,
-          empSinIva: 0,
-          mayorSinIva: 0,
-          empresa: 0,
-          publico: parsedLista > 0 ? Math.round(parsedLista / 1.21) : 0,
-          lista: parsedLista,
-          lista1: parsedLista > 0 ? Math.round(parsedLista * 1.08) : 0,
-          useAutoFormula: parsedCosto > 0 && parsedLista === 0,
-          updatedAt: nowIso,
-        };
-        const calculated = recalculatePriceListItem(rawPriceItem, DEFAULT_PRICING_MODULE_CONFIG);
-        await savePriceListItem(calculated);
-        setImportNotice(
-          `✅ Producto "${cleanCode} - ${cleanName}" guardado en Lista de Precios (${priceSector}) y sincronizado automáticamente en Base_Producto.`
-        );
-      } else {
-        const mergedMap = new Map<string, SalesBaseProductoItem>();
-        baseProducto.forEach((bp) => mergedMap.set(bp.code.toUpperCase(), bp));
-        mergedMap.set(cleanCode.toUpperCase(), {
-          code: cleanCode,
-          name: cleanName,
-          sector: normalizedSector,
-          price: parsedLista > 0 ? parsedLista : undefined,
-          source: 'manual',
-          updatedAt: nowIso,
-        });
-        await saveSalesBaseProducto(Array.from(mergedMap.values()));
-        setImportNotice(`✅ Producto "${cleanCode} - ${cleanName}" agregado a Base_Producto.`);
-      }
-
-      setQuickCode('');
-      setQuickName('');
-      setQuickPrice('');
-      setQuickCost('');
-    } catch (err: any) {
-      setImportNotice(`❌ Error guardando producto: ${err?.message || String(err)}`);
-    } finally {
-      setIsSavingQuickProduct(false);
-    }
-  };
-
-  const handlePromoteProductToPriceList = async (p: SalesBaseProductoItem) => {
-    setPromotingCode(p.code);
-    setImportNotice(null);
-    try {
-      const priceSector = mapSalesSectorToPriceSectorKey(p.sector);
-      const lista = Number(p.price || 0);
-      const empSinIva = Number(p.corpPrice || 0);
-      const rawPriceItem: PriceListItem = {
-        id: `PLI-${priceSector}-${p.code.replace(/[^a-zA-Z0-9_-]/g, '_')}-${Date.now()}`,
-        sector: priceSector,
-        sectorCode: DEFAULT_PRICING_MODULE_CONFIG.sectorRules[priceSector]?.sectorCode || 1,
-        code: p.code,
-        name: p.name || p.code,
-        costo: 0,
-        empSinIva,
-        mayorSinIva: empSinIva,
-        empresa: empSinIva > 0 ? Math.round(empSinIva * 1.21) : 0,
-        publico: lista > 0 ? Math.round(lista / 1.21) : 0,
-        lista,
-        lista1: lista > 0 ? Math.round(lista * 1.08) : 0,
-        useAutoFormula: false,
-        updatedAt: new Date().toISOString(),
-      };
-      const calculated = recalculatePriceListItem(rawPriceItem, DEFAULT_PRICING_MODULE_CONFIG);
-      await savePriceListItem(calculated);
-      setImportNotice(
-        `✅ "${p.code} - ${p.name}" subido a Lista de Precios (${priceSector}) y vinculado automáticamente.`
-      );
-    } catch (err: any) {
-      setImportNotice(`❌ Error subiendo a Lista de Precios: ${err?.message || String(err)}`);
-    } finally {
-      setPromotingCode(null);
     }
   };
 
@@ -920,33 +558,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     }
   };
 
-  // Subir Base_Producto (Col A Código, Col B Nombre, Col C Sector) con Vista Previa
-  const handleImportBaseProductoExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportNotice(null);
-    try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-      const parsedItems = parseBaseProductoMatrix(raw);
-      if (parsedItems.length === 0) {
-        setImportNotice('⚠️ No se detectaron artículos válidos en el archivo para Base_Producto.');
-        return;
-      }
-      setPendingImport({
-        kind: 'base_producto',
-        fileName: file.name,
-        items: parsedItems,
-      });
-    } catch (err: any) {
-      setImportNotice(`❌ Error leyendo Base_Producto: ${err?.message || String(err)}`);
-    } finally {
-      if (baseProdFileRef.current) baseProdFileRef.current.value = '';
-    }
-  };
-
   const handleConfirmPendingImport = async (mode: SalesImportMode) => {
     if (!pendingImport) return;
     setIsConfirmingImport(true);
@@ -972,7 +583,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
             ? `✅ Base_No_Ventas reemplazada con ${pendingImport.records.length.toLocaleString('es-AR')} registros desde "${pendingImport.fileName}".`
             : `✅ Se importaron ${pendingImport.records.length.toLocaleString('es-AR')} registros a Base_No_Ventas.`
         );
-      } else if (pendingImport.kind === 'base_general') {
+      } else {
         if (shouldReplace && batches.length > 0) {
           const delRes = await deleteSalesBatchesBulk(batches.map((b) => b.id));
           if (delRes && delRes.success === false) {
@@ -986,21 +597,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
             ? `✅ Base_General reemplazada con ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas desde "${pendingImport.fileName}".`
             : `✅ Se importaron ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas a Base_General.`
         );
-      } else if (pendingImport.kind === 'base_producto') {
-        if (shouldReplace) {
-          await saveSalesBaseProducto(pendingImport.items);
-          setImportNotice(
-            `✅ Base_Producto manual reemplazada con ${pendingImport.items.length.toLocaleString('es-AR')} artículos desde "${pendingImport.fileName}".`
-          );
-        } else {
-          const mergedMap = new Map<string, SalesBaseProductoItem>();
-          baseProducto.forEach((bp) => mergedMap.set(bp.code.toUpperCase(), bp));
-          pendingImport.items.forEach((it) => mergedMap.set(it.code.toUpperCase(), it));
-          await saveSalesBaseProducto(Array.from(mergedMap.values()));
-          setImportNotice(
-            `✅ Base_Producto actualizada: ${pendingImport.items.length.toLocaleString('es-AR')} artículos importados (${mergedMap.size.toLocaleString('es-AR')} guardados en total).`
-          );
-        }
       }
       setPendingImport(null);
     } catch (err: any) {
@@ -1032,43 +628,25 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         replaceWarningNote: undefined,
       };
     }
-    if (pendingImport.kind === 'base_general') {
-      return {
-        fileName: pendingImport.fileName,
-        baseLabel: 'Base_General',
-        columns: ['Fecha', 'Local', 'Vendedor', 'Factura', 'Cliente', 'Código', 'Detalle', 'Total'],
-        previewRows: pendingImport.rows.slice(0, 6).map((r) => [
-          r.fecha,
-          formatSalesLocalDisplay(r.local, branchDisplayNames),
-          r.vendedor,
-          r.factura,
-          r.cliente,
-          r.codigo,
-          r.detalle,
-          formatARS(r.total),
-        ]),
-        totalCount: pendingImport.rows.length,
-        existingCount: allRows.length,
-        replaceWarningNote: undefined,
-      };
-    }
     return {
       fileName: pendingImport.fileName,
-      baseLabel: 'Base_Producto',
-      columns: ['Código', 'Nombre Oficial', 'Sector', 'Precio Lista', 'Precio Empresa'],
-      previewRows: pendingImport.items.slice(0, 6).map((it) => [
-        it.code,
-        it.name,
-        it.sector,
-        it.price ? formatARS(it.price) : '',
-        it.corpPrice ? formatARS(it.corpPrice) : '',
+      baseLabel: 'Base_General',
+      columns: ['Fecha', 'Local', 'Vendedor', 'Factura', 'Cliente', 'Código', 'Detalle', 'Total'],
+      previewRows: pendingImport.rows.slice(0, 6).map((r) => [
+        r.fecha,
+        formatSalesLocalDisplay(r.local, branchDisplayNames),
+        r.vendedor,
+        r.factura,
+        r.cliente,
+        r.codigo,
+        r.detalle,
+        formatARS(r.total),
       ]),
-      totalCount: pendingImport.items.length,
-      existingCount: baseProducto.length,
-      replaceWarningNote:
-        'Solo reemplaza los códigos guardados en Base_Producto manual/importada. No elimina artículos de Lista de Precios ni del Catálogo.',
+      totalCount: pendingImport.rows.length,
+      existingCount: allRows.length,
+      replaceWarningNote: undefined,
     };
-  }, [pendingImport, noVentas.length, allRows.length, baseProducto.length, branchDisplayNames]);
+  }, [pendingImport, noVentas.length, allRows.length, branchDisplayNames]);
 
   const cleanupModalConfig = useMemo<{
     baseLabel: string;
@@ -1236,67 +814,9 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         ],
       };
     }
-
-    // base_producto
-    const hasActiveFilter =
-      search.trim() !== '' ||
-      prodSectorFilter !== 'TODOS' ||
-      prodSourceFilter !== 'TODOS' ||
-      activeColumnFilterEntries.length > 0;
-    const filteredManualCodes = new Set<string>();
-    filteredProducts.forEach((p) => {
-      const codeKey = p.code.toUpperCase();
-      if (persistedBaseCodeSet.has(codeKey)) {
-        filteredManualCodes.add(codeKey);
-      }
-    });
-    const canDeleteFiltered =
-      hasActiveFilter && filteredManualCodes.size > 0 && filteredManualCodes.size < baseProducto.length;
-
     return {
-      baseLabel: 'Base_Producto',
-      footerNote:
-        'Esta limpieza afecta únicamente los registros manuales/importados guardados en Base_Producto. Nunca elimina artículos de Lista de Precios ni del Catálogo.',
-      options: [
-        {
-          id: 'bp-filtered',
-          title: 'Borrar códigos filtrados de Base_Producto',
-          description:
-            'Elimina únicamente los códigos guardados en Base_Producto que coinciden con tu búsqueda o filtros actuales.',
-          disabledReason:
-            'Aplicá un filtro de búsqueda, sector, origen o columna que incluya códigos guardados en Base_Producto.',
-          count: canDeleteFiltered ? filteredManualCodes.size : 0,
-          countLabel: 'códigos',
-          tone: 'amber',
-          disabled: !canDeleteFiltered,
-          onExecute: async () => {
-            const remaining = baseProducto.filter(
-              (bp) => !filteredManualCodes.has(bp.code.toUpperCase())
-            );
-            const removedCount = baseProducto.length - remaining.length;
-            await runCleanup(async () => {
-              await saveSalesBaseProducto(remaining);
-            }, `✅ Se eliminaron ${removedCount.toLocaleString('es-AR')} códigos filtrados de Base_Producto.`);
-          },
-        },
-        {
-          id: 'bp-clear-all',
-          title: 'Vaciar Base_Producto manual / importada',
-          description:
-            'Borra todos los códigos cargados o importados directamente en Base_Producto, conservando intactos los artículos de Lista de Precios y Catálogo.',
-          disabledReason: 'No hay códigos manuales/importados guardados en Base_Producto.',
-          count: baseProducto.length,
-          countLabel: 'códigos',
-          tone: 'red',
-          disabled: baseProducto.length === 0,
-          onExecute: async () => {
-            const removedCount = baseProducto.length;
-            await runCleanup(async () => {
-              await saveSalesBaseProducto([]);
-            }, `✅ Base_Producto manual vaciada (${removedCount.toLocaleString('es-AR')} códigos eliminados). Lista de Precios y Catálogo quedaron intactos.`);
-          },
-        },
-      ],
+      baseLabel: 'Base_General',
+      options: [],
     };
   }, [
     subTab,
@@ -1304,8 +824,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     branchFilter,
     typeFilter,
     showDuplicatesOnly,
-    prodSectorFilter,
-    prodSourceFilter,
     activeColumnFilterEntries.length,
     filteredNoVentas,
     noVentas,
@@ -1314,37 +832,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     batches,
     allRows.length,
     latestGeneralImport,
-    filteredProducts,
-    persistedBaseCodeSet,
-    baseProducto,
   ]);
-
-  const handleSavePastedBaseProducto = async () => {
-    if (!pasteProdText.trim()) return;
-    const lines = pasteProdText.split(/\r?\n/);
-    const mergedMap = new Map<string, SalesBaseProductoItem>();
-    baseProducto.forEach((bp) => mergedMap.set(bp.code.toUpperCase(), bp));
-
-    let count = 0;
-    lines.forEach((line) => {
-      const cols = line.includes('\t') ? line.split('\t') : line.split(';');
-      const code = String(cols[0] ?? '').trim();
-      const name = String(cols[1] ?? '').trim();
-      const sector = String(cols[2] ?? 'GENERAL').trim().toUpperCase() || 'GENERAL';
-      if (!code || code.toUpperCase().includes('CÓDIGO') || code.toUpperCase() === 'CODIGO') return;
-      mergedMap.set(code.toUpperCase(), {
-        code,
-        name: name || code,
-        sector,
-        updatedAt: new Date().toISOString(),
-      });
-      count++;
-    });
-
-    await saveSalesBaseProducto(Array.from(mergedMap.values()));
-    setPasteProdText('');
-    setImportNotice(`✅ Se cargaron ${count} códigos en Base_Producto (${mergedMap.size} en total).`);
-  };
 
   const handleExportCurrentBase = () => {
     if (subTab === 'base_general') {
@@ -1379,7 +867,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Base_General');
       XLSX.writeFile(wb, `Base_General_${getTodayIsoLocal()}.xlsx`);
-    } else if (subTab === 'base_no_ventas') {
+    } else {
       const data = filteredNoVentas.map((nv) => ({
         FECHA: nv.fecha,
         HORA: nv.hora,
@@ -1395,18 +883,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Base_No_Ventas');
       XLSX.writeFile(wb, `Base_No_Ventas_${getTodayIsoLocal()}.xlsx`);
-    } else {
-      const data = filteredProducts.map((p) => ({
-        CODIGO: p.code,
-        NOMBRE: p.name,
-        SECTOR: p.sector,
-        PRECIO_PUBLICO: p.price || '',
-        PRECIO_EMPRESA: p.corpPrice || '',
-      }));
-      const ws = XLSX.utils.json_to_sheet(data);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Base_Producto');
-      XLSX.writeFile(wb, `Base_Producto_${getTodayIsoLocal()}.xlsx`);
     }
   };
 
@@ -1440,19 +916,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>Base_No_Ventas ({noVentas.length})</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => handleSwitchSubTab('base_producto')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-black uppercase border cursor-pointer flex items-center gap-1.5 ${
-              subTab === 'base_producto'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
-            }`}
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Base_Producto + Precios ({productDict.list.length})</span>
-          </button>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -1467,20 +930,18 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
             />
           </div>
 
-          {subTab !== 'base_producto' && (
-            <select
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
-              className="px-2.5 py-1.5 text-xs font-bold border border-[#DCD4C9] rounded-xs bg-white outline-none cursor-pointer"
-            >
-              <option value="TODOS">Todos los locales</option>
-              {localOptions.map((loc) => (
-                <option key={loc} value={loc}>
-                  {displayLocal(loc)}
-                </option>
-              ))}
-            </select>
-          )}
+          <select
+            value={branchFilter}
+            onChange={(e) => setBranchFilter(e.target.value)}
+            className="px-2.5 py-1.5 text-xs font-bold border border-[#DCD4C9] rounded-xs bg-white outline-none cursor-pointer"
+          >
+            <option value="TODOS">Todos los locales</option>
+            {localOptions.map((loc) => (
+              <option key={loc} value={loc}>
+                {displayLocal(loc)}
+              </option>
+            ))}
+          </select>
 
           {subTab === 'base_general' && (
             <>
@@ -2255,449 +1716,6 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         );
       })()}
 
-      {/* SUBTAB 3: BASE_PRODUCTO SINCRONIZADA EN VIVO CON LISTA DE PRECIOS */}
-      {subTab === 'base_producto' && (
-        <div className="space-y-4">
-          {/* Banner de Sincronización Automática con Lista de Precios */}
-          <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xs text-[10px] font-black uppercase">
-                  <Link2 className="w-3.5 h-3.5 text-emerald-700" />
-                  Sincronizado en vivo con Lista de Precios
-                </span>
-                <span className="text-[11px] font-bold text-[#18231C] tabular-nums">
-                  {productSyncStats.total} códigos unificados
-                </span>
-                <span className="text-[11px] text-emerald-800 font-semibold tabular-nums">
-                  · {productSyncStats.fromPriceList} desde Lista de Precios
-                </span>
-                {(productSyncStats.manualOnly > 0 || productSyncStats.catalogOnly > 0) && (
-                  <span className="text-[11px] text-[#6F6860] tabular-nums">
-                    · {productSyncStats.manualOnly} manuales · {productSyncStats.catalogOnly} catálogo
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-[#6F6860]">
-                Cada producto que agregues o edites en <strong>Precios &amp; Cotizador → Listas de Precios</strong> se agrega y actualiza automáticamente acá y en el lector de <strong>Carga_Público / Dragonfish</strong>.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap shrink-0">
-              <button
-                type="button"
-                disabled={isSyncingPriceList}
-                onClick={handleSyncAllFromPriceList}
-                className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingPriceList ? 'animate-spin' : ''}`} />
-                <span>
-                  {isSyncingPriceList
-                    ? 'Sincronizando...'
-                    : productSyncStats.pendingPersistCount > 0
-                      ? `Sincronizar Ahora (${productSyncStats.pendingPersistCount} nuevos)`
-                      : 'Sincronizar Todo Desde Lista'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowExternalImport((prev) => !prev)}
-                className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Importar Planilla</span>
-                {showExternalImport ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* Alta Rápida Bidireccional (Base_Producto + Lista de Precios) */}
-          <form
-            onSubmit={handleQuickAddProduct}
-            className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-black text-xs uppercase text-[#18231C] flex items-center gap-1.5">
-                <Plus className="w-4 h-4 text-[#B9522F]" />
-                <span>Agregar Producto Rápido</span>
-              </h4>
-              <label className="inline-flex items-center gap-2 text-[11px] font-bold text-[#18231C] cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={syncNewToPriceList}
-                  onChange={(e) => setSyncNewToPriceList(e.target.checked)}
-                  className="accent-[#18231C] cursor-pointer"
-                />
-                <span>También agregar a Lista de Precios (recomendado)</span>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
-              <div className="lg:col-span-2">
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Código *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={quickCode}
-                  onChange={(e) => setQuickCode(e.target.value)}
-                  placeholder="Ej: 312131101"
-                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
-                />
-              </div>
-
-              <div className="lg:col-span-4">
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Nombre Oficial *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={quickName}
-                  onChange={(e) => setQuickName(e.target.value)}
-                  placeholder="Ej: PANTALON CARGO REFORZADO"
-                  className="w-full px-2.5 py-1.5 text-xs bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
-                />
-              </div>
-
-              <div className="lg:col-span-2">
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Sector
-                </label>
-                <select
-                  value={quickSector}
-                  onChange={(e) => setQuickSector(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs font-bold bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none cursor-pointer"
-                >
-                  {productSectorOptions.map((sec) => (
-                    <option key={sec} value={sec}>
-                      {sec}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="lg:col-span-1">
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Costo $
-                </label>
-                <input
-                  type="text"
-                  value={quickCost}
-                  onChange={(e) => setQuickCost(e.target.value)}
-                  placeholder="Opcional"
-                  className="w-full px-2 py-1.5 text-xs font-mono bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none"
-                />
-              </div>
-
-              <div className="lg:col-span-1">
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Lista $
-                </label>
-                <input
-                  type="text"
-                  value={quickPrice}
-                  onChange={(e) => setQuickPrice(e.target.value)}
-                  placeholder="Opcional"
-                  className="w-full px-2 py-1.5 text-xs font-mono bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none"
-                />
-              </div>
-
-              <div className="lg:col-span-2">
-                <button
-                  type="submit"
-                  disabled={isSavingQuickProduct}
-                  className="w-full py-1.5 px-3 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border border-[#18231C] text-xs font-black uppercase rounded-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isSavingQuickProduct ? 'Guardando...' : 'Agregar'}</span>
-                </button>
-              </div>
-            </div>
-          </form>
-
-          {/* Importación Externa Colapsable (Excel / Google Sheets) */}
-          {showExternalImport && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-3">
-                <h4 className="font-black text-xs uppercase text-[#18231C]">
-                  Subir Planilla Base_Producto (Código | Descripción | Sector)
-                </h4>
-                <p className="text-[11px] text-[#6F6860]">
-                  Subí una hoja de Excel (columnas A: Código, B: Nombre Oficial, C: Sector). Los artículos que ya existen en <strong>Lista de Precios</strong> mantendrán siempre su nombre y precios oficiales actualizados.
-                </p>
-                <input
-                  ref={baseProdFileRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  onChange={handleImportBaseProductoExcel}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => baseProdFileRef.current?.click()}
-                  className="px-4 py-2 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border border-[#18231C] text-xs font-black uppercase rounded-xs flex items-center gap-2 cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>Subir Excel Base_Producto</span>
-                </button>
-              </div>
-
-              <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs space-y-2.5">
-                <h4 className="font-black text-xs uppercase text-[#18231C]">
-                  O Pegar Filas Desde Google Sheets (Código · Nombre · Sector)
-                </h4>
-                <textarea
-                  value={pasteProdText}
-                  onChange={(e) => setPasteProdText(e.target.value)}
-                  rows={3}
-                  placeholder={'412541013\tPANTALON ALVARO HOMBRE DENIM\tAVENTURA\n312131101\tPANTALON CARGO REFORZADO\tINDUSTRIA'}
-                  className="w-full p-2 font-mono text-[11px] border border-[#DCD4C9] rounded-xs bg-[#FAF8F5] outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleSavePastedBaseProducto}
-                  className="px-4 py-1.5 bg-[#18231C] text-[#FDB813] text-xs font-bold uppercase rounded-xs cursor-pointer"
-                >
-                  Guardar Códigos Pegados
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Filtros de Tabla de Productos + Grilla */}
-          <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
-            <div className="p-3 bg-[#FAF8F5] border-b border-[#DCD4C9] flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={prodSectorFilter}
-                  onChange={(e) => setProdSectorFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs font-bold bg-white border border-[#DCD4C9] rounded-xs outline-none cursor-pointer"
-                >
-                  <option value="TODOS">Sector: Todos</option>
-                  {productSectorOptions.map((sec) => (
-                    <option key={sec} value={sec}>
-                      {sec}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={prodSourceFilter}
-                  onChange={(e) =>
-                    setProdSourceFilter(
-                      e.target.value as 'TODOS' | 'price_list' | 'manual' | 'catalog'
-                    )
-                  }
-                  className="px-2.5 py-1.5 text-xs font-bold bg-white border border-[#DCD4C9] rounded-xs outline-none cursor-pointer"
-                >
-                  <option value="TODOS">Origen: Todos</option>
-                  <option value="price_list">Solo Lista de Precios</option>
-                  <option value="manual">Solo Base Manual</option>
-                  <option value="catalog">Solo Catálogo</option>
-                </select>
-              </div>
-
-              <span className="text-[11px] font-bold text-[#6F6860] tabular-nums">
-                Mostrando {Math.min(prodPageLimit, filteredProducts.length)} de {filteredProducts.length} artículos
-              </span>
-            </div>
-
-            <div className="overflow-auto max-h-[540px]">
-              {(() => {
-                const visibleProds = filteredProducts.slice(0, prodPageLimit);
-                const visibleCodes = visibleProds.map((p) => p.code);
-                const allVisibleSelected =
-                  visibleCodes.length > 0 && visibleCodes.every((c) => selectedIds.has(c));
-                const sectorOpts = productSectorOptions.map((s) => ({ value: s, label: s }));
-                const renderProdHeader = (
-                  key: string,
-                  label: string,
-                  align: 'left' | 'right' = 'left'
-                ) => (
-                  <ExcelColumnHeader
-                    key={key}
-                    columnKey={key}
-                    label={label}
-                    align={align}
-                    isNumeric={productNumericCols.has(key)}
-                    thClassName="py-2.5 px-3"
-                    activeSelectedValues={columnFilters[key]}
-                    sortState={sortState}
-                    getUniqueValues={() =>
-                      getColumnUniqueValues(
-                        productsPreColumnFilter,
-                        key,
-                        columnFilters,
-                        productColumnGetters,
-                        { isNumeric: productNumericCols.has(key) }
-                      )
-                    }
-                    onApplyFilter={handleApplyColumnFilter}
-                    onChangeSort={setSortState}
-                  />
-                );
-
-                return (
-                  <table className="w-full text-left text-[11px]">
-                    <thead className="bg-[#FAF8F5] border-b-2 border-[#18231C] text-[10px] font-black uppercase text-[#18231C] sticky top-0 z-10 whitespace-nowrap">
-                      <tr>
-                        {isAdmin && (
-                          <th className="py-2.5 px-2 w-8 text-center">
-                            <input
-                              type="checkbox"
-                              checked={allVisibleSelected}
-                              onChange={() => toggleSelectAllVisible(visibleCodes)}
-                              title="Seleccionar artículos visibles"
-                              aria-label="Seleccionar artículos visibles de Base_Producto"
-                              className="accent-[#18231C] cursor-pointer"
-                            />
-                          </th>
-                        )}
-                        {renderProdHeader('code', 'CÓDIGO')}
-                        {renderProdHeader('name', 'NOMBRE OFICIAL')}
-                        {renderProdHeader('sector', 'SECTOR')}
-                        {renderProdHeader('origin', 'ORIGEN')}
-                        {renderProdHeader('price', 'PRECIO LISTA', 'right')}
-                        {renderProdHeader('corpPrice', 'PRECIO EMPRESA', 'right')}
-                        <th className="py-2.5 px-3 text-right">SINCRONIZACIÓN</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#ECE5DC]">
-                      {visibleProds.map((p) => {
-                        const isFromPriceList =
-                          p.source === 'price_list' || priceListCodeSet.has(p.code.toUpperCase());
-                        const isFromCatalog = !isFromPriceList && p.source === 'catalog';
-                        const isSelected = selectedIds.has(p.code);
-                        return (
-                          <tr
-                            key={p.code}
-                            className={isSelected ? 'bg-amber-100/80' : 'hover:bg-amber-50/40'}
-                          >
-                            {isAdmin && (
-                              <td className="py-2 px-2 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  onChange={() => toggleRowSelection(p.code)}
-                                  aria-label={`Seleccionar producto ${p.code}`}
-                                  className="accent-[#18231C] cursor-pointer"
-                                />
-                              </td>
-                            )}
-                            <InlineEditableCell
-                              isAdmin={isAdmin}
-                              value={p.code}
-                              tdClassName="py-2 px-3 font-mono font-bold whitespace-nowrap"
-                              onSave={(v) => handleEditProductoCell(p, 'code', v)}
-                            />
-                            <InlineEditableCell
-                              isAdmin={isAdmin}
-                              value={p.name}
-                              tdClassName="py-2 px-3"
-                              onSave={(v) => handleEditProductoCell(p, 'name', v)}
-                            />
-                            <InlineEditableCell
-                              isAdmin={isAdmin}
-                              value={p.sector}
-                              inputType="select"
-                              selectOptions={
-                                sectorOpts.some((o) => o.value === p.sector)
-                                  ? sectorOpts
-                                  : [{ value: p.sector, label: p.sector }, ...sectorOpts]
-                              }
-                              tdClassName="py-2 px-3 font-bold text-[#B9522F] whitespace-nowrap"
-                              onSave={(v) => handleEditProductoCell(p, 'sector', v)}
-                            />
-                            <td className="py-2 px-3 whitespace-nowrap">
-                              {isFromPriceList ? (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-emerald-50 border border-emerald-300 text-emerald-900 text-[10px] font-black uppercase">
-                                  <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                                  Lista Precios
-                                </span>
-                              ) : isFromCatalog ? (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-bold uppercase">
-                                  Catálogo
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-xs bg-neutral-100 border border-[#DCD4C9] text-neutral-700 text-[10px] font-bold uppercase">
-                                  Base Manual
-                                </span>
-                              )}
-                            </td>
-                            <InlineEditableCell
-                              isAdmin={isAdmin}
-                              value={p.price ? String(p.price) : ''}
-                              displayValue={p.price ? formatARS(p.price) : '-'}
-                              inputType="number"
-                              align="right"
-                              tdClassName="py-2 px-3 font-semibold tabular-nums whitespace-nowrap"
-                              onSave={(v) => handleEditProductoCell(p, 'price', v)}
-                            />
-                            <InlineEditableCell
-                              isAdmin={isAdmin}
-                              value={p.corpPrice ? String(p.corpPrice) : ''}
-                              displayValue={p.corpPrice ? formatARS(p.corpPrice) : '-'}
-                              inputType="number"
-                              align="right"
-                              tdClassName="py-2 px-3 font-semibold tabular-nums whitespace-nowrap"
-                              onSave={(v) => handleEditProductoCell(p, 'corpPrice', v)}
-                            />
-                            <td className="py-2 px-3 text-right whitespace-nowrap">
-                              {isFromPriceList ? (
-                                <span className="text-[10px] font-bold text-emerald-700">Conectado</span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={promotingCode === p.code}
-                                  onClick={() => handlePromoteProductToPriceList(p)}
-                                  className="px-2 py-1 bg-[#FAF8F5] hover:bg-emerald-50 border border-[#DCD4C9] hover:border-emerald-400 text-[#18231C] hover:text-emerald-900 rounded-xs text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                  title="Agregar este código a la Lista de Precios oficial"
-                                >
-                                  <ArrowUpRight className="w-3 h-3" />
-                                  <span>{promotingCode === p.code ? 'Subiendo...' : 'Subir a Lista'}</span>
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {filteredProducts.length === 0 && (
-                        <tr>
-                          <td colSpan={isAdmin ? 8 : 7} className="py-10 text-center text-xs text-[#6F6860]">
-                            No se encontraron artículos con los filtros actuales.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                );
-              })()}
-            </div>
-
-            {filteredProducts.length > prodPageLimit && (
-              <div className="p-2.5 bg-[#FAF8F5] border-t border-[#DCD4C9] flex items-center justify-between text-xs">
-                <span className="text-[#6F6860]">
-                  Mostrando {prodPageLimit} de {filteredProducts.length} artículos
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setProdPageLimit((p) => p + 300)}
-                  className="px-3 py-1 bg-[#18231C] text-[#FDB813] font-bold uppercase text-[10px] rounded-xs cursor-pointer"
-                >
-                  Cargar 300 artículos más
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
       {/* Modal de Vista Previa de Importación (Sumar vs Reemplazar) */}
       <SalesImportPreviewModal
         open={Boolean(previewModalConfig)}

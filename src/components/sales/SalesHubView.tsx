@@ -6,7 +6,6 @@ import {
   PriceListItem,
   PricingModuleConfig,
   Product,
-  SalesBaseProductoItem,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
   SalesCuentaCorrienteRecord,
@@ -22,7 +21,6 @@ import {
   subscribeToCRMExpenses,
   subscribeToFirestoreBranches,
   subscribeToSalesAppearanceConfig,
-  subscribeToSalesBaseProducto,
   subscribeToSalesBatches,
   subscribeToSalesCashWithdrawals,
   subscribeToSalesCuentaCorriente,
@@ -38,7 +36,7 @@ import {
 import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
 import { resolveSyncPriceColumn } from '../../utils/pricingSyncColumn';
 import {
-  buildProductDictionary,
+  buildPriceListProductDictionary,
   DEFAULT_DRAGONFISH_PARSER_CONFIG,
   DEFAULT_SALES_APPEARANCE_CONFIG,
   normalizeSalesLocal,
@@ -83,7 +81,6 @@ import {
   FileSpreadsheet,
   Landmark,
   Menu,
-  Package,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -111,7 +108,6 @@ type SalesTabKey =
   | 'cuenta_corriente'
   | 'base_general'
   | 'base_no_ventas'
-  | 'base_producto'
   | 'liq_colaborador';
 
 export const SalesHubView: React.FC<SalesHubViewProps> = ({
@@ -148,7 +144,6 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   const [noVentas, setNoVentas] = useState<SalesNoVentaRecord[]>([]);
   const [cuentaCorriente, setCuentaCorriente] = useState<SalesCuentaCorrienteRecord[]>([]);
   const [historialCobros, setHistorialCobros] = useState<SalesHistorialCobroRecord[]>([]);
-  const [baseProducto, setBaseProducto] = useState<SalesBaseProductoItem[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
   const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(
     DEFAULT_PRICING_MODULE_CONFIG
@@ -169,7 +164,6 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     const unsubNoVentas = subscribeToSalesNoVentas(setNoVentas);
     const unsubCC = subscribeToSalesCuentaCorriente(setCuentaCorriente);
     const unsubHist = subscribeToSalesHistorialCobros(setHistorialCobros);
-    const unsubProd = subscribeToSalesBaseProducto(setBaseProducto);
     const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);
     const unsubPricingConfig = subscribeToPricingModuleConfig(setPricingConfig);
     const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
@@ -212,7 +206,6 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       unsubNoVentas();
       unsubCC();
       unsubHist();
-      unsubProd();
       unsubPriceItems();
       unsubPricingConfig();
       unsubWithdrawals();
@@ -253,8 +246,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   );
 
   const productDict = useMemo(
-    () => buildProductDictionary(baseProducto, products, priceListItems, syncPriceColumn),
-    [baseProducto, products, priceListItems, syncPriceColumn]
+    () => buildPriceListProductDictionary(priceListItems, syncPriceColumn),
+    [priceListItems, syncPriceColumn]
   );
 
   interface SalesNavItem {
@@ -320,17 +313,10 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
         icon: TrendingUp,
       },
       {
-        key: 'base_producto',
-        perm: 'bases',
-        category: 'Bases de Datos',
-        label: `8. ${lbls.base_producto || 'Base_Producto'}`,
-        icon: Package,
-      },
-      {
         key: 'liq_colaborador',
         perm: 'liq_colaborador',
         category: 'Liquidaciones (Admin)',
-        label: `9. ${lbls.liq_colaborador || 'Liq_Colaborador'}`,
+        label: `8. ${lbls.liq_colaborador || 'Liq_Colaborador'}`,
         icon: BadgeDollarSign,
       },
     ];
@@ -699,6 +685,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               <SalesCargaEmpresasTab
                 branchNames={configuredBranchNames}
                 productDict={productDict}
+                syncPriceColumn={syncPriceColumn}
                 userSession={userSession}
                 appearanceConfig={appearanceConfig}
               />
@@ -735,9 +722,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               />
             )}
 
-            {(activeTab === 'base_general' ||
-              activeTab === 'base_no_ventas' ||
-              activeTab === 'base_producto') &&
+            {(activeTab === 'base_general' || activeTab === 'base_no_ventas') &&
               allowedSet.has('bases') && (
               <SalesBasesTab
                 key={activeTab}
@@ -745,10 +730,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 batches={batches}
                 allRows={allRows}
                 noVentas={noVentas}
-                baseProducto={baseProducto}
-                priceListItems={priceListItems}
                 productDict={productDict}
-                syncPriceColumn={syncPriceColumn}
                 userSession={userSession}
                 branchDisplayNames={configuredBranchDisplayNames}
                 ignoreCreditNotesInDuplicateCheck={parserConfig.ignoreCreditNotesInDuplicateCheck}

@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PriceListItem, Product } from '../types';
+import { PriceListItem, Product, SalesBaseProductoItem } from '../types';
 import {
   DEFAULT_SYNC_PRICE_COLUMN,
+  getEffectivePrecioLista,
   getSyncedItemPrice,
   getSyncPriceColumnMeta,
+  isSyncPriceColumnNetWithoutIva,
+  resolveEmpresaInvoiceUnitPriceSinIva,
   resolveSyncPriceColumn,
 } from './pricingSyncColumn';
 import {
@@ -12,7 +15,11 @@ import {
   buildCatalogPriceSyncPreview,
   buildCatalogProductFromPriceItem,
 } from './pricingEngine';
-import { buildProductDictionary, priceListItemToSalesBaseItem } from './salesHelpers';
+import {
+  buildPriceListProductDictionary,
+  buildProductDictionary,
+  priceListItemToSalesBaseItem,
+} from './salesHelpers';
 
 const samplePriceItem: PriceListItem = {
   id: 'pli-1',
@@ -95,11 +102,69 @@ test('Catalog sync preview, activation, and product creation respect configured 
   assert.equal(updatedProducts[0].price, 42000);
 });
 
-test('Sales Base_Producto mapping and unified dictionary use configured syncPriceColumn', () => {
+test('Sales product dictionary reads exclusively from Lista de Precios and ignores legacy Base_Producto', () => {
+  const staleLegacyBase: SalesBaseProductoItem[] = [
+    { code: 'OLD-999', name: 'Producto Viejo', sector: 'INDUSTRIA', price: 11111, corpPrice: 9999 },
+    { code: 'PAM-100', name: 'Nombre Viejo', sector: 'RURAL', price: 12345, corpPrice: 5555 },
+  ];
+
   const mappedPublico = priceListItemToSalesBaseItem(samplePriceItem, 'publico');
   assert.equal(mappedPublico.price, 42000);
   assert.equal(mappedPublico.corpPrice, 31400);
 
-  const dictLista1 = buildProductDictionary([], [sampleCatalogProduct], [samplePriceItem], 'lista1');
+  const dictLista1 = buildProductDictionary(staleLegacyBase, [sampleCatalogProduct], [samplePriceItem], 'lista1');
   assert.equal(dictLista1.byCode.get('PAM-100')?.price, 54000);
+  assert.equal(dictLista1.byCode.get('PAM-100')?.name, 'Bombacha de Campo Clásica');
+  assert.equal(dictLista1.byCode.has('OLD-999'), false);
+  assert.equal(dictLista1.priceItemByCode.get('PAM-100')?.id, 'pli-1');
+
+  // Prioriza artículo visible y lista regular frente a duplicado oculto o en liquidación
+  const hiddenDup: PriceListItem = { ...samplePriceItem, id: 'pli-hidden', hidden: true, lista: 1000 };
+  const liqDup: PriceListItem = { ...samplePriceItem, id: 'pli-liq', sector: 'LIQ_INVIERNO', lista: 25000 };
+  const dictPrio = buildPriceListProductDictionary([hiddenDup, liqDup, samplePriceItem], 'lista');
+  assert.equal(dictPrio.byCode.get('PAM-100')?.price, 50000);
+  assert.equal(dictPrio.priceItemByCode.get('PAM-100')?.sector, '2-RURAL');
 });
+
+test('resolveEmpresaInvoiceUnitPriceSinIva syncs exact Precio Lista across IVA modes without double-dividing', () => {
+  assert.equal(isSyncPriceColumnNetWithoutIva('lista'), false);
+  assert.equal(isSyncPriceColumnNetWithoutIva('publico'), false);
+  assert.equal(isSyncPriceColumnNetWithoutIva('empSinIva'), true);
+  assert.equal(isSyncPriceColumnNetWithoutIva('mayorSinIva'), true);
+
+  // Con columna con IVA ('lista' = 50000) e IVA 21% -> precioSinIva * 1.21 === 50000 exacto
+  const res21 = resolveEmpresaInvoiceUnitPriceSinIva(samplePriceItem, 'lista', 1.21);
+  assert.equal(res21.precioLista, 50000);
+  assert.equal(res21.precioSinIva, 41322.31);
+  assert.equal(Math.round(res21.precioSinIva * 1.21 * 100) / 100, 50000);
+
+  // Con IVA 10,5% -> precioSinIva * 1.105 === 50000 exacto
+  const res105 = resolveEmpresaInvoiceUnitPriceSinIva(samplePriceItem, 'lista', 1.105);
+  assert.equal(Math.round(res105.precioSinIva * 1.105 * 100) / 100, 50000);
+
+  // Con IVA Exento (multiplier = 1) -> precioSinIva === 50000
+  const resExento = resolveEmpresaInvoiceUnitPriceSinIva(samplePriceItem, 'lista', 1.0);
+  assert.equal(resExento.precioSinIva, 50000);
+
+  // Con columna configurada en 'publico' (42000) e IVA 21% -> total con IVA === 42000
+  const resPub = resolveEmpresaInvoiceUnitPriceSinIva(samplePriceItem, 'publico', 1.21);
+  assert.equal(resPub.precioLista, 42000);
+  assert.equal(Math.round(resPub.precioSinIva * 1.21 * 100) / 100, 42000);
+
+  // Con columna ya sin IVA ('empSinIva' = 31400) -> NO divide por 1.21 de nuevo!
+  const resNet = resolveEmpresaInvoiceUnitPriceSinIva(samplePriceItem, 'empSinIva', 1.21);
+  assert.equal(resNet.precioLista, 31400);
+  assert.equal(resNet.precioSinIva, 31400);
+  assert.equal(resNet.isNetSource, true);
+
+  // Fallback a promoLista en artículos de liquidación si la columna principal vale 0
+  const promoOnlyItem: PriceListItem = {
+    ...samplePriceItem,
+    id: 'pli-promo',
+    sector: 'LIQ_INVIERNO',
+    lista: 0,
+    promoLista: 30000,
+  };
+  assert.equal(getEffectivePrecioLista(promoOnlyItem, 'lista'), 30000);
+});
+

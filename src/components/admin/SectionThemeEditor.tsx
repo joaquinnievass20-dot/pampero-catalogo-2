@@ -263,7 +263,6 @@ const SALES_TAB_LABEL_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'cuenta_corriente', label: 'Pestaña Cuenta Corriente' },
   { key: 'base_general', label: 'Pestaña Base General' },
   { key: 'base_no_ventas', label: 'Pestaña Base No Ventas' },
-  { key: 'base_producto', label: 'Pestaña Base Producto' },
   { key: 'liq_colaborador', label: 'Pestaña Liq_Colaborador (Admin)' },
 ];
 
@@ -2890,8 +2889,7 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                     { id: 'cuenta_corriente', label: salesAppearance.tabLabels?.cuenta_corriente || '5. Cuenta_Corriente' },
                     { id: 'base_general', label: salesAppearance.tabLabels?.base_general || '6. Base_General' },
                     { id: 'base_no_ventas', label: salesAppearance.tabLabels?.base_no_ventas || '7. Base_No_Ventas' },
-                    { id: 'base_producto', label: salesAppearance.tabLabels?.base_producto || '8. Base_Producto' },
-                    { id: 'liq_colaborador', label: salesAppearance.tabLabels?.liq_colaborador || '9. Liq_Colaborador' },
+                    { id: 'liq_colaborador', label: salesAppearance.tabLabels?.liq_colaborador || '8. Liq_Colaborador' },
                   ],
                   'salesTabOrder',
                   'salesHiddenTabs'

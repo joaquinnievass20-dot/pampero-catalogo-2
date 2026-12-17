@@ -6,6 +6,7 @@ import {
   SalesCuentaCorrienteRecord,
   SalesGeneralRow,
   SalesModuleAppearanceConfig,
+  SyncablePriceColumnKey,
   UserSession,
 } from '../../types';
 import {
@@ -15,6 +16,11 @@ import {
   subscribeToCRMOrders,
 } from '../../services/firebase';
 import { generateSalesInvoicePdfDataUrl } from '../../utils/pdfGenerators';
+import {
+  DEFAULT_SYNC_PRICE_COLUMN,
+  getSyncPriceColumnMeta,
+  resolveEmpresaInvoiceUnitPriceSinIva,
+} from '../../utils/pricingSyncColumn';
 import {
   formatARS,
   UnifiedProductDictionary,
@@ -49,6 +55,7 @@ import {
 interface SalesCargaEmpresasTabProps {
   branchNames: string[];
   productDict: UnifiedProductDictionary;
+  syncPriceColumn?: SyncablePriceColumnKey;
   userSession: UserSession;
   appearanceConfig?: SalesModuleAppearanceConfig;
 }
@@ -60,6 +67,9 @@ interface InvoiceLineDraft {
   cantidad: string;
   precioSinIva: string;
   medioPago: string;
+  priceAutoSynced?: boolean;
+  matchedPrecioLista?: number;
+  matchedSector?: string;
 }
 
 const createEmptyLine = (): InvoiceLineDraft => ({
@@ -69,6 +79,7 @@ const createEmptyLine = (): InvoiceLineDraft => ({
   cantidad: '1',
   precioSinIva: '',
   medioPago: 'Cuenta Corriente',
+  priceAutoSynced: false,
 });
 
 const PAYMENT_OPTIONS = [
@@ -84,9 +95,11 @@ const PAYMENT_OPTIONS = [
 export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
   branchNames,
   productDict,
+  syncPriceColumn = DEFAULT_SYNC_PRICE_COLUMN,
   userSession,
   appearanceConfig,
 }) => {
+  const syncColMeta = useMemo(() => getSyncPriceColumnMeta(syncPriceColumn), [syncPriceColumn]);
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
   const { clients: directoryClients } = useUnifiedDirectory();
 
@@ -190,16 +203,58 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
     return found ? found.multiplier : 1;
   }, [condicionIva]);
 
+  // Divisor efectivo para sugerir precio sin IVA desde Precio Lista (si todavía no eligieron IVA, asume 21%)
+  const effectiveSyncIvaDivisor = condicionIva ? ivaMultiplier : 1.21;
+
+  // Mantiene sincronizadas en vivo las filas con Precio Lista al cambiar condición IVA o actualizar Lista de Precios
+  useEffect(() => {
+    setLines((prev) => {
+      let changed = false;
+      const nextLines = prev.map((ln) => {
+        if (!ln.priceAutoSynced) return ln;
+        const codeKey = ln.codigo.trim().toUpperCase();
+        if (!codeKey) return ln;
+        const priceItem = productDict.priceItemByCode.get(codeKey);
+        if (!priceItem) return ln;
+        const resolved = resolveEmpresaInvoiceUnitPriceSinIva(
+          priceItem,
+          syncPriceColumn,
+          effectiveSyncIvaDivisor
+        );
+        const nextPriceStr = resolved.precioSinIva > 0 ? String(resolved.precioSinIva) : ln.precioSinIva;
+        if (
+          nextPriceStr !== ln.precioSinIva ||
+          resolved.precioLista !== ln.matchedPrecioLista ||
+          priceItem.sector !== ln.matchedSector
+        ) {
+          changed = true;
+          return {
+            ...ln,
+            precioSinIva: nextPriceStr,
+            matchedPrecioLista: resolved.precioLista,
+            matchedSector: priceItem.sector,
+          };
+        }
+        return ln;
+      });
+      return changed ? nextLines : prev;
+    });
+  }, [effectiveSyncIvaDivisor, productDict, syncPriceColumn]);
+
   const totals = useMemo(() => {
+    const mult = condicionIva ? ivaMultiplier : 1;
     let subtotal = 0;
+    let totalConIva = 0;
     lines.forEach((ln) => {
       const qty = parseFloat(ln.cantidad) || 0;
       const net = parseFloat(ln.precioSinIva) || 0;
-      subtotal += qty * net;
+      const unitWithIva = Math.round(net * mult * 100) / 100;
+      subtotal += Math.round(qty * net * 100) / 100;
+      totalConIva += Math.round(qty * unitWithIva * 100) / 100;
     });
-    const mult = condicionIva ? ivaMultiplier : 1;
-    const totalConIva = subtotal * mult;
-    const ivaAmount = totalConIva - subtotal;
+    subtotal = Math.round(subtotal * 100) / 100;
+    totalConIva = Math.round(totalConIva * 100) / 100;
+    const ivaAmount = Math.round((totalConIva - subtotal) * 100) / 100;
     return { subtotal, ivaAmount, totalConIva };
   }, [lines, condicionIva, ivaMultiplier]);
 
@@ -207,15 +262,40 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
     setLines((prev) =>
       prev.map((ln) => {
         if (ln.id !== id) return ln;
-        const next = { ...ln, ...patch };
+        const next: InvoiceLineDraft = { ...ln, ...patch };
+        if (patch.precioSinIva !== undefined) {
+          next.priceAutoSynced = false;
+        }
         if (patch.codigo !== undefined) {
-          const hit = productDict.byCode.get(patch.codigo.trim().toUpperCase());
-          if (hit) {
-            if (hit.name) next.descripcion = hit.name;
-            if (!ln.precioSinIva && hit.corpPrice) {
-              // Precio lista/empresa sugerido neto de IVA 21% si corresponde o directo
-              next.precioSinIva = String(Math.round((hit.corpPrice / 1.21) * 100) / 100);
+          const prevCodeKey = ln.codigo.trim().toUpperCase();
+          const nextCodeKey = patch.codigo.trim().toUpperCase();
+          const priceItem = productDict.priceItemByCode.get(nextCodeKey);
+          const hit = productDict.byCode.get(nextCodeKey);
+          if (priceItem) {
+            if (priceItem.name) next.descripcion = priceItem.name;
+            const resolved = resolveEmpresaInvoiceUnitPriceSinIva(
+              priceItem,
+              syncPriceColumn,
+              effectiveSyncIvaDivisor
+            );
+            next.matchedPrecioLista = resolved.precioLista;
+            next.matchedSector = priceItem.sector;
+            if (resolved.precioSinIva > 0 && (!ln.precioSinIva || ln.priceAutoSynced || nextCodeKey !== prevCodeKey)) {
+              next.precioSinIva = String(resolved.precioSinIva);
+              next.priceAutoSynced = true;
             }
+          } else if (hit) {
+            if (hit.name) next.descripcion = hit.name;
+            next.matchedPrecioLista = hit.price;
+            next.matchedSector = hit.priceListSector || hit.sector;
+            if (hit.price && (!ln.precioSinIva || ln.priceAutoSynced || nextCodeKey !== prevCodeKey)) {
+              next.precioSinIva = String(Math.round((hit.price / effectiveSyncIvaDivisor) * 100) / 100);
+              next.priceAutoSynced = true;
+            }
+          } else {
+            next.matchedPrecioLista = undefined;
+            next.matchedSector = undefined;
+            next.priceAutoSynced = false;
           }
         }
         return next;
@@ -895,10 +975,10 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
       {/* Tabla de Artículos */}
       <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
         <div className="p-3 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <Building2 className="w-4 h-4 text-[#B9522F]" />
             <span className="text-xs font-black uppercase tracking-wider text-[#18231C]">
-              Artículos de la Factura (Se vincula con Base_Producto y Lista de Precios)
+              Artículos de la Factura (Sincronizado en vivo con Lista de Precios · Precio Lista: {syncColMeta.label})
             </span>
           </div>
           <button
@@ -912,9 +992,11 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
         </div>
 
         <datalist id="sales-product-codes-datalist">
-          {productDict.list.slice(0, 600).map((item) => (
+          {productDict.list.map((item) => (
             <option key={item.code} value={item.code}>
               {item.name}
+              {item.priceListSector ? ` · ${item.priceListSector}` : ''}
+              {item.price ? ` · Precio Lista ${formatARS(item.price)}` : ''}
             </option>
           ))}
         </datalist>
@@ -926,8 +1008,8 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                 <th className="py-2 px-3 w-36">CÓDIGO</th>
                 <th className="py-2 px-3">DESCRIPCIÓN</th>
                 <th className="py-2 px-3 w-24 text-right">CANTIDAD</th>
-                <th className="py-2 px-3 w-36 text-right">PRECIO UNITARIO (sin IVA)</th>
-                <th className="py-2 px-3 w-32 text-right">SUBTOTAL c/ IVA</th>
+                <th className="py-2 px-3 w-40 text-right">PRECIO UNITARIO (sin IVA)</th>
+                <th className="py-2 px-3 w-36 text-right">SUBTOTAL c/ IVA</th>
                 <th className="py-2 px-3 w-44">MEDIO DE PAGO</th>
                 <th className="py-2 px-2 w-10"></th>
               </tr>
@@ -936,10 +1018,12 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
               {lines.map((ln) => {
                 const qty = parseFloat(ln.cantidad) || 0;
                 const net = parseFloat(ln.precioSinIva) || 0;
-                const rowWithIva = qty * net * (condicionIva ? ivaMultiplier : 1);
+                const mult = condicionIva ? ivaMultiplier : 1;
+                const unitWithIva = Math.round(net * mult * 100) / 100;
+                const rowWithIva = Math.round(qty * unitWithIva * 100) / 100;
                 return (
                   <tr key={ln.id} className="hover:bg-amber-50/30">
-                    <td className="p-1.5">
+                    <td className="p-1.5 align-top">
                       <input
                         type="text"
                         list="sales-product-codes-datalist"
@@ -949,7 +1033,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                         className="w-full px-2 py-1.5 text-xs font-mono border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
                       />
                     </td>
-                    <td className="p-1.5">
+                    <td className="p-1.5 align-top">
                       <input
                         type="text"
                         value={ln.descripcion}
@@ -957,8 +1041,19 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                         placeholder="Descripción del artículo..."
                         className="w-full px-2 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
                       />
+                      {ln.matchedPrecioLista && ln.matchedPrecioLista > 0 && (
+                        <div className="mt-0.5 text-[10px] text-emerald-800 font-semibold flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            Lista{ln.matchedSector ? ` (${ln.matchedSector})` : ''}:{' '}
+                            <strong className="tabular-nums">{formatARS(ln.matchedPrecioLista)}</strong>
+                          </span>
+                          {!ln.priceAutoSynced && (
+                            <span className="text-[#6F6860]">· Editado manual</span>
+                          )}
+                        </div>
+                      )}
                     </td>
-                    <td className="p-1.5">
+                    <td className="p-1.5 align-top">
                       <input
                         type="number"
                         step="1"
@@ -967,7 +1062,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                         className="w-full px-2 py-1.5 text-xs text-right font-mono border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
                       />
                     </td>
-                    <td className="p-1.5">
+                    <td className="p-1.5 align-top">
                       <input
                         type="number"
                         step="0.01"
@@ -977,7 +1072,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
                         className="w-full px-2 py-1.5 text-xs text-right font-mono border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
                       />
                     </td>
-                    <td className="px-3 py-1.5 text-right font-bold text-[#18231C] tabular-nums">
+                    <td className="px-3 py-1.5 align-top text-right font-bold text-[#18231C] tabular-nums pt-2.5">
                       {formatARS(rowWithIva)}
                     </td>
                     <td className="p-1.5">

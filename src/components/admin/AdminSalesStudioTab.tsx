@@ -10,7 +10,7 @@ import {
   DragonfishParserConfig,
   DragonfishPaymentRules,
   PriceListItem,
-  SalesBaseProductoItem,
+  PricingModuleConfig,
   SalesBatchRecord,
   SalesModuleAppearanceConfig,
   SalesNoVentaRecord,
@@ -21,14 +21,18 @@ import {
   saveSalesParserConfig,
   subscribeToCustomSalesCharts,
   subscribeToSalesAppearanceConfig,
-  subscribeToSalesBaseProducto,
   subscribeToSalesBatches,
   subscribeToSalesNoVentas,
   subscribeToSalesParserConfig,
 } from '../../services/firebase';
-import { subscribeToPriceListItems } from '../../services/pricingFirebase';
 import {
-  buildProductDictionary,
+  subscribeToPriceListItems,
+  subscribeToPricingModuleConfig,
+} from '../../services/pricingFirebase';
+import { DEFAULT_PRICING_MODULE_CONFIG } from '../../utils/pricingEngine';
+import { resolveSyncPriceColumn } from '../../utils/pricingSyncColumn';
+import {
+  buildPriceListProductDictionary,
   CLOSING_SUMMARY_VARIABLES,
   DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
   DEFAULT_CLOSING_SUMMARY_TEMPLATE,
@@ -135,7 +139,6 @@ const TAB_LABEL_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'cuenta_corriente', label: 'Pestaña Cuenta Corriente' },
   { key: 'base_general', label: 'Pestaña Base General' },
   { key: 'base_no_ventas', label: 'Pestaña Base No Ventas' },
-  { key: 'base_producto', label: 'Pestaña Base Producto' },
   { key: 'liq_colaborador', label: 'Pestaña Liq_Colaborador (Admin)' },
 ];
 
@@ -149,8 +152,10 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
   // Datos reales en vivo para vista previa y analizador
   const [batches, setBatches] = useState<SalesBatchRecord[]>([]);
   const [noVentas, setNoVentas] = useState<SalesNoVentaRecord[]>([]);
-  const [baseProducto, setBaseProducto] = useState<SalesBaseProductoItem[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(
+    DEFAULT_PRICING_MODULE_CONFIG
+  );
 
   // Configs
   const [customCharts, setCustomCharts] = useState<CustomSalesChartConfig[]>([]);
@@ -175,8 +180,8 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
   useEffect(() => {
     const unsubB = subscribeToSalesBatches(setBatches);
     const unsubNV = subscribeToSalesNoVentas(setNoVentas);
-    const unsubBP = subscribeToSalesBaseProducto(setBaseProducto);
     const unsubPL = subscribeToPriceListItems(setPriceListItems);
+    const unsubPC = subscribeToPricingModuleConfig(setPricingConfig);
     const unsubCharts = subscribeToCustomSalesCharts(setCustomCharts);
     const unsubApp = subscribeToSalesAppearanceConfig((cfg) => {
       if (cfg) {
@@ -210,8 +215,8 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
     return () => {
       unsubB();
       unsubNV();
-      unsubBP();
       unsubPL();
+      unsubPC();
       unsubCharts();
       unsubApp();
       unsubParser();
@@ -243,9 +248,14 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
     return Array.from(set).sort();
   }, [allSalesRows]);
 
+  const syncPriceColumn = useMemo(
+    () => resolveSyncPriceColumn(pricingConfig),
+    [pricingConfig]
+  );
+
   const productMap = useMemo(
-    () => buildProductDictionary(baseProducto, [], priceListItems).byCode,
-    [baseProducto, priceListItems]
+    () => buildPriceListProductDictionary(priceListItems, syncPriceColumn).byCode,
+    [priceListItems, syncPriceColumn]
   );
 
   // =============================================
@@ -1635,7 +1645,7 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
                   Analizador en Vivo: Detectá Códigos Nuevos o Sin Mapear
                 </h4>
                 <p className="text-xs text-[#6F6860]">
-                  Pegá un reporte de Dragonfish de prueba para ver qué reglas se activaron, qué líneas de pago nuevas no tienen código asignado y qué artículos faltan en Base_Producto.
+                  Pegá un reporte de Dragonfish de prueba para ver qué reglas se activaron, qué líneas de pago nuevas no tienen código asignado y qué artículos faltan en Lista de Precios.
                 </p>
               </div>
               <select
@@ -1759,7 +1769,7 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
                 {sampleAnalysis.diagnostics.unmappedProductCodes.length > 0 && (
                   <div className="bg-[#F5F2EC] border border-[#DCD4C9] rounded-xs p-4 space-y-2">
                     <div className="text-xs font-black uppercase text-[#18231C]">
-                      Códigos de artículos que todavía no están en Base_Producto (
+                      Códigos de artículos que todavía no están en Lista de Precios (
                       {sampleAnalysis.diagnostics.unmappedProductCodes.length})
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto">

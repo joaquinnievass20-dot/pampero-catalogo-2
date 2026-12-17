@@ -19,6 +19,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'assets/aistudio/image_42a2ba25.png',
         ],
         manifest: {
           id: '/',
@@ -27,25 +28,25 @@ export default defineConfig(() => {
           description:
             'Catálogo digital, cotizador y sistema comercial oficial de Pampero Gran Mendoza.',
           theme_color: '#18231C',
-          background_color: '#FFDC00',
+          background_color: '#FED600',
           display: 'standalone',
           start_url: '/',
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/pwa-192x192.png?v=5',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/pwa-512x512.png?v=5',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/pwa-maskable-512x512.png?v=5',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

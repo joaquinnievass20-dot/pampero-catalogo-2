@@ -256,9 +256,9 @@ export const SALES_TAB_DEFINITIONS: SalesModuleTabDefinition[] = [
   },
   {
     key: 'bases',
-    label: 'Bases (General / No Venta / Prod.)',
+    label: 'Bases (General / No Venta)',
     badge: 'Admin',
-    description: 'Ver, importar, exportar y eliminar lotes en Base_General, No_Ventas y Base_Producto',
+    description: 'Ver, importar, exportar y eliminar lotes en Base_General y Base_No_Ventas',
   },
   {
     key: 'tableros',

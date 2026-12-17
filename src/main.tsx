@@ -11,3 +11,13 @@ createRoot(document.getElementById('root')!).render(
     <Analytics />
   </StrictMode>,
 );
+
+const splashEl = document.getElementById('pampero-launch-splash');
+if (splashEl) {
+  window.setTimeout(() => {
+    splashEl.classList.add('pampero-splash-hidden');
+    window.setTimeout(() => {
+      splashEl.remove();
+    }, 320);
+  }, 650);
+}

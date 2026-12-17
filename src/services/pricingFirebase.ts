@@ -188,7 +188,6 @@ export async function savePriceListItem(
 
   const firestoreDb = db || getFirebaseDb();
   if (!firestoreDb) {
-    syncPriceListItemsToSalesBase([payload]).catch(() => {});
     return { success: true, id: docId };
   }
 
@@ -197,8 +196,6 @@ export async function savePriceListItem(
       JSON.stringify(payload, (_k, v) => (v === undefined ? null : v))
     );
     await setDoc(doc(firestoreDb, 'price_list_items', docId), cleaned, { merge: true });
-    // Sincronización automática hacia Ventas > Base_Producto
-    syncPriceListItemsToSalesBase([payload]).catch(() => {});
     return { success: true, id: docId };
   } catch (err: any) {
     console.warn('[FIREBASE PRECIOS] Error guardando artículo:', err?.message || err);
@@ -236,7 +233,6 @@ export async function savePriceListItemsBatch(
 
   const firestoreDb = db || getFirebaseDb();
   if (!firestoreDb) {
-    syncPriceListItemsToSalesBase(normalized).catch(() => {});
     return { success: true, count: normalized.length };
   }
 
@@ -255,9 +251,6 @@ export async function savePriceListItemsBatch(
       commits.push(wb.commit());
     }
     await Promise.all(commits);
-
-    // Sincronización automática en lote hacia Ventas > Base_Producto
-    syncPriceListItemsToSalesBase(normalized).catch(() => {});
 
     if (auditDetail) {
       recordAuditLog({

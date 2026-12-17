@@ -35,7 +35,6 @@ import {
   savePriceListItemsBatch,
   savePriceSupplier,
   savePricingModuleConfig,
-  syncPriceListItemsToSalesBase,
 } from '../../services/pricingFirebase';
 import {
   applyInlineCellEdit,
@@ -483,9 +482,8 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     });
     if (res.success) {
       const nextMeta = getSyncPriceColumnMeta(nextCol);
-      syncPriceListItemsToSalesBase(priceItems, nextCol).catch(() => {});
       notify(
-        `Precio Lista sincronizado actualizado (origen: "${nextMeta.label}"). Ventas/Base_Producto actualizada; usá "Sync Precio Lista → Catálogo" para actualizar el Catálogo Público.`
+        `Precio Lista sincronizado actualizado (origen: "${nextMeta.label}"). Módulo Venta ya toma este valor en vivo; usá "Sync Precio Lista → Catálogo" para actualizar el Catálogo Público.`
       );
     } else {
       notify(`Error guardando columna sincronizada: ${res.error}`);
@@ -987,9 +985,6 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     try {
       const res = await savePriceListItem(result.updatedItem);
       if (res.success) {
-        if (result.syncNeeded) {
-          syncPriceListItemsToSalesBase([result.updatedItem], syncPriceColumn).catch(() => {});
-        }
         notify(`Celda actualizada en ${result.updatedItem.code}.`);
       } else {
         notify(`Error guardando celda: ${res.error}`);

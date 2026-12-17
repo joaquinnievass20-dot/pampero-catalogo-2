@@ -93,6 +93,16 @@ export function getColumnDefaultLabelWithSync(
 }
 
 /**
+ * Indica si la columna configurada como Precio Lista ya está expresada SIN IVA.
+ */
+export function isSyncPriceColumnNetWithoutIva(
+  colKey?: SyncablePriceColumnKey | null
+): boolean {
+  const col = isSyncablePriceColumn(colKey) ? colKey : DEFAULT_SYNC_PRICE_COLUMN;
+  return col === 'empSinIva' || col === 'mayorSinIva';
+}
+
+/**
  * Obtiene el valor numérico de la columna configurada como precio sincronizado
  * para un artículo de la Lista de Precios.
  */
@@ -107,3 +117,59 @@ export function getSyncedItemPrice(
   }
   return 0;
 }
+
+/**
+ * Resuelve el "Precio Lista" efectivo de un artículo de cualquiera de las listas
+ * (Rubros 1-7, Maipú, Transnet o Liquidaciones), respetando primero la columna
+ * sincronizada configurada y usando promoLista/lista/publico como respaldo si vale 0.
+ */
+export function getEffectivePrecioLista(
+  item: PriceListItem,
+  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+): number {
+  const synced = getSyncedItemPrice(item, syncColumn);
+  if (synced > 0) return synced;
+  const fallbacks = [
+    item?.promoLista,
+    item?.lista,
+    item?.publico,
+    item?.lista1,
+    item?.empresa,
+    item?.empSinIva,
+    item?.mayorSinIva,
+  ];
+  for (const candidate of fallbacks) {
+    const n = Number(candidate ?? 0);
+    if (Number.isFinite(n) && n > 0) return Math.round(n);
+  }
+  return 0;
+}
+
+/**
+ * Calcula el precio unitario SIN IVA para Carga_Empresas a partir del Precio Lista
+ * oficial de la Lista de Precios y la condición de IVA seleccionada:
+ * - Si la columna sincronizada ya es sin IVA (`empSinIva` / `mayorSinIva`), se usa directo sin volver a dividir por 1.21.
+ * - Si la columna sincronizada incluye IVA (`lista`, `lista1`, `publico`, `empresa`), se desglosa el IVA usando el multiplicador activo (por defecto 1.21) para que el Subtotal c/ IVA coincida exactamente con el Precio Lista.
+ */
+export function resolveEmpresaInvoiceUnitPriceSinIva(
+  item: PriceListItem,
+  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN,
+  ivaMultiplier = 1.21
+): { precioLista: number; precioSinIva: number; isNetSource: boolean } {
+  const precioLista = getEffectivePrecioLista(item, syncColumn);
+  const isNetSource = isSyncPriceColumnNetWithoutIva(syncColumn);
+  if (precioLista <= 0) {
+    return { precioLista: 0, precioSinIva: 0, isNetSource };
+  }
+  if (isNetSource) {
+    return {
+      precioLista,
+      precioSinIva: Math.round(precioLista * 100) / 100,
+      isNetSource,
+    };
+  }
+  const divisor = Number.isFinite(ivaMultiplier) && ivaMultiplier > 0 ? ivaMultiplier : 1.21;
+  const precioSinIva = Math.round((precioLista / divisor) * 100) / 100;
+  return { precioLista, precioSinIva, isNetSource };
+}
+

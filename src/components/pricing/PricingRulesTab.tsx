@@ -21,7 +21,6 @@ import {
 import {
   savePriceListItemsBatch,
   savePricingModuleConfig,
-  syncPriceListItemsToSalesBase,
 } from '../../services/pricingFirebase';
 import { Check, Link2, RefreshCw, RotateCcw, Save, Sliders } from 'lucide-react';
 import { QuoteTemplateAndSizesEditor } from '../admin/QuoteTemplateAndSizesEditor';
@@ -82,10 +81,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
       const res = await savePricingModuleConfig(draft);
       if (res.success) {
         if (prevSyncCol !== nextSyncCol && priceItems.length > 0) {
-          await syncPriceListItemsToSalesBase(priceItems, nextSyncCol);
           const colMeta = getSyncPriceColumnMeta(nextSyncCol);
           notify(
-            `Reglas guardadas. Precio Lista sincronizado ahora toma de "${colMeta.label}" y se actualizó en Ventas.`
+            `Reglas guardadas. Precio Lista sincronizado ahora toma de "${colMeta.label}" y se refleja en vivo en Módulo Venta.`
           );
         } else {
           notify('Reglas comerciales y multiplicadores guardados correctamente.');
