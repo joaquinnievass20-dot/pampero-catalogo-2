@@ -32,6 +32,7 @@ import {
 import {
   isVoidedHistoryRecord,
   normalizeComprobanteKey,
+  planReconcileBaseGeneralFromHistorialCobros,
   planSettleCuentaCorrientePayments,
   planSyncReceivablesFromBaseGeneral,
   planVoidCuentaCorrienteInvoice,
@@ -43,9 +44,11 @@ import {
   Download,
   History,
   Landmark,
+  Loader2,
   Play,
   RefreshCw,
   Search,
+  Wrench,
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -84,6 +87,8 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   const [voidTarget, setVoidTarget] = useState<SalesCuentaCorrienteRecord | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [localDrafts, setLocalDrafts] = useState<Record<string, Partial<SalesCuentaCorrienteRecord>>>({});
+  const [showReconcilePreview, setShowReconcilePreview] = useState(false);
+  const [reconcileProgress, setReconcileProgress] = useState<{ done: number; total: number } | null>(null);
 
   useEffect(() => {
     const unsub = subscribeToCRMOrders((list) => setCrmOrders(list));
@@ -168,6 +173,77 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       }),
     [allRows, effectiveCuentaCorriente, historialCobros]
   );
+
+  // Detecta en vivo facturas ya cobradas en Historial_Cobros que volvieron mal asignadas a Base_General
+  const reconcilePlan = useMemo(
+    () =>
+      planReconcileBaseGeneralFromHistorialCobros({
+        batches,
+        historialCobros,
+      }),
+    [batches, historialCobros]
+  );
+
+  const handleReconcileHistorialToBase = async () => {
+    if (reconcilePlan.mismatchedInvoicesCount === 0 || reconcilePlan.batchesToUpdate.length === 0) {
+      setNotice({
+        type: 'success',
+        text: '✅ Todos los cobros de Historial_Cobros ya están correctamente asignados en Base_General.',
+      });
+      setShowReconcilePreview(false);
+      return;
+    }
+
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para corregir en Base_General los medios de pago de las facturas liquidadas en Historial_Cobros.'
+    );
+    if (!auth.ok) return;
+
+    setIsWorking(true);
+    setReconcileProgress({ done: 0, total: reconcilePlan.batchesToUpdate.length });
+    setNotice(null);
+    try {
+      const plan = planReconcileBaseGeneralFromHistorialCobros({
+        batches,
+        historialCobros,
+      });
+      if (plan.batchesToUpdate.length === 0) {
+        setShowReconcilePreview(false);
+        setNotice({
+          type: 'success',
+          text: '✅ No quedaron diferencias pendientes entre Historial_Cobros y Base_General.',
+        });
+        return;
+      }
+
+      const res = await saveSalesBatchesBulk(plan.batchesToUpdate, (done, total) => {
+        setReconcileProgress({ done, total });
+      });
+      if (res && res.success === false) {
+        setNotice({
+          type: 'error',
+          text: `❌ Error guardando correcciones en Base_General: ${res.error || 'Error desconocido'}`,
+        });
+        return;
+      }
+
+      setShowReconcilePreview(false);
+      setNotice({
+        type: 'success',
+        text: `✅ ¡Corregido! Se actualizaron ${plan.mismatchedInvoicesCount} factura(s) (${plan.mismatchedRowsCount} filas · ${formatARS(plan.totalAmountAffected)}) en Base_General usando el medio de pago real de Historial_Cobros, sin tocar ni borrar ningún cierre nuevo.`,
+      });
+    } catch (err: any) {
+      setNotice({
+        type: 'error',
+        text: `❌ Error corrigiendo Base_General desde Historial_Cobros: ${err?.message || String(err)}`,
+      });
+    } finally {
+      setIsWorking(false);
+      setReconcileProgress(null);
+    }
+  };
 
   const voidTargetMatchingBaseRowsCount = useMemo(() => {
     if (!voidTarget) return 0;
@@ -573,6 +649,117 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Reconciliación quirúrgica: Historial_Cobros -> Base_General (corrige cobros que volvieron al medio equivocado) */}
+      {reconcilePlan.mismatchedInvoicesCount > 0 && (
+        <div className="p-3.5 bg-amber-50 border-2 border-amber-400 rounded-xs text-xs text-amber-950 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <Wrench className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-black uppercase tracking-wide text-[11px] text-[#18231C]">
+                  Detectamos {reconcilePlan.mismatchedInvoicesCount} factura(s) de Historial_Cobros mal asignadas en Base_General
+                </p>
+                <p className="text-[11px]">
+                  Son cobros ya liquidados por <strong className="tabular-nums">{formatARS(reconcilePlan.totalAmountAffected)}</strong>{' '}
+                  ({reconcilePlan.mismatchedRowsCount} filas) que al volver a Base_General quedaron en el medio de pago equivocado (ej. Mercado Pago en Crédito o todavía en Cuenta Corriente). Se corrigen directo desde Historial_Cobros sin tocar cierres nuevos.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isWorking}
+              onClick={() => setShowReconcilePreview((v) => !v)}
+              aria-expanded={showReconcilePreview}
+              className="px-3 py-1.5 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>
+                {showReconcilePreview
+                  ? 'Ocultar detalle'
+                  : `Revisar y Corregir en Base_General (${reconcilePlan.mismatchedInvoicesCount})`}
+              </span>
+            </button>
+          </div>
+
+          {showReconcilePreview && (
+            <div className="bg-white border border-amber-300 rounded-xs overflow-hidden space-y-2.5 p-3">
+              <div className="overflow-x-auto max-h-60 border border-[#E5E0D5] rounded-xs">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0">
+                    <tr>
+                      <th className="py-1.5 px-2.5">Comprobante</th>
+                      <th className="py-1.5 px-2.5">Cliente</th>
+                      <th className="py-1.5 px-2.5">Fecha Pago</th>
+                      <th className="py-1.5 px-2.5">En Base_General (Mal)</th>
+                      <th className="py-1.5 px-2.5">En Historial_Cobros (Correcto)</th>
+                      <th className="py-1.5 px-2.5 text-right">Monto</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ECE5DC]">
+                    {reconcilePlan.mismatchedInvoices.map((inv) => (
+                      <tr key={inv.comprobante} className="hover:bg-amber-50/40">
+                        <td className="py-1.5 px-2.5 font-mono font-bold whitespace-nowrap">{inv.comprobante}</td>
+                        <td className="py-1.5 px-2.5 max-w-[180px] truncate" title={inv.cliente}>
+                          {inv.cliente}
+                        </td>
+                        <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">{inv.fechaPago}</td>
+                        <td className="py-1.5 px-2.5 font-bold text-rose-700 whitespace-nowrap">
+                          {inv.baseGeneralCurrentLabel}
+                        </td>
+                        <td className="py-1.5 px-2.5 font-bold text-emerald-800 whitespace-nowrap">
+                          {inv.historialMedioPago} → {inv.expectedBucketLabel}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-black tabular-nums whitespace-nowrap">
+                          {formatARS(inv.monto)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-bold text-[#5C534A]">
+                  Solo se modifican los medios de pago y fechas de pago de estas {reconcilePlan.mismatchedInvoicesCount} factura(s) en Base_General.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isWorking}
+                    onClick={handleReconcileHistorialToBase}
+                    className="px-3.5 py-2 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {isWorking ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>
+                          {reconcileProgress
+                            ? `Corrigiendo lote ${reconcileProgress.done} de ${reconcileProgress.total}...`
+                            : 'Corrigiendo...'}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Sí, corregir ahora en Base_General</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isWorking}
+                    onClick={() => setShowReconcilePreview(false)}
+                    className="px-3 py-2 bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[11px] font-bold uppercase rounded-xs cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

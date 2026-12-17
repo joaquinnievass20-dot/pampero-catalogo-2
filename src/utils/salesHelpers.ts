@@ -793,6 +793,7 @@ export const rawInputToMatrix = (text: string): string[][] => {
     .map((line) => {
       if (line.includes('\t')) return line.split('\t');
       if (line.includes(';')) return line.split(';');
+      if (/\s{2,}/.test(line.trim())) return line.trim().split(/\s{2,}/);
       return [line];
     });
 };

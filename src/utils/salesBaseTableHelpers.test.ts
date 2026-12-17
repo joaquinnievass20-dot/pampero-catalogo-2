@@ -466,3 +466,83 @@ test('Dragonfish Ciudad regression: Date objects in Fecha never hijack Hora alta
   assert.equal(parsed.invoices[2].hora, '15:10:00');
   assert.equal(parsed.invoices[2].vendedor, 'Luz Bertolo');
 });
+
+test('Dragonfish Ciudad screenshot exact layout (VERONICA RAINA / AGUSTIN ABATTE + MARIA DE LOS ANGELES ESTRELLA / ROMINA GEMINIAN + page-break repeat)', async () => {
+  const { rawInputToMatrix } = await import('./salesHelpers');
+  const { resolveCanonicalSellerName } = await import('./teamAccountsRules');
+  const staff = [
+    { id: '1', name: 'Romina Geminian', email: 'romina@pampero.com', role: 'employee' as const, roleLabel: 'Empleado' as const },
+    { id: '2', name: 'Agustín Abatte', email: 'agustin@pampero.com', role: 'employee' as const, roleLabel: 'Empleado' as const },
+  ];
+
+  // Reproduces both Excel cells (Dtos. blank so 12:01:35 shifts under Dtos.) AND space-aligned paste
+  const pastedReport = [
+    'Fecha  Comprobante  Cliente  Cliente desc.  Subtotal bruto  Dtos.  Hora alta  Nombre',
+    '15/12/26  FCV B 0001-00003538  27529622  VERONICA RAINA  30.000,00  12:01:35  AGUSTIN ABATTE',
+    'Artículo  Artículo descripción  Cantidad  Precio  Bruto  Rec.  Total',
+    '22121304M  ALPARGATA GOMA EVA REFORZADA ADULTO  1,00  30.000,00  30.000,00  30.000,00',
+    '22121304M  ALPARGATA GOMA EVA REFORZADA ADULTO  1,00',
+    'Totale  2,00',
+    'Valor  Descripción  Recibido  % Rec  Monto recargo  Total',
+    'MP  MERCADOPAGO  30.000,00',
+    'Totale  0,00  30.000,00',
+    'Fecha  Comprobante  Cliente  Cliente desc.  Subtotal bruto  Dtos.  Hora alta  Nombre',
+    '15/12/26  FEN B 0009-00004241  12481346  MARIA DE LOS ANGELES ESTRELLA  85.000,00  11:17:01  ROMINA GEMINIAN',
+    'Artículo  Artículo descripción  Cantidad  Precio  Bruto  Rec.  Total',
+    '111138002  CHOMBA M/C MICROPIQUE HOMBRE  1,00  35.000,00  35.000,00  35.000,00',
+    '812543001  CAPRI ERNESTINA  1,00  50.000,00  50.000,00  50.000,00',
+    'Totale  2,00',
+    'Valor  Descripción  Recibido  % Rec  Monto recargo  Total',
+    'MA  MASTERCARD  85.000,00',
+    'Fecha  Comprobante  Cliente  Cliente desc.  Subtotal bruto  Dtos.  Hora alta  Nombre',
+    '15/12/26  FEN B 0009-00004241  12481346  MARIA DE LOS ANGELES ESTRELLA  85.000,00  11:17:01  ROMINA GEMINIAN',
+    'Totale  0,00  85.000,00',
+  ].join('\n');
+
+  const matrix = rawInputToMatrix(pastedReport);
+  const parsed = parseDragonfishReport(matrix, {
+    batchId: 'batch-ciudad-screenshot',
+    local: 'CIUDAD',
+    vendedor: 'General',
+    fallbackDateIso: '2026-12-15',
+    resolveSellerName: (raw) =>
+      resolveCanonicalSellerName(raw, staff, { fallback: raw, includeBranchLabels: false }),
+  });
+
+  // Page-break duplicate header must NOT create a 3rd invoice
+  assert.equal(parsed.invoices.length, 2);
+  assert.equal(parsed.diagnostics.detectedSellersCount, 2);
+
+  const invVeronica = parsed.invoices.find((i) => i.comprobante === 'FCV B 0001-00003538')!;
+  assert.ok(invVeronica);
+  assert.equal(invVeronica.cliente, 'VERONICA RAINA');
+  assert.equal(invVeronica.hora, '12:01:35');
+  assert.equal(invVeronica.vendedor, 'Agustín Abatte');
+
+  const invMaria = parsed.invoices.find((i) => i.comprobante === 'FEN B 0009-00004241')!;
+  assert.ok(invMaria);
+  assert.equal(invMaria.cliente, 'MARIA DE LOS ANGELES ESTRELLA');
+  assert.equal(invMaria.hora, '11:17:01');
+  assert.equal(invMaria.vendedor, 'Romina Geminian');
+
+  const rowsVeronica = parsed.rows.filter((r) => r.factura === 'FCV B 0001-00003538');
+  assert.ok(rowsVeronica.length >= 1);
+  assert.equal(rowsVeronica[0].vendedor, 'Agustín Abatte');
+  assert.equal(
+    rowsVeronica.reduce((acc, r) => acc + r.mercadoPago, 0),
+    30000
+  );
+  assert.equal(
+    rowsVeronica.reduce((acc, r) => acc + r.credito, 0),
+    0
+  );
+
+  const rowsMaria = parsed.rows.filter((r) => r.factura === 'FEN B 0009-00004241');
+  assert.equal(rowsMaria.length, 2);
+  rowsMaria.forEach((r) => assert.equal(r.vendedor, 'Romina Geminian'));
+  assert.equal(
+    rowsMaria.reduce((acc, r) => acc + r.credito, 0),
+    85000
+  );
+});
+

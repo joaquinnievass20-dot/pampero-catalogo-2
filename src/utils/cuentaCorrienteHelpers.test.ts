@@ -333,3 +333,189 @@ test('planSyncReceivablesFromBaseGeneral brings missing debts without resurrecti
   assert.equal(plan.alreadySettledStillInBase.length, 1);
   assert.equal(plan.alreadySettledStillInBase[0].comprobante, 'FCV A 0001-00001004');
 });
+
+test('planReconcileBaseGeneralFromHistorialCobros fixes misrouted MP/Transferencia/stuck CC and split payments without touching valid or voided rows', async () => {
+  const { planReconcileBaseGeneralFromHistorialCobros } = await import('./cuentaCorrienteHelpers');
+
+  const wrongMpInCredito: SalesGeneralRow = {
+    ...makeRow('r-mp-wrong', 'b-emp', 'FCV A 0001-00006001', 120000),
+    cuentaCorriente: 0,
+    credito: 120000,
+    fechaPago: '12/12/2026',
+    mesAnioPago: 'diciembre 2026',
+  };
+  const stuckInCc: SalesGeneralRow = {
+    ...makeRow('r-ef-stuck', 'b-emp', 'FCV A 0001-00006002', 50000),
+    cuentaCorriente: 50000,
+    efectivo: 0,
+    fechaPago: '-',
+    mesAnioPago: '-',
+  };
+  const wrongSplitInCredito: SalesGeneralRow = {
+    ...makeRow('r-split-wrong', 'b-emp', 'FCV A 0001-00006003', 100000),
+    cuentaCorriente: 0,
+    credito: 100000,
+    fechaPago: '13/12/2026',
+    mesAnioPago: 'diciembre 2026',
+  };
+  const alreadyCorrect: SalesGeneralRow = {
+    ...makeRow('r-ok', 'b-emp', 'FCV A 0001-00006004', 40000),
+    cuentaCorriente: 0,
+    mercadoPago: 40000,
+    fechaPago: '13/12/2026',
+    mesAnioPago: 'diciembre 2026',
+  };
+  const unrelatedSalonRow: SalesGeneralRow = {
+    ...makeRow('r-salon', 'b-salon', 'FCV B 0001-00009001', 35000),
+    tipoCliente: 'Salón',
+    cuentaCorriente: 0,
+    credito: 35000,
+    fechaPago: '15/12/2026',
+    mesAnioPago: 'diciembre 2026',
+  };
+
+  const batches: SalesBatchRecord[] = [
+    {
+      id: 'b-emp',
+      source: 'empresas',
+      branch: 'Pampero Maipú',
+      dateIso: '2026-12-10',
+      rows: [wrongMpInCredito, stuckInCc, wrongSplitInCredito, alreadyCorrect],
+      createdBy: 'Lucas',
+      createdAt: '2026-12-10T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+    {
+      id: 'b-salon',
+      source: 'publico',
+      branch: 'Pampero Ciudad',
+      dateIso: '2026-12-15',
+      rows: [unrelatedSalonRow],
+      createdBy: 'Romina',
+      createdAt: '2026-12-15T20:00:00.000Z',
+      updatedAt: '2026-12-15T20:00:00.000Z',
+    },
+  ];
+
+  const historialCobros: SalesHistorialCobroRecord[] = [
+    {
+      id: 'h-mp',
+      cuit: '30-11111111-1',
+      cliente: 'EMPRESA MP SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'fcv a 0001-00006001',
+      origen: 'Empresa',
+      monto: 120000,
+      fechaPago: '12/12/2026',
+      fechaPagoIso: '2026-12-12',
+      medioPago: 'TRANSFERENCIA',
+      recordType: 'cobro',
+      settledAt: '2026-12-12T12:00:00.000Z',
+    },
+    {
+      id: 'h-ef',
+      cuit: '30-22222222-2',
+      cliente: 'EMPRESA EF SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'FCV A 0001-00006002',
+      origen: 'Empresa',
+      monto: 50000,
+      fechaPago: '13/12/2026',
+      fechaPagoIso: '2026-12-13',
+      medioPago: 'EFECTIVO',
+      recordType: 'cobro',
+      settledAt: '2026-12-13T12:00:00.000Z',
+    },
+    {
+      id: 'h-split-1',
+      cuit: '30-33333333-3',
+      cliente: 'EMPRESA SPLIT SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'FCV A 0001-00006003',
+      origen: 'Empresa',
+      monto: 60000,
+      fechaPago: '13/12/2026',
+      fechaPagoIso: '2026-12-13',
+      medioPago: 'MERCADO PAGO',
+      recordType: 'cobro',
+      settledAt: '2026-12-13T13:00:00.000Z',
+    },
+    {
+      id: 'h-split-2',
+      cuit: '30-33333333-3',
+      cliente: 'EMPRESA SPLIT SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'FCV A 0001-00006003',
+      origen: 'Empresa',
+      monto: 40000,
+      fechaPago: '13/12/2026',
+      fechaPagoIso: '2026-12-13',
+      medioPago: 'EFECTIVO',
+      recordType: 'cobro',
+      settledAt: '2026-12-13T13:00:00.000Z',
+    },
+    {
+      id: 'h-ok',
+      cuit: '30-44444444-4',
+      cliente: 'EMPRESA OK SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'FCV A 0001-00006004',
+      origen: 'Empresa',
+      monto: 40000,
+      fechaPago: '13/12/2026',
+      fechaPagoIso: '2026-12-13',
+      medioPago: 'MERCADO PAGO',
+      recordType: 'cobro',
+      settledAt: '2026-12-13T14:00:00.000Z',
+    },
+    {
+      id: 'h-void',
+      cuit: '30-55555555-5',
+      cliente: 'EMPRESA ANULADA SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'FCV A 0001-00006005',
+      origen: 'Empresa',
+      monto: 90000,
+      fechaPago: '14/12/2026',
+      fechaPagoIso: '2026-12-14',
+      medioPago: 'ANULADA',
+      recordType: 'anulada',
+      settledAt: '2026-12-14T10:00:00.000Z',
+    },
+  ];
+
+  const plan = planReconcileBaseGeneralFromHistorialCobros({
+    batches,
+    historialCobros,
+    now: new Date('2026-12-17T12:00:00.000Z'),
+  });
+
+  assert.equal(plan.mismatchedInvoicesCount, 3);
+  assert.equal(plan.mismatchedRowsCount, 3);
+  assert.equal(plan.totalAmountAffected, 270000);
+  // Only b-emp should be touched; b-salon must stay completely untouched!
+  assert.equal(plan.batchesToUpdate.length, 1);
+  assert.equal(plan.batchesToUpdate[0].id, 'b-emp');
+
+  const updatedRows = plan.batchesToUpdate[0].rows;
+  const fixedMp = updatedRows.find((r) => r.id === 'r-mp-wrong')!;
+  assert.equal(fixedMp.mercadoPago, 120000);
+  assert.equal(fixedMp.credito, 0);
+  assert.equal(fixedMp.cuentaCorriente, 0);
+
+  const fixedEf = updatedRows.find((r) => r.id === 'r-ef-stuck')!;
+  assert.equal(fixedEf.efectivo, 50000);
+  assert.equal(fixedEf.cuentaCorriente, 0);
+  assert.equal(fixedEf.fechaPago, '13/12/2026');
+
+  const fixedSplit = updatedRows.find((r) => r.id === 'r-split-wrong')!;
+  assert.equal(fixedSplit.mercadoPago, 60000);
+  assert.equal(fixedSplit.efectivo, 40000);
+  assert.equal(fixedSplit.credito, 0);
+  assert.equal(fixedSplit.cuentaCorriente, 0);
+
+  const untouchedOk = updatedRows.find((r) => r.id === 'r-ok')!;
+  assert.equal(untouchedOk.mercadoPago, 40000);
+  assert.equal(untouchedOk.credito, 0);
+});
+

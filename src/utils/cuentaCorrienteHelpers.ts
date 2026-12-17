@@ -476,3 +476,280 @@ export const planVoidCuentaCorrienteInvoice = (params: {
     updatedCrmOrders,
   };
 };
+
+type SettledPaymentBucket = Exclude<SalesPaymentBucket, 'cuentaCorriente'>;
+
+const BUCKET_LABELS: Record<SalesPaymentBucket, string> = {
+  efectivo: 'Efectivo',
+  debito: 'Débito',
+  credito: 'Crédito',
+  mercadoPago: 'Mercado Pago / Transf.',
+  modo: 'MODO',
+  cuentaCorriente: 'Cuenta Corriente',
+  cheque: 'Cheque',
+};
+
+const describeRowPaymentBuckets = (r: SalesGeneralRow): string => {
+  const parts: string[] = [];
+  if (Math.abs(Number(r.efectivo) || 0) > 0.01) parts.push('Efectivo');
+  if (Math.abs(Number(r.debito) || 0) > 0.01) parts.push('Débito');
+  if (Math.abs(Number(r.credito) || 0) > 0.01) parts.push('Crédito');
+  if (Math.abs(Number(r.mercadoPago) || 0) > 0.01) parts.push('Mercado Pago');
+  if (Math.abs(Number(r.modo) || 0) > 0.01) parts.push('MODO');
+  if (Math.abs(Number(r.cuentaCorriente) || 0) > 0.01) parts.push('Cuenta Corriente');
+  if (Math.abs(Number(r.cheque) || 0) > 0.01) parts.push('Cheque');
+  return parts.length > 0 ? parts.join(' + ') : 'Sin medio ($0)';
+};
+
+export interface ReconciledInvoicePreview {
+  comprobante: string;
+  cliente: string;
+  fechaPago: string;
+  historialMedioPago: string;
+  expectedBucketLabel: string;
+  baseGeneralCurrentLabel: string;
+  rowsCount: number;
+  monto: number;
+}
+
+export interface ReconcileHistorialToBasePlan {
+  batchesToUpdate: SalesBatchRecord[];
+  mismatchedInvoices: ReconciledInvoicePreview[];
+  mismatchedInvoicesCount: number;
+  mismatchedRowsCount: number;
+  totalAmountAffected: number;
+}
+
+/**
+ * Reconcilia de forma pura y quirúrgica Base_General contra Historial_Cobros:
+ * Detecta facturas ya cobradas (no anuladas) en Historial_Cobros que al volver a Base_General
+ * quedaron mal asignadas (ej. Mercado Pago/Transferencia guardado en Crédito, o todavía en Cuenta Corriente,
+ * o sin fecha de pago), y genera los lotes corregidos sin borrar ni tocar ningún otro comprobante.
+ */
+export const planReconcileBaseGeneralFromHistorialCobros = (params: {
+  batches: SalesBatchRecord[];
+  historialCobros: SalesHistorialCobroRecord[];
+  now?: Date;
+}): ReconcileHistorialToBasePlan => {
+  const { batches, historialCobros, now = new Date() } = params;
+  const nowIso = now.toISOString();
+
+  // 1. Agrupar cobros válidos (no anulados) de Historial_Cobros por comprobante normalizado
+  const settledByComp = new Map<
+    string,
+    {
+      comprobante: string;
+      cliente: string;
+      payIso: string;
+      payDisplay: string;
+      rawMethods: string[];
+      bucketWeights: Partial<Record<SettledPaymentBucket, number>>;
+      totalHistAmount: number;
+    }
+  >();
+
+  (historialCobros || []).forEach((h) => {
+    if (isVoidedHistoryRecord(h)) return;
+    const compKey = normalizeComprobanteKey(h.comprobante);
+    if (!compKey) return;
+    const bucket = classifySalesPaymentBucket(h.medioPago);
+    if (!bucket || bucket === 'cuentaCorriente') return;
+
+    const existing = settledByComp.get(compKey) || {
+      comprobante: h.comprobante,
+      cliente: h.cliente || 'Consumidor Final',
+      payIso: '',
+      payDisplay: '',
+      rawMethods: [],
+      bucketWeights: {},
+      totalHistAmount: 0,
+    };
+
+    const amt = Math.max(0.01, Math.abs(Number(h.monto) || 0));
+    existing.bucketWeights[bucket] = (existing.bucketWeights[bucket] || 0) + amt;
+    existing.totalHistAmount += amt;
+
+    const methodLabel = String(h.medioPago || '').trim().toUpperCase();
+    if (methodLabel && !existing.rawMethods.includes(methodLabel)) {
+      existing.rawMethods.push(methodLabel);
+    }
+
+    const isoCandidate =
+      h.fechaPagoIso && /^\d{4}-\d{2}-\d{2}$/.test(h.fechaPagoIso) ? h.fechaPagoIso : '';
+    if (isoCandidate && (!existing.payIso || isoCandidate > existing.payIso)) {
+      existing.payIso = isoCandidate;
+      existing.payDisplay = h.fechaPago || toSalesDisplayDate(isoCandidate);
+    } else if (!existing.payDisplay && h.fechaPago) {
+      existing.payDisplay = h.fechaPago;
+    }
+
+    settledByComp.set(compKey, existing);
+  });
+
+  if (settledByComp.size === 0) {
+    return {
+      batchesToUpdate: [],
+      mismatchedInvoices: [],
+      mismatchedInvoicesCount: 0,
+      mismatchedRowsCount: 0,
+      totalAmountAffected: 0,
+    };
+  }
+
+  const modifiedBatchesMap = new Map<string, SalesBatchRecord>();
+  const invoicePreviewMap = new Map<
+    string,
+    {
+      comprobante: string;
+      cliente: string;
+      fechaPago: string;
+      historialMedioPago: string;
+      expectedBucketLabel: string;
+      currentLabels: Set<string>;
+      rowsCount: number;
+      monto: number;
+    }
+  >();
+
+  let mismatchedRowsCount = 0;
+  let totalAmountAffected = 0;
+
+  (batches || []).forEach((b) => {
+    let batchChanged = false;
+    const nextRows = (b.rows || []).map((r) => {
+      const compKey = normalizeComprobanteKey(r.factura);
+      if (!compKey) return r;
+      const settled = settledByComp.get(compKey);
+      if (!settled) return r;
+
+      const curEf = Number(r.efectivo) || 0;
+      const curDb = Number(r.debito) || 0;
+      const curCr = Number(r.credito) || 0;
+      const curMp = Number(r.mercadoPago) || 0;
+      const curMd = Number(r.modo) || 0;
+      const curCc = Number(r.cuentaCorriente) || 0;
+      const curCh = Number(r.cheque) || 0;
+      const sumBuckets = round2(curEf + curDb + curCr + curMp + curMd + curCc + curCh);
+      const rowAmount = round2(Number(r.total) || sumBuckets);
+      if (Math.abs(rowAmount) <= 0.01) return r;
+
+      const bucketEntries = Object.entries(settled.bucketWeights) as Array<[SettledPaymentBucket, number]>;
+      const expected: Record<SettledPaymentBucket, number> = {
+        efectivo: 0,
+        debito: 0,
+        credito: 0,
+        mercadoPago: 0,
+        modo: 0,
+        cheque: 0,
+      };
+
+      if (bucketEntries.length === 1) {
+        expected[bucketEntries[0][0]] = rowAmount;
+      } else {
+        const totalWeight = settled.totalHistAmount || 1;
+        let allocated = 0;
+        bucketEntries.forEach(([bk, weight], idx) => {
+          if (idx === bucketEntries.length - 1) {
+            expected[bk] = round2(rowAmount - allocated);
+          } else {
+            const share = round2((rowAmount * weight) / totalWeight);
+            expected[bk] = share;
+            allocated = round2(allocated + share);
+          }
+        });
+      }
+
+      const paymentDiffers =
+        Math.abs(curCc) > 1 ||
+        Math.abs(curEf - expected.efectivo) > 1 ||
+        Math.abs(curDb - expected.debito) > 1 ||
+        Math.abs(curCr - expected.credito) > 1 ||
+        Math.abs(curMp - expected.mercadoPago) > 1 ||
+        Math.abs(curMd - expected.modo) > 1 ||
+        Math.abs(curCh - expected.cheque) > 1;
+
+      const hasValidFechaPago = Boolean(
+        r.fechaPago && r.fechaPago.trim() !== '' && r.fechaPago.trim() !== '-'
+      );
+      const missingPayDate = Boolean(settled.payIso && !r.paymentDateIso && !hasValidFechaPago);
+
+      if (!paymentDiffers && !missingPayDate) {
+        return r;
+      }
+
+      batchChanged = true;
+      mismatchedRowsCount += 1;
+      totalAmountAffected += rowAmount;
+
+      const curLabel = describeRowPaymentBuckets(r);
+      const expectedLabel = bucketEntries.map(([bk]) => BUCKET_LABELS[bk]).join(' + ');
+
+      const preview = invoicePreviewMap.get(compKey) || {
+        comprobante: r.factura || settled.comprobante,
+        cliente: r.cliente || settled.cliente,
+        fechaPago: settled.payDisplay || r.fechaPago || '-',
+        historialMedioPago: settled.rawMethods.join(' + '),
+        expectedBucketLabel: expectedLabel,
+        currentLabels: new Set<string>(),
+        rowsCount: 0,
+        monto: 0,
+      };
+      preview.currentLabels.add(curLabel);
+      preview.rowsCount += 1;
+      preview.monto = round2(preview.monto + rowAmount);
+      invoicePreviewMap.set(compKey, preview);
+
+      const finalPayIso = settled.payIso || r.paymentDateIso || r.dateIso;
+      const finalPayDisplay = settled.payDisplay || (finalPayIso ? toSalesDisplayDate(finalPayIso) : '');
+
+      return {
+        ...r,
+        efectivo: expected.efectivo,
+        debito: expected.debito,
+        credito: expected.credito,
+        mercadoPago: expected.mercadoPago,
+        modo: expected.modo,
+        cuentaCorriente: 0,
+        cheque: expected.cheque,
+        total: rowAmount,
+        ...(finalPayIso
+          ? {
+              paymentDateIso: finalPayIso,
+              fechaPago: finalPayDisplay,
+              mesAnioPago: formatSalesMesAnioPago(finalPayIso),
+            }
+          : {}),
+      };
+    });
+
+    if (batchChanged) {
+      modifiedBatchesMap.set(b.id, {
+        ...b,
+        rows: nextRows,
+        updatedAt: nowIso,
+      });
+    }
+  });
+
+  const mismatchedInvoices: ReconciledInvoicePreview[] = Array.from(invoicePreviewMap.values())
+    .map((p) => ({
+      comprobante: p.comprobante,
+      cliente: p.cliente,
+      fechaPago: p.fechaPago,
+      historialMedioPago: p.historialMedioPago,
+      expectedBucketLabel: p.expectedBucketLabel,
+      baseGeneralCurrentLabel: Array.from(p.currentLabels).join(' / '),
+      rowsCount: p.rowsCount,
+      monto: p.monto,
+    }))
+    .sort((a, b) => b.monto - a.monto);
+
+  return {
+    batchesToUpdate: Array.from(modifiedBatchesMap.values()),
+    mismatchedInvoices,
+    mismatchedInvoicesCount: mismatchedInvoices.length,
+    mismatchedRowsCount,
+    totalAmountAffected: round2(totalAmountAffected),
+  };
+};
+
