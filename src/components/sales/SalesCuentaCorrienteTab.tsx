@@ -38,16 +38,22 @@ import {
   planVoidCuentaCorrienteInvoice,
 } from '../../utils/cuentaCorrienteHelpers';
 import {
+  DEFAULT_HISTORIAL_PAGOS_MASTER_TSV,
+  planApplyHistorialPagosMaster,
+} from '../../utils/historialPagosMasterReconcile';
+import {
   AlertTriangle,
   Ban,
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   History,
   Landmark,
   Loader2,
   Play,
   RefreshCw,
   Search,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
@@ -89,6 +95,10 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   const [localDrafts, setLocalDrafts] = useState<Record<string, Partial<SalesCuentaCorrienteRecord>>>({});
   const [showReconcilePreview, setShowReconcilePreview] = useState(false);
   const [reconcileProgress, setReconcileProgress] = useState<{ done: number; total: number } | null>(null);
+  const [showMasterSyncModal, setShowMasterSyncModal] = useState(false);
+  const [masterRawText, setMasterRawText] = useState<string>(DEFAULT_HISTORIAL_PAGOS_MASTER_TSV);
+  const [showMasterPasteEditor, setShowMasterPasteEditor] = useState(false);
+  const [masterFilter, setMasterFilter] = useState<'cambios' | 'todas' | 'anuladas' | 'sin_match'>('cambios');
 
   useEffect(() => {
     const unsub = subscribeToCRMOrders((list) => setCrmOrders(list));
@@ -183,6 +193,166 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       }),
     [batches, historialCobros]
   );
+
+  // Plan de sincronización exacta contra la planilla oficial de Historial de Pagos (93 facturas pre-cargadas o editable)
+  const masterPlan = useMemo(
+    () =>
+      planApplyHistorialPagosMaster({
+        rawMasterText: masterRawText,
+        batches,
+        historialCobros,
+        cuentaCorriente: effectiveCuentaCorriente,
+        actorName: resolveActorDisplayName(userSession, activeOperator, employees),
+      }),
+    [masterRawText, batches, historialCobros, effectiveCuentaCorriente, userSession, activeOperator, employees]
+  );
+
+  const masterPendingChangesCount =
+    masterPlan.stats.baseInvoicesToUpdate +
+    masterPlan.stats.voidedInvoicesRemovedFromBase +
+    masterPlan.stats.historialToUpsertCount +
+    masterPlan.stats.activeCCToClearCount;
+
+  const filteredMasterReports = useMemo(() => {
+    if (masterFilter === 'todas') return masterPlan.reports;
+    if (masterFilter === 'anuladas') {
+      return masterPlan.reports.filter((r) => r.paymentKind === 'anulada');
+    }
+    if (masterFilter === 'sin_match') {
+      return masterPlan.reports.filter((r) => r.status === 'not_found_in_base');
+    }
+    return masterPlan.reports.filter(
+      (r) => r.status === 'update_base' || r.status === 'void_base'
+    );
+  }, [masterPlan.reports, masterFilter]);
+
+  const handleMasterFileUpload = async (file: File) => {
+    try {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.txt')) {
+        const text = await file.text();
+        setMasterRawText(text);
+        return;
+      }
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array', raw: false });
+      const firstSheet = wb.SheetNames[0];
+      if (!firstSheet) return;
+      const ws = wb.Sheets[firstSheet];
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: false, defval: '' });
+      const tsv = rows
+        .map((row) =>
+          (Array.isArray(row) ? row : [])
+            .map((cell) => String(cell ?? '').replace(/[\t\r\n]+/g, ' ').trim())
+            .join('\t')
+        )
+        .filter((line) => line.replace(/\t/g, '').trim().length > 0)
+        .join('\n');
+      setMasterRawText(tsv);
+    } catch (err: any) {
+      setNotice({
+        type: 'error',
+        text: `❌ No se pudo leer el archivo: ${err?.message || String(err)}`,
+      });
+    }
+  };
+
+  const handleApplyMasterPlanilla = async () => {
+    if (masterPendingChangesCount === 0) {
+      setNotice({
+        type: 'success',
+        text: '✅ Todas las facturas de la planilla oficial ya están exactamente iguales en Base_General, Historial_Cobros y Cuenta Corriente.',
+      });
+      setShowMasterSyncModal(false);
+      return;
+    }
+
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      employees,
+      'Validá tu contraseña de colaborador para aplicar la planilla oficial de Historial de Pagos en Base_General, Historial_Cobros y Cuenta Corriente.'
+    );
+    if (!auth.ok) return;
+    const verifiedActor =
+      auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+
+    setIsWorking(true);
+    setReconcileProgress(null);
+    setNotice(null);
+    try {
+      const freshPlan = planApplyHistorialPagosMaster({
+        rawMasterText: masterRawText,
+        batches,
+        historialCobros,
+        cuentaCorriente: effectiveCuentaCorriente,
+        actorName: verifiedActor,
+      });
+
+      if (freshPlan.batchesToUpdate.length > 0) {
+        const res = await saveSalesBatchesBulk(freshPlan.batchesToUpdate, (done, total) => {
+          setReconcileProgress({ done, total });
+        });
+        if (!res.success) {
+          setNotice({
+            type: 'error',
+            text: `❌ Error actualizando Base_General (${res.error || 'fallo de conexión'}). No se perdió ningún cierre.`,
+          });
+          return;
+        }
+      }
+
+      if (freshPlan.batchIdsToDelete.length > 0) {
+        const delRes = await deleteSalesBatchesBulk(freshPlan.batchIdsToDelete);
+        if (!delRes.success) {
+          setNotice({
+            type: 'error',
+            text: `❌ Error eliminando lotes vaciados por anulaciones (${delRes.error || 'fallo de conexión'}).`,
+          });
+          return;
+        }
+      }
+
+      if (freshPlan.historialToSave.length > 0) {
+        const histRes = await saveSalesHistorialCobrosBulk(freshPlan.historialToSave);
+        if (!histRes.success) {
+          setNotice({
+            type: 'error',
+            text: `❌ Error alineando Historial_Cobros (${histRes.error || 'fallo de conexión'}).`,
+          });
+          return;
+        }
+      }
+
+      if (freshPlan.ccIdsToDelete.length > 0) {
+        for (const ccId of freshPlan.ccIdsToDelete) {
+          await deleteSalesCuentaCorriente(ccId);
+        }
+      }
+
+      setShowMasterSyncModal(false);
+      setNotice({
+        type: 'success',
+        text:
+          `✅ ¡Planilla oficial aplicada! ` +
+          `Base_General: ${freshPlan.stats.baseInvoicesToUpdate} factura(s) corregida(s) (${freshPlan.stats.baseRowsToUpdate} filas)` +
+          (freshPlan.stats.voidedInvoicesRemovedFromBase > 0
+            ? `, ${freshPlan.stats.voidedInvoicesRemovedFromBase} anulada(s) eliminada(s)`
+            : '') +
+          ` · Historial_Cobros: ${freshPlan.stats.historialToUpsertCount} registro(s) sincronizado(s)` +
+          (freshPlan.stats.activeCCToClearCount > 0
+            ? ` · Cuenta Corriente Activas: ${freshPlan.stats.activeCCToClearCount} deuda(s) cerrada(s).`
+            : '.'),
+      });
+    } catch (err: any) {
+      setNotice({
+        type: 'error',
+        text: `❌ Error inesperado aplicando la planilla: ${err?.message || String(err)}`,
+      });
+    } finally {
+      setIsWorking(false);
+      setReconcileProgress(null);
+    }
+  };
 
   const handleReconcileHistorialToBase = async () => {
     if (reconcilePlan.mismatchedInvoicesCount === 0 || reconcilePlan.batchesToUpdate.length === 0) {
@@ -621,8 +791,22 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
 
           <button
             type="button"
+            disabled={isWorking}
+            onClick={() => setShowMasterSyncModal(true)}
+            className="px-3 py-1.5 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] border border-[#18231C] text-[11px] font-black uppercase tracking-wide rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title="Sincronizar Base_General e Historial_Cobros exactamente con la Planilla Oficial de Pagos"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>
+              Planilla Pagos
+              {masterPendingChangesCount > 0 ? ` (${masterPendingChangesCount})` : ''}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportExcel}
-            className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Excel</span>
@@ -1103,6 +1287,269 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
                 >
                   <Ban className="w-3.5 h-3.5" />
                   <span>{isWorking ? 'Anulando...' : 'Confirmar Anulación'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Sincronización Exacta contra Planilla Oficial de Historial de Pagos */}
+      {showMasterSyncModal && (
+        <div className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-[#18231C] rounded-xs shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="bg-[#18231C] text-white px-4 py-3 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-[#FDB813]" />
+                <span className="text-xs font-black uppercase tracking-wider">
+                  Sincronizar Exacto con Planilla de Historial de Pagos ({masterPlan.stats.totalMasterInvoices} comprobantes)
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={isWorking}
+                onClick={() => setShowMasterSyncModal(false)}
+                aria-label="Cerrar sincronizador de planilla"
+                className="text-white/75 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+              <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-[#18231C] leading-snug max-w-2xl">
+                  Ya cargamos tu planilla oficial completa (<strong>{masterPlan.stats.totalMasterInvoices} comprobantes únicos</strong>
+                  {masterPlan.duplicateRowsSkipped > 0
+                    ? `, ${masterPlan.duplicateRowsSkipped} duplicado depurado`
+                    : ''}
+                  ). Al confirmar, cada factura coincidente quedará en <strong>Base_General</strong> y{' '}
+                  <strong>Historial_Cobros</strong> con el <strong>mismo medio de pago y misma fecha de pago</strong> exactos (y las <strong>ANULADAS</strong> se limpiarán), sin tocar ningún otro cierre.
+                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="px-2.5 py-1.5 bg-white hover:bg-neutral-50 border border-[#DCD4C9] text-[#18231C] text-[10px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Subir otro Excel/CSV</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv,.tsv,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleMasterFileUpload(f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowMasterPasteEditor((v) => !v)}
+                    className="px-2.5 py-1.5 bg-white hover:bg-neutral-50 border border-[#DCD4C9] text-[#18231C] text-[10px] font-bold uppercase rounded-xs cursor-pointer"
+                  >
+                    {showMasterPasteEditor ? 'Ocultar planilla cruda' : 'Editar / Pegar otra'}
+                  </button>
+                </div>
+              </div>
+
+              {showMasterPasteEditor && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase text-[#5C534A]">
+                      Pegá aquí columnas (CUIT · Cliente · Fecha Factura · Comprobante · Origen · Monto · Fecha Pago · Medio de Pago)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMasterRawText(DEFAULT_HISTORIAL_PAGOS_MASTER_TSV)}
+                      className="text-[10px] font-bold underline text-[#18231C] cursor-pointer"
+                    >
+                      Restaurar planilla oficial cargada
+                    </button>
+                  </div>
+                  <textarea
+                    value={masterRawText}
+                    onChange={(e) => setMasterRawText(e.target.value)}
+                    rows={6}
+                    className="w-full p-2.5 font-mono text-[10px] border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
+                  />
+                </div>
+              )}
+
+              {/* Resumen numérico */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xs">
+                  <div className="text-[10px] font-bold uppercase text-amber-900">Corregir Base_General</div>
+                  <div className="text-base font-black text-[#18231C] tabular-nums">
+                    {masterPlan.stats.baseInvoicesToUpdate}
+                  </div>
+                  <div className="text-[10px] text-amber-800 tabular-nums">
+                    {masterPlan.stats.baseRowsToUpdate} fila(s)
+                  </div>
+                </div>
+                <div className="p-2.5 bg-rose-50 border border-rose-300 rounded-xs">
+                  <div className="text-[10px] font-bold uppercase text-rose-900">Anuladas a limpiar</div>
+                  <div className="text-base font-black text-rose-900 tabular-nums">
+                    {masterPlan.stats.voidedInvoicesRemovedFromBase}
+                  </div>
+                  <div className="text-[10px] text-rose-800 tabular-nums">
+                    {masterPlan.stats.voidedRowsRemovedFromBase} fila(s)
+                  </div>
+                </div>
+                <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-xs">
+                  <div className="text-[10px] font-bold uppercase text-emerald-900">Ya exactas</div>
+                  <div className="text-base font-black text-emerald-900 tabular-nums">
+                    {masterPlan.stats.alreadyExactInvoices}
+                  </div>
+                  <div className="text-[10px] text-emerald-800">Sin cambios</div>
+                </div>
+                <div className="p-2.5 bg-sky-50 border border-sky-300 rounded-xs">
+                  <div className="text-[10px] font-bold uppercase text-sky-900">Historial_Cobros</div>
+                  <div className="text-base font-black text-sky-950 tabular-nums">
+                    {masterPlan.stats.historialToUpsertCount}
+                  </div>
+                  <div className="text-[10px] text-sky-800">A alinear/sumar</div>
+                </div>
+                <div className="p-2.5 bg-purple-50 border border-purple-300 rounded-xs">
+                  <div className="text-[10px] font-bold uppercase text-purple-900">Cta. Cte. Activas</div>
+                  <div className="text-base font-black text-purple-950 tabular-nums">
+                    {masterPlan.stats.activeCCToClearCount}
+                  </div>
+                  <div className="text-[10px] text-purple-800">A cerrar</div>
+                </div>
+                <div className="p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                  <div className="text-[10px] font-bold uppercase text-[#5C534A]">No en Base_General</div>
+                  <div className="text-base font-black text-[#18231C] tabular-nums">
+                    {masterPlan.stats.notFoundInBaseCount}
+                  </div>
+                  <div className="text-[10px] text-[#5C534A]">Solo en Historial</div>
+                </div>
+              </div>
+
+              {/* Filtros de tabla de vista previa */}
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {(
+                    [
+                      {
+                        key: 'cambios',
+                        label: `Con cambios en Base (${masterPlan.stats.baseInvoicesToUpdate + masterPlan.stats.voidedInvoicesRemovedFromBase})`,
+                      },
+                      { key: 'todas', label: `Todas (${masterPlan.reports.length})` },
+                      {
+                        key: 'anuladas',
+                        label: `Anuladas (${masterPlan.reports.filter((r) => r.paymentKind === 'anulada').length})`,
+                      },
+                      { key: 'sin_match', label: `Sin coincidencia (${masterPlan.stats.notFoundInBaseCount})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setMasterFilter(f.key)}
+                      className={`px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase border cursor-pointer ${
+                        masterFilter === f.key
+                          ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                          : 'bg-white text-[#5C534A] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Tabla de vista previa */}
+              <div className="overflow-x-auto max-h-72 border border-[#DCD4C9] rounded-xs">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0">
+                    <tr>
+                      <th className="py-1.5 px-2.5">Comprobante</th>
+                      <th className="py-1.5 px-2.5">Cliente</th>
+                      <th className="py-1.5 px-2.5">Base_General Hoy</th>
+                      <th className="py-1.5 px-2.5">Planilla Oficial (Exacto)</th>
+                      <th className="py-1.5 px-2.5 text-right">Monto</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#ECE5DC]">
+                    {filteredMasterReports.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-[#5C534A] font-medium">
+                          No hay comprobantes en esta vista.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredMasterReports.map((rep, idx) => (
+                        <tr key={`${rep.comprobante}-${idx}`} className="hover:bg-[#FAF8F5]">
+                          <td className="py-1.5 px-2.5 font-mono font-bold whitespace-nowrap">
+                            {rep.comprobante}
+                          </td>
+                          <td className="py-1.5 px-2.5 max-w-[180px] truncate" title={rep.cliente}>
+                            {rep.cliente}
+                          </td>
+                          <td className="py-1.5 px-2.5 whitespace-nowrap">
+                            <span
+                              className={
+                                rep.status === 'update_base' || rep.status === 'void_base'
+                                  ? 'font-bold text-rose-700'
+                                  : rep.status === 'already_exact'
+                                  ? 'font-bold text-emerald-700'
+                                  : 'text-[#78716C]'
+                              }
+                            >
+                              {rep.previousBaseSummary}
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2.5 whitespace-nowrap font-bold text-[#18231C]">
+                            <span className={rep.paymentKind === 'anulada' ? 'text-rose-800' : 'text-emerald-800'}>
+                              {rep.newBaseSummary}
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2.5 text-right font-black tabular-nums whitespace-nowrap">
+                            {formatARS(rep.monto)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="px-4 py-3 bg-[#FAF8F5] border-t border-[#DCD4C9] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <span className="text-[11px] font-bold text-[#5C534A]">
+                {masterPendingChangesCount > 0
+                  ? `Listo para aplicar: solo se actualizan las facturas de la planilla y el resto de Base_General queda intacto.`
+                  : 'Todo coincide exactamente con la planilla oficial.'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isWorking}
+                  onClick={() => setShowMasterSyncModal(false)}
+                  className="px-3 py-1.5 bg-white hover:bg-neutral-50 border border-[#DCD4C9] text-[#18231C] text-xs font-bold rounded-xs cursor-pointer"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  disabled={isWorking || masterPendingChangesCount === 0}
+                  onClick={handleApplyMasterPlanilla}
+                  className="px-4 py-1.5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border-2 border-[#18231C] text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isWorking ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>
+                        {reconcileProgress
+                          ? `Aplicando lote ${reconcileProgress.done} de ${reconcileProgress.total}...`
+                          : 'Aplicando...'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Sí, aplicar Planilla Exacta ahora</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>

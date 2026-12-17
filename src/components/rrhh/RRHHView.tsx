@@ -64,6 +64,8 @@ import {
 } from 'lucide-react';
 import { RRHHPayrollTab } from './RRHHPayrollTab';
 import { AdminRRHHTab } from '../admin/AdminRRHHTab';
+import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
+import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 
 interface RRHHViewProps {
   userSession: UserSession;
@@ -109,6 +111,9 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   onOpenAdminPanel,
 }) => {
   const { employees, activeOperator } = useIndividualCollaborators();
+  const { getElementOverride, isEditMode, selectElement } = useVisualEditor();
+  const rrhhSidebarOv = getElementOverride('rrhh.sidebar');
+  const rrhhHeaderOv = getElementOverride('rrhh.header');
   const isAdmin = userSession.role === 'admin';
   const isEmployee = userSession.role === 'employee';
   const canUsePersonalRRHH = isAdmin || isEmployee;
@@ -637,16 +642,33 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
 
       {/* SIDEBAR NAVIGATION (Unified & Collapsible) */}
       <aside
-        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        style={{
+          backgroundColor: rrhhSidebarOv?.bgColor || sidebarBg,
+          color: rrhhSidebarOv?.textColor || sidebarText,
+          ...(rrhhSidebarOv?.borderColor ? { borderColor: rrhhSidebarOv.borderColor } : {}),
+        }}
         className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col h-full transition-all duration-200 ease-in-out shrink-0 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
         } ${
           isDesktopSidebarCollapsed
             ? 'md:w-0 md:overflow-hidden md:border-r-0'
             : 'md:w-72 border-r border-black/30'
-        }`}
+        } ${isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''}`}
       >
-        <div className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2`}>
+        <div
+          onClick={() => {
+            if (isEditMode) {
+              selectElement({
+                id: 'rrhh.sidebar',
+                label: 'Barra Lateral RRHH',
+                defaultLabel: st?.rrhhTitle || 'RRHH & Personal',
+              });
+            }
+          }}
+          className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
+            isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
@@ -654,27 +676,27 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               size="sm"
               onDarkBackground={isSidebarDark}
               variant={isSidebarDark ? 'light' : 'dark'}
-              navBgColor={sidebarBg}
+              navBgColor={rrhhSidebarOv?.bgColor || sidebarBg}
             />
             <div className="min-w-0 flex-1">
               <h2
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wide whitespace-normal leading-tight"
               >
-                {st?.rrhhTitle || 'RRHH & Personal'}
+                {rrhhSidebarOv?.label || st?.rrhhTitle || 'RRHH & Personal'}
               </h2>
               <span
-                style={{ color: sidebarText }}
+                style={{ color: rrhhSidebarOv?.textColor || sidebarText }}
                 className="text-[10px] opacity-80 block whitespace-normal leading-tight mt-0.5"
               >
-                {st?.rrhhSubtitle || effectiveLegajo.assignedBranch || userSession.branch || 'Gran Mendoza'}
+                {rrhhSidebarOv?.subtitle || st?.rrhhSubtitle || effectiveLegajo.assignedBranch || userSession.branch || 'Gran Mendoza'}
               </span>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setIsDesktopSidebarCollapsed(true)}
-            style={{ color: sidebarText }}
+            style={{ color: rrhhSidebarOv?.textColor || sidebarText }}
             className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
             title="Ocultar barra lateral"
           >
@@ -683,12 +705,15 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
           <button
             type="button"
             onClick={() => setIsMobileSidebarOpen(false)}
-            style={{ color: sidebarText }}
+            style={{ color: rrhhSidebarOv?.textColor || sidebarText }}
             className="md:hidden p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Botón rápido global para crear tarea sin salir de RRHH */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="RRHH" />
 
         <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-thin">
           <div className="space-y-1.5">
@@ -786,14 +811,29 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
         className="flex-1 flex flex-col h-full min-w-0"
       >
         <header
-          style={{ backgroundColor: rrhhHeaderBg, borderColor: rrhhCardBorder, color: rrhhHeaderText }}
-          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+          style={{
+            backgroundColor: rrhhHeaderOv?.bgColor || rrhhHeaderBg,
+            borderColor: rrhhHeaderOv?.borderColor || rrhhCardBorder,
+            color: rrhhHeaderOv?.textColor || rrhhHeaderText,
+          }}
+          onClick={(e) => {
+            if (isEditMode && e.target === e.currentTarget) {
+              selectElement({
+                id: 'rrhh.header',
+                label: 'Barra Superior RRHH',
+                defaultLabel: activeSectionMeta.label,
+              });
+            }
+          }}
+          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+            isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+          }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              style={{ color: rrhhHeaderText }}
+              style={{ color: rrhhHeaderOv?.textColor || rrhhHeaderText }}
               className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
@@ -801,25 +841,28 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="RRHH" />
+              </div>
             )}
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] opacity-75 uppercase font-bold tracking-wider">
-                <span>{st?.rrhhTitle || 'RRHH'}</span>
+                <span>{rrhhSidebarOv?.label || st?.rrhhTitle || 'RRHH'}</span>
                 <ChevronRight className="w-3 h-3 opacity-60" />
                 <span>{activeSectionMeta.category}</span>
               </div>
               <h1
-                style={{ color: rrhhHeaderText }}
+                style={{ color: rrhhHeaderOv?.textColor || rrhhHeaderText }}
                 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
               >
                 <ActiveSectionIcon className="w-5 h-5 shrink-0" />
@@ -828,33 +871,29 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <CustomActionButtonsBar
-              buttons={theme?.rrhhCustomButtons}
-              fallbackWhatsapp={theme?.whatsappNumber}
-              compact
-            />
-            {canOpenAdminRRHH && (
-              <button
-                type="button"
-                onClick={onOpenAdminPanel}
-                style={{ backgroundColor: rrhhBtnBg, color: rrhhBtnText }}
-                className="px-3 py-1.5 rounded-xs hover:brightness-110 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shrink-0 transition-all"
-                title="Administrar legajos, turnos, colores y fichajes desde el Panel de Control"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{st?.rrhhAdminBtnText || 'Configurar en Panel'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{st?.rrhhBackBtnText || 'Volver al Hub'}</span>
-            </button>
-          </div>
+          <InternalHeaderActions
+            moduleLabel="RRHH"
+            onBackToHub={onClose}
+            backLabel={st?.rrhhBackBtnText || 'Volver al Hub'}
+            extraMenuItems={
+              canOpenAdminRRHH && onOpenAdminPanel
+                ? [
+                    {
+                      label: st?.rrhhAdminBtnText || 'Configurar RRHH en Panel',
+                      onClick: onOpenAdminPanel,
+                      icon: <Settings className="w-3.5 h-3.5 text-[#5C534A]" />,
+                    },
+                  ]
+                : []
+            }
+            rightSlot={
+              <CustomActionButtonsBar
+                buttons={theme?.rrhhCustomButtons}
+                fallbackWhatsapp={theme?.whatsappNumber}
+                compact
+              />
+            }
+          />
         </header>
 
         {/* Scrollable Viewport */}

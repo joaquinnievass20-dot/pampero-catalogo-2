@@ -43,6 +43,8 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
+import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
+import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 
 export type PricingMainTabKey = 'cotizador' | 'listas';
 
@@ -67,6 +69,9 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
   onOpenAdminPricing,
   onClose,
 }) => {
+  const { getElementOverride, isEditMode, selectElement } = useVisualEditor();
+  const pricingSidebarOv = getElementOverride('pricing.sidebar');
+  const pricingHeaderOv = getElementOverride('pricing.header');
   const allowedTabs = useMemo(() => getPricingAllowedTabs(userSession), [userSession]);
   const allowedSet = useMemo(
     () => new Set<PricingTabPermissionKey>(allowedTabs),
@@ -229,18 +234,37 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
 
       {/* UNIFIED COLLAPSIBLE LEFT SIDEBAR */}
       <aside
-        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        style={{
+          backgroundColor: pricingSidebarOv?.bgColor || sidebarBg,
+          color: pricingSidebarOv?.textColor || sidebarText,
+          ...(pricingSidebarOv?.borderColor ? { borderColor: pricingSidebarOv.borderColor } : {}),
+        }}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'} ${
+          isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+        }`}
       >
         {/* Sidebar Header */}
-        <div className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0`}>
+        <div
+          onClick={() => {
+            if (isEditMode) {
+              selectElement({
+                id: 'pricing.sidebar',
+                label: 'Barra Lateral Precios',
+                defaultLabel: appearance.moduleTitle || 'PRECIOS & COTIZADOR',
+              });
+            }
+          }}
+          className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
+            isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
               height={28}
-              navBgColor={sidebarBg}
+              navBgColor={pricingSidebarOv?.bgColor || sidebarBg}
               onDarkBackground={isSidebarDark}
             />
             <div className="min-w-0">
@@ -248,10 +272,10 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
               >
-                {appearance.moduleTitle || 'PRECIOS & COTIZADOR'}
+                {pricingSidebarOv?.label || appearance.moduleTitle || 'PRECIOS & COTIZADOR'}
               </span>
               <span className="text-[10px] opacity-75 block truncate">
-                Presupuestos & Listas
+                {pricingSidebarOv?.subtitle || 'Presupuestos & Listas'}
               </span>
             </div>
           </div>
@@ -273,6 +297,9 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Botón rápido global para crear tarea sin salir de Precios */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Precios" />
 
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
@@ -388,7 +415,25 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
       {/* MAIN WORKSPACE AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0">
         {/* Crisp White Workspace Bar */}
-        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+        <header
+          style={{
+            backgroundColor: pricingHeaderOv?.bgColor || '#FFFFFF',
+            color: pricingHeaderOv?.textColor || '#18231C',
+            borderColor: pricingHeaderOv?.borderColor || '#DCD4C9',
+          }}
+          onClick={(e) => {
+            if (isEditMode && e.target === e.currentTarget) {
+              selectElement({
+                id: 'pricing.header',
+                label: 'Barra Superior Precios',
+                defaultLabel: activeTabMeta.label,
+              });
+            }
+          }}
+          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+            isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -400,58 +445,55 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="Precios" />
+              </div>
             )}
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
-                <span>{appearance.moduleTitle || 'Precios & Cotizador'}</span>
+              <div className="flex items-center gap-1.5 text-[11px] opacity-70 uppercase font-bold tracking-wider">
+                <span>{pricingSidebarOv?.label || appearance.moduleTitle || 'Precios & Cotizador'}</span>
                 <ChevronRight className="w-3 h-3 opacity-60" />
                 <span>{activeTabMeta.category}</span>
               </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
+              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate">
                 <ActiveTabIcon className="w-5 h-5 shrink-0 text-[#B9522F]" />
                 <span className="truncate">{activeTabMeta.label}</span>
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <CustomActionButtonsBar
-              buttons={theme?.pricingCustomButtons}
-              fallbackWhatsapp={theme?.whatsappNumber}
-              compact
-            />
-
-            {canJumpToAdminPanel && onOpenAdminPricing && (
-              <button
-                type="button"
-                onClick={onOpenAdminPricing}
-                style={{ backgroundColor: sidebarBg, color: sidebarAccent }}
-                className="px-3 py-1.5 hover:brightness-110 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Editar en Panel</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Volver al Hub</span>
-            </button>
-          </div>
+          <InternalHeaderActions
+            moduleLabel="Precios"
+            onBackToHub={onClose}
+            extraMenuItems={
+              canJumpToAdminPanel && onOpenAdminPricing
+                ? [
+                    {
+                      label: 'Editar en Panel de Control',
+                      onClick: onOpenAdminPricing,
+                      icon: <Settings className="w-3.5 h-3.5 text-[#5C534A]" />,
+                    },
+                  ]
+                : []
+            }
+            rightSlot={
+              <CustomActionButtonsBar
+                buttons={theme?.pricingCustomButtons}
+                fallbackWhatsapp={theme?.whatsappNumber}
+                compact
+              />
+            }
+          />
         </header>
 
         {/* Scrollable Content Viewport */}

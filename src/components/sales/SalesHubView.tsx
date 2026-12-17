@@ -88,6 +88,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
+import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 
 interface SalesHubViewProps {
   userSession: UserSession;
@@ -123,6 +125,9 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   const allowedSalesTabs = useMemo(() => getSalesAllowedTabs(userSession), [userSession]);
   const allowedSet = useMemo(() => new Set<SalesTabPermissionKey>(allowedSalesTabs), [allowedSalesTabs]);
   const { employees, activeOperator } = useIndividualCollaborators();
+  const { getElementOverride, isEditMode, selectElement } = useVisualEditor();
+  const salesSidebarOv = getElementOverride('sales.sidebar');
+  const salesHeaderOv = getElementOverride('sales.header');
 
   const [activeTab, setActiveTab] = useState<SalesTabKey>(() => {
     const initialAllowed = new Set(getSalesAllowedTabs(userSession));
@@ -395,18 +400,46 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
 
       {/* UNIFIED COLLAPSIBLE LEFT SIDEBAR */}
       <aside
-        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        style={{
+          backgroundColor: salesSidebarOv?.bgColor || sidebarBg,
+          color: salesSidebarOv?.textColor || sidebarText,
+          ...(salesSidebarOv?.borderColor ? { borderColor: salesSidebarOv.borderColor } : {}),
+        }}
+        onClick={(e) => {
+          if (isEditMode && e.target === e.currentTarget) {
+            selectElement({
+              id: 'sales.sidebar',
+              label: 'Barra Lateral Ventas',
+              defaultLabel: appearanceConfig.moduleTitle || 'MÓDULO VENTA',
+            });
+          }
+        }}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'} ${
+          isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+        }`}
       >
         {/* Sidebar Header */}
-        <div className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0`}>
+        <div
+          onClick={() => {
+            if (isEditMode) {
+              selectElement({
+                id: 'sales.sidebar',
+                label: 'Barra Lateral Ventas',
+                defaultLabel: appearanceConfig.moduleTitle || 'MÓDULO VENTA',
+              });
+            }
+          }}
+          className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
+            isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
               height={28}
-              navBgColor={sidebarBg}
+              navBgColor={salesSidebarOv?.bgColor || sidebarBg}
               onDarkBackground={isSidebarDark}
             />
             <div className="min-w-0">
@@ -414,10 +447,10 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
               >
-                {appearanceConfig.moduleTitle || 'MÓDULO VENTA'}
+                {salesSidebarOv?.label || appearanceConfig.moduleTitle || 'MÓDULO VENTA'}
               </span>
               <span className="text-[10px] opacity-75 block truncate">
-                Cierres & Cobranzas
+                {salesSidebarOv?.subtitle || 'Cierres & Cobranzas'}
               </span>
             </div>
           </div>
@@ -439,6 +472,9 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Botón rápido global para crear tarea sin salir de Ventas */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Ventas" />
 
         {/* Grouped Navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
@@ -574,7 +610,25 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       {/* MAIN WORKSPACE CONTENT AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0 bg-[#F5F2EC]">
         {/* Crisp White Workspace Bar */}
-        <header className="bg-white border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10">
+        <header
+          style={{
+            backgroundColor: salesHeaderOv?.bgColor || '#FFFFFF',
+            color: salesHeaderOv?.textColor || '#18231C',
+            borderColor: salesHeaderOv?.borderColor || '#DCD4C9',
+          }}
+          onClick={(e) => {
+            if (isEditMode && e.target === e.currentTarget) {
+              selectElement({
+                id: 'sales.header',
+                label: 'Barra Superior Ventas',
+                defaultLabel: activeTabMeta.label,
+              });
+            }
+          }}
+          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+            isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -586,83 +640,83 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="Ventas" />
+              </div>
             )}
 
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
-                <span>{appearanceConfig.moduleTitle || 'Módulo Venta'}</span>
+              <div className="flex items-center gap-1.5 text-[11px] opacity-70 uppercase font-bold tracking-wider">
+                <span>{salesSidebarOv?.label || appearanceConfig.moduleTitle || 'Módulo Venta'}</span>
                 <ChevronRight className="w-3 h-3 opacity-60" />
                 <span>{activeTabMeta.category}</span>
               </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider text-[#18231C] flex items-center gap-2 mt-0.5 leading-none truncate">
+              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate">
                 <ActiveTabIcon className="w-5 h-5 shrink-0 text-[#B9522F]" />
                 <span className="truncate">{activeTabMeta.label}</span>
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {myPendingWithdrawals.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowWithdrawalConfirmModal(true)}
-                className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
-                title="Tenés retiros de efectivo entregados esperando tu confirmación"
-              >
-                <Banknote className="w-3.5 h-3.5 text-[#FDB813]" />
-                <span>
-                  Confirmar Retiros ({myPendingWithdrawals.length} · {formatARS(myPendingWithdrawalsTotal)})
-                </span>
-              </button>
-            )}
-
-            <CustomActionButtonsBar
-              buttons={theme?.salesCustomButtons}
-              fallbackWhatsapp={theme?.whatsappNumber}
-              compact
-            />
-
-            {canOpenDashboard && onOpenDashboards && (
-              <button
-                type="button"
-                onClick={() => onOpenDashboards('ventas')}
-                style={{ backgroundColor: sidebarBg, color: sidebarAccent }}
-                className="px-3 py-1.5 hover:brightness-110 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{st?.salesDashBridgeBtnText || 'Dashboard Ventas'}</span>
-              </button>
-            )}
-
-            {canJumpCosts && onOpenCosts && (
-              <button
-                type="button"
-                onClick={onOpenCosts}
-                className="hidden lg:inline-flex px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Wallet className="w-3.5 h-3.5 text-emerald-700" />
-                <span>{st?.salesCostsBridgeBtnText || 'Costos'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{st?.salesBackBtnText || 'Volver al Hub'}</span>
-            </button>
-          </div>
+          <InternalHeaderActions
+            moduleLabel="Ventas"
+            onBackToHub={onClose}
+            backLabel={st?.salesBackBtnText || 'Volver al Hub'}
+            onOpenDashboards={
+              canOpenDashboard && onOpenDashboards ? () => onOpenDashboards('ventas') : undefined
+            }
+            extraMenuItems={[
+              ...(canJumpCosts && onOpenCosts
+                ? [
+                    {
+                      label: st?.salesCostsBridgeBtnText || 'Costos & Finanzas',
+                      onClick: onOpenCosts,
+                      icon: <Wallet className="w-3.5 h-3.5 text-emerald-700" />,
+                    },
+                  ]
+                : []),
+              ...(canJumpSalesAdmin && onOpenSalesAdmin
+                ? [
+                    {
+                      label: 'Configurar Ventas',
+                      onClick: onOpenSalesAdmin,
+                      icon: <Settings className="w-3.5 h-3.5 text-[#5C534A]" />,
+                    },
+                  ]
+                : []),
+            ]}
+            rightSlot={
+              <>
+                {myPendingWithdrawals.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowWithdrawalConfirmModal(true)}
+                    className="px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
+                    title="Tenés retiros de efectivo entregados esperando tu confirmación"
+                  >
+                    <Banknote className="w-3.5 h-3.5 text-[#FDB813]" />
+                    <span>
+                      Retiros ({myPendingWithdrawals.length} · {formatARS(myPendingWithdrawalsTotal)})
+                    </span>
+                  </button>
+                )}
+                <CustomActionButtonsBar
+                  buttons={theme?.salesCustomButtons}
+                  fallbackWhatsapp={theme?.whatsappNumber}
+                  compact
+                />
+              </>
+            }
+          />
         </header>
 
         {/* Scrollable Content Viewport */}

@@ -60,6 +60,11 @@ import { formatDateTime } from '../../utils/dateUtils';
 import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import { HistoryFolderBrowser } from './HistoryFolderBrowser';
 import { buildDateBranchHistoryFolders } from '../../utils/historyFolders';
+import {
+  QuickTaskSidebarButton,
+  useVisualEditor,
+} from '../shared/VisualEditorContext';
+import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 import { 
   LayoutDashboard, 
   Filter, 
@@ -299,6 +304,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const [visits, setVisits] = useState<LeadVisit[]>([]);
   const [supplierOrders, setSupplierOrders] = useState<SupplierOrder[]>([]);
   const [tasks, setTasks] = useState<CRMTask[]>([]);
+  const [tasksSubView, setTasksSubView] = useState<'active' | 'history'>('active');
+  const [tasksMenuExpanded, setTasksMenuExpanded] = useState(true);
+  const { getElementOverride } = useVisualEditor();
   const [allShortages, setAllShortages] = useState<CRMOrderShortageItem[]>([]);
   const [sizingCampaigns, setSizingCampaigns] = useState<SizingCampaign[]>([]);
   const [employeeSizes, setEmployeeSizes] = useState<EmployeeSizeEntry[]>([]);
@@ -2011,7 +2019,10 @@ export const CRMView: React.FC<CRMViewProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-thin">
+        {/* Acceso Rápido Global: Crear Tarea sin salir del módulo */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Gestión" />
+
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5 scrollbar-thin">
           {crmNavGroups.map((grp) => (
             <div key={grp.title} className="space-y-1.5">
               <span
@@ -2024,37 +2035,91 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 {grp.items.map((tab) => {
                   const isSelected = activeTab === tab.key;
                   const TabIcon = tab.icon;
+                  const isTasksItem = tab.key === 'tasks';
                   return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(tab.key);
-                        setIsMobileSidebarOpen(false);
-                      }}
-                      style={
-                        isSelected
-                          ? { backgroundColor: sidebarActiveBg, color: sidebarAccent }
-                          : { color: sidebarText }
-                      }
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xs text-xs font-bold transition-all cursor-pointer group text-left ${
-                        isSelected ? 'shadow-xs' : 'hover:bg-black/10'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <TabIcon
-                          style={{ color: isSelected ? sidebarAccent : sidebarMutedText }}
-                          className="w-4 h-4 shrink-0 transition-colors"
-                        />
-                        <span className="truncate">{tab.label}</span>
-                      </div>
-                      {isSelected && (
-                        <span
-                          style={{ backgroundColor: sidebarAccent }}
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                        />
+                    <div key={tab.key}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isTasksItem && isSelected) {
+                            setTasksMenuExpanded((v) => !v);
+                          } else {
+                            setActiveTab(tab.key);
+                            if (isTasksItem) setTasksMenuExpanded(true);
+                          }
+                          setIsMobileSidebarOpen(false);
+                        }}
+                        style={
+                          isSelected
+                            ? { backgroundColor: sidebarActiveBg, color: sidebarAccent }
+                            : { color: sidebarText }
+                        }
+                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xs text-xs font-bold transition-all cursor-pointer group text-left ${
+                          isSelected ? 'shadow-xs' : 'hover:bg-black/10'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <TabIcon
+                            style={{ color: isSelected ? sidebarAccent : sidebarMutedText }}
+                            className="w-4 h-4 shrink-0 transition-colors"
+                          />
+                          <span className="truncate">{tab.label}</span>
+                        </div>
+                        {isTasksItem ? (
+                          <ChevronRight
+                            style={{ color: isSelected ? sidebarAccent : sidebarMutedText }}
+                            className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                              isSelected && tasksMenuExpanded ? 'rotate-90' : ''
+                            }`}
+                          />
+                        ) : (
+                          isSelected && (
+                            <span
+                              style={{ backgroundColor: sidebarAccent }}
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                            />
+                          )
+                        )}
+                      </button>
+
+                      {/* Desplegable integrado de Tablero Activo / Historial bajo 3. Tareas */}
+                      {isTasksItem && isSelected && tasksMenuExpanded && (
+                        <div className="mt-1 ml-4 pl-2.5 border-l border-white/15 space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTasksSubView('active');
+                              setActiveTab('tasks');
+                              setIsMobileSidebarOpen(false);
+                            }}
+                            style={{
+                              color: tasksSubView === 'active' ? sidebarAccent : sidebarText,
+                              backgroundColor:
+                                tasksSubView === 'active' ? 'rgba(255,255,255,0.08)' : undefined,
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-xs text-[11px] font-bold text-left flex items-center justify-between hover:bg-white/10 cursor-pointer"
+                          >
+                            <span>Tablero Activo</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTasksSubView('history');
+                              setActiveTab('tasks');
+                              setIsMobileSidebarOpen(false);
+                            }}
+                            style={{
+                              color: tasksSubView === 'history' ? sidebarAccent : sidebarText,
+                              backgroundColor:
+                                tasksSubView === 'history' ? 'rgba(255,255,255,0.08)' : undefined,
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-xs text-[11px] font-bold text-left flex items-center justify-between hover:bg-white/10 cursor-pointer"
+                          >
+                            <span>Historial Tareas</span>
+                          </button>
+                        </div>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -2105,13 +2170,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
         {/* Top White Workspace Header */}
         <header
           style={{
-            backgroundColor: crmHeaderBg,
-            color: crmHeaderText,
-            borderColor: crmHeaderBorder,
+            backgroundColor: getElementOverride('crm.header')?.bgColor || crmHeaderBg,
+            color: getElementOverride('crm.header')?.textColor || crmHeaderText,
+            borderColor: getElementOverride('crm.header')?.borderColor || crmHeaderBorder,
           }}
-          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+          className="border-b px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
@@ -2123,15 +2188,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="Gestión" />
+              </div>
             )}
 
             <div className="min-w-0">
@@ -2237,46 +2305,6 @@ export const CRMView: React.FC<CRMViewProps> = ({
               compact
             />
 
-            {onOpenChat && (
-              <button
-                type="button"
-                onClick={() => onOpenChat()}
-                style={{
-                  backgroundColor: theme?.crmSecondaryButtonBg || undefined,
-                  color: theme?.crmSecondaryButtonText || undefined,
-                }}
-                className="relative px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-bold"
-                title="Chat Interno"
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{st?.chatNavBtnText || 'Chat'}</span>
-                {unreadChatThreads.length > 0 && (
-                  <span className="px-1.5 py-0.5 bg-blue-600 text-white rounded-xs text-[10px] font-mono font-black tabular-nums leading-none">
-                    {unreadChatThreads.length}
-                  </span>
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowNotificationsModal(true)}
-              style={{
-                backgroundColor: theme?.crmSecondaryButtonBg || undefined,
-                color: theme?.crmSecondaryButtonText || undefined,
-              }}
-              className="relative px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-bold"
-              title="Notificaciones del Equipo"
-            >
-              <Bell className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{st?.crmNotifBtnText || 'Notificaciones'}</span>
-              {unreadNotificationsCount > 0 && (
-                <span className="px-1.5 py-0.5 bg-red-600 text-white rounded-xs text-[10px] font-mono font-black tabular-nums leading-none">
-                  {unreadNotificationsCount}
-                </span>
-              )}
-            </button>
-
             {activeTab === 'board' && (
               <button
                 type="button"
@@ -2295,30 +2323,20 @@ export const CRMView: React.FC<CRMViewProps> = ({
               </button>
             )}
 
-            {onOpenDashboards && hasDashboardsAccess(userSession) && (
-              <button
-                type="button"
-                onClick={() => onOpenDashboards('crm')}
-                className="px-3 py-1.5 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-                title="Abrir Centro de Tableros"
-              >
-                <BarChart3 className="w-3.5 h-3.5 text-[#B9522F]" />
-                <span className="hidden xl:inline">Centro Tableros</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                backgroundColor: theme?.crmSecondaryButtonBg || undefined,
-                color: theme?.crmSecondaryButtonText || undefined,
-              }}
-              className="px-3 py-1.5 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{st?.crmBackBtnText || 'Volver al Hub'}</span>
-            </button>
+            <InternalHeaderActions
+              moduleLabel="Gestión"
+              onBackToHub={onClose}
+              backLabel={st?.crmBackBtnText || 'Volver al Hub'}
+              onOpenChat={onOpenChat ? () => onOpenChat() : undefined}
+              unreadChatCount={unreadChatThreads.length}
+              onOpenNotifications={() => setShowNotificationsModal(true)}
+              notificationsCount={unreadNotificationsCount}
+              onOpenDashboards={
+                onOpenDashboards && hasDashboardsAccess(userSession)
+                  ? () => onOpenDashboards('crm')
+                  : undefined
+              }
+            />
           </div>
         </header>
 
@@ -3585,6 +3603,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
             crmScope={crmScope}
             isHeadquartersUser={isHeadquartersUser}
             theme={theme}
+            externalSubTab={tasksSubView}
+            onExternalSubTabChange={setTasksSubView}
           />
         )}
 

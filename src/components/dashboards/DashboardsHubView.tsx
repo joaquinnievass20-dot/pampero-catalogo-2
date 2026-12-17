@@ -137,6 +137,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
+import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 
 interface DashboardsHubViewProps {
   userSession: UserSession;
@@ -181,6 +183,9 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     [userSession]
   );
   const allowedSet = useMemo(() => new Set(allowedSections), [allowedSections]);
+  const { getElementOverride, isEditMode, selectElement } = useVisualEditor();
+  const dashSidebarOv = getElementOverride('dashboards.sidebar');
+  const dashHeaderOv = getElementOverride('dashboards.header');
 
   const [activeSection, setActiveSection] = useState<DashboardHubSectionKey>(() => {
     if (initialSection && allowedSections.includes(initialSection)) return initialSection;
@@ -956,18 +961,37 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
 
       {/* UNIFIED COLLAPSIBLE LEFT SIDEBAR */}
       <aside
-        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        style={{
+          backgroundColor: dashSidebarOv?.bgColor || sidebarBg,
+          color: dashSidebarOv?.textColor || sidebarText,
+          ...(dashSidebarOv?.borderColor ? { borderColor: dashSidebarOv.borderColor } : {}),
+        }}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'} ${
+          isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+        }`}
       >
         {/* Sidebar Header */}
-        <div className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0`}>
+        <div
+          onClick={() => {
+            if (isEditMode) {
+              selectElement({
+                id: 'dashboards.sidebar',
+                label: 'Barra Lateral Tableros',
+                defaultLabel: moduleTitle,
+              });
+            }
+          }}
+          className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
+            isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
               height={28}
-              navBgColor={sidebarBg}
+              navBgColor={dashSidebarOv?.bgColor || sidebarBg}
               onDarkBackground={sidebarIsDark}
             />
             <div className="min-w-0">
@@ -975,10 +999,10 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                 style={{ color: accent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
               >
-                {moduleTitle}
+                {dashSidebarOv?.label || moduleTitle}
               </span>
               <span className="text-[10px] opacity-75 block truncate">
-                {moduleSubtitle}
+                {dashSidebarOv?.subtitle || moduleSubtitle}
               </span>
             </div>
           </div>
@@ -1000,6 +1024,9 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Botón rápido global para crear tarea sin salir de Tableros */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Tableros" />
 
         {/* Navigation (Tableros por Área only — operational jumps are via clickable titles) */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
@@ -1088,8 +1115,23 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       <div className="flex-1 flex flex-col h-full min-w-0">
         {/* Crisp White Workspace Header (identical to CRM & Costos) */}
         <header
-          style={{ backgroundColor: headerBg, color: headerText }}
-          className="border-b border-[#DCD4C9] px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+          style={{
+            backgroundColor: dashHeaderOv?.bgColor || headerBg,
+            color: dashHeaderOv?.textColor || headerText,
+            borderColor: dashHeaderOv?.borderColor || '#DCD4C9',
+          }}
+          onClick={(e) => {
+            if (isEditMode && e.target === e.currentTarget) {
+              selectElement({
+                id: 'dashboards.header',
+                label: 'Barra Superior Tableros',
+                defaultLabel: activeNavMeta?.label || 'Resumen General',
+              });
+            }
+          }}
+          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+            isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+          }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -1102,20 +1144,23 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="Tableros" />
+              </div>
             )}
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] opacity-65 uppercase font-bold tracking-wider">
-                <span>{moduleTitle}</span>
+                <span>{dashSidebarOv?.label || moduleTitle}</span>
                 <ChevronRight className="w-3 h-3 opacity-60" />
                 <span>{activeNavMeta?.label || 'Resumen General'}</span>
               </div>
@@ -1141,51 +1186,39 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
             </div>
           </div>
 
-          {/* Contextual actions + Admin Extra Buttons */}
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <CustomActionButtonsBar
-              buttons={theme?.dashboardsCustomButtons}
-              fallbackWhatsapp={theme?.whatsappNumber}
-              onDarkBackground={headerIsDark}
-              compact={true}
-            />
-
-            {activeSection === 'ventas' && canJumpAdmin && onOpenAdminTab && (
-              <button
-                type="button"
-                onClick={() => onOpenAdminTab('sales_studio')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-[#FAF8F5] hover:bg-[#EFECE6] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Configurar Ventas</span>
-              </button>
-            )}
-
-            {activeSection === 'costos' && canJumpCosts && onOpenCosts && (
-              <button
-                type="button"
-                onClick={() => onOpenCosts('invoices')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-[#FAF8F5] hover:bg-[#EFECE6] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5 text-[#B9522F]" />
-                <span className="hidden sm:inline">Facturas</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                backgroundColor: dashBtnBg,
-                color: dashBtnText,
-                borderColor: theme?.dashboardsCardBorderColor || '#DCD4C9',
-              }}
-              className="px-3 py-1.5 hover:brightness-95 border rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{backBtnLabel}</span>
-            </button>
-          </div>
+          <InternalHeaderActions
+            moduleLabel="Tableros"
+            onBackToHub={onClose}
+            backLabel={backBtnLabel}
+            extraMenuItems={[
+              ...(activeSection === 'ventas' && canJumpAdmin && onOpenAdminTab
+                ? [
+                    {
+                      label: 'Configurar Ventas',
+                      onClick: () => onOpenAdminTab('sales_studio'),
+                      icon: <Settings className="w-3.5 h-3.5 text-[#5C534A]" />,
+                    },
+                  ]
+                : []),
+              ...(activeSection === 'costos' && canJumpCosts && onOpenCosts
+                ? [
+                    {
+                      label: 'Ir a Facturas de Costos',
+                      onClick: () => onOpenCosts('invoices'),
+                      icon: <FileText className="w-3.5 h-3.5 text-[#B9522F]" />,
+                    },
+                  ]
+                : []),
+            ]}
+            rightSlot={
+              <CustomActionButtonsBar
+                buttons={theme?.dashboardsCustomButtons}
+                fallbackWhatsapp={theme?.whatsappNumber}
+                onDarkBackground={headerIsDark}
+                compact={true}
+              />
+            }
+          />
         </header>
 
         {/* Scrollable Content Viewport */}

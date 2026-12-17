@@ -61,6 +61,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
+import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 
 interface ContactsHubViewProps {
   userSession: UserSession | null;
@@ -119,6 +121,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
     configuredBranchNames,
   } = useUnifiedDirectory();
   const { employees: staffEmployees, activeOperator } = useIndividualCollaborators();
+  const { getElementOverride, isEditMode, selectElement } = useVisualEditor();
+  const contactsSidebarOv = getElementOverride('contacts.sidebar');
+  const contactsHeaderOv = getElementOverride('contacts.header');
   const isBranchPC = isBranchAccountSession(userSession, staffEmployees);
   const operatorName = resolveActorDisplayName(userSession, activeOperator, staffEmployees);
 
@@ -522,17 +527,36 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
 
       {/* UNIFIED COLLAPSIBLE LEFT SIDEBAR */}
       <aside
-        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        style={{
+          backgroundColor: contactsSidebarOv?.bgColor || sidebarBg,
+          color: contactsSidebarOv?.textColor || sidebarText,
+          ...(contactsSidebarOv?.borderColor ? { borderColor: contactsSidebarOv.borderColor } : {}),
+        }}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'}`}
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'} ${
+          isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+        }`}
       >
-        <div className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0`}>
+        <div
+          onClick={() => {
+            if (isEditMode) {
+              selectElement({
+                id: 'contacts.sidebar',
+                label: 'Barra Lateral Contactos',
+                defaultLabel: contactsModuleTitle,
+              });
+            }
+          }}
+          className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
+            isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
               height={28}
-              navBgColor={sidebarBg}
+              navBgColor={contactsSidebarOv?.bgColor || sidebarBg}
               onDarkBackground={isSidebarDark}
             />
             <div className="min-w-0">
@@ -540,10 +564,10 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
               >
-                {contactsModuleTitle}
+                {contactsSidebarOv?.label || contactsModuleTitle}
               </span>
               <span className="text-[10px] opacity-75 block truncate">
-                {contactsModuleSubtitle}
+                {contactsSidebarOv?.subtitle || contactsModuleSubtitle}
               </span>
             </div>
           </div>
@@ -565,6 +589,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Botón rápido global para crear tarea sin salir de Contactos */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Contactos" />
 
         {/* Sidebar Navigation by Contact Category */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
@@ -720,14 +747,29 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
       <div className="flex-1 flex flex-col h-full min-w-0">
         {/* Crisp White Workspace Bar */}
         <header
-          style={{ backgroundColor: headerBg, color: headerText, borderColor: cardBorder }}
-          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+          style={{
+            backgroundColor: contactsHeaderOv?.bgColor || headerBg,
+            color: contactsHeaderOv?.textColor || headerText,
+            borderColor: contactsHeaderOv?.borderColor || cardBorder,
+          }}
+          onClick={(e) => {
+            if (isEditMode && e.target === e.currentTarget) {
+              selectElement({
+                id: 'contacts.header',
+                label: 'Barra Superior Contactos',
+                defaultLabel: activeCategoryMeta.label,
+              });
+            }
+          }}
+          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+            isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+          }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              style={{ color: headerText }}
+              style={{ color: contactsHeaderOv?.textColor || headerText }}
               className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
@@ -735,15 +777,18 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="Contactos" />
+              </div>
             )}
 
             <div className="min-w-0">
@@ -751,12 +796,12 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                 style={{ color: headerSub }}
                 className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider"
               >
-                <span>{st?.contactsTitle || st?.crmContactsTitle || 'Directorio de Contactos'}</span>
+                <span>{contactsSidebarOv?.label || st?.contactsTitle || st?.crmContactsTitle || 'Directorio de Contactos'}</span>
                 <ChevronRight className="w-3 h-3 opacity-60" />
                 <span>{st?.contactsSubtitle || st?.crmContactsSubtitle || 'Sincronizado en vivo'}</span>
               </div>
               <h1
-                style={{ color: headerText }}
+                style={{ color: contactsHeaderOv?.textColor || headerText }}
                 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
               >
                 <ActiveIcon className="w-5 h-5 shrink-0 text-[#0F766E]" />
@@ -765,34 +810,45 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <CustomActionButtonsBar
-              buttons={theme?.contactsCustomButtons}
-              fallbackWhatsapp={theme?.whatsappNumber}
-              compact
-            />
-
-            <button
-              type="button"
-              onClick={() =>
-                openNewModal(categoryFilter === 'todos' ? 'cuenta_importante' : categoryFilter)
-              }
-              style={{ backgroundColor: btnBg, color: btnText }}
-              className="px-3.5 py-1.5 hover:brightness-105 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{st?.contactsNewBtnText || 'Nuevo Contacto'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{st?.contactsBackBtnText || 'Volver al Hub'}</span>
-            </button>
-          </div>
+          <InternalHeaderActions
+            moduleLabel="Contactos"
+            onBackToHub={onClose}
+            backLabel={st?.contactsBackBtnText || 'Volver al Hub'}
+            onOpenDashboards={
+              canOpenDashboard && onOpenDashboards ? () => onOpenDashboards('resumen') : undefined
+            }
+            extraMenuItems={
+              canOpenCostsModule && onOpenCosts
+                ? [
+                    {
+                      label: 'Costos & Finanzas',
+                      onClick: onOpenCosts,
+                      icon: <Wallet className="w-3.5 h-3.5 text-emerald-700" />,
+                    },
+                  ]
+                : []
+            }
+            rightSlot={
+              <>
+                <CustomActionButtonsBar
+                  buttons={theme?.contactsCustomButtons}
+                  fallbackWhatsapp={theme?.whatsappNumber}
+                  compact
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    openNewModal(categoryFilter === 'todos' ? 'cuenta_importante' : categoryFilter)
+                  }
+                  style={{ backgroundColor: btnBg, color: btnText }}
+                  className="px-3 py-1.5 hover:brightness-105 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{st?.contactsNewBtnText || 'Nuevo Contacto'}</span>
+                </button>
+              </>
+            }
+          />
         </header>
 
         {/* Scrollable Content Viewport */}

@@ -9,7 +9,8 @@ import {
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
 } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History, Pencil, ArrowUp, ArrowDown, GripVertical, ChevronDown } from 'lucide-react';
+import { EditableZone, QuickTaskSidebarButton, useVisualEditor } from './shared/VisualEditorContext';
 import {
   DEFAULT_COMPANY_COLUMNS,
   KanbanColumnConfig,
@@ -126,6 +127,19 @@ export const HubView: React.FC<HubViewProps> = ({
   const isHubDark = isColorDark(hubBg);
   const hubText = theme?.hubTextColor || (isHubDark ? '#F5F2EC' : '#18231C');
   const hubSecondaryText = theme?.hubSecondaryTextColor || (isHubDark ? '#DCD4C9' : '#6F6860');
+  const {
+    canEditVisual,
+    isEditMode,
+    toggleEditMode,
+    getElementOverride,
+    selectElement,
+    getOrderedIds,
+    moveBlock,
+    reorderBlockByDrag,
+  } = useVisualEditor();
+  const hubHeaderOv = getElementOverride('hub.header');
+  const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
+  const [hubUserMenuOpen, setHubUserMenuOpen] = useState(false);
 
   const [livePermTick, setLivePermTick] = useState(0);
   const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
@@ -594,7 +608,22 @@ export const HubView: React.FC<HubViewProps> = ({
     theme?.whatsappNumber,
   ]);
 
-  const visibleCardsCount = orderedCards.length;
+  const defaultHubCardIds = useMemo(
+    () => orderedCards.map((c) => `hub.card.${c.id}`),
+    [orderedCards]
+  );
+  const liveOrderedCards = useMemo(() => {
+    const resolvedIds = getOrderedIds('hub.cards', defaultHubCardIds);
+    const map = new Map(orderedCards.map((c) => [`hub.card.${c.id}`, c]));
+    return resolvedIds
+      .map((id) => map.get(id))
+      .filter((c): c is HubCardDescriptor => Boolean(c));
+  }, [orderedCards, defaultHubCardIds, getOrderedIds]);
+
+  const visibleCardsCount = liveOrderedCards.filter((c) => {
+    const ov = getElementOverride(`hub.card.${c.id}`);
+    return isEditMode || !ov?.hidden;
+  }).length;
 
   const gridColsClass =
     visibleCardsCount >= 5
@@ -615,26 +644,42 @@ export const HubView: React.FC<HubViewProps> = ({
     >
       {/* Top Header */}
       <header
-        style={{ backgroundColor: hubBg, color: hubText }}
-        className="border-b border-black/30 px-4 sm:px-8 py-3.5 shadow-md sticky top-0 z-40 transition-colors"
+        style={{
+          backgroundColor: hubHeaderOv?.bgColor || hubBg,
+          color: hubHeaderOv?.textColor || hubText,
+          ...(hubHeaderOv?.borderColor ? { borderColor: hubHeaderOv.borderColor } : {}),
+        }}
+        onClick={(e) => {
+          if (isEditMode && e.target === e.currentTarget) {
+            selectElement({
+              id: 'hub.header',
+              label: 'Barra Superior Hub',
+              defaultLabel: st?.hubHeaderTag || 'HUB DE TRABAJO INTERNO',
+              defaultSubtitle: st?.hubHeaderSub || 'Pampero Gran Mendoza · Sistema Operativo',
+            });
+          }
+        }}
+        className={`border-b border-black/30 px-4 sm:px-8 py-3.5 shadow-md sticky top-0 z-40 transition-colors ${
+          isEditMode ? 'ring-1 ring-[#FDB813]/70' : ''
+        }`}
       >
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 shrink-0">
             <PamperoLogo 
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
               height={34}
-              navBgColor={hubBg}
+              navBgColor={hubHeaderOv?.bgColor || hubBg}
               onDarkBackground={isHubDark}
             />
             <div className={`border-l pl-3 hidden sm:block ${isHubDark ? 'border-white/20' : 'border-neutral-300'}`}>
               <span className={`text-[10px] tracking-[0.22em] font-extrabold uppercase block leading-tight whitespace-nowrap ${isHubDark ? 'text-amber-400' : 'text-[#B9522F]'}`}>
-                {st?.hubHeaderTag || 'HUB DE TRABAJO INTERNO'}
+                {hubHeaderOv?.label || st?.hubHeaderTag || 'HUB DE TRABAJO INTERNO'}
               </span>
               <span
                 style={{ color: hubSecondaryText }}
                 className="text-[11px] font-medium block whitespace-nowrap opacity-85"
               >
-                {st?.hubHeaderSub || 'Pampero Gran Mendoza · Sistema Operativo'}
+                {hubHeaderOv?.subtitle || st?.hubHeaderSub || 'Pampero Gran Mendoza · Sistema Operativo'}
               </span>
             </div>
           </div>
@@ -646,30 +691,8 @@ export const HubView: React.FC<HubViewProps> = ({
               onDarkBackground={isHubDark}
               compact={true}
             />
-            <div className="flex items-center gap-2 text-right shrink-0">
-              <div className="hidden xl:block">
-                <p className={`text-xs font-bold leading-tight whitespace-nowrap ${isHubDark ? 'text-white' : 'text-[#18231C]'}`}>
-                  {operatorName}
-                </p>
-                <p className={`text-[10px] whitespace-nowrap ${isHubDark ? 'text-neutral-300' : 'text-[#6F6860]'}`}>
-                  {userSession.role === 'admin'
-                    ? (st?.hubRoleAdminText || 'Super Administrador')
-                    : userSession.sellerRole === 'encargado'
-                      ? (st?.hubRoleEmployeeText || 'Encargado General · Todos los Locales')
-                      : `Sucursal: ${operatorBranch}`}
-                </p>
-              </div>
-              <div
-                style={{ backgroundColor: `${accent}25`, borderColor: accent }}
-                className="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-black text-amber-300 shrink-0"
-              >
-                {userSession.role === 'admin' ? (
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                ) : (
-                  <User className="w-4 h-4 text-amber-400" />
-                )}
-              </div>
-            </div>
+
+            <QuickTaskSidebarButton variant="compact" moduleLabel="Hub Central" />
 
             <HubNotificationBell
               items={hubNotifications}
@@ -684,22 +707,6 @@ export const HubView: React.FC<HubViewProps> = ({
               onAction={handleHubNotifAction}
             />
 
-            <PWAInstallButton onDarkBackground={isHubDark} compact={true} />
-
-            <button
-              type="button"
-              onClick={() => setShowUpdatesModal(true)}
-              className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-[#FDB813]/15 hover:bg-[#FDB813]/25 text-[#FDB813] text-xs font-black uppercase tracking-wider transition-colors cursor-pointer border border-[#FDB813]/40 whitespace-nowrap shrink-0"
-              title={`Actualización ${CURRENT_APP_VERSION} (${CURRENT_RELEASE_DATE}) · Ver novedades`}
-            >
-              <History className="w-3.5 h-3.5 shrink-0" />
-              <span className="font-mono">{CURRENT_APP_VERSION}</span>
-              <span className="hidden xl:inline text-[10px] opacity-90">· Novedades</span>
-              {hasUnseenUpdate && (
-                <span className="w-2 h-2 rounded-full bg-[#FDB813] animate-pulse shrink-0" />
-              )}
-            </button>
-
             {onOpenChat && (
               <button
                 type="button"
@@ -710,34 +717,121 @@ export const HubView: React.FC<HubViewProps> = ({
                 <MessageSquare className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span className="hidden sm:inline">{st?.chatNavBtnText || 'Chat'}</span>
                 {unreadChatCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-black tabular-nums animate-pulse">
+                  <span className="px-1.5 py-0.2 rounded-xs bg-red-600 text-white text-[10px] font-black tabular-nums">
                     {unreadChatCount}
                   </span>
                 )}
               </button>
             )}
 
-            {onOpenProfile && (
+            {canEditVisual && (
               <button
                 type="button"
-                onClick={onOpenProfile}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer border border-white/20 whitespace-nowrap shrink-0"
-                title="Mi Perfil & Seguridad (2FA)"
+                onClick={toggleEditMode}
+                title="Activar Modo Edición Visual en Vivo (colores, orden de tarjetas, textos y visibilidad)"
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs text-xs font-black uppercase tracking-wider border cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  isEditMode
+                    ? 'bg-[#FDB813] text-[#18231C] border-[#FDB813]'
+                    : 'bg-white/10 hover:bg-white/20 text-white border-white/25'
+                }`}
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span className="hidden sm:inline">Seguridad 2FA</span>
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">{isEditMode ? 'Editando' : 'Editar'}</span>
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onLogout}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xs bg-white/10 hover:bg-red-900/60 hover:text-white text-neutral-300 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Cerrar sesión"
-            >
-              <LogOut className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">{st?.hubLogoutBtnText || 'Salir'}</span>
-            </button>
+            {/* Menú agrupado de Cuenta, Novedades, 2FA y Salir (reduce saturación de botones) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setHubUserMenuOpen((v) => !v)}
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xs bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+                title="Cuenta, Novedades y Seguridad"
+              >
+                {userSession.role === 'admin' ? (
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                ) : (
+                  <User className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                )}
+                <span className="hidden md:inline max-w-[130px] truncate">{operatorName}</span>
+                {hasUnseenUpdate && (
+                  <span className="w-2 h-2 rounded-full bg-[#FDB813] shrink-0" />
+                )}
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${hubUserMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {hubUserMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setHubUserMenuOpen(false)}
+                  />
+                  <div className="absolute right-0 mt-1.5 w-60 bg-white text-[#18231C] border border-[#18231C] rounded-xs shadow-xl z-50 py-1.5 text-xs">
+                    <div className="px-3 py-2 border-b border-[#ECE5DC]">
+                      <p className="font-black text-[#18231C] truncate">{operatorName}</p>
+                      <p className="text-[10px] text-[#6F6860] truncate">
+                        {userSession.role === 'admin'
+                          ? (st?.hubRoleAdminText || 'Super Administrador')
+                          : userSession.sellerRole === 'encargado'
+                            ? (st?.hubRoleEmployeeText || 'Encargado General · Todos los Locales')
+                            : `Sucursal: ${operatorBranch}`}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHubUserMenuOpen(false);
+                        setShowUpdatesModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-[#FAF8F5] font-bold flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <History className="w-3.5 h-3.5 text-[#D97706]" />
+                        <span>Novedades ({CURRENT_APP_VERSION})</span>
+                      </span>
+                      {hasUnseenUpdate && (
+                        <span className="px-1.5 py-0.5 bg-[#FDB813] text-[#18231C] text-[9px] font-black rounded-xs">
+                          NUEVO
+                        </span>
+                      )}
+                    </button>
+
+                    {onOpenProfile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHubUserMenuOpen(false);
+                          onOpenProfile();
+                        }}
+                        className="w-full px-3 py-2 text-left hover:bg-[#FAF8F5] font-bold flex items-center gap-2 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Mi Perfil & Seguridad 2FA</span>
+                      </button>
+                    )}
+
+                    <div className="px-3 py-1.5">
+                      <PWAInstallButton onDarkBackground={false} compact={true} />
+                    </div>
+
+                    <div className="my-1 border-t border-[#ECE5DC]" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHubUserMenuOpen(false);
+                        onLogout();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-rose-50 text-rose-700 font-black flex items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>{st?.hubLogoutBtnText || 'Cerrar Sesión'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </header>
@@ -745,30 +839,40 @@ export const HubView: React.FC<HubViewProps> = ({
       {/* Main Hub Content */}
       <main className="flex-1 flex flex-col justify-center max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10 sm:py-16">
         {/* Welcome Banner */}
-        <div className="text-center mb-8 sm:mb-10">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#18231C] text-amber-400 text-xs font-extrabold uppercase tracking-widest mb-4 shadow-xs">
-            <span>Sesión Autorizada · {userSession.role === 'admin' ? 'Modo Administración' : 'Modo Operador'}</span>
-          </div>
-          <h1
-            style={{ color: isHubPageDark ? '#F5F2EC' : '#18231C' }}
-            className="text-2xl sm:text-4xl font-extrabold uppercase tracking-wide"
-          >
-            {st?.hubTitle || 'Hub de Trabajo Interno'}
-          </h1>
-          <p
-            style={{ color: isHubPageDark ? '#DCD4C9' : '#6F6860' }}
-            className="text-sm sm:text-base max-w-xl mx-auto mt-2"
-          >
-            {st?.hubSubtitle || (
-              <>
-                Bienvenido/a,{' '}
-                <strong style={{ color: isHubPageDark ? '#FDB813' : '#18231C' }}>
-                  {operatorName}
-                </strong>
-                . Seleccioná el área a la que deseás ingresar:
-              </>
-            )}
-          </p>
+        <EditableZone
+          id="hub.welcome"
+          label="Bienvenida Hub"
+          defaultLabel={st?.hubTitle || 'Hub de Trabajo Interno'}
+          className="text-center mb-8 sm:mb-10 rounded-xs p-2"
+        >
+          {({ label: welcomeTitle, subtitle: welcomeSubtitle, override: welcomeOv }) => (
+            <>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xs bg-[#18231C] text-amber-400 text-[11px] font-extrabold uppercase tracking-widest mb-4 shadow-xs">
+                <span>Sesión Autorizada · {userSession.role === 'admin' ? 'Modo Administración' : 'Modo Operador'}</span>
+              </div>
+              <h1
+                style={{ color: welcomeOv?.textColor || (isHubPageDark ? '#F5F2EC' : '#18231C') }}
+                className="text-2xl sm:text-4xl font-extrabold uppercase tracking-wide"
+              >
+                {welcomeTitle}
+              </h1>
+              <p
+                style={{ color: welcomeOv?.textColor || (isHubPageDark ? '#DCD4C9' : '#6F6860') }}
+                className="text-sm sm:text-base max-w-xl mx-auto mt-2"
+              >
+                {welcomeSubtitle || st?.hubSubtitle || (
+                  <>
+                    Bienvenido/a,{' '}
+                    <strong style={{ color: isHubPageDark ? '#FDB813' : '#18231C' }}>
+                      {operatorName}
+                    </strong>
+                    . Seleccioná el área a la que deseás ingresar:
+                  </>
+                )}
+              </p>
+            </>
+          )}
+        </EditableZone>
 
           {/* Selector de Colaborador Individual Activo solo en cuentas de sucursal */}
           {isBranchPC && (
@@ -858,7 +962,6 @@ export const HubView: React.FC<HubViewProps> = ({
               )}
             </div>
           )}
-        </div>
 
         {/* Notificación Banner de Retiros de Efectivo Entregados esperando tu confirmación */}
         {myPendingWithdrawals.length > 0 && (
@@ -963,33 +1066,101 @@ export const HubView: React.FC<HubViewProps> = ({
           </div>
         )}
 
-        {/* Dynamic Action Cards (Ordered Alphabetically or by Custom Order) */}
+        {/* Dynamic Action Cards (Live Reorderable & Click-to-Edit in Visual Editor) */}
         <div className={`grid ${gridColsClass}`}>
-          {orderedCards.map((card) => {
+          {liveOrderedCards.map((card, cardIndex) => {
+            const cardOv = getElementOverride(`hub.card.${card.id}`);
+            if (cardOv?.hidden && !isEditMode) return null;
+
             const customColors = card.customCardColors || theme?.hubCardBtnColors?.[card.id];
             const cardDef = HUB_CARD_DEFAULTS_MAP[card.id];
-            const btnBg = customColors?.bg || theme?.hubButtonBg || card.defaultBtnBg;
+            const btnBg = cardOv?.accentColor || customColors?.bg || theme?.hubButtonBg || card.defaultBtnBg;
             const btnText = customColors?.text || theme?.hubButtonTextColor || card.defaultBtnText;
             const arrowColor = customColors?.text || theme?.hubButtonTextColor || card.defaultArrowColor;
-            const cardBg = customColors?.cardBg || theme?.hubCardBgColor || '#FFFFFF';
-            const cardBorder = customColors?.border || theme?.hubBorderColor || '#DCD4C9';
+            const cardBg = cardOv?.bgColor || customColors?.cardBg || theme?.hubCardBgColor || '#FFFFFF';
+            const cardBorder = cardOv?.borderColor || customColors?.border || theme?.hubBorderColor || '#DCD4C9';
             const isCardDark = isColorDark(cardBg);
-            const titleColor = theme?.hubCardTextColor || (isCardDark ? '#F5F2EC' : '#18231C');
-            const descColor = theme?.hubCardDescColor || theme?.hubSecondaryTextColor || (isCardDark ? '#DCD4C9' : '#6F6860');
+            const titleColor = cardOv?.textColor || theme?.hubCardTextColor || (isCardDark ? '#F5F2EC' : '#18231C');
+            const descColor = cardOv?.textColor || theme?.hubCardDescColor || theme?.hubSecondaryTextColor || (isCardDark ? '#DCD4C9' : '#6F6860');
             const btnHoverBg = theme?.hubButtonHoverBg || btnBg;
             const iconBg = customColors?.iconBg || cardDef?.defaultIconBg || '#FAF8F5';
-            const iconColor = customColors?.iconColor || cardDef?.defaultIconColor || (card.id === 'catalog' ? accent : '#18231C');
+            const iconColor = cardOv?.accentColor || customColors?.iconColor || cardDef?.defaultIconColor || (card.id === 'catalog' ? accent : '#18231C');
             const iconBorder = cardDef?.defaultIconBorder || '#DCD4C9';
+            const resolvedTitle = cardOv?.label?.trim() || card.title;
+            const resolvedDesc = cardOv?.subtitle?.trim() || card.description;
 
+            const cardZoneId = `hub.card.${card.id}`;
             return (
               <div
                 key={card.id}
+                draggable={isEditMode}
+                onDragStart={() => isEditMode && setDraggedCardId(cardZoneId)}
+                onDragOver={(e) => {
+                  if (isEditMode) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  if (!isEditMode || !draggedCardId) return;
+                  e.preventDefault();
+                  reorderBlockByDrag('hub.cards', defaultHubCardIds, draggedCardId, cardZoneId);
+                  setDraggedCardId(null);
+                }}
+                onDragEnd={() => setDraggedCardId(null)}
+                onClick={(e) => {
+                  if (isEditMode) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    selectElement({
+                      id: cardZoneId,
+                      label: `Tarjeta ${card.title}`,
+                      containerId: 'hub.cards',
+                      defaultOrder: defaultHubCardIds,
+                      defaultLabel: card.title,
+                      defaultSubtitle: card.description,
+                    });
+                  }
+                }}
                 style={{
                   backgroundColor: cardBg,
                   borderColor: cardBorder,
                 }}
-                className={`rounded-xs border-2 ${card.hoverBorderClass} shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative`}
+                className={`rounded-xs border-2 ${card.hoverBorderClass} shadow-sm hover:shadow-xl transition-all duration-200 flex flex-col p-6 text-center group relative ${
+                  isEditMode ? 'cursor-pointer ring-1 ring-[#FDB813]/70 hover:ring-2 hover:ring-[#FDB813]' : ''
+                } ${cardOv?.hidden ? 'opacity-45 grayscale' : ''}`}
               >
+                {isEditMode && (
+                  <div className="flex items-center justify-between gap-1 mb-3 px-2 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold">
+                    <span className="flex items-center gap-1 cursor-grab truncate">
+                      <GripVertical className="w-3 h-3 text-[#FDB813] shrink-0" />
+                      <span className="truncate">{cardOv?.hidden ? 'Oculta' : 'Arrastrar / Clic'}</span>
+                    </span>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={cardIndex === 0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveBlock('hub.cards', defaultHubCardIds, cardZoneId, 'up');
+                        }}
+                        title="Mover antes"
+                        className="p-0.5 hover:bg-white/20 rounded-xs disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cardIndex === liveOrderedCards.length - 1}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          moveBlock('hub.cards', defaultHubCardIds, cardZoneId, 'down');
+                        }}
+                        title="Mover después"
+                        className="p-0.5 hover:bg-white/20 rounded-xs disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div
                   style={{
                     backgroundColor: iconBg,
@@ -1000,7 +1171,7 @@ export const HubView: React.FC<HubViewProps> = ({
                 >
                   {card.iconEl}
                   {typeof card.badgeCount === 'number' && card.badgeCount > 0 && (
-                    <span className="absolute -top-2 -right-2 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider shadow-md border-2 border-white tabular-nums">
+                    <span className="absolute -top-2 -right-2 px-2 py-0.5 rounded-xs bg-red-600 text-white text-[10px] font-black uppercase tracking-wider shadow-md border-2 border-white tabular-nums">
                       {card.badgeCount}
                     </span>
                   )}
@@ -1009,20 +1180,23 @@ export const HubView: React.FC<HubViewProps> = ({
                   style={{ color: titleColor }}
                   className="text-lg font-black uppercase tracking-wider mb-2"
                 >
-                  {card.title}
+                  {resolvedTitle}
                 </h2>
                 <p
                   style={{ color: descColor }}
                   className="text-xs leading-relaxed mb-6 flex-1"
                 >
-                  {card.description}
+                  {resolvedDesc}
                 </p>
                 {card.externalHref ? (
                   <a
                     id={card.btnId}
-                    href={card.externalHref}
+                    href={isEditMode ? undefined : card.externalHref}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (isEditMode) e.preventDefault();
+                    }}
                     style={
                       {
                         backgroundColor: btnBg,
@@ -1043,7 +1217,9 @@ export const HubView: React.FC<HubViewProps> = ({
                   <button
                     type="button"
                     id={card.btnId}
-                    onClick={card.onClick}
+                    onClick={() => {
+                      if (!isEditMode) card.onClick();
+                    }}
                     style={
                       {
                         backgroundColor: btnBg,

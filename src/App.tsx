@@ -68,6 +68,8 @@ import { Footer } from './components/Footer';
 import { BranchOperatorAuthModal } from './components/BranchOperatorAuthModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { setActivePcOperator } from './utils/staffHelpers';
+import { VisualEditorProvider } from './components/shared/VisualEditorContext';
+import { GlobalQuickTaskModal } from './components/shared/GlobalQuickTaskModal';
 import { isColorDark, applyThemeToDocument } from './context/ThemeContext';
 import { HorseshoeLoader, persistHorseshoeVariantLocal } from './components/HorseshoeLoader';
 import type { AdminTabKey } from './components/AdminPanel';
@@ -1406,6 +1408,11 @@ export default function App() {
       setIsCartOpen(false);
       setViewMode('landing');
     }}>
+    <VisualEditorProvider
+      theme={theme}
+      onUpdateTheme={handleUpdateTheme}
+      userSession={userSession}
+    >
     <div className="min-h-screen flex flex-col bg-[#F5F2EC] text-[#22201D] font-sans antialiased selection:bg-[#FDB813] selection:text-black">
       
       {/* Top Header shown on Landing, Catalog and Product Detail */}
@@ -1866,10 +1873,21 @@ export default function App() {
       {/* Branch Collaborator Password Verification & 2-min Idle Lock */}
       <BranchOperatorAuthModal userSession={userSession} />
 
+      {/* Global Quick Task Modal accessible from any internal module sidebar */}
+      <GlobalQuickTaskModal
+        userSession={userSession}
+        branches={branches}
+        onGoToTasks={() => {
+          setCrmActiveTab('tasks');
+          setViewMode('crm');
+        }}
+      />
+
       {/* Aviso de conectividad sin conexión (PWA) */}
       <OfflineIndicator />
 
     </div>
+    </VisualEditorProvider>
     </AppErrorBoundary>
   );
 }

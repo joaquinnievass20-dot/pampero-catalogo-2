@@ -889,6 +889,22 @@ export interface ThemeConfig {
   screenTexts?: SiteTextsConfig;
   loaderHorseshoeVariant?: HorseshoeLoaderVariant;
   enableUiEffects?: boolean;
+
+  // 18. Editor Visual en Vivo (Colores por elemento, textos, orden de bloques/menús y visibilidad)
+  uiElementOverrides?: Record<string, UIElementOverride>;
+  layoutBlockOrder?: Record<string, string[]>;
+  navItemOrder?: Record<string, string[]>;
+  hiddenNavItems?: Record<string, string[]>;
+}
+
+export interface UIElementOverride {
+  bgColor?: string;
+  textColor?: string;
+  borderColor?: string;
+  accentColor?: string;
+  label?: string;
+  subtitle?: string;
+  hidden?: boolean;
 }
 
 export type HorseshoeLoaderVariant = 'geometric' | 'classic_solid' | 'fine_double' | 'ring_modern';

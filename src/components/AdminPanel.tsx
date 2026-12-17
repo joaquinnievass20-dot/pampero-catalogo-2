@@ -124,6 +124,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-react';
+import { QuickTaskSidebarButton, useVisualEditor } from './shared/VisualEditorContext';
+import { InternalHeaderActions } from './shared/InternalHeaderActions';
 
 export type AdminTabKey = 
   | 'promos' 
@@ -208,6 +210,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 }) => {
   const isEmployee = userSession?.role === 'employee';
   const [liveEmployeesTick, setLiveEmployeesTick] = useState(0);
+  const { getElementOverride, isEditMode, selectElement } = useVisualEditor();
+  const adminSidebarOv = getElementOverride('admin.sidebar');
+  const adminHeaderOv = getElementOverride('admin.header');
 
   useEffect(() => {
     if (!isEmployee) return;
@@ -1044,17 +1049,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {/* SIDEBAR DASHBOARD NAVIGATION */}
       <aside
-        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        style={{
+          backgroundColor: adminSidebarOv?.bgColor || sidebarBg,
+          color: adminSidebarOv?.textColor || sidebarText,
+          ...(adminSidebarOv?.borderColor ? { borderColor: adminSidebarOv.borderColor } : {}),
+        }}
         className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col h-full transition-all duration-200 ease-in-out shrink-0 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
         } ${
           isDesktopSidebarCollapsed
             ? 'md:w-0 md:overflow-hidden md:border-r-0'
             : 'md:w-72 border-r border-black/30'
-        }`}
+        } ${isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''}`}
       >
         {/* Sidebar Brand Header */}
-        <div className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2`}>
+        <div
+          onClick={() => {
+            if (isEditMode) {
+              selectElement({
+                id: 'admin.sidebar',
+                label: 'Barra Lateral Panel',
+                defaultLabel: st?.adminPanelTitle || 'Panel de Control',
+              });
+            }
+          }}
+          className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
+            isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <PamperoLogo 
               customUrl={theme.customLogoUrl || theme.logoUrl}
@@ -1062,27 +1084,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               size="sm"
               onDarkBackground={isSidebarDark}
               variant={isSidebarDark ? 'light' : 'dark'}
-              navBgColor={sidebarBg}
+              navBgColor={adminSidebarOv?.bgColor || sidebarBg}
             />
             <div className="min-w-0 flex-1">
               <h2
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wide whitespace-normal leading-tight"
               >
-                {st?.adminPanelTitle || 'Panel de Control'}
+                {adminSidebarOv?.label || st?.adminPanelTitle || 'Panel de Control'}
               </h2>
               <span
-                style={{ color: sidebarText }}
+                style={{ color: adminSidebarOv?.textColor || sidebarText }}
                 className="text-[10px] opacity-80 block font-mono leading-tight mt-0.5"
               >
-                {st?.adminPanelSubtitle || 'Gran Mendoza · v2.5.0'}
+                {adminSidebarOv?.subtitle || st?.adminPanelSubtitle || 'Gran Mendoza · v2.5.0'}
               </span>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setIsDesktopSidebarCollapsed(true)}
-            style={{ color: sidebarText }}
+            style={{ color: adminSidebarOv?.textColor || sidebarText }}
             className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
             title="Ocultar barra lateral"
           >
@@ -1091,12 +1113,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <button
             type="button"
             onClick={() => setIsMobileSidebarOpen(false)}
-            style={{ color: sidebarText }}
+            style={{ color: adminSidebarOv?.textColor || sidebarText }}
             className="md:hidden p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Botón rápido global para crear tarea sin salir del Panel */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Administración" />
 
         {/* Sidebar Grouped Nav Categories */}
         <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4 scrollbar-thin">
@@ -1190,8 +1215,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         
         {/* Top Header Navigation Bar */}
         <header
-          style={{ borderColor: panelBorder }}
-          className="bg-white border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10"
+          style={{
+            backgroundColor: adminHeaderOv?.bgColor || '#FFFFFF',
+            color: adminHeaderOv?.textColor || panelText,
+            borderColor: adminHeaderOv?.borderColor || panelBorder,
+          }}
+          onClick={(e) => {
+            if (isEditMode && e.target === e.currentTarget) {
+              selectElement({
+                id: 'admin.header',
+                label: 'Barra Superior Panel',
+                defaultLabel: activeTabInfo.tab,
+              });
+            }
+          }}
+          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10 ${
+            isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+          }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -1204,25 +1244,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="Administración" />
+              </div>
             )}
 
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6F6860] uppercase font-bold tracking-wider">
+              <div className="flex items-center gap-1.5 text-[11px] opacity-70 uppercase font-bold tracking-wider">
                 <span>{activeTabInfo.category}</span>
                 <ChevronRight className="w-3 h-3 text-[#A69E94]" />
                 <span style={{ color: panelAccent }}>{activeTabInfo.tab}</span>
               </div>
               <h1
-                style={{ color: panelText }}
+                style={{ color: adminHeaderOv?.textColor || panelText }}
                 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none"
               >
                 <ActiveIcon className="w-5 h-5" style={{ color: panelAccent }} />
@@ -1236,45 +1279,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <CustomActionButtonsBar
-              buttons={theme.adminCustomButtons}
-              fallbackWhatsapp={theme.whatsappNumber}
-              compact
-            />
-
-            <button
-              id="btn-return-hub-admin"
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Volver al menú principal"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{st?.adminPanelBackBtnText || 'Volver al Menú'}</span>
-            </button>
-
-            <button
-              id="btn-global-save-admin"
-              type="button"
-              onClick={handleGlobalSave}
-              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-              title="Guardar todos los cambios"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>Guardar</span>
-            </button>
-
-            <button
-              id="btn-close-admin-panel"
-              type="button"
-              onClick={onClose}
-              className="p-1.5 text-[#6F6860] hover:text-[#18231C] hover:bg-[#FAF8F5] rounded-xs transition-colors cursor-pointer"
-              title="Cerrar panel"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+          <InternalHeaderActions
+            moduleLabel="Administración"
+            onBackToHub={onClose}
+            backLabel={st?.adminPanelBackBtnText || 'Volver al Menú'}
+            rightSlot={
+              <>
+                <CustomActionButtonsBar
+                  buttons={theme.adminCustomButtons}
+                  fallbackWhatsapp={theme.whatsappNumber}
+                  compact
+                />
+                <button
+                  id="btn-global-save-admin"
+                  type="button"
+                  onClick={handleGlobalSave}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                  title="Guardar todos los cambios"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Guardar</span>
+                </button>
+              </>
+            }
+          />
         </header>
 
         {/* Tab Content Body */}

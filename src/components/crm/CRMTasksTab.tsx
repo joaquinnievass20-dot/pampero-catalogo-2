@@ -107,7 +107,9 @@ import {
   UserCheck,
   Users,
   X,
+  ChevronDown,
 } from 'lucide-react';
+import { EditableZone } from '../shared/VisualEditorContext';
 
 interface CRMTasksTabProps {
   userSession: UserSession | null;
@@ -122,6 +124,8 @@ interface CRMTasksTabProps {
   crmScope: 'all' | 'branch_only' | 'own_only';
   isHeadquartersUser?: boolean;
   theme?: ThemeConfig;
+  externalSubTab?: 'active' | 'history';
+  onExternalSubTabChange?: (next: 'active' | 'history') => void;
 }
 
 const IMPORTANCE_META: Record<
@@ -361,6 +365,8 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   crmScope,
   isHeadquartersUser = false,
   theme,
+  externalSubTab,
+  onExternalSubTabChange,
 }) => {
   const {
     branches: configuredBranches,
@@ -567,7 +573,42 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [evidencePhotos, setEvidencePhotos] = useState<CRMTaskEvidencePhoto[]>([]);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
-  const [taskSubTab, setTaskSubTab] = useState<'active' | 'history'>('active');
+  const [taskSubTabState, setTaskSubTabState] = useState<'active' | 'history'>(
+    externalSubTab || 'active'
+  );
+  const [assigneeMenuOpen, setAssigneeMenuOpen] = useState(false);
+  const [assigneeMenuSearch, setAssigneeMenuSearch] = useState('');
+  const assigneeMenuRef = React.useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (externalSubTab && externalSubTab !== taskSubTabState) {
+      setTaskSubTabState(externalSubTab);
+    }
+  }, [externalSubTab]);
+
+  useEffect(() => {
+    if (!assigneeMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (assigneeMenuRef.current && !assigneeMenuRef.current.contains(e.target as Node)) {
+        setAssigneeMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAssigneeMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [assigneeMenuOpen]);
+
+  const taskSubTab = taskSubTabState;
+  const setTaskSubTab = (next: 'active' | 'history') => {
+    setTaskSubTabState(next);
+    if (onExternalSubTabChange) onExternalSubTabChange(next);
+  };
   const [historyNotice, setHistoryNotice] = useState<string | null>(null);
   const showHistoryNotice = (msg: string) => {
     setHistoryNotice(msg);
@@ -1749,70 +1790,223 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           <span>{permissionNotice}</span>
         </div>
       )}
-      {/* Top Banner */}
-      <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider flex items-center gap-2">
-              <CheckSquare className="w-4 h-4 text-[#18231C]" />
-              {theme?.siteTexts?.crmTasksTitle || 'Tareas del Equipo'}
-            </h3>
-            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-xs bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9]">
-              {hasControlPermission ? 'Controlador / Encargado' : 'Vista Usuario'}
-            </span>
-          </div>
-          <p className="text-xs text-[#6F6860] mt-0.5">
-            {theme?.siteTexts?.crmTasksSubtitle ||
-              'Usá tareas preestablecidas o creá nuevas, asigná etiquetas y varios responsables, programá activaciones por fecha o mes, y respaldá con historial permanente y fotos.'}
-          </p>
-        </div>
+      {/* Barra Ejecutiva Unificada (Tablero/Historial · KPIs en línea · Filtro Responsable desplegable · Nueva Tarea) */}
+      <EditableZone
+        id="crm.tasks.commandBar"
+        label="Barra de Comando de Tareas"
+        defaultLabel={theme?.siteTexts?.crmTasksTitle || 'Tareas del Equipo'}
+        className="bg-white border border-[#DCD4C9] rounded-xs px-3.5 py-2.5 shadow-2xs space-y-2.5"
+      >
+        {({ label: resolvedTasksTitle }) => (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Izquierda: Selector Tablero / Historial + Título limpio */}
+              <div className="flex items-center gap-3 flex-wrap min-w-0">
+                <div className="inline-flex items-center p-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                  <button
+                    type="button"
+                    data-testid="tasks-subtab-active"
+                    onClick={() => setTaskSubTab('active')}
+                    className={`px-2.5 py-1 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      taskSubTab === 'active'
+                        ? 'bg-[#18231C] text-[#FDB813]'
+                        : 'text-[#5C534A] hover:text-[#18231C]'
+                    }`}
+                  >
+                    <LayoutDashboard className="w-3.5 h-3.5" />
+                    <span className="tabular-nums">Tablero ({activeFilteredTasks.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="tasks-subtab-history"
+                    onClick={() => setTaskSubTab('history')}
+                    className={`px-2.5 py-1 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      taskSubTab === 'history'
+                        ? 'bg-[#18231C] text-[#FDB813]'
+                        : 'text-[#5C534A] hover:text-[#18231C]'
+                    }`}
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span className="tabular-nums">Historial ({historyFilteredTasks.length})</span>
+                  </button>
+                </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => openNewModal()}
-            className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{theme?.siteTexts?.crmNewTaskBtnText || 'Nueva Tarea'}</span>
-          </button>
-        </div>
-      </div>
+                {/* KPIs compactos en línea (clicable para filtrar Programadas o Vencidas sin cajas extra) */}
+                {hasControlPermission && (
+                  <div className="flex items-center gap-2 text-xs text-[#5C534A] flex-wrap tabular-nums">
+                    <span>
+                      <strong className="text-[#18231C]">{managerOverview.total}</strong> activas
+                    </span>
+                    <span aria-hidden="true" className="opacity-40">·</span>
+                    <span>
+                      <strong className="text-emerald-700">{managerOverview.completed}</strong> ok
+                    </span>
+                    <span aria-hidden="true" className="opacity-40">·</span>
+                    <span>
+                      Avance <strong className="text-[#18231C]">{managerOverview.avgProgress}%</strong>
+                    </span>
+                    {scheduledFutureCount > 0 && (
+                      <>
+                        <span aria-hidden="true" className="opacity-40">·</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setScheduleViewFilter(
+                              scheduleViewFilter === 'scheduled' ? 'active' : 'scheduled'
+                            )
+                          }
+                          className={`font-bold hover:underline cursor-pointer ${
+                            scheduleViewFilter === 'scheduled'
+                              ? 'text-[#18231C] underline'
+                              : 'text-[#5C534A]'
+                          }`}
+                        >
+                          Programadas: {scheduledFutureCount}
+                        </button>
+                      </>
+                    )}
+                    {managerOverview.overdueCount > 0 && (
+                      <>
+                        <span aria-hidden="true" className="opacity-40">·</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDelayFilter(delayFilter === 'overdue' ? 'all' : 'overdue')
+                          }
+                          className={`font-black hover:underline cursor-pointer ${
+                            delayFilter === 'overdue'
+                              ? 'text-rose-800 underline'
+                              : 'text-rose-700'
+                          }`}
+                          title="Filtrar tareas vencidas"
+                        >
+                          Vencidas: {managerOverview.overdueCount}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {!hasControlPermission && (
+                  <span className="text-xs font-bold text-[#5C534A]">{resolvedTasksTitle}</span>
+                )}
+              </div>
 
-      {/* Sub-Tabs: Tablero Activo vs Historial de Tareas */}
-      <div className="bg-white border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            data-testid="tasks-subtab-active"
-            onClick={() => setTaskSubTab('active')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-              taskSubTab === 'active'
-                ? 'bg-[#18231C] text-[#FDB813]'
-                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
-            }`}
-          >
-            <LayoutDashboard className="w-3.5 h-3.5" />
-            <span>Tablero Activo ({activeFilteredTasks.length})</span>
-          </button>
-          <button
-            type="button"
-            data-testid="tasks-subtab-history"
-            onClick={() => setTaskSubTab('history')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-              taskSubTab === 'history'
-                ? 'bg-[#18231C] text-[#FDB813]'
-                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
-            }`}
-          >
-            <Archive className="w-3.5 h-3.5" />
-            <span>Historial Tareas ({historyFilteredTasks.length})</span>
-          </button>
-        </div>
-        <span className="text-[11px] text-[#6F6860]">
-          Cuando una tarea está OK pasa al historial organizada en carpetas por local y etiquetas.
-        </span>
-      </div>
+              {/* Derecha: Desplegable Inteligente de Responsable + 1 Acción Principal */}
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                {hasControlPermission && managerOverview.byUser.length > 0 && (
+                  <div className="relative" ref={assigneeMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setAssigneeMenuOpen((v) => !v)}
+                      aria-expanded={assigneeMenuOpen}
+                      className={`px-2.5 py-1.5 rounded-xs text-xs font-bold border flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                        assigneeFilter !== 'todos'
+                          ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                          : 'bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border-[#DCD4C9]'
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5 shrink-0" />
+                      <span className="max-w-[160px] truncate">
+                        {assigneeFilter === 'todos'
+                          ? `Responsable: Todos (${managerOverview.total})`
+                          : assigneeFilter}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                          assigneeMenuOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {assigneeMenuOpen && (
+                      <div className="absolute right-0 mt-1.5 w-72 bg-white border border-[#18231C] rounded-xs shadow-xl z-[110] overflow-hidden">
+                        <div className="p-2 border-b border-[#ECE5DC] bg-[#FAF8F5]">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-[#78716C] absolute left-2 top-2" />
+                            <input
+                              type="text"
+                              value={assigneeMenuSearch}
+                              onChange={(e) => setAssigneeMenuSearch(e.target.value)}
+                              placeholder="Buscar responsable..."
+                              className="w-full pl-7 pr-2 py-1 text-xs bg-white border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                            />
+                          </div>
+                        </div>
+                        <div className="max-h-64 overflow-y-auto divide-y divide-[#F3EFE8] text-xs">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAssigneeFilter('todos');
+                              setAssigneeMenuOpen(false);
+                              setAssigneeMenuSearch('');
+                            }}
+                            className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-[#FAF8F5] cursor-pointer ${
+                              assigneeFilter === 'todos'
+                                ? 'bg-[#18231C] text-[#FDB813] font-black'
+                                : 'text-[#18231C] font-bold'
+                            }`}
+                          >
+                            <span>Todos los responsables</span>
+                            <span className="font-mono text-[11px] tabular-nums">
+                              {managerOverview.total}
+                            </span>
+                          </button>
+
+                          {managerOverview.byUser
+                            .filter((u) =>
+                              u.name.toLowerCase().includes(assigneeMenuSearch.trim().toLowerCase())
+                            )
+                            .map((u) => {
+                              const isSelected =
+                                assigneeFilter.toLowerCase() === u.name.toLowerCase();
+                              return (
+                                <button
+                                  key={u.name}
+                                  type="button"
+                                  onClick={() => {
+                                    setAssigneeFilter(isSelected ? 'todos' : u.name);
+                                    setAssigneeMenuOpen(false);
+                                    setAssigneeMenuSearch('');
+                                  }}
+                                  className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-[#FAF8F5] cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#18231C] text-white'
+                                      : 'text-[#18231C]'
+                                  }`}
+                                >
+                                  <span className="font-bold truncate">{u.name}</span>
+                                  <span className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] tabular-nums">
+                                    <span className={isSelected ? 'text-[#FDB813]' : 'text-[#6F6860]'}>
+                                      {u.completed}/{u.total} · {u.avgProgress}%
+                                    </span>
+                                    {u.overdue > 0 && (
+                                      <span className="px-1 py-0.5 bg-rose-600 text-white font-black rounded-xs text-[9px]">
+                                        {u.overdue}v
+                                      </span>
+                                    )}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => openNewModal()}
+                  className="px-3.5 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{theme?.siteTexts?.crmNewTaskBtnText || 'Nueva Tarea'}</span>
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </EditableZone>
 
       {historyNotice && (
         <div className="bg-emerald-50 border border-emerald-300 text-emerald-950 px-3.5 py-2 rounded-xs text-xs font-bold flex items-center justify-between gap-2">
@@ -1827,101 +2021,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
           >
             <X className="w-3.5 h-3.5" />
           </button>
-        </div>
-      )}
-
-      {/* Panel de Control y Supervisión */}
-      {hasControlPermission && (
-        <div className="bg-white p-3.5 rounded-sm border border-[#DCD4C9] shadow-2xs space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 bg-[#18231C] text-[#FDB813] rounded-xs">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-[#18231C]">
-                  Panel de Control de Tareas · Avances y Respaldo Fotográfico
-                </h4>
-                <p className="text-[11px] text-[#6F6860]">
-                  Tenés permiso para ajustar plazos, definir metas de avance y adjuntar fotos de respaldo al verificar tareas.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap text-xs">
-              <span className="px-2.5 py-1 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] font-bold text-[#18231C] tabular-nums">
-                Activas: {managerOverview.total}
-              </span>
-              <span className="px-2.5 py-1 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] font-bold text-emerald-700 tabular-nums">
-                Completadas: {managerOverview.completed}
-              </span>
-              <span className="px-2.5 py-1 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] font-bold text-[#18231C] flex items-center gap-1 tabular-nums">
-                <TrendingUp className="w-3.5 h-3.5 text-[#18231C]" />
-                Avance: {managerOverview.avgProgress}%
-              </span>
-              {scheduledFutureCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setScheduleViewFilter(scheduleViewFilter === 'scheduled' ? 'active' : 'scheduled')}
-                  className="px-2.5 py-1 rounded-xs bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] font-bold text-[#18231C] flex items-center gap-1 cursor-pointer tabular-nums"
-                >
-                  <CalendarClock className="w-3.5 h-3.5" />
-                  Programadas: {scheduledFutureCount}
-                </button>
-              )}
-              {managerOverview.overdueCount > 0 && (
-                <span className="px-2.5 py-1 rounded-xs bg-rose-50 border border-rose-200 text-rose-800 font-bold flex items-center gap-1 tabular-nums">
-                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                  Vencidas: {managerOverview.overdueCount}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {managerOverview.byUser.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-[#ECE5DC]">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#6F6860] flex items-center gap-1 shrink-0">
-                <Users className="w-3.5 h-3.5 text-[#B9522F]" />
-                Por Responsable:
-              </span>
-              <button
-                type="button"
-                onClick={() => setAssigneeFilter('todos')}
-                className={`px-2.5 py-1 rounded-xs text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
-                  assigneeFilter === 'todos'
-                    ? 'bg-[#18231C] text-white border-[#18231C]'
-                    : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
-                }`}
-              >
-                Todos ({managerOverview.total})
-              </button>
-              {managerOverview.byUser.map((u) => {
-                const isSelected = assigneeFilter.toLowerCase() === u.name.toLowerCase();
-                return (
-                  <button
-                    key={u.name}
-                    type="button"
-                    onClick={() => setAssigneeFilter(isSelected ? 'todos' : u.name)}
-                    className={`px-2.5 py-1 rounded-xs text-[11px] border shrink-0 cursor-pointer transition-all flex items-center gap-2 ${
-                      isSelected
-                        ? 'bg-[#18231C] text-white border-[#18231C]'
-                        : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:border-[#B9522F]'
-                    }`}
-                  >
-                    <span className="font-bold">{u.name}</span>
-                    <span className={`text-[10px] font-mono ${isSelected ? 'text-[#FDB813]' : 'text-[#6F6860]'}`}>
-                      {u.completed}/{u.total} · {u.avgProgress}%
-                    </span>
-                    {u.overdue > 0 && (
-                      <span className="px-1 py-0.2 rounded-xs bg-red-600 text-white text-[9px] font-black">
-                        {u.overdue} venc.
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
       )}
 

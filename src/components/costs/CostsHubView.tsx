@@ -130,6 +130,8 @@ import {
   PanelLeftOpen,
   BarChart2,
 } from 'lucide-react';
+import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
+import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 
 interface CostsHubViewProps {
   userSession: UserSession;
@@ -223,6 +225,9 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
   const { suppliers: directorySuppliers } = useUnifiedDirectory();
+  const { getElementOverride, isEditMode, selectElement } = useVisualEditor();
+  const costsSidebarOv = getElementOverride('costs.sidebar');
+  const costsHeaderOv = getElementOverride('costs.header');
 
   const [expenses, setExpenses] = useState<CRMExpense[]>([]);
   const [sales, setSales] = useState<CRMSale[]>([]);
@@ -1569,17 +1574,34 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
       {/* SIDEBAR NAVIGATION (Unified & Collapsible) */}
       <aside
-        style={{ backgroundColor: sidebarBg, color: sidebarText }}
+        style={{
+          backgroundColor: costsSidebarOv?.bgColor || sidebarBg,
+          color: costsSidebarOv?.textColor || sidebarText,
+          ...(costsSidebarOv?.borderColor ? { borderColor: costsSidebarOv.borderColor } : {}),
+        }}
         className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col h-full transition-all duration-200 ease-in-out shrink-0 ${
           isMobileSidebarOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
         } ${
           isDesktopSidebarCollapsed
             ? 'md:w-0 md:overflow-hidden md:border-r-0'
             : 'md:w-72 border-r border-black/30'
-        }`}
+        } ${isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''}`}
       >
         {/* Sidebar Brand Header */}
-        <div className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2`}>
+        <div
+          onClick={() => {
+            if (isEditMode) {
+              selectElement({
+                id: 'costs.sidebar',
+                label: 'Barra Lateral Costos',
+                defaultLabel: st?.costsTitle || 'Costos & Finanzas',
+              });
+            }
+          }}
+          className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
+            isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
@@ -1587,27 +1609,27 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
               size="sm"
               onDarkBackground={isSidebarDark}
               variant={isSidebarDark ? 'light' : 'dark'}
-              navBgColor={sidebarBg}
+              navBgColor={costsSidebarOv?.bgColor || sidebarBg}
             />
             <div className="min-w-0 flex-1">
               <h2
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[13px] uppercase tracking-wide whitespace-normal leading-tight"
               >
-                {st?.costsTitle || 'Costos & Finanzas'}
+                {costsSidebarOv?.label || st?.costsTitle || 'Costos & Finanzas'}
               </h2>
               <span
-                style={{ color: sidebarText }}
+                style={{ color: costsSidebarOv?.textColor || sidebarText }}
                 className="text-[10px] opacity-80 block whitespace-normal leading-tight mt-0.5"
               >
-                {st?.costsSubtitle || 'Gran Mendoza · Tesorería'}
+                {costsSidebarOv?.subtitle || st?.costsSubtitle || 'Gran Mendoza · Tesorería'}
               </span>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setIsDesktopSidebarCollapsed(true)}
-            style={{ color: sidebarText }}
+            style={{ color: costsSidebarOv?.textColor || sidebarText }}
             className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
             title="Ocultar barra lateral"
           >
@@ -1616,12 +1638,15 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           <button
             type="button"
             onClick={() => setIsMobileSidebarOpen(false)}
-            style={{ color: sidebarText }}
+            style={{ color: costsSidebarOv?.textColor || sidebarText }}
             className="md:hidden p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Botón rápido global para crear tarea sin salir de Costos */}
+        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Costos" />
 
         {/* Grouped Navigation */}
         <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-thin">
@@ -1759,14 +1784,29 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       >
         {/* Top White Workspace Bar */}
         <header
-          style={{ backgroundColor: costsHeaderBg, borderColor: costsCardBorder, color: costsHeaderText }}
-          className="border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+          style={{
+            backgroundColor: costsHeaderOv?.bgColor || costsHeaderBg,
+            borderColor: costsHeaderOv?.borderColor || costsCardBorder,
+            color: costsHeaderOv?.textColor || costsHeaderText,
+          }}
+          onClick={(e) => {
+            if (isEditMode && e.target === e.currentTarget) {
+              selectElement({
+                id: 'costs.header',
+                label: 'Barra Superior Costos',
+                defaultLabel: activeTabMeta.label,
+              });
+            }
+          }}
+          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+            isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
+          }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              style={{ color: costsHeaderText }}
+              style={{ color: costsHeaderOv?.textColor || costsHeaderText }}
               className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
@@ -1774,25 +1814,28 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setIsDesktopSidebarCollapsed(false)}
-                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
-                title="Mostrar barra lateral"
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                <span>Menú</span>
-              </button>
+              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopSidebarCollapsed(false)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
+                  title="Mostrar barra lateral"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                  <span>Menú</span>
+                </button>
+                <QuickTaskSidebarButton variant="icon" moduleLabel="Costos" />
+              </div>
             )}
 
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] opacity-75 uppercase font-bold tracking-wider">
-                <span>{st?.costsTitle || 'Costos & Finanzas'}</span>
+                <span>{costsSidebarOv?.label || st?.costsTitle || 'Costos & Finanzas'}</span>
                 <ChevronRight className="w-3 h-3 opacity-60" />
                 <span>{activeTabMeta.category}</span>
               </div>
               <h1
-                style={{ color: costsHeaderText }}
+                style={{ color: costsHeaderOv?.textColor || costsHeaderText }}
                 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
               >
                 <ActiveTabIcon className="w-5 h-5 shrink-0" />
@@ -1801,56 +1844,42 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
-            {feedbackMsg && (
-              <div className="px-3 py-1.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xs text-xs font-bold flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-                <span>{feedbackMsg}</span>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setShowNotifModal(true)}
-              className="relative px-3 py-1.5 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              title="Alertas de vencimientos de facturas y cheques"
-            >
-              <Bell className="w-3.5 h-3.5 text-[#18231C]" />
-              <span className="hidden sm:inline">Vencimientos</span>
-              {unreadAlertsCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-xs bg-rose-600 text-white text-[10px] font-mono font-bold tabular-nums leading-none">
-                  {unreadAlertsCount}
-                </span>
-              )}
-            </button>
-
-            <CustomActionButtonsBar
-              buttons={theme?.costsCustomButtons}
-              fallbackWhatsapp={theme?.whatsappNumber}
-              compact
-            />
-
-            {canOpenDashboard && onOpenDashboards && (
-              <button
-                type="button"
-                onClick={() => onOpenDashboards('costos')}
-                style={{ backgroundColor: costsBtnBg, color: costsBtnText }}
-                className="px-3 py-1.5 hover:brightness-110 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LayoutDashboard className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{st?.costsDashBridgeBtnText || 'Dashboard Costos'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] border border-[#DCD4C9] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{st?.costsBackBtnText || 'Volver al Hub'}</span>
-            </button>
-          </div>
+          <InternalHeaderActions
+            moduleLabel="Costos"
+            onBackToHub={onClose}
+            backLabel={st?.costsBackBtnText || 'Volver al Hub'}
+            onOpenNotifications={() => setShowNotifModal(true)}
+            notificationsCount={unreadAlertsCount}
+            onOpenDashboards={
+              canOpenDashboard && onOpenDashboards ? () => onOpenDashboards('costos') : undefined
+            }
+            extraMenuItems={
+              canOpenSalesModule && onOpenSales
+                ? [
+                    {
+                      label: st?.costsSalesBridgeBtnText || 'Ir a Módulo Venta',
+                      onClick: onOpenSales,
+                      icon: <Receipt className="w-3.5 h-3.5 text-amber-600" />,
+                    },
+                  ]
+                : []
+            }
+            rightSlot={
+              <>
+                {feedbackMsg && (
+                  <div className="px-2.5 py-1 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xs text-xs font-bold flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                    <span className="truncate max-w-[200px]">{feedbackMsg}</span>
+                  </div>
+                )}
+                <CustomActionButtonsBar
+                  buttons={theme?.costsCustomButtons}
+                  fallbackWhatsapp={theme?.whatsappNumber}
+                  compact
+                />
+              </>
+            }
+          />
         </header>
 
         {/* Scrollable Viewport with Permanent Vertical Scrollbar Gutter so Tabs 1-5 Never Shift */}
