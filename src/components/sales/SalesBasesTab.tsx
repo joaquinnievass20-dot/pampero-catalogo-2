@@ -2,7 +2,9 @@ import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   SalesBatchRecord,
+  SalesCuentaCorrienteRecord,
   SalesGeneralRow,
+  SalesHistorialCobroRecord,
   SalesNoVentaRecord,
   UserSession,
 } from '../../types';
@@ -12,6 +14,7 @@ import {
   deleteSalesNoVentasBulk,
   saveSalesBatch,
   saveSalesBatchesBulk,
+  saveSalesCuentaCorrienteBulk,
   saveSalesNoVenta,
   saveSalesNoVentasBulk,
 } from '../../services/firebase';
@@ -27,11 +30,14 @@ import {
 } from '../../utils/salesHelpers';
 import { parseNoVentasMatrix } from '../../utils/noVentasImport';
 import {
+  BaseGeneralImportDiagnostics,
   findLatestHistoricalSalesBatches,
   findLatestNoVentasImportBatch,
   isSalesBaseAdmin,
   parseBaseGeneralMatrix,
+  pickBestBaseGeneralSheetName,
 } from '../../utils/salesBaseMaintenance';
+import { planSyncReceivablesFromBaseGeneral } from '../../utils/cuentaCorrienteHelpers';
 import {
   applyBaseGeneralCellEdit,
   applyBaseNoVentaCellEdit,
@@ -45,6 +51,7 @@ import {
 } from '../../utils/salesBaseTableHelpers';
 import { SalesImportMode, SalesImportPreviewModal } from './SalesImportPreviewModal';
 import { SalesBaseCleanupModal, SalesBaseCleanupOption } from './SalesBaseCleanupModal';
+import { SalesBaseAuditModal, SalesBaseAuditReplacePayload } from './SalesBaseAuditModal';
 import { ExcelColumnHeader } from './ExcelColumnHeader';
 import { InlineEditableCell } from './InlineEditableCell';
 import {
@@ -55,6 +62,7 @@ import {
   FilterX,
   Pencil,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -65,6 +73,8 @@ interface SalesBasesTabProps {
   batches: SalesBatchRecord[];
   allRows: SalesGeneralRow[];
   noVentas: SalesNoVentaRecord[];
+  cuentaCorriente?: SalesCuentaCorrienteRecord[];
+  historialCobros?: SalesHistorialCobroRecord[];
   productDict: UnifiedProductDictionary;
   userSession: UserSession;
   branchDisplayNames?: string[];
@@ -76,6 +86,8 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   batches,
   allRows,
   noVentas,
+  cuentaCorriente = [],
+  historialCobros = [],
   productDict,
   userSession,
   branchDisplayNames = [],
@@ -103,12 +115,17 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     | {
         kind: 'base_general';
         fileName: string;
+        sheetName: string;
         rows: SalesGeneralRow[];
         batches: SalesBatchRecord[];
+        diagnostics: BaseGeneralImportDiagnostics;
+        defaultMode?: SalesImportMode;
       };
 
   const [pendingImport, setPendingImport] = useState<PendingImportState | null>(null);
+  const [syncCcOnImport, setSyncCcOnImport] = useState(true);
   const [isConfirmingImport, setIsConfirmingImport] = useState(false);
+  const [showAuditModal, setShowAuditModal] = useState(false);
   const [showCleanupModal, setShowCleanupModal] = useState(false);
   const [isCleaningBase, setIsCleaningBase] = useState(false);
   const [confirmDeleteBatchRowId, setConfirmDeleteBatchRowId] = useState<string | null>(null);
@@ -479,7 +496,8 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       const buf = await file.arrayBuffer();
       const isCsv = file.name.toLowerCase().endsWith('.csv');
       const wb = XLSX.read(buf, { type: 'array', cellDates: !isCsv, raw: isCsv });
-      const ws = wb.Sheets[wb.SheetNames[0]];
+      const chosenSheet = pickBestBaseGeneralSheetName(wb.SheetNames);
+      const ws = wb.Sheets[chosenSheet];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
       if (raw.length < 2) {
         setImportNotice('⚠️ El archivo seleccionado no contiene filas de datos.');
@@ -504,18 +522,26 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
           records: importedNV,
         });
       } else {
-        const { rows: importedRows, batches: parsedBatches } = parseBaseGeneralMatrix(raw, {
+        const {
+          rows: importedRows,
+          batches: parsedBatches,
+          diagnostics,
+        } = parseBaseGeneralMatrix(raw, {
           createdBy: userSession.email || 'Importación Excel',
         });
         if (importedRows.length === 0) {
           setImportNotice('⚠️ No se detectaron filas válidas para importar en Base_General.');
           return;
         }
+        setSyncCcOnImport(true);
         setPendingImport({
           kind: 'base_general',
           fileName: file.name,
+          sheetName: chosenSheet,
           rows: importedRows,
           batches: parsedBatches,
+          diagnostics,
+          defaultMode: 'append',
         });
       }
     } catch (err: any) {
@@ -558,6 +584,20 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     }
   };
 
+  const handleOpenReplaceFromAudit = (payload: SalesBaseAuditReplacePayload) => {
+    setShowAuditModal(false);
+    setSyncCcOnImport(true);
+    setPendingImport({
+      kind: 'base_general',
+      fileName: payload.fileName,
+      sheetName: payload.sheetName,
+      rows: payload.rows,
+      batches: payload.batches,
+      diagnostics: payload.diagnostics,
+      defaultMode: 'replace',
+    });
+  };
+
   const handleConfirmPendingImport = async (mode: SalesImportMode) => {
     if (!pendingImport) return;
     setIsConfirmingImport(true);
@@ -591,11 +631,36 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
             return;
           }
         }
-        await saveSalesBatchesBulk(pendingImport.batches);
+        const saveBatchesRes = await saveSalesBatchesBulk(pendingImport.batches);
+        if (saveBatchesRes && saveBatchesRes.success === false) {
+          setImportNotice(`❌ Error guardando Base_General: ${saveBatchesRes.error || 'Error desconocido'}`);
+          return;
+        }
+
+        let syncedCcCount = 0;
+        if (syncCcOnImport && pendingImport.diagnostics.receivablesInvoicesCount > 0) {
+          const ccPlan = planSyncReceivablesFromBaseGeneral({
+            allRows: pendingImport.rows,
+            cuentaCorriente,
+            historialCobros,
+          });
+          if (ccPlan.toAdd.length > 0) {
+            const ccSaveRes = await saveSalesCuentaCorrienteBulk(ccPlan.toAdd);
+            if (!ccSaveRes || ccSaveRes.success !== false) {
+              syncedCcCount = ccPlan.toAdd.length;
+            }
+          }
+        }
+
+        const ccSuffix =
+          syncedCcCount > 0
+            ? ` Se sincronizaron además ${syncedCcCount} factura(s) pendiente(s) en Cuenta_Corriente.`
+            : '';
+
         setImportNotice(
           shouldReplace
-            ? `✅ Base_General reemplazada con ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas desde "${pendingImport.fileName}".`
-            : `✅ Se importaron ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas a Base_General.`
+            ? `✅ Base_General reemplazada con ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas desde "${pendingImport.fileName}".${ccSuffix}`
+            : `✅ Se importaron ${pendingImport.rows.length.toLocaleString('es-AR')} filas históricas a Base_General.${ccSuffix}`
         );
       }
       setPendingImport(null);
@@ -611,6 +676,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     if (pendingImport.kind === 'base_no_ventas') {
       return {
         fileName: pendingImport.fileName,
+        sheetName: undefined,
         baseLabel: 'Base_No_Ventas',
         columns: ['Fecha', 'Hora', 'Local', 'Vendedor', 'Código', 'Artículo', 'Sector', 'Razón'],
         previewRows: pendingImport.records.slice(0, 6).map((nv) => [
@@ -625,28 +691,61 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         ]),
         totalCount: pendingImport.records.length,
         existingCount: noVentas.length,
+        defaultMode: 'append' as SalesImportMode,
+        diagnostics: undefined,
+        syncReceivablesOption: undefined,
         replaceWarningNote: undefined,
       };
     }
     return {
       fileName: pendingImport.fileName,
+      sheetName: pendingImport.sheetName,
       baseLabel: 'Base_General',
-      columns: ['Fecha', 'Local', 'Vendedor', 'Factura', 'Cliente', 'Código', 'Detalle', 'Total'],
-      previewRows: pendingImport.rows.slice(0, 6).map((r) => [
+      columns: [
+        'Fecha',
+        'Local',
+        'Factura',
+        'Cliente',
+        'Efectivo',
+        'Débito',
+        'Crédito',
+        'MP / Transf.',
+        'MODO',
+        'Cta. Cte.',
+        'Cheque',
+        'Total',
+      ],
+      previewRows: pendingImport.rows.slice(0, 8).map((r) => [
         r.fecha,
         formatSalesLocalDisplay(r.local, branchDisplayNames),
-        r.vendedor,
         r.factura,
         r.cliente,
-        r.codigo,
-        r.detalle,
+        r.efectivo ? formatARS(r.efectivo) : '—',
+        r.debito ? formatARS(r.debito) : '—',
+        r.credito ? formatARS(r.credito) : '—',
+        r.mercadoPago ? formatARS(r.mercadoPago) : '—',
+        r.modo ? formatARS(r.modo) : '—',
+        r.cuentaCorriente ? formatARS(r.cuentaCorriente) : '—',
+        r.cheque ? formatARS(r.cheque) : '—',
         formatARS(r.total),
       ]),
       totalCount: pendingImport.rows.length,
       existingCount: allRows.length,
-      replaceWarningNote: undefined,
+      defaultMode: pendingImport.defaultMode || ('append' as SalesImportMode),
+      diagnostics: pendingImport.diagnostics,
+      syncReceivablesOption:
+        pendingImport.diagnostics.receivablesInvoicesCount > 0
+          ? {
+              count: pendingImport.diagnostics.receivablesInvoicesCount,
+              total: pendingImport.diagnostics.receivablesTotal,
+              checked: syncCcOnImport,
+              onChange: setSyncCcOnImport,
+            }
+          : undefined,
+      replaceWarningNote:
+        'Si solo querés corregir medios de pago sin perder cierres nuevos cargados en la página, cancelá y usá el botón "Auditar / Comparar Excel".',
     };
-  }, [pendingImport, noVentas.length, allRows.length, branchDisplayNames]);
+  }, [pendingImport, noVentas.length, allRows.length, branchDisplayNames, syncCcOnImport]);
 
   const cleanupModalConfig = useMemo<{
     baseLabel: string;
@@ -954,6 +1053,15 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                 <option value="Salón">Solo Salón</option>
                 <option value="Empresa">Solo Empresa</option>
               </select>
+
+              <button
+                type="button"
+                onClick={() => setShowAuditModal(true)}
+                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-400 text-[#18231C] text-[11px] font-black uppercase rounded-xs flex items-center gap-1 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-800" />
+                <span>Auditar / Comparar Excel</span>
+              </button>
 
               <button
                 type="button"
@@ -1720,18 +1828,36 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       <SalesImportPreviewModal
         open={Boolean(previewModalConfig)}
         fileName={previewModalConfig?.fileName || ''}
+        sheetName={previewModalConfig?.sheetName}
         baseLabel={previewModalConfig?.baseLabel || ''}
         columns={previewModalConfig?.columns || []}
         previewRows={previewModalConfig?.previewRows || []}
         totalCount={previewModalConfig?.totalCount || 0}
         existingCount={previewModalConfig?.existingCount || 0}
         canReplaceAll={isAdmin}
+        defaultMode={previewModalConfig?.defaultMode}
+        diagnostics={previewModalConfig?.diagnostics}
+        syncReceivablesOption={previewModalConfig?.syncReceivablesOption}
         replaceWarningNote={previewModalConfig?.replaceWarningNote}
         isConfirming={isConfirmingImport}
         onConfirm={handleConfirmPendingImport}
         onCancel={() => {
           if (!isConfirmingImport) setPendingImport(null);
         }}
+      />
+
+      {/* Modal de Auditoría y Comparación contra Excel (Solo Lectura + Reparación segura) */}
+      <SalesBaseAuditModal
+        open={showAuditModal}
+        batches={batches}
+        allRows={allRows}
+        cuentaCorriente={cuentaCorriente}
+        historialCobros={historialCobros}
+        isAdmin={isAdmin}
+        userEmail={userSession.email || ''}
+        onClose={() => setShowAuditModal(false)}
+        onRepairedNotice={(msg) => setImportNotice(msg)}
+        onOpenReplaceImport={handleOpenReplaceFromAudit}
       />
 
       {/* Modal de Limpieza / Borrado en Lote (Solo Admin) */}

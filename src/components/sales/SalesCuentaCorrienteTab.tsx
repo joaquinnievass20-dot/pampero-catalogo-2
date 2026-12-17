@@ -18,8 +18,8 @@ import {
   subscribeToCRMOrders,
 } from '../../services/firebase';
 import {
+  classifySalesPaymentBucket,
   formatARS,
-  formatSalesMesAnioPago,
   getTodayIsoLocal,
   SALES_CC_PAYMENT_METHODS,
   toSalesDisplayDate,
@@ -30,17 +30,20 @@ import {
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import {
-  getVoidedComprobanteSet,
   isVoidedHistoryRecord,
   normalizeComprobanteKey,
+  planSettleCuentaCorrientePayments,
+  planSyncReceivablesFromBaseGeneral,
   planVoidCuentaCorrienteInvoice,
 } from '../../utils/cuentaCorrienteHelpers';
 import {
+  AlertTriangle,
   Ban,
   CheckCircle2,
   Download,
   History,
   Landmark,
+  Play,
   RefreshCw,
   Search,
   X,
@@ -76,27 +79,39 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   const [historyFilter, setHistoryFilter] = useState<'todas' | 'cobradas' | 'anuladas'>('todas');
   const [search, setSearch] = useState('');
   const [isWorking, setIsWorking] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(null);
   const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
   const [voidTarget, setVoidTarget] = useState<SalesCuentaCorrienteRecord | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [localDrafts, setLocalDrafts] = useState<Record<string, Partial<SalesCuentaCorrienteRecord>>>({});
 
   useEffect(() => {
     const unsub = subscribeToCRMOrders((list) => setCrmOrders(list));
     return () => unsub();
   }, []);
 
+  // Combinar los registros en vivo de Firestore con cambios locales inmediatos (evita leer estado viejo al liquidar rápido)
+  const effectiveCuentaCorriente = useMemo<SalesCuentaCorrienteRecord[]>(() => {
+    return cuentaCorriente.map((item) => {
+      const draft = localDrafts[item.id];
+      const merged = draft ? { ...item, ...draft } : item;
+      const rawPm = String(merged.medioPago || '').trim();
+      const normalizedPm = rawPm.toUpperCase() === 'MP' ? 'MERCADO PAGO' : rawPm;
+      return normalizedPm !== merged.medioPago ? { ...merged, medioPago: normalizedPm } : merged;
+    });
+  }, [cuentaCorriente, localDrafts]);
+
   const filteredActive = useMemo(() => {
     const q = search.toLowerCase().trim();
-    if (!q) return cuentaCorriente;
-    return cuentaCorriente.filter(
+    if (!q) return effectiveCuentaCorriente;
+    return effectiveCuentaCorriente.filter(
       (c) =>
         (c.cliente || '').toLowerCase().includes(q) ||
         (c.comprobante || '').toLowerCase().includes(q) ||
         (c.cuit || '').toLowerCase().includes(q) ||
         (c.observaciones || '').toLowerCase().includes(q)
     );
-  }, [cuentaCorriente, search]);
+  }, [effectiveCuentaCorriente, search]);
 
   const historyStats = useMemo(() => {
     let cobradasCount = 0;
@@ -130,13 +145,28 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   }, [historialCobros, search, historyFilter]);
 
   const totalDebt = useMemo(
-    () => cuentaCorriente.reduce((s, c) => s + (Number(c.montoDeuda) || 0), 0),
-    [cuentaCorriente]
+    () => effectiveCuentaCorriente.reduce((s, c) => s + (Number(c.montoDeuda) || 0), 0),
+    [effectiveCuentaCorriente]
   );
 
   const readyToSettleCount = useMemo(
-    () => cuentaCorriente.filter((c) => Boolean(c.medioPago && c.medioPago.trim())).length,
-    [cuentaCorriente]
+    () =>
+      effectiveCuentaCorriente.filter((c) => {
+        const b = classifySalesPaymentBucket(c.medioPago);
+        return Boolean(b && b !== 'cuentaCorriente');
+      }).length,
+    [effectiveCuentaCorriente]
+  );
+
+  // Diagnóstico en vivo entre Base_General y Cuenta_Corriente
+  const syncDiagnostics = useMemo(
+    () =>
+      planSyncReceivablesFromBaseGeneral({
+        allRows,
+        cuentaCorriente: effectiveCuentaCorriente,
+        historialCobros,
+      }),
+    [allRows, effectiveCuentaCorriente, historialCobros]
   );
 
   const voidTargetMatchingBaseRowsCount = useMemo(() => {
@@ -150,87 +180,82 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
     item: SalesCuentaCorrienteRecord,
     patch: Partial<SalesCuentaCorrienteRecord>
   ) => {
-    await saveSalesCuentaCorriente({
+    setLocalDrafts((prev) => ({
+      ...prev,
+      [item.id]: { ...(prev[item.id] || {}), ...patch },
+    }));
+    const res = await saveSalesCuentaCorriente({
       ...item,
       ...patch,
       updatedAt: new Date().toISOString(),
     });
+    if (res && res.success === false) {
+      setNotice({
+        type: 'error',
+        text: `❌ No se pudo guardar el cambio en ${item.comprobante}: ${res.error || 'Error de conexión'}.`,
+      });
+    }
   };
 
-  // Lógica exacta de importarHistorialCC()
+  // Sincronización segura desde Base_General (evita duplicados, anuladas y facturas ya cobradas)
   const handleImportarHistorialCC = async () => {
     setIsWorking(true);
     setNotice(null);
     try {
-      const existingComps = new Set(
-        cuentaCorriente.map((c) => normalizeComprobanteKey(c.comprobante))
-      );
-      const voidedComps = getVoidedComprobanteSet(historialCobros);
-
-      const debtsByComp = new Map<
-        string,
-        { cliente: string; fecha: string; fechaIso: string; origen: 'Salón' | 'Empresa'; monto: number }
-      >();
-
-      allRows.forEach((r) => {
-        const comp = String(r.factura || '').trim();
-        const montoCC = Number(r.cuentaCorriente) || 0;
-        if (comp && montoCC > 0) {
-          const key = normalizeComprobanteKey(comp);
-          if (voidedComps.has(key)) return;
-          const cur = debtsByComp.get(key) || {
-            cliente: r.cliente || 'Consumidor Final',
-            fecha: r.fecha || toSalesDisplayDate(r.dateIso),
-            fechaIso: r.dateIso,
-            origen: r.tipoCliente || 'Salón',
-            monto: 0,
-          };
-          cur.monto += montoCC;
-          debtsByComp.set(key, cur);
-        }
+      const plan = planSyncReceivablesFromBaseGeneral({
+        allRows,
+        cuentaCorriente: effectiveCuentaCorriente,
+        historialCobros,
       });
 
-      const toAdd: SalesCuentaCorrienteRecord[] = [];
-      debtsByComp.forEach((val, key) => {
-        if (!existingComps.has(key)) {
-          toAdd.push({
-            id: `cc-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            cuit: '-',
-            cliente: val.cliente,
-            fechaFactura: val.fecha,
-            fechaFacturaIso: val.fechaIso,
-            comprobante: key,
-            origen: val.origen,
-            montoDeuda: Math.round(val.monto * 100) / 100,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+      if (plan.toAdd.length > 0) {
+        const saveRes = await saveSalesCuentaCorrienteBulk(plan.toAdd);
+        if (saveRes && saveRes.success === false) {
+          setNotice({
+            type: 'error',
+            text: `❌ Error agregando facturas a Cuenta Corriente: ${saveRes.error || 'Error desconocido'}.`,
           });
+          return;
         }
-      });
-
-      if (toAdd.length > 0) {
-        await saveSalesCuentaCorrienteBulk(toAdd);
-        setNotice(`✅ Búsqueda finalizada. Se agregaron ${toAdd.length} facturas con deuda desde Base_General.`);
+        const extra =
+          plan.alreadySettledStillInBase.length > 0
+            ? ` (Se omitieron ${plan.alreadySettledStillInBase.length} factura(s) que ya figuran como COBRADAS en Historial_Cobros.)`
+            : '';
+        setNotice({
+          type: 'success',
+          text: `✅ Búsqueda finalizada. Se agregaron ${plan.toAdd.length} factura(s) con deuda desde Base_General.${extra}`,
+        });
+      } else if (plan.alreadySettledStillInBase.length > 0) {
+        setNotice({
+          type: 'warning',
+          text: `⚠️ No hay deudas nuevas por importar, pero hay ${plan.alreadySettledStillInBase.length} factura(s) ya cobradas en Historial_Cobros que aún tenían saldo en Base_General.`,
+        });
       } else {
-        setNotice('🔍 Búsqueda finalizada. No se encontraron deudas nuevas en Base_General.');
+        setNotice({
+          type: 'success',
+          text: '🔍 Todo sincronizado. No se encontraron deudas faltantes en Base_General.',
+        });
       }
     } finally {
       setIsWorking(false);
     }
   };
 
-  // Lógica exacta de saldarCuentasCorrientes() ("LIQUIDAR COBROS")
-  const handleLiquidarCobros = async () => {
-    const toSettle = cuentaCorriente.filter((c) => Boolean(c.medioPago && c.medioPago.trim()));
-    if (toSettle.length === 0) {
-      setNotice('⚠️ Seleccioná al menos un MEDIO DE PAGO en las filas que querés liquidar.');
+  // Ejecución/liquidación de cobros (individual o masiva) con verificación estricta antes de borrar deuda
+  const executeSettlePayments = async (rowsToSettle: SalesCuentaCorrienteRecord[]) => {
+    const validCandidates = rowsToSettle.filter((c) => Boolean(c.medioPago && c.medioPago.trim()));
+    if (validCandidates.length === 0) {
+      setNotice({
+        type: 'warning',
+        text: '⚠️ Seleccioná al menos un MEDIO DE PAGO en las filas que querés ejecutar.',
+      });
       return;
     }
 
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
-      'Validá tu contraseña de colaborador para liquidar los cobros de Cuenta Corriente.'
+      'Validá tu contraseña de colaborador para ejecutar los pagos de Cuenta Corriente.'
     );
     if (!auth.ok) return;
     const verifiedSettler = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
@@ -238,155 +263,95 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
     setIsWorking(true);
     setNotice(null);
     try {
-      const todayIso = getTodayIsoLocal();
-      const settledHistory: SalesHistorialCobroRecord[] = [];
-      const settledCCIds: string[] = [];
-      const modifiedBatchesMap = new Map<string, SalesBatchRecord>();
-      const modifiedCrmOrdersMap = new Map<string, CRMOrder>();
-
-      toSettle.forEach((ccRow) => {
-        const compKey = String(ccRow.comprobante || '').trim().toUpperCase();
-        const payMethod = String(ccRow.medioPago || '').trim().toUpperCase();
-        const payIso = ccRow.fechaPagoIso && /^\d{4}-\d{2}-\d{2}$/.test(ccRow.fechaPagoIso)
-          ? ccRow.fechaPagoIso
-          : todayIso;
-        const payDisplay = toSalesDisplayDate(payIso);
-        const mesAnioPago = formatSalesMesAnioPago(payIso);
-
-        // Determinar destino en Base_General igual al Apps Script
-        const m_ef = payMethod.includes('EFECTIVO') || payMethod.includes('PESOS');
-        const m_db = payMethod.includes('DEBITO') || payMethod.includes('DÉBITO');
-        const m_ch = payMethod.includes('CHEQUE') || payMethod.includes('CHQ');
-        const m_mp = payMethod.includes('MERCADO') || payMethod === 'MP';
-        const m_md = payMethod.includes('MODO') || payMethod === 'MD';
-
-        batches.forEach((b) => {
-          const targetBatch = modifiedBatchesMap.get(b.id) || b;
-          let changed = false;
-          const nextRows = (targetBatch.rows || []).map((r) => {
-            if (String(r.factura || '').trim().toUpperCase() === compKey) {
-              const ccAmount = Number(r.cuentaCorriente) || 0;
-              if (ccAmount > 0) {
-                changed = true;
-                return {
-                  ...r,
-                  cuentaCorriente: 0,
-                  efectivo: m_ef ? r.efectivo + ccAmount : r.efectivo,
-                  debito: m_db ? r.debito + ccAmount : r.debito,
-                  mercadoPago: m_mp ? r.mercadoPago + ccAmount : r.mercadoPago,
-                  modo: m_md ? r.modo + ccAmount : r.modo,
-                  cheque: m_ch ? r.cheque + ccAmount : r.cheque,
-                  credito: !m_ef && !m_db && !m_mp && !m_md && !m_ch ? r.credito + ccAmount : r.credito,
-                  paymentDateIso: payIso,
-                  fechaPago: payDisplay,
-                  mesAnioPago,
-                };
-              }
-            }
-            return r;
-          });
-
-          if (changed) {
-            modifiedBatchesMap.set(b.id, {
-              ...targetBatch,
-              rows: nextRows,
-              updatedAt: new Date().toISOString(),
-            });
-          }
-        });
-
-        settledHistory.push({
-          id: `hcc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          cuit: ccRow.cuit || '-',
-          cliente: ccRow.cliente,
-          fechaFactura: ccRow.fechaFactura,
-          fechaFacturaIso: ccRow.fechaFacturaIso,
-          comprobante: ccRow.comprobante,
-          origen: ccRow.origen,
-          monto: ccRow.montoDeuda,
-          fechaPago: payDisplay,
-          fechaPagoIso: payIso,
-          medioPago: payMethod,
-          observaciones: ccRow.observaciones || '',
-          settledBy: verifiedSettler,
-          settledAt: new Date().toISOString(),
-        });
-        settledCCIds.push(ccRow.id);
-
-        // Sincronizar cobro liquidado con Ficha CRM vinculada
-        const matchedOrd =
-          (ccRow.linkedCrmOrderId
-            ? crmOrders.find((o) => o.id === ccRow.linkedCrmOrderId)
-            : undefined) ||
-          crmOrders.find(
-            (o) =>
-              Array.isArray(o.linkedSalesInvoices) &&
-              o.linkedSalesInvoices.some(
-                (inv) => String(inv.comprobante || '').trim().toUpperCase() === compKey
-              )
-          );
-        if (matchedOrd) {
-          const baseOrd = modifiedCrmOrdersMap.get(matchedOrd.id) || matchedOrd;
-          const paidDelta = Math.max(0, Number(ccRow.montoDeuda) || 0);
-          const nextAmountPaid = Math.round(((Number(baseOrd.amountPaid) || 0) + paidDelta) * 100) / 100;
-          const refTotal = Math.max(
-            Number(baseOrd.totalInvoiced) || 0,
-            Number(baseOrd.totalEstimated) || 0
-          );
-          const nextPaymentStatus: 'pendiente' | 'parcial' | 'total' =
-            nextAmountPaid <= 0
-              ? 'pendiente'
-              : (refTotal > 0 && nextAmountPaid >= refTotal) || refTotal === 0
-              ? 'total'
-              : 'parcial';
-
-          const nextLinkedInvoices = Array.isArray(baseOrd.linkedSalesInvoices)
-            ? baseOrd.linkedSalesInvoices.map((inv) =>
-                String(inv.comprobante || '').trim().toUpperCase() === compKey
-                  ? {
-                      ...inv,
-                      montoPagado: Math.round(((Number(inv.montoPagado) || 0) + paidDelta) * 100) / 100,
-                    }
-                  : inv
-              )
-            : baseOrd.linkedSalesInvoices;
-
-          modifiedCrmOrdersMap.set(matchedOrd.id, {
-            ...baseOrd,
-            amountPaid: nextAmountPaid,
-            paymentStatus: nextPaymentStatus,
-            paidAt: new Date().toISOString(),
-            paymentMethod: ccRow.medioPago || baseOrd.paymentMethod || 'Transferencia',
-            linkedSalesInvoices: nextLinkedInvoices,
-            updatedAt: new Date().toISOString(),
-          });
-        }
+      const plan = planSettleCuentaCorrientePayments({
+        toSettle: validCandidates,
+        batches,
+        crmOrders,
+        actorName: verifiedSettler,
       });
 
-      if (modifiedBatchesMap.size > 0) {
-        await saveSalesBatchesBulk(Array.from(modifiedBatchesMap.values()));
+      if (plan.invalidPaymentRows.length > 0) {
+        setNotice({
+          type: 'error',
+          text: `❌ Medio de pago inválido en ${plan.invalidPaymentRows.map((x) => `${x.comprobante} ("${x.medioPago}")`).join(', ')}. Elegí un medio válido antes de ejecutar.`,
+        });
+        return;
       }
-      if (settledHistory.length > 0) {
-        await saveSalesHistorialCobrosBulk(settledHistory);
+
+      if (plan.settledHistory.length === 0) {
+        setNotice({
+          type: 'warning',
+          text: '⚠️ No se encontró ningún cobro válido para ejecutar.',
+        });
+        return;
       }
-      if (modifiedCrmOrdersMap.size > 0) {
-        await Promise.all(
-          Array.from(modifiedCrmOrdersMap.values()).map((ord) => saveCRMOrder(ord))
-        );
+
+      if (plan.batchesToUpdate.length > 0) {
+        const batchRes = await saveSalesBatchesBulk(plan.batchesToUpdate);
+        if (batchRes && batchRes.success === false) {
+          setNotice({
+            type: 'error',
+            text: `❌ Error actualizando Base_General (${batchRes.error || 'error de guardado'}). No se borró ninguna deuda de Cuenta Corriente.`,
+          });
+          return;
+        }
       }
-      for (const id of settledCCIds) {
+
+      const histRes = await saveSalesHistorialCobrosBulk(plan.settledHistory);
+      if (histRes && histRes.success === false) {
+        setNotice({
+          type: 'error',
+          text: `❌ Error guardando Historial_Cobros (${histRes.error || 'error de guardado'}). Revisá la conexión antes de reintentar.`,
+        });
+        return;
+      }
+
+      if (plan.updatedCrmOrders.length > 0) {
+        await Promise.all(plan.updatedCrmOrders.map((ord) => saveCRMOrder(ord)));
+      }
+
+      for (const id of plan.settledCCIds) {
         await deleteSalesCuentaCorriente(id);
       }
 
-      setNotice(
-        `✅ ¡COBRO LIQUIDADO! Se procesaron ${settledHistory.length} comprobantes, se actualizó Base_General y pasaron a Historial_Cobros.` +
-          (modifiedCrmOrdersMap.size > 0
-            ? ` Además se actualizaron los pagos en ${modifiedCrmOrdersMap.size} ficha(s) de Gestión.`
-            : '')
-      );
+      setLocalDrafts((prev) => {
+        const next = { ...prev };
+        plan.settledCCIds.forEach((id) => delete next[id]);
+        return next;
+      });
+
+      const baseMsg =
+        plan.matchedBaseRowsCount > 0
+          ? `Se actualizaron ${plan.matchedBaseRowsCount} fila(s) en Base_General (${plan.matchedInvoicesCount} factura(s))`
+          : 'Atención: no se encontraron filas con saldo pendiente en Base_General para esos comprobantes';
+
+      const unmatchedNote =
+        plan.unmatchedComprobantes.length > 0
+          ? ` · Comprobantes sin fila Cta. Cte. en Base_General: ${plan.unmatchedComprobantes.slice(0, 4).join(', ')}${plan.unmatchedComprobantes.length > 4 ? '...' : ''}`
+          : '';
+
+      const crmNote =
+        plan.updatedCrmOrders.length > 0
+          ? ` · Actualizadas ${plan.updatedCrmOrders.length} ficha(s) en Gestión.`
+          : '';
+
+      setNotice({
+        type: plan.unmatchedComprobantes.length > 0 ? 'warning' : 'success',
+        text: `✅ ¡PAGO EJECUTADO! Se liquidaron ${plan.settledHistory.length} comprobante(s) y pasaron a Historial_Cobros. ${baseMsg}${unmatchedNote}${crmNote}`,
+      });
+    } catch (err: any) {
+      setNotice({
+        type: 'error',
+        text: `❌ Error inesperado al ejecutar pagos: ${err?.message || String(err)}`,
+      });
     } finally {
       setIsWorking(false);
     }
+  };
+
+  const handleLiquidarCobros = async () => {
+    const toSettle = effectiveCuentaCorriente.filter((c) => Boolean(c.medioPago && c.medioPago.trim()));
+    await executeSettlePayments(toSettle);
   };
 
   // Anular factura rechazada: quita de Cuenta Corriente, borra sus filas de Base_General y deja registro ANULADA en Historial
@@ -425,12 +390,14 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       }
       await deleteSalesCuentaCorriente(voidTarget.id);
 
-      setNotice(
-        `Factura ${voidTarget.comprobante} marcada como ANULADA. Se quitó de Cuenta Corriente` +
+      setNotice({
+        type: 'success',
+        text:
+          `Factura ${voidTarget.comprobante} marcada como ANULADA. Se quitó de Cuenta Corriente` +
           (plan.removedBaseGeneralRows > 0
             ? ` y se eliminaron ${plan.removedBaseGeneralRows} fila(s) de Base_General.`
-            : '.')
-      );
+            : '.'),
+      });
       setVoidTarget(null);
       setVoidReason('');
     } finally {
@@ -588,10 +555,69 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       </div>
 
       {notice && (
-        <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-xs text-xs font-bold">
-          {notice}
+        <div
+          className={`p-3 rounded-xs text-xs font-bold border flex items-center justify-between gap-2 ${
+            notice.type === 'error'
+              ? 'bg-rose-50 border-rose-300 text-rose-950'
+              : notice.type === 'warning'
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Cerrar aviso"
+            className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
+
+      {/* Diagnóstico de Sincronización Cuenta_Corriente vs Base_General */}
+      {subView === 'activas' &&
+        (syncDiagnostics.toAdd.length > 0 ||
+          syncDiagnostics.alreadySettledStillInBase.length > 0 ||
+          Math.abs(syncDiagnostics.baseGeneralCcTotal - syncDiagnostics.activeCcTotal) > 10) && (
+          <div className="p-3 bg-amber-50/90 border border-amber-300 rounded-xs text-[11px] text-amber-950 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-black uppercase tracking-wide text-[10px]">
+                  Control de sincronización con Base_General
+                </p>
+                <p>
+                  Deuda acá: <strong className="tabular-nums">{formatARS(syncDiagnostics.activeCcTotal)}</strong> · Saldo Cta. Cte. en Base_General:{' '}
+                  <strong className="tabular-nums">{formatARS(syncDiagnostics.baseGeneralCcTotal)}</strong>
+                  {syncDiagnostics.toAdd.length > 0 && (
+                    <span>
+                      {' '}
+                      · Faltan traer <strong>{syncDiagnostics.toAdd.length}</strong> factura(s) desde Base_General.
+                    </span>
+                  )}
+                  {syncDiagnostics.alreadySettledStillInBase.length > 0 && (
+                    <span>
+                      {' '}
+                      · Hay <strong>{syncDiagnostics.alreadySettledStillInBase.length}</strong> factura(s) ya cobradas en Historial que siguen con saldo en Base_General.
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+            {syncDiagnostics.toAdd.length > 0 && (
+              <button
+                type="button"
+                disabled={isWorking}
+                onClick={handleImportarHistorialCC}
+                className="px-2.5 py-1 bg-[#18231C] text-[#FDB813] text-[10px] font-black uppercase rounded-xs cursor-pointer shrink-0"
+              >
+                Traer {syncDiagnostics.toAdd.length} faltante(s)
+              </button>
+            )}
+          </div>
+        )}
 
       {/* Tabla */}
       <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
@@ -610,12 +636,16 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
                   <th className="py-2.5 px-2.5">MEDIO DE PAGO</th>
                   <th className="py-2.5 px-2.5">OBSERVACIONES</th>
                   <th className="py-2.5 px-2 text-center">ESTADO</th>
-                  <th className="py-2.5 px-2 text-center">ANULAR</th>
+                  <th className="py-2.5 px-2 text-center">ACCIONES</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#DCD4C9]">
                 {filteredActive.map((item) => {
                   const rowBg = HIGHLIGHT_CLASSES[item.highlightColor || 'none'] || 'bg-white';
+                  const hasValidPaymentMethod = Boolean(
+                    classifySalesPaymentBucket(item.medioPago) &&
+                      classifySalesPaymentBucket(item.medioPago) !== 'cuentaCorriente'
+                  );
                   return (
                     <tr key={item.id} className={`${rowBg} hover:brightness-95 transition-colors`}>
                       <td className="py-1.5 px-2.5 font-mono whitespace-nowrap">{item.cuit || '-'}</td>
@@ -639,7 +669,7 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
                           value={item.medioPago || ''}
                           onChange={(e) => handleFieldChange(item, { medioPago: e.target.value })}
                           className={`px-2 py-1 text-[11px] font-bold border rounded-xs outline-none cursor-pointer ${
-                            item.medioPago
+                            hasValidPaymentMethod
                               ? 'bg-emerald-50 border-emerald-500 text-emerald-950'
                               : 'bg-white border-[#DCD4C9] text-[#6F6860]'
                           }`}
@@ -684,20 +714,37 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
                         </select>
                       </td>
                       <td className="py-1 px-2 text-center whitespace-nowrap">
-                        <button
-                          type="button"
-                          disabled={isWorking}
-                          onClick={() => {
-                            setVoidTarget(item);
-                            setVoidReason('');
-                          }}
-                          aria-label={`Anular factura ${item.comprobante}`}
-                          title="Anular factura rechazada (la quita de Cuenta Corriente y Base_General)"
-                          className="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 rounded-xs text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50"
-                        >
-                          <Ban className="w-3 h-3" />
-                          <span>Anular</span>
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isWorking || !hasValidPaymentMethod}
+                            onClick={() => executeSettlePayments([item])}
+                            aria-label={`Ejecutar pago factura ${item.comprobante}`}
+                            title={
+                              hasValidPaymentMethod
+                                ? `Ejecutar pago por ${item.medioPago} (actualiza Base_General e Historial)`
+                                : 'Elegí primero un Medio de Pago para ejecutar este cobro'
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-[#FDB813] hover:bg-amber-400 border border-[#18231C] text-[#18231C] rounded-xs text-[10px] font-black uppercase cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <Play className="w-2.5 h-2.5 fill-current" />
+                            <span>Pagar</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isWorking}
+                            onClick={() => {
+                              setVoidTarget(item);
+                              setVoidReason('');
+                            }}
+                            aria-label={`Anular factura ${item.comprobante}`}
+                            title="Anular factura rechazada (la quita de Cuenta Corriente y Base_General)"
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 rounded-xs text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50"
+                          >
+                            <Ban className="w-3 h-3" />
+                            <span>Anular</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

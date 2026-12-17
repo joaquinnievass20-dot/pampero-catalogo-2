@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SalesBatchRecord, SalesNoVentaRecord, UserSession } from '../types';
 import {
+  compareBaseGeneralWithExcel,
   findLatestHistoricalSalesBatches,
   findLatestNoVentasImportBatch,
   isSalesBaseAdmin,
   parseBaseGeneralMatrix,
   parseBaseProductoMatrix,
+  pickBestBaseGeneralSheetName,
+  planAddMissingBaseGeneralRowsFromExcel,
+  planRepairBaseGeneralPaymentsFromExcel,
 } from './salesBaseMaintenance';
 
 test('isSalesBaseAdmin allows only admins and blocks sellers, encargados, and branch accounts', () => {
@@ -181,3 +185,184 @@ test('parseBaseGeneralMatrix and parseBaseProductoMatrix parse rows cleanly for 
   assert.equal(prodRes[0].sector, 'INDUSTRIA');
   assert.equal(prodRes[0].price, 48000);
 });
+
+test('parseBaseGeneralMatrix maps columns by header name so swapped/shifted MERCADO PAGO never lands in CREDITO', () => {
+  // Header is on row 2 (after a title row), MERCADO PAGO comes BEFORE CREDITO, plus an extra TRANSFERENCIA column and a footer TOTAL row
+  const matrix: unknown[][] = [
+    ['REPORTE VENTAS PAMPERO 2026'],
+    [
+      'FECHA',
+      'SUCURSAL',
+      'COMPROBANTE',
+      'CLIENTE',
+      'DETALLE',
+      'MERCADO PAGO',
+      'TRANSFERENCIA',
+      'CREDITO',
+      'CUENTA CORRIENTE',
+      'TOTAL',
+    ],
+    ['10/12/2026', 'Ciudad', 'FCV B 0001-0001', 'Cliente Uno', 'Camisa', 45000, 15000, 0, 0, 60000],
+    ['10/12/2026', 'Maipú', 'FCV A 0001-0002', 'Bodega SA', 'Botín', 0, 0, 0, 120000, 120000],
+    ['TOTAL', '', '', '', '', 45000, 15000, 0, 120000, 180000],
+  ];
+
+  const res = parseBaseGeneralMatrix(matrix, {
+    createdBy: 'test@pampero.com',
+    now: new Date('2026-12-10T15:00:00.000Z'),
+  });
+
+  assert.equal(res.diagnostics.usedHeaderMapping, true);
+  assert.equal(res.diagnostics.headerRowIndex, 1);
+  assert.equal(res.rows.length, 2); // Footer TOTAL ignored!
+  assert.equal(res.rows[0].mercadoPago, 60000);
+  assert.equal(res.rows[0].credito, 0);
+  assert.equal(res.rows[1].cuentaCorriente, 120000);
+  assert.equal(res.diagnostics.paymentTotals.mercadoPago, 60000);
+  assert.equal(res.diagnostics.paymentTotals.credito, 0);
+  assert.equal(res.diagnostics.receivablesInvoicesCount, 1);
+  assert.equal(res.diagnostics.receivablesTotal, 120000);
+});
+
+test('parseBaseGeneralMatrix supports single MEDIO DE PAGO + TOTAL column sheets', () => {
+  const matrix: unknown[][] = [
+    ['FECHA', 'LOCAL', 'FACTURA', 'CLIENTE', 'MEDIO DE PAGO', 'TOTAL'],
+    ['11/12/2026', 'Ciudad', 'FCV B 0001-0100', 'Juan Perez', 'Mercado Pago', 35000],
+    ['11/12/2026', 'Ciudad', 'FCV B 0001-0101', 'Ana Gomez', 'Transferencia', 25000],
+    ['11/12/2026', 'Lujan', 'FCV A 0001-0102', 'Empresa X', 'Cuenta Corriente', 95000],
+  ];
+
+  const res = parseBaseGeneralMatrix(matrix, { createdBy: 'test' });
+  assert.equal(res.diagnostics.singlePaymentMethodMode, true);
+  assert.equal(res.rows.length, 3);
+  assert.equal(res.rows[0].mercadoPago, 35000);
+  assert.equal(res.rows[0].credito, 0);
+  assert.equal(res.rows[1].mercadoPago, 25000);
+  assert.equal(res.rows[1].credito, 0);
+  assert.equal(res.rows[2].cuentaCorriente, 95000);
+});
+
+test('pickBestBaseGeneralSheetName picks Base_General over Control_Cierres and Cuenta_Corriente', () => {
+  assert.equal(
+    pickBestBaseGeneralSheetName(['Control_Cierres', 'Cuenta_Corriente', 'Base_General']),
+    'Base_General'
+  );
+  assert.equal(
+    pickBestBaseGeneralSheetName(['Base_No_Ventas', 'Ventas_2026']),
+    'Ventas_2026'
+  );
+});
+
+test('compareBaseGeneralWithExcel detects MP-in-Credito mismatches and planRepairBaseGeneralPaymentsFromExcel fixes only mismatched rows without deleting newer closings', () => {
+  const excelMatrix: unknown[][] = [
+    ['FECHA', 'LOCAL', 'FACTURA', 'CLIENTE', 'CODIGO', 'DETALLE', 'CANTIDAD', 'EFECTIVO', 'CREDITO', 'MERCADO PAGO', 'TOTAL'],
+    ['10/12/2026', 'CIUDAD', 'FCV B 0001-0001', 'Consumidor Final', '101', 'Camisa', 1, 0, 0, 50000, 50000],
+  ];
+  const excelParsed = parseBaseGeneralMatrix(excelMatrix, { createdBy: 'excel' });
+
+  // Simulate corrupted page state where that same sale landed in CREDITO instead of MERCADO PAGO, plus a newer closing row that must be preserved!
+  const corruptedRow = {
+    ...excelParsed.rows[0],
+    id: 'page-row-1',
+    batchId: 'hist-old',
+    credito: 50000,
+    mercadoPago: 0,
+  };
+  const newerClosingRow = {
+    ...excelParsed.rows[0],
+    id: 'page-row-new',
+    batchId: 'pub-new',
+    dateIso: '2026-12-16',
+    fecha: '16/12/2026',
+    factura: 'FCV B 0001-9999',
+    efectivo: 80000,
+    credito: 0,
+    mercadoPago: 0,
+    total: 80000,
+  };
+
+  const pageBatches: SalesBatchRecord[] = [
+    {
+      id: 'hist-old',
+      source: 'historico',
+      branch: 'CIUDAD',
+      dateIso: '2026-12-10',
+      rows: [corruptedRow],
+      createdBy: 'admin',
+      createdAt: '2026-12-10T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+    {
+      id: 'pub-new',
+      source: 'publico',
+      branch: 'CIUDAD',
+      dateIso: '2026-12-16',
+      rows: [newerClosingRow],
+      createdBy: 'vendedor',
+      createdAt: '2026-12-16T18:00:00.000Z',
+      updatedAt: '2026-12-16T18:00:00.000Z',
+    },
+  ];
+
+  const comp = compareBaseGeneralWithExcel([corruptedRow, newerClosingRow], excelParsed.rows);
+  assert.equal(comp.matchedRowsCount, 1);
+  assert.equal(comp.paymentMismatchRowsCount, 1);
+  assert.equal(comp.onlyInPageCount, 1);
+  assert.equal(comp.deltas.credito, 50000);
+  assert.equal(comp.deltas.mercadoPago, -50000);
+  assert.equal(comp.sampleMismatches.length, 1);
+
+  const repairPlan = planRepairBaseGeneralPaymentsFromExcel(pageBatches, excelParsed.rows);
+  assert.equal(repairPlan.repairedRowsCount, 1);
+  assert.equal(repairPlan.untouchedRowsCount, 1);
+  assert.equal(repairPlan.batchesToUpdate.length, 1);
+  assert.equal(repairPlan.batchesToUpdate[0].id, 'hist-old');
+  assert.equal(repairPlan.batchesToUpdate[0].rows[0].mercadoPago, 50000);
+  assert.equal(repairPlan.batchesToUpdate[0].rows[0].credito, 0);
+});
+
+test('planAddMissingBaseGeneralRowsFromExcel adds only absent Excel rows (respecting duplicates) without touching existing or mismatched rows', () => {
+  const excelMatrix: unknown[][] = [
+    ['FECHA', 'LOCAL', 'FACTURA', 'CLIENTE', 'CODIGO', 'DETALLE', 'CANTIDAD', 'EFECTIVO', 'MERCADO PAGO', 'CUENTA CORRIENTE', 'TOTAL'],
+    ['10/12/2026', 'CIUDAD', 'FCV B 0001-0001', 'Cliente A', '101', 'Camisa', 1, 0, 50000, 0, 50000],
+    ['10/12/2026', 'CIUDAD', 'FCV B 0001-0002', 'Cliente B', '102', 'Pantalon', 1, 60000, 0, 0, 60000],
+    ['10/12/2026', 'MAIPU', 'FCV A 0001-0003', 'Empresa Z', '103', 'Botin', 2, 0, 0, 140000, 140000],
+  ];
+  const excelParsed = parseBaseGeneralMatrix(excelMatrix, { createdBy: 'excel' });
+
+  // Page already has FCV B 0001-0001 (even with wrong payment method) + a newer closing row,
+  // but is missing FCV B 0001-0002 and FCV A 0001-0003!
+  const existingRowWrongPayment = {
+    ...excelParsed.rows[0],
+    id: 'page-1',
+    batchId: 'hist-1',
+    credito: 50000,
+    mercadoPago: 0,
+  };
+
+  const comp = compareBaseGeneralWithExcel([existingRowWrongPayment], excelParsed.rows);
+  assert.equal(comp.paymentMismatchRowsCount, 1);
+  assert.equal(comp.onlyInExcelCount, 2);
+  assert.equal(comp.sampleOnlyInExcel.length, 2);
+  assert.deepEqual(
+    comp.sampleOnlyInExcel.map((m) => m.factura),
+    ['FCV B 0001-0002', 'FCV A 0001-0003']
+  );
+
+  const addPlan = planAddMissingBaseGeneralRowsFromExcel([existingRowWrongPayment], excelParsed.rows, {
+    createdBy: 'admin@pampero.com',
+    now: new Date('2026-12-17T12:00:00.000Z'),
+  });
+
+  assert.equal(addPlan.missingRows.length, 2);
+  assert.equal(addPlan.missingInvoicesCount, 2);
+  assert.equal(addPlan.missingTotal, 200000);
+  assert.equal(addPlan.newBatches.length, 1);
+  assert.deepEqual(
+    addPlan.missingRows.map((r) => r.factura),
+    ['FCV B 0001-0002', 'FCV A 0001-0003']
+  );
+  assert.equal(addPlan.missingRows[1].cuentaCorriente, 140000);
+});
+
+

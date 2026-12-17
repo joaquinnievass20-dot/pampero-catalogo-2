@@ -22,6 +22,7 @@ import {
   resolveEmpresaInvoiceUnitPriceSinIva,
 } from '../../utils/pricingSyncColumn';
 import {
+  classifySalesPaymentBucket,
   formatARS,
   UnifiedProductDictionary,
   SALES_COMPANY_TYPES,
@@ -88,6 +89,7 @@ const PAYMENT_OPTIONS = [
   'Débito',
   'Crédito',
   'Mercado Pago',
+  'Transferencia',
   'MODO',
   'Cheque',
 ];
@@ -361,7 +363,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
       const subtotalFila = Math.round(cant * precio * 100) / 100;
       totalFactura += subtotalFila;
 
-      const pagoTexto = (ln.medioPago || 'Cuenta Corriente').toUpperCase();
+      const bucket = classifySalesPaymentBucket(ln.medioPago || 'Cuenta Corriente') || 'cuentaCorriente';
       let ef = 0,
         db = 0,
         cr = 0,
@@ -370,26 +372,22 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
         cc = 0,
         ch = 0;
 
-      if (pagoTexto.includes('EFECTIVO') || pagoTexto.includes('PESOS')) {
+      if (bucket === 'efectivo') {
         ef = subtotalFila;
         sumEf += ef;
-      } else if (pagoTexto.includes('DEBITO') || pagoTexto.includes('DÉBITO')) {
+      } else if (bucket === 'debito') {
         db = subtotalFila;
         sumDb += db;
-      } else if (pagoTexto.includes('CHEQUE') || pagoTexto.includes('CHQ')) {
+      } else if (bucket === 'cheque') {
         ch = subtotalFila;
         sumCh += ch;
-      } else if (pagoTexto.includes('MERCADO') || pagoTexto.includes('MP')) {
+      } else if (bucket === 'mercadoPago') {
         mp = subtotalFila;
         sumMp += mp;
-      } else if (pagoTexto.includes('MODO') || pagoTexto.includes('MD')) {
+      } else if (bucket === 'modo') {
         md = subtotalFila;
         sumMd += md;
-      } else if (
-        pagoTexto.includes('CREDITO') ||
-        pagoTexto.includes('CRÉDITO') ||
-        pagoTexto.includes('TARJETA')
-      ) {
+      } else if (bucket === 'credito') {
         cr = subtotalFila;
         sumCr += cr;
       } else {

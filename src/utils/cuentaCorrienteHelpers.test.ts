@@ -165,3 +165,171 @@ test('getVoidedComprobanteSet identifies voided invoices and ignores normal sett
   assert.equal(set.has('FCV A 0001-000001'), false);
   assert.equal(set.has('FCV A 0001-000002'), true);
 });
+
+test('planSettleCuentaCorrientePayments routes MERCADO PAGO, MP, and TRANSFERENCIA to mercadoPago (never credito) and guards invalid methods', async () => {
+  const { classifySalesPaymentBucket } = await import('./salesHelpers');
+  const { planSettleCuentaCorrientePayments } = await import('./cuentaCorrienteHelpers');
+
+  assert.equal(classifySalesPaymentBucket('MERCADO PAGO'), 'mercadoPago');
+  assert.equal(classifySalesPaymentBucket('MP'), 'mercadoPago');
+  assert.equal(classifySalesPaymentBucket('TRANSFERENCIA'), 'mercadoPago');
+  assert.equal(classifySalesPaymentBucket('VALOR MERCADO PAGO'), 'mercadoPago');
+  assert.equal(classifySalesPaymentBucket('PAGO EFECTIVO'), 'efectivo');
+  assert.equal(classifySalesPaymentBucket('VISA DEBITO'), 'debito');
+  assert.equal(classifySalesPaymentBucket('TEXTO DESCONOCIDO XYZ'), null);
+
+  const batches: SalesBatchRecord[] = [
+    {
+      id: 'b-emp-1',
+      source: 'empresas',
+      branch: 'Pampero Maipú',
+      dateIso: '2026-12-10',
+      rows: [
+        makeRow('r1', 'b-emp-1', 'FCV A 0001-00005001', 120000),
+        makeRow('r2', 'b-emp-1', 'FCV A 0001-00005002', 80000),
+      ],
+      createdBy: 'Lucas',
+      createdAt: '2026-12-10T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ];
+
+  const toSettle: SalesCuentaCorrienteRecord[] = [
+    {
+      id: 'cc-mp',
+      cuit: '30-11111111-1',
+      cliente: 'EMPRESA UNO SA',
+      fechaFactura: '10/12/2026',
+      fechaFacturaIso: '2026-12-10',
+      // Extra spacing in comprobante must still match Base_General!
+      comprobante: '  fcv a  0001-00005001 ',
+      origen: 'Empresa',
+      montoDeuda: 120000,
+      medioPago: 'TRANSFERENCIA',
+      fechaPagoIso: '2026-12-15',
+      createdAt: '2026-12-10T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+    {
+      id: 'cc-legacy-mp',
+      cuit: '30-22222222-2',
+      cliente: 'EMPRESA DOS SA',
+      fechaFactura: '10/12/2026',
+      fechaFacturaIso: '2026-12-10',
+      comprobante: 'FCV A 0001-00005002',
+      origen: 'Empresa',
+      montoDeuda: 80000,
+      medioPago: 'MP',
+      fechaPagoIso: '2026-12-15',
+      createdAt: '2026-12-10T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+    {
+      id: 'cc-invalid',
+      cuit: '30-33333333-3',
+      cliente: 'EMPRESA TRES SA',
+      fechaFactura: '10/12/2026',
+      fechaFacturaIso: '2026-12-10',
+      comprobante: 'FCV A 0001-00009999',
+      origen: 'Empresa',
+      montoDeuda: 50000,
+      medioPago: 'OTRO DESCONOCIDO',
+      fechaPagoIso: '2026-12-15',
+      createdAt: '2026-12-10T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ];
+
+  const plan = planSettleCuentaCorrientePayments({
+    toSettle,
+    batches,
+    actorName: 'Joaquín Nievas',
+    now: new Date('2026-12-15T14:00:00.000Z'),
+  });
+
+  assert.equal(plan.invalidPaymentRows.length, 1);
+  assert.equal(plan.invalidPaymentRows[0].id, 'cc-invalid');
+  assert.equal(plan.settledCCIds.length, 2);
+  assert.equal(plan.matchedInvoicesCount, 2);
+  assert.equal(plan.matchedBaseRowsCount, 2);
+  assert.equal(plan.settledBucketTotals.mercadoPago, 200000);
+  assert.equal(plan.settledBucketTotals.credito, 0);
+
+  const updatedRows = plan.batchesToUpdate[0].rows;
+  assert.equal(updatedRows[0].mercadoPago, 120000);
+  assert.equal(updatedRows[0].credito, 0);
+  assert.equal(updatedRows[0].cuentaCorriente, 0);
+  assert.equal(updatedRows[1].mercadoPago, 80000);
+  assert.equal(updatedRows[1].credito, 0);
+  assert.equal(updatedRows[1].cuentaCorriente, 0);
+  assert.equal(plan.settledHistory[1].medioPago, 'MERCADO PAGO');
+});
+
+test('planSyncReceivablesFromBaseGeneral brings missing debts without resurrecting voided or already-settled invoices', async () => {
+  const { planSyncReceivablesFromBaseGeneral } = await import('./cuentaCorrienteHelpers');
+
+  const allRows: SalesGeneralRow[] = [
+    makeRow('r-new', 'b1', 'FCV A 0001-00001001', 90000),
+    makeRow('r-existing', 'b1', 'FCV A 0001-00001002', 40000),
+    makeRow('r-voided', 'b1', 'FCV A 0001-00001003', 30000),
+    makeRow('r-settled', 'b1', 'FCV A 0001-00001004', 70000),
+  ];
+
+  const cuentaCorriente: SalesCuentaCorrienteRecord[] = [
+    {
+      id: 'cc-existing',
+      cuit: '-',
+      cliente: 'BODEGA TEST SA',
+      fechaFactura: '10/12/2026',
+      fechaFacturaIso: '2026-12-10',
+      comprobante: 'FCV A 0001-00001002',
+      origen: 'Empresa',
+      montoDeuda: 40000,
+      createdAt: '2026-12-10T10:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ];
+
+  const historialCobros: SalesHistorialCobroRecord[] = [
+    {
+      id: 'h-void',
+      cuit: '-',
+      cliente: 'BODEGA TEST SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'FCV A 0001-00001003',
+      origen: 'Empresa',
+      monto: 30000,
+      fechaPago: '11/12/2026',
+      fechaPagoIso: '2026-12-11',
+      medioPago: 'ANULADA',
+      recordType: 'anulada',
+      settledAt: '2026-12-11T10:00:00.000Z',
+    },
+    {
+      id: 'h-paid',
+      cuit: '-',
+      cliente: 'BODEGA TEST SA',
+      fechaFactura: '10/12/2026',
+      comprobante: 'FCV A 0001-00001004',
+      origen: 'Empresa',
+      monto: 70000,
+      fechaPago: '11/12/2026',
+      fechaPagoIso: '2026-12-11',
+      medioPago: 'MERCADO PAGO',
+      recordType: 'cobro',
+      settledAt: '2026-12-11T10:00:00.000Z',
+    },
+  ];
+
+  const plan = planSyncReceivablesFromBaseGeneral({
+    allRows,
+    cuentaCorriente,
+    historialCobros,
+  });
+
+  assert.equal(plan.toAdd.length, 1);
+  assert.equal(plan.toAdd[0].comprobante, 'FCV A 0001-00001001');
+  assert.equal(plan.toAdd[0].montoDeuda, 90000);
+  assert.equal(plan.alreadySettledStillInBase.length, 1);
+  assert.equal(plan.alreadySettledStillInBase[0].comprobante, 'FCV A 0001-00001004');
+});

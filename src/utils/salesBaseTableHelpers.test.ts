@@ -378,3 +378,42 @@ test('Dragonfish Foto 1: extracts Nombre seller per invoice (including left-shif
   });
 });
 
+test('Dragonfish payment classification routes VALOR MERCADO PAGO and TRANSFERENCIA to mercadoPago, PAGO EFECTIVO to efectivo, and never dumps unknown lines into credito', () => {
+  const matrix: unknown[][] = [
+    ['Fecha', 'Comprobante', 'Cliente', 'Cliente desc.', 'Hora alta', 'Nombre'],
+    ['15/12/26', 'FCV B 0001-00008001', '1', 'CLIENTE MP', '10:00:00', 'LUCAS'],
+    ['Artículo', 'Artículo descripción', 'Cantidad', 'Precio', 'Total'],
+    ['101', 'CAMISA', 1, '50.000,00', '50.000,00'],
+    ['Valor', 'Descripción', 'Recibido', 'Total'],
+    ['VALOR MERCADO PAGO', '', '30.000,00', '30.000,00'],
+    ['TRANSFERENCIA BANCARIA', '', '20.000,00', '20.000,00'],
+    ['Fecha', 'Comprobante', 'Cliente', 'Cliente desc.', 'Hora alta', 'Nombre'],
+    ['15/12/26', 'FCV B 0001-00008002', '2', 'CLIENTE EFEC', '11:00:00', 'LUCAS'],
+    ['Artículo', 'Artículo descripción', 'Cantidad', 'Precio', 'Total'],
+    ['102', 'PANTALON', 1, '40.000,00', '40.000,00'],
+    ['Valor', 'Descripción', 'Recibido', 'Total'],
+    ['PAGO EFECTIVO', '', '40.000,00', '40.000,00'],
+    ['OBSERVACION RARA SIN MEDIO', '', '10.000,00', '10.000,00'],
+  ];
+
+  const parsed = parseDragonfishReport(matrix, {
+    batchId: 'batch-pay-reg',
+    local: 'CIUDAD',
+    vendedor: 'General',
+    fallbackDateIso: '2026-12-15',
+  });
+
+  const rowMp = parsed.rows.find((r) => r.factura === 'FCV B 0001-00008001');
+  assert.ok(rowMp);
+  assert.equal(rowMp.mercadoPago, 50000);
+  assert.equal(rowMp.credito, 0);
+  assert.equal(rowMp.cheque, 0);
+
+  const rowEf = parsed.rows.find((r) => r.factura === 'FCV B 0001-00008002');
+  assert.ok(rowEf);
+  assert.equal(rowEf.efectivo, 40000);
+  assert.equal(rowEf.credito, 0);
+  assert.equal(rowEf.mercadoPago, 0);
+});
+
+

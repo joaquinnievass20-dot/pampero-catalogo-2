@@ -97,11 +97,11 @@ export const DEFAULT_DRAGONFISH_PARSER_CONFIG: DragonfishParserConfig = {
   ignoreLineTokens: ['CONTROL STOCK', 'ZOO LOGIC'],
   paymentRules: {
     cuentaCorrienteTokens: ['CUENTA', 'CC', 'CTA', 'CTE', 'CORRIENTE'],
-    chequeTokens: ['CHEQUE', 'CHQ', 'VALOR'],
-    mercadoPagoTokens: ['MERCADO', 'MP', 'PAGO'],
+    chequeTokens: ['CHEQUE', 'CHQ', 'ECHEQ', 'VALOR'],
+    mercadoPagoTokens: ['MERCADO', 'MERCADOPAGO', 'MP', 'M.P', 'TRANSFERENCIA', 'TRANSF', 'QR'],
     modoTokens: ['MODO', 'MD'],
-    efectivoTokens: ['EFECTIVO', 'PESOS'],
-    debitoTokens: ['DEBITO', 'DÉBITO', 'MAESTRO'],
+    efectivoTokens: ['EFECTIVO', 'PESOS', 'CONTADO'],
+    debitoTokens: ['DEBITO', 'DÉBITO', 'MAESTRO', 'ELECTRON'],
     creditoTokens: [
       'CREDITO',
       'CRÉDITO',
@@ -220,10 +220,122 @@ export const SALES_CC_PAYMENT_METHODS = [
   'EFECTIVO',
   'DEBITO',
   'CREDITO',
-  'MP',
+  'MERCADO PAGO',
+  'TRANSFERENCIA',
   'MODO',
   'CHEQUE',
 ] as const;
+
+export type SalesPaymentBucket =
+  | 'efectivo'
+  | 'debito'
+  | 'credito'
+  | 'mercadoPago'
+  | 'modo'
+  | 'cuentaCorriente'
+  | 'cheque';
+
+export const SALES_PAYMENT_BUCKET_LABELS: Record<SalesPaymentBucket, string> = {
+  efectivo: 'Efectivo',
+  debito: 'Débito',
+  credito: 'Crédito',
+  mercadoPago: 'Mercado Pago / Transf.',
+  modo: 'MODO',
+  cuentaCorriente: 'Cuenta Corriente',
+  cheque: 'Cheque',
+};
+
+const stripAccentsUpper = (raw?: string): string =>
+  String(raw || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+const matchesNormalizedTokens = (upperNoAccents: string, tokens: string[]): boolean => {
+  return tokens.some((rawTok) => {
+    const tok = stripAccentsUpper(rawTok);
+    if (!tok) return false;
+    if (tok.length <= 2) {
+      const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(?:^|[^A-Z0-9])${escaped}(?:$|[^A-Z0-9])`).test(upperNoAccents);
+    }
+    return upperNoAccents.includes(tok);
+  });
+};
+
+/**
+ * Clasifica un texto de medio de pago hacia la columna exacta de Base_General.
+ * - NUNCA manda un valor desconocido por defecto a 'credito' (devuelve null).
+ * - Prioriza Mercado Pago / Transferencia / MODO / Cta. Cte. / Cheque específico antes de tokens genéricos como 'VALOR' o 'PAGO'.
+ */
+export const classifySalesPaymentBucket = (
+  rawText?: string,
+  customRules?: Partial<DragonfishParserConfig['paymentRules']>
+): SalesPaymentBucket | null => {
+  const txt = stripAccentsUpper(rawText);
+  if (!txt) return null;
+
+  const rules = {
+    ...DEFAULT_DRAGONFISH_PARSER_CONFIG.paymentRules,
+    ...(customRules || {}),
+  };
+
+  // Filtrar tokens demasiado genéricos que generan falsos positivos ("VALOR", "PAGO")
+  const strictChequeTokens = (rules.chequeTokens || []).filter((t) => stripAccentsUpper(t) !== 'VALOR');
+  const strictMpTokens = Array.from(
+    new Set([
+      ...(rules.mercadoPagoTokens || []).filter((t) => stripAccentsUpper(t) !== 'PAGO'),
+      'MERCADO',
+      'MERCADOPAGO',
+      'MP',
+      'M.P',
+      'TRANSFERENCIA',
+      'TRANSF',
+      'CBU',
+      'ALIAS',
+      'QR',
+    ])
+  );
+
+  // 1. Cuenta Corriente
+  if (matchesNormalizedTokens(txt, rules.cuentaCorrienteTokens || [])) {
+    return 'cuentaCorriente';
+  }
+  // 2. Mercado Pago / Transferencia (antes de 'VALOR' y antes de 'CREDITO')
+  if (matchesNormalizedTokens(txt, strictMpTokens)) {
+    return 'mercadoPago';
+  }
+  // 3. MODO
+  if (matchesNormalizedTokens(txt, rules.modoTokens || [])) {
+    return 'modo';
+  }
+  // 4. Cheque explícito (sin el token genérico 'VALOR')
+  if (matchesNormalizedTokens(txt, strictChequeTokens)) {
+    return 'cheque';
+  }
+  // 5. Débito (antes de Crédito porque "TARJETA DEBITO VISA" contiene "TARJETA" y "VISA")
+  if (matchesNormalizedTokens(txt, rules.debitoTokens || [])) {
+    return 'debito';
+  }
+  // 6. Efectivo
+  if (matchesNormalizedTokens(txt, rules.efectivoTokens || [])) {
+    return 'efectivo';
+  }
+  // 7. Crédito explícito
+  if (matchesNormalizedTokens(txt, rules.creditoTokens || [])) {
+    return 'credito';
+  }
+  // 8. Respaldo solo si el usuario configuró 'VALOR' en cheques y no coincidió nada más
+  if (
+    (rules.chequeTokens || []).some((t) => stripAccentsUpper(t) === 'VALOR') &&
+    matchesNormalizedTokens(txt, ['VALOR', 'VALORES'])
+  ) {
+    return 'cheque';
+  }
+
+  return null;
+};
 
 export const SALES_IVA_CONDITIONS = [
   { value: '21%', label: '21%', multiplier: 1.21 },
@@ -665,17 +777,6 @@ export const rawInputToMatrix = (text: string): string[][] => {
     });
 };
 
-const matchesAnyToken = (upperText: string, tokens: string[]): boolean => {
-  return tokens.some((rawTok) => {
-    const tok = String(rawTok || '').trim().toUpperCase();
-    if (!tok) return false;
-    if (tok.length <= 2) {
-      const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return new RegExp(`\\b${escaped}\\b`).test(upperText);
-    }
-    return upperText.includes(tok);
-  });
-};
 
 const TIME_ONLY_REGEX = /^\d{1,2}:\d{2}(:\d{2})?$/;
 const DATE_ONLY_REGEX = /^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/;
@@ -817,15 +918,6 @@ export const parseDragonfishReport = (
   let facActual: (ParsedDragonfishInvoice & { enPagos: boolean }) | null = null;
   const detectedBranchesSet = new Set<string>();
 
-  const allPaymentTokens = [
-    ...cfg.paymentRules.cuentaCorrienteTokens,
-    ...cfg.paymentRules.chequeTokens,
-    ...cfg.paymentRules.mercadoPagoTokens,
-    ...cfg.paymentRules.modoTokens,
-    ...cfg.paymentRules.efectivoTokens,
-    ...cfg.paymentRules.debitoTokens,
-    ...cfg.paymentRules.creditoTokens,
-  ];
 
   for (let i = 0; i < matrix.length; i++) {
     const fila = matrix[i] || [];
@@ -1085,25 +1177,25 @@ export const parseDragonfishReport = (
         }
       }
 
-      const esFilaPago = matchesAnyToken(txt, allPaymentTokens);
+      const bucket = classifySalesPaymentBucket(txt, cfg.paymentRules);
 
-      if (esFilaPago && monto !== 0) {
-        if (matchesAnyToken(txt, cfg.paymentRules.cuentaCorrienteTokens)) {
+      if (bucket && monto !== 0) {
+        if (bucket === 'cuentaCorriente') {
           facActual.pagos.cc += monto;
-        } else if (matchesAnyToken(txt, cfg.paymentRules.chequeTokens)) {
+        } else if (bucket === 'cheque') {
           facActual.pagos.ch += monto;
-        } else if (matchesAnyToken(txt, cfg.paymentRules.mercadoPagoTokens)) {
+        } else if (bucket === 'mercadoPago') {
           facActual.pagos.mp += monto;
-        } else if (matchesAnyToken(txt, cfg.paymentRules.modoTokens)) {
+        } else if (bucket === 'modo') {
           facActual.pagos.md += monto;
-        } else if (matchesAnyToken(txt, cfg.paymentRules.efectivoTokens)) {
+        } else if (bucket === 'efectivo') {
           facActual.pagos.ef += monto;
-        } else if (matchesAnyToken(txt, cfg.paymentRules.debitoTokens)) {
+        } else if (bucket === 'debito') {
           facActual.pagos.db += monto;
-        } else {
+        } else if (bucket === 'credito') {
           facActual.pagos.cr += monto;
         }
-      } else if (!esFilaPago && monto !== 0 && !txt.includes('OBSERV') && !txt.includes('REGISTRO')) {
+      } else if (!bucket && monto !== 0 && !txt.includes('OBSERV') && !txt.includes('REGISTRO')) {
         unrecognizedPaymentLines.push({
           lineNumber: i + 1,
           text: joinedClean.slice(0, 120),
