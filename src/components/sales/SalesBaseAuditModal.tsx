@@ -6,16 +6,22 @@ import {
   SalesGeneralRow,
   SalesHistorialCobroRecord,
 } from '../../types';
-import { saveSalesBatchesBulk, saveSalesCuentaCorrienteBulk } from '../../services/firebase';
-import { formatARS, getTodayIsoLocal } from '../../utils/salesHelpers';
 import {
-  BaseGeneralExcelComparison,
+  deleteSalesBatchesBulk,
+  saveSalesBatchesBulk,
+  saveSalesCuentaCorrienteBulk,
+} from '../../services/firebase';
+import { formatARS, getTodayIsoLocal, toSalesDisplayDate } from '../../utils/salesHelpers';
+import {
   BaseGeneralImportDiagnostics,
+  PaymentColumnOverrideKey,
+  PaymentColumnOverrides,
   compareBaseGeneralWithExcel,
   parseBaseGeneralMatrix,
   pickBestBaseGeneralSheetName,
   planAddMissingBaseGeneralRowsFromExcel,
   planRepairBaseGeneralPaymentsFromExcel,
+  planReplaceHistoricalPreserveLiveClosings,
   summarizeBaseGeneralPayments,
 } from '../../utils/salesBaseMaintenance';
 import { planSyncReceivablesFromBaseGeneral } from '../../utils/cuentaCorrienteHelpers';
@@ -27,7 +33,9 @@ import {
   Loader2,
   PlusCircle,
   Replace,
+  RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Upload,
   Wrench,
   X,
@@ -54,18 +62,15 @@ export interface SalesBaseAuditModalProps {
   onOpenReplaceImport: (payload: SalesBaseAuditReplacePayload) => void;
 }
 
-interface ParsedExcelAuditState {
+interface LoadedExcelAuditFile {
   fileName: string;
   sheetName: string;
   allSheetNames: string[];
-  rows: SalesGeneralRow[];
-  batches: SalesBatchRecord[];
-  diagnostics: BaseGeneralImportDiagnostics;
-  comparison: BaseGeneralExcelComparison;
+  rawMatrix: unknown[][];
 }
 
 const PAYMENT_FIELD_ROWS: Array<{
-  key: keyof BaseGeneralExcelComparison['deltas'];
+  key: PaymentColumnOverrideKey;
   label: string;
   highlight?: boolean;
 }> = [
@@ -92,12 +97,17 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
   onOpenReplaceImport,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [parsedAudit, setParsedAudit] = useState<ParsedExcelAuditState | null>(null);
+  const [loadedFile, setLoadedFile] = useState<LoadedExcelAuditFile | null>(null);
+  const [columnOverrides, setColumnOverrides] = useState<PaymentColumnOverrides>({});
+  const [showManualMapping, setShowManualMapping] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
   const [auditSuccess, setAuditSuccess] = useState<string | null>(null);
   const [isReadingExcel, setIsReadingExcel] = useState(false);
-  const [confirmAction, setConfirmAction] = useState<null | 'repair' | 'add_missing'>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    null | 'repair' | 'add_missing' | 'replace_historical'
+  >(null);
   const [isExecutingAction, setIsExecutingAction] = useState(false);
+  const [saveProgress, setSaveProgress] = useState<{ label?: string; done: number; total: number } | null>(null);
 
   const currentTotals = useMemo(() => summarizeBaseGeneralPayments(allRows), [allRows]);
 
@@ -111,11 +121,52 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
     [allRows, cuentaCorriente, historialCobros]
   );
 
-  // Recomputar comparación si cambian las filas en vivo luego de una reparación
+  const parsedAudit = useMemo(() => {
+    if (!loadedFile) return null;
+    const parsed = parseBaseGeneralMatrix(loadedFile.rawMatrix, {
+      createdBy: userEmail || 'Auditoría Excel',
+      columnOverrides,
+    });
+    return {
+      fileName: loadedFile.fileName,
+      sheetName: loadedFile.sheetName,
+      allSheetNames: loadedFile.allSheetNames,
+      rows: parsed.rows,
+      batches: parsed.batches,
+      diagnostics: parsed.diagnostics,
+    };
+  }, [loadedFile, userEmail, columnOverrides]);
+
+  // Recomputar comparación si cambian las filas en vivo o el mapeo manual de columnas
   const liveComparison = useMemo(() => {
     if (!parsedAudit) return null;
     return compareBaseGeneralWithExcel(allRows, parsedAudit.rows);
   }, [parsedAudit, allRows]);
+
+  // Vista previa exacta del reemplazo seguro (SOLO histórico del Excel, conservando 100% de cierres nuevos)
+  const replaceHistoricalPreview = useMemo(() => {
+    if (!parsedAudit) return null;
+    return planReplaceHistoricalPreserveLiveClosings(batches, parsedAudit.rows, {
+      createdBy: userEmail || 'Auditoría Excel',
+    });
+  }, [parsedAudit, batches, userEmail]);
+
+  // Mapa rápido de campo -> letras de columna detectadas/asignadas (ej: mercadoPago -> ["Col N", "Col O"])
+  const fieldColBadges = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    if (!parsedAudit) return map;
+    parsedAudit.diagnostics.columnMapping.forEach((m) => {
+      const list = map[m.field] || [];
+      list.push(`Col ${m.colLetter}`);
+      map[m.field] = list;
+    });
+    return map;
+  }, [parsedAudit]);
+
+  const activeOverrideCount = useMemo(
+    () => Object.keys(columnOverrides).filter((k) => columnOverrides[k as PaymentColumnOverrideKey] !== undefined).length,
+    [columnOverrides]
+  );
 
   if (!open) return null;
 
@@ -125,11 +176,13 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
     setAuditError(null);
     setAuditSuccess(null);
     setConfirmAction(null);
+    setColumnOverrides({});
+    setShowManualMapping(false);
     setIsReadingExcel(true);
     try {
       const buf = await file.arrayBuffer();
       const isCsv = file.name.toLowerCase().endsWith('.csv');
-      const wb = XLSX.read(buf, { type: 'array', cellDates: !isCsv, raw: isCsv });
+      const wb = XLSX.read(buf, { type: 'array', cellDates: false, raw: isCsv });
       const chosenSheet = pickBestBaseGeneralSheetName(wb.SheetNames);
       const ws = wb.Sheets[chosenSheet];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
@@ -138,26 +191,22 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
         return;
       }
 
-      const parsed = parseBaseGeneralMatrix(raw, {
+      const previewParsed = parseBaseGeneralMatrix(raw, {
         createdBy: userEmail || 'Auditoría Excel',
       });
 
-      if (parsed.rows.length === 0) {
+      if (previewParsed.rows.length === 0) {
         setAuditError(
           `No se detectaron filas válidas de ventas en la hoja "${chosenSheet}". Verificá que el Excel tenga columna FECHA y medios de pago.`
         );
         return;
       }
 
-      const comparison = compareBaseGeneralWithExcel(allRows, parsed.rows);
-      setParsedAudit({
+      setLoadedFile({
         fileName: file.name,
         sheetName: chosenSheet,
         allSheetNames: wb.SheetNames,
-        rows: parsed.rows,
-        batches: parsed.batches,
-        diagnostics: parsed.diagnostics,
-        comparison,
+        rawMatrix: raw,
       });
     } catch (err: any) {
       setAuditError(`No se pudo leer el Excel: ${err?.message || String(err)}`);
@@ -167,10 +216,31 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
     }
   };
 
+  const handleOverrideChange = (field: PaymentColumnOverrideKey, rawVal: string) => {
+    setConfirmAction(null);
+    setAuditError(null);
+    setAuditSuccess(null);
+    setColumnOverrides((prev) => {
+      const next = { ...prev };
+      if (rawVal === '__auto__') {
+        delete next[field];
+      } else if (rawVal === '__none__') {
+        next[field] = null;
+      } else {
+        const parsedIdx = Number(rawVal);
+        if (Number.isFinite(parsedIdx) && parsedIdx >= 0) {
+          next[field] = parsedIdx;
+        }
+      }
+      return next;
+    });
+  };
+
   const handleDownloadDiffReport = () => {
     if (!parsedAudit || !liveComparison) return;
     const summaryRows = PAYMENT_FIELD_ROWS.map((item) => ({
       'MEDIO DE PAGO': item.label,
+      'COLUMNA EXCEL': (fieldColBadges[item.key] || []).join(' + ') || 'Sin columna',
       'EN PÁGINA': liveComparison.pageTotals[item.key],
       'EN EXCEL': liveComparison.excelTotals[item.key],
       'DIFERENCIA (PÁGINA - EXCEL)': liveComparison.deltas[item.key],
@@ -214,6 +284,7 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
   const handleExecuteRepairPayments = async () => {
     if (!isAdmin || !parsedAudit) return;
     setIsExecutingAction(true);
+    setSaveProgress(null);
     setAuditError(null);
     setAuditSuccess(null);
     try {
@@ -224,7 +295,10 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
         return;
       }
 
-      const res = await saveSalesBatchesBulk(plan.batchesToUpdate);
+      setSaveProgress({ done: 0, total: plan.batchesToUpdate.length });
+      const res = await saveSalesBatchesBulk(plan.batchesToUpdate, (done, total) => {
+        setSaveProgress({ done, total });
+      });
       if (res && res.success === false) {
         setAuditError(
           `No se pudieron guardar los cambios en Firestore: ${res.error || 'Error desconocido'}`
@@ -240,12 +314,14 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
       setAuditError(`Error aplicando corrección: ${err?.message || String(err)}`);
     } finally {
       setIsExecutingAction(false);
+      setSaveProgress(null);
     }
   };
 
   const handleExecuteAddMissingRows = async () => {
     if (!isAdmin || !parsedAudit) return;
     setIsExecutingAction(true);
+    setSaveProgress(null);
     setAuditError(null);
     setAuditSuccess(null);
     try {
@@ -258,7 +334,10 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
         return;
       }
 
-      const res = await saveSalesBatchesBulk(plan.newBatches);
+      setSaveProgress({ done: 0, total: plan.newBatches.length });
+      const res = await saveSalesBatchesBulk(plan.newBatches, (done, total) => {
+        setSaveProgress({ done, total });
+      });
       if (res && res.success === false) {
         setAuditError(
           `No se pudieron agregar las filas faltantes en Firestore: ${res.error || 'Error desconocido'}`
@@ -294,6 +373,89 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
       setAuditError(`Error agregando filas faltantes: ${err?.message || String(err)}`);
     } finally {
       setIsExecutingAction(false);
+      setSaveProgress(null);
+    }
+  };
+
+  const handleExecuteReplaceHistoricalOnly = async () => {
+    if (!isAdmin || !parsedAudit) return;
+    setIsExecutingAction(true);
+    setSaveProgress(null);
+    setAuditError(null);
+    setAuditSuccess(null);
+    try {
+      const plan = planReplaceHistoricalPreserveLiveClosings(batches, parsedAudit.rows, {
+        createdBy: userEmail || 'Auditoría Excel',
+      });
+
+      // FASE 1 (SEGURA): Guardar primero los nuevos lotes históricos limpios.
+      // Si falla por cualquier motivo, NO se borra nada de lo existente.
+      if (plan.newHistoricalBatches.length > 0) {
+        setSaveProgress({
+          label: 'Guardando histórico limpio',
+          done: 0,
+          total: plan.newHistoricalBatches.length,
+        });
+        const saveRes = await saveSalesBatchesBulk(plan.newHistoricalBatches, (done, total) => {
+          setSaveProgress({ label: 'Guardando histórico limpio', done, total });
+        });
+        if (saveRes && saveRes.success === false) {
+          setAuditError(
+            `No se pudo guardar el histórico limpio (no se borró ningún dato existente): ${saveRes.error || 'Error desconocido'}`
+          );
+          return;
+        }
+      }
+
+      // FASE 2: Solo una vez guardado el histórico limpio, eliminar los lotes históricos viejos (NUNCA los cierres nuevos).
+      if (plan.historicalBatchIdsToDelete.length > 0) {
+        setSaveProgress({
+          label: 'Limpiando histórico viejo',
+          done: 0,
+          total: plan.historicalBatchIdsToDelete.length,
+        });
+        const delRes = await deleteSalesBatchesBulk(plan.historicalBatchIdsToDelete);
+        if (delRes && delRes.success === false) {
+          setAuditError(
+            `Se subió el histórico nuevo, pero hubo un error limpiando lotes históricos viejos: ${delRes.error || 'Error desconocido'}`
+          );
+          return;
+        }
+      }
+
+      // FASE 3: Sincronizar Cuenta_Corriente si hay facturas nuevas en cta cte
+      let syncedCcCount = 0;
+      if (plan.excelRowsToImport.some((r) => (Number(r.cuentaCorriente) || 0) > 0)) {
+        const ccPlan = planSyncReceivablesFromBaseGeneral({
+          allRows: plan.excelRowsToImport,
+          cuentaCorriente,
+          historialCobros,
+        });
+        if (ccPlan.toAdd.length > 0) {
+          const ccRes = await saveSalesCuentaCorrienteBulk(ccPlan.toAdd);
+          if (!ccRes || ccRes.success !== false) {
+            syncedCcCount = ccPlan.toAdd.length;
+          }
+        }
+      }
+
+      const skippedSuffix =
+        plan.skippedAlreadyInLiveCount > 0
+          ? ` Se omitieron ${plan.skippedAlreadyInLiveCount.toLocaleString('es-AR')} fila(s) del Excel que ya estaban en tus cierres nuevos para evitar duplicados.`
+          : '';
+      const ccSuffix =
+        syncedCcCount > 0
+          ? ` Además se sincronizaron ${syncedCcCount} factura(s) en Cuenta_Corriente.`
+          : '';
+      const msg = `✅ Se reemplazó únicamente el histórico viejo (${plan.historicalRowsCount.toLocaleString('es-AR')} filas) con ${plan.excelRowsToImport.length.toLocaleString('es-AR')} filas limpias desde "${parsedAudit.fileName}", conservando intactos tus ${plan.preservedLiveBatchesCount.toLocaleString('es-AR')} cierres/facturas cargados en la página (${plan.preservedLiveRowsCount.toLocaleString('es-AR')} filas).${skippedSuffix}${ccSuffix}`;
+      setConfirmAction(null);
+      setAuditSuccess(msg);
+      onRepairedNotice(msg);
+    } catch (err: any) {
+      setAuditError(`Error reemplazando histórico: ${err?.message || String(err)}`);
+    } finally {
+      setIsExecutingAction(false);
+      setSaveProgress(null);
     }
   };
 
@@ -499,9 +661,9 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
             {parsedAudit && liveComparison && (
               <div className="space-y-4 pt-2 border-t border-[#EEEAE0]">
                 {/* Info de archivo + mapeo de encabezados detectado */}
-                <div className="bg-[#FAF8F4] border border-[#E5E0D5] rounded-xs p-3 space-y-2">
+                <div className="bg-[#FAF8F4] border border-[#E5E0D5] rounded-xs p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 font-black text-[#18231C]">
+                    <div className="flex flex-wrap items-center gap-2 font-black text-[#18231C]">
                       <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
                       <span>{parsedAudit.fileName}</span>
                       <span className="px-2 py-0.5 bg-white border border-[#D4CFC3] rounded-xs text-[10px] font-bold text-[#575247]">
@@ -513,14 +675,34 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                           : 'Orden posicional clásico'}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleDownloadDiffReport}
-                      className="px-2.5 py-1 bg-white hover:bg-[#F3EFE6] border border-[#D4CFC3] text-[#18231C] text-[10px] font-black uppercase rounded-xs flex items-center gap-1 cursor-pointer"
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>Descargar Reporte (.xlsx)</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {parsedAudit.diagnostics.detectedHeaders.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowManualMapping((v) => !v)}
+                          aria-expanded={showManualMapping}
+                          className={`px-2.5 py-1 border text-[10px] font-black uppercase rounded-xs flex items-center gap-1 cursor-pointer ${
+                            showManualMapping || activeOverrideCount > 0
+                              ? 'bg-[#18231C] border-[#18231C] text-[#FDB813]'
+                              : 'bg-white hover:bg-[#F3EFE6] border-[#D4CFC3] text-[#18231C]'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          <span>
+                            Ajustar columnas del Excel
+                            {activeOverrideCount > 0 ? ` (${activeOverrideCount})` : ''}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleDownloadDiffReport}
+                        className="px-2.5 py-1 bg-white hover:bg-[#F3EFE6] border border-[#D4CFC3] text-[#18231C] text-[10px] font-black uppercase rounded-xs flex items-center gap-1 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Descargar Reporte (.xlsx)</span>
+                      </button>
+                    </div>
                   </div>
 
                   {paymentMappings.length > 0 && (
@@ -536,6 +718,62 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                           {m.label} ← <span className="text-emerald-800">Col {m.colLetter}</span> (&ldquo;{m.excelHeader}&rdquo;)
                         </span>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Panel desplegable de ajuste manual de columnas del Excel */}
+                  {showManualMapping && parsedAudit.diagnostics.detectedHeaders.length > 0 && (
+                    <div className="bg-white border border-[#D4CFC3] rounded-xs p-3 space-y-2.5 mt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-bold text-[#18231C]">
+                          Si alguna columna de tu Excel tiene otro nombre o se leyó corrida, elegila acá y la tabla se recalcula al instante:
+                        </p>
+                        {activeOverrideCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setColumnOverrides({})}
+                            className="px-2 py-1 bg-[#FAF8F4] hover:bg-[#F3EFE6] border border-[#D4CFC3] text-[#18231C] text-[10px] font-black uppercase rounded-xs flex items-center gap-1 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Restablecer automático</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        {PAYMENT_FIELD_ROWS.map((item) => {
+                          const overrideVal = columnOverrides[item.key];
+                          const selectVal =
+                            overrideVal === undefined
+                              ? '__auto__'
+                              : overrideVal === null
+                              ? '__none__'
+                              : String(overrideVal);
+                          return (
+                            <label
+                              key={item.key}
+                              className="flex flex-col gap-1 text-[10px] font-black uppercase text-[#575247]"
+                            >
+                              <span>{item.label}</span>
+                              <select
+                                value={selectVal}
+                                disabled={isExecutingAction}
+                                onChange={(e) => handleOverrideChange(item.key, e.target.value)}
+                                className="px-2 py-1.5 bg-[#FAF8F4] border border-[#D4CFC3] rounded-xs text-[11px] font-bold text-[#18231C] normal-case"
+                              >
+                                <option value="__auto__">
+                                  Automático ({(fieldColBadges[item.key] || []).join(', ') || 'Sin detectar'})
+                                </option>
+                                <option value="__none__">Sin asignar ($0)</option>
+                                {parsedAudit.diagnostics.detectedHeaders.map((h) => (
+                                  <option key={h.colIndex} value={String(h.colIndex)}>
+                                    Col {h.colLetter} — {h.header}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
 
@@ -569,6 +807,7 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                         const excelVal = liveComparison.excelTotals[item.key];
                         const delta = liveComparison.deltas[item.key];
                         const isDiff = Math.abs(delta) > 1;
+                        const colBadges = fieldColBadges[item.key] || [];
                         return (
                           <tr
                             key={item.key}
@@ -580,7 +819,20 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                                 : 'bg-white'
                             }
                           >
-                            <td className="px-3 py-2 font-bold">{item.label}</td>
+                            <td className="px-3 py-2 font-bold">
+                              <span>{item.label}</span>
+                              {colBadges.length > 0 && (
+                                <span
+                                  className={`ml-2 px-1.5 py-0.5 rounded-xs text-[9px] font-black uppercase ${
+                                    item.highlight
+                                      ? 'bg-white/15 text-[#FDB813]'
+                                      : 'bg-[#F3EFE6] text-[#575247]'
+                                  }`}
+                                >
+                                  {colBadges.join(' + ')}
+                                </span>
+                              )}
+                            </td>
                             <td className="px-3 py-2 text-right tabular-nums font-bold">
                               {formatARS(pageVal)}
                             </td>
@@ -663,6 +915,21 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                     </p>
                   </div>
                 </div>
+
+                {/* Alerta clara cuando 0 filas pudieron emparejarse */}
+                {liveComparison.matchedRowsCount === 0 && allRows.length > 0 && parsedAudit.rows.length > 0 && (
+                  <div className="p-3 bg-amber-50 border border-amber-300 text-amber-950 rounded-xs text-xs flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-black uppercase text-[11px]">
+                        0 filas coincidieron entre la página y el Excel
+                      </p>
+                      <p className="text-[11px]">
+                        Si en tu importación anterior también quedaron desplazadas las columnas de <strong>Factura</strong>, <strong>Local</strong> o <strong>Fecha</strong>, la corrección fila por fila no puede emparejarlas. En ese caso, usá <strong>&ldquo;Reemplazar SOLO Histórico (conservar cierres nuevos)&rdquo;</strong> abajo: reconstruye limpio todo el Excel viejo sin perder ninguno de los cierres o facturas que ya cargaron en la página.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Muestra de filas con medio de pago distinto */}
                 {liveComparison.sampleMismatches.length > 0 && (
@@ -768,19 +1035,35 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                         <div className="text-xs text-amber-950 leading-snug">
                           <strong className="font-black uppercase">¿Qué acción querés aplicar en Base_General?</strong>
                           <p className="mt-0.5 text-[11px]">
-                            Tenés acciones separadas para trabajar con total control: <strong>Corregir Medios de Pago</strong> arregla solo las filas que ya existen en la página, <strong>Agregar Faltantes del Excel</strong> suma solo las facturas que faltan (sin duplicar ni tocar tus cierres nuevos), o podés <strong>Reemplazar Base_General completa</strong>.
+                            Elegí cómo corregir sin perder lo cargado en la página: <strong>Reemplazar SOLO Histórico</strong> cambia únicamente los lotes viejos importados del Excel y <strong>conserva intactos todos los cierres y facturas nuevos</strong> cargados en la página (evitando duplicados); <strong>Corregir Medios de Pago</strong> arregla fila por fila; y <strong>Agregar Faltantes</strong> suma solo facturas que no están.
                           </p>
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5">
-                        {/* Botón 1: Corregir solo Medios de Pago */}
+                        {/* Botón Principal Seguro: Reemplazar SOLO histórico y conservar cierres nuevos */}
+                        {replaceHistoricalPreview && confirmAction !== 'replace_historical' && (
+                          <button
+                            type="button"
+                            disabled={isExecutingAction}
+                            onClick={() => setConfirmAction('replace_historical')}
+                            className="px-3.5 py-2 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>
+                              Reemplazar SOLO Histórico (conservar{' '}
+                              {replaceHistoricalPreview.preservedLiveBatchesCount.toLocaleString('es-AR')} cierres nuevos)
+                            </span>
+                          </button>
+                        )}
+
+                        {/* Botón 2: Corregir solo Medios de Pago */}
                         {liveComparison.paymentMismatchRowsCount > 0 && confirmAction !== 'repair' && (
                           <button
                             type="button"
                             disabled={isExecutingAction}
                             onClick={() => setConfirmAction('repair')}
-                            className="px-3.5 py-2 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                            className="px-3.5 py-2 bg-white hover:bg-[#FAF8F4] border border-[#18231C] text-[#18231C] text-xs font-black uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
                           >
                             <Wrench className="w-3.5 h-3.5" />
                             <span>
@@ -789,7 +1072,7 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                           </button>
                         )}
 
-                        {/* Botón 2: Agregar solo Faltantes del Excel */}
+                        {/* Botón 3: Agregar solo Faltantes del Excel */}
                         {liveComparison.onlyInExcelCount > 0 && confirmAction !== 'add_missing' && (
                           <button
                             type="button"
@@ -804,7 +1087,7 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                           </button>
                         )}
 
-                        {/* Botón 3: Reemplazar base completa */}
+                        {/* Botón 4: Reemplazar base completa (incluye cierres nuevos — solo si realmente se quiere borrar todo) */}
                         <button
                           type="button"
                           disabled={isExecutingAction}
@@ -817,18 +1100,106 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                               diagnostics: parsedAudit.diagnostics,
                             });
                           }}
-                          className="px-3.5 py-2 bg-white hover:bg-red-50 border border-red-300 text-red-800 text-xs font-black uppercase tracking-wider rounded-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                          className="px-3 py-2 bg-white hover:bg-red-50 border border-red-300 text-red-800 text-[11px] font-bold uppercase tracking-wider rounded-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                           <Replace className="w-3.5 h-3.5" />
-                          <span>Reemplazar Base_General completa</span>
+                          <span>Borrar todo y reemplazar completa</span>
                         </button>
                       </div>
+
+                      {/* Confirmación inline para Reemplazar SOLO Histórico (conservar cierres nuevos) */}
+                      {confirmAction === 'replace_historical' && replaceHistoricalPreview && (
+                        <div className="bg-white border-2 border-[#18231C] rounded-sm p-3.5 space-y-3">
+                          <div className="space-y-1.5 text-[11px] text-[#18231C]">
+                            <p className="font-black uppercase text-xs flex items-center gap-1.5">
+                              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                              Resumen exacto antes de aplicar (sin perder cierres nuevos):
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                              <div className="bg-emerald-50 border border-emerald-300 rounded-xs px-2.5 py-2">
+                                <p className="text-[10px] font-black uppercase text-emerald-900">
+                                  Se CONSERVAN intactos
+                                </p>
+                                <p className="text-sm font-black text-emerald-950 tabular-nums">
+                                  {replaceHistoricalPreview.preservedLiveBatchesCount.toLocaleString('es-AR')} cierres (
+                                  {replaceHistoricalPreview.preservedLiveRowsCount.toLocaleString('es-AR')} filas)
+                                </p>
+                                <p className="text-[10px] text-emerald-900 mt-0.5">
+                                  Público: {replaceHistoricalPreview.preservedPublicoCount} · Empresas:{' '}
+                                  {replaceHistoricalPreview.preservedEmpresasCount}
+                                  {replaceHistoricalPreview.preservedDateMin && replaceHistoricalPreview.preservedDateMax
+                                    ? ` · ${toSalesDisplayDate(replaceHistoricalPreview.preservedDateMin)} al ${toSalesDisplayDate(replaceHistoricalPreview.preservedDateMax)}`
+                                    : ''}
+                                </p>
+                              </div>
+                              <div className="bg-amber-50 border border-amber-300 rounded-xs px-2.5 py-2">
+                                <p className="text-[10px] font-black uppercase text-amber-900">
+                                  Histórico viejo a reemplazar
+                                </p>
+                                <p className="text-sm font-black text-amber-950 tabular-nums">
+                                  {replaceHistoricalPreview.historicalBatchesCount.toLocaleString('es-AR')} lotes (
+                                  {replaceHistoricalPreview.historicalRowsCount.toLocaleString('es-AR')} filas)
+                                </p>
+                                <p className="text-[10px] text-amber-900 mt-0.5">
+                                  Solo se borran después de confirmar el guardado del nuevo.
+                                </p>
+                              </div>
+                              <div className="bg-[#FAF8F4] border border-[#D4CFC3] rounded-xs px-2.5 py-2">
+                                <p className="text-[10px] font-black uppercase text-[#575247]">
+                                  Histórico limpio desde Excel
+                                </p>
+                                <p className="text-sm font-black text-[#18231C] tabular-nums">
+                                  {replaceHistoricalPreview.excelRowsToImport.length.toLocaleString('es-AR')} filas nuevas
+                                </p>
+                                <p className="text-[10px] text-[#575247] mt-0.5">
+                                  {replaceHistoricalPreview.skippedAlreadyInLiveCount > 0
+                                    ? `Omite ${replaceHistoricalPreview.skippedAlreadyInLiveCount.toLocaleString('es-AR')} ya presentes en cierres nuevos (0 duplicados).`
+                                    : 'Listas en lotes seguros de 250 filas.'}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isExecutingAction}
+                              onClick={handleExecuteReplaceHistoricalOnly}
+                              className="px-3.5 py-2 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] text-[11px] font-black uppercase rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            >
+                              {isExecutingAction ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>
+                                    {saveProgress
+                                      ? `${saveProgress.label || 'Guardando'} (${saveProgress.done} de ${saveProgress.total})...`
+                                      : 'Aplicando...'}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Sí, reemplazar solo histórico y conservar cierres nuevos</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isExecutingAction}
+                              onClick={() => setConfirmAction(null)}
+                              className="px-3 py-2 bg-[#FAF8F4] border border-[#D4CFC3] text-[#18231C] text-[11px] font-bold uppercase rounded-xs cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Confirmación inline para Corregir Medios de Pago */}
                       {confirmAction === 'repair' && (
                         <div className="flex flex-wrap items-center gap-2 bg-white border border-amber-400 rounded-sm px-3 py-2">
                           <span className="text-[11px] font-bold text-[#18231C]">
-                            ¿Confirmás corregir únicamente los medios de pago de{' '}
+                            ¿Confirmás corregir los medios de pago y columnas corridas de{' '}
                             <strong>{liveComparison.paymentMismatchRowsCount.toLocaleString('es-AR')}</strong> fila(s) existentes?
                           </span>
                           <button
@@ -840,7 +1211,11 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                             {isExecutingAction ? (
                               <>
                                 <Loader2 className="w-3 h-3 animate-spin" />
-                                <span>Corrigiendo...</span>
+                                <span>
+                                  {saveProgress
+                                    ? `Guardando lote ${saveProgress.done} de ${saveProgress.total}...`
+                                    : 'Corrigiendo...'}
+                                </span>
                               </>
                             ) : (
                               <>
@@ -876,7 +1251,11 @@ export const SalesBaseAuditModal: React.FC<SalesBaseAuditModalProps> = ({
                             {isExecutingAction ? (
                               <>
                                 <Loader2 className="w-3 h-3 animate-spin" />
-                                <span>Agregando...</span>
+                                <span>
+                                  {saveProgress
+                                    ? `Guardando lote ${saveProgress.done} de ${saveProgress.total}...`
+                                    : 'Agregando...'}
+                                </span>
                               </>
                             ) : (
                               <>

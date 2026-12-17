@@ -223,7 +223,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     setErrorMsg(null);
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
+      const wb = XLSX.read(buf, { type: 'array', cellDates: false });
       const firstSheet = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json<unknown[]>(firstSheet, {
         header: 1,
@@ -1095,29 +1095,39 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
             </span>
           </div>
 
-          {(previewResult.diagnostics.detectedBrutoColumn ||
-            previewResult.diagnostics.skippedVueltoLines > 0 ||
-            previewResult.diagnostics.unrecognizedPaymentLines.length > 0) && (
-            <div className="text-[11px] text-[#4A453F] bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center gap-3">
-              {previewResult.diagnostics.detectedBrutoColumn && (
-                <span>Columna <strong>BRUTO</strong> detectada (descuentos aplicados)</span>
-              )}
-              {previewResult.diagnostics.skippedVueltoLines > 0 && (
-                <span>· {previewResult.diagnostics.skippedVueltoLines} líneas de <strong>VUELTO</strong> ignoradas</span>
-              )}
-              {previewResult.diagnostics.detectedVendedorColumn && (
-                <span className="text-emerald-700 font-bold">
-                  · 👤 Vendedor detectado automáticamente en {previewResult.diagnostics.detectedSellersCount}{' '}
-                  comprobantes (sincronizado con cuentas personales)
-                </span>
-              )}
-              {previewResult.diagnostics.unrecognizedPaymentLines.length > 0 && (
-                <span className="text-red-700 font-bold">
-                  · ⚠️ {previewResult.diagnostics.unrecognizedPaymentLines.length} líneas de pago sin regla conocida (revisar en Panel de Control &gt; Módulo Venta)
-                </span>
-              )}
-            </div>
-          )}
+          <div className="text-[11px] text-[#4A453F] bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center gap-3">
+            {previewResult.diagnostics.detectedBrutoColumn && (
+              <span>Columna <strong>BRUTO</strong> detectada (descuentos aplicados)</span>
+            )}
+            {previewResult.diagnostics.skippedVueltoLines > 0 && (
+              <span>· {previewResult.diagnostics.skippedVueltoLines} líneas de <strong>VUELTO</strong> ignoradas</span>
+            )}
+            {previewResult.diagnostics.detectedSellersCount > 0 ? (
+              <span className="text-emerald-800 font-bold">
+                👤 Vendedor detectado en {previewResult.diagnostics.detectedSellersCount}/{previewResult.invoices.length}{' '}
+                comprobantes:{' '}
+                {Array.from(
+                  previewResult.invoices.reduce((acc, inv) => {
+                    const nm = inv.vendedor || vendedor || 'General';
+                    acc.set(nm, (acc.get(nm) || 0) + 1);
+                    return acc;
+                  }, new Map<string, number>())
+                )
+                  .map(([nm, cnt]) => `${nm} (${cnt})`)
+                  .join(' · ')}
+              </span>
+            ) : (
+              <span className="text-amber-800 font-semibold">
+                ℹ️ No se detectó columna de Vendedor/Nombre en este reporte (usando respaldo:{' '}
+                <strong>{vendedor || 'General'}</strong>)
+              </span>
+            )}
+            {previewResult.diagnostics.unrecognizedPaymentLines.length > 0 && (
+              <span className="text-red-700 font-bold">
+                · ⚠️ {previewResult.diagnostics.unrecognizedPaymentLines.length} líneas de pago sin regla conocida (revisar en Panel de Control &gt; Módulo Venta)
+              </span>
+            )}
+          </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-[11px]">
             {[

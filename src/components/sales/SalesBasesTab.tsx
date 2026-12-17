@@ -495,7 +495,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     try {
       const buf = await file.arrayBuffer();
       const isCsv = file.name.toLowerCase().endsWith('.csv');
-      const wb = XLSX.read(buf, { type: 'array', cellDates: !isCsv, raw: isCsv });
+      const wb = XLSX.read(buf, { type: 'array', cellDates: false, raw: isCsv });
       const chosenSheet = pickBestBaseGeneralSheetName(wb.SheetNames);
       const ws = wb.Sheets[chosenSheet];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
@@ -559,7 +559,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     try {
       const buf = await file.arrayBuffer();
       const isCsv = file.name.toLowerCase().endsWith('.csv');
-      const wb = XLSX.read(buf, { type: 'array', cellDates: !isCsv, raw: isCsv });
+      const wb = XLSX.read(buf, { type: 'array', cellDates: false, raw: isCsv });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const raw = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
       const { records } = parseNoVentasMatrix(raw, {

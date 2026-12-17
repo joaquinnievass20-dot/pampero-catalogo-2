@@ -416,4 +416,53 @@ test('Dragonfish payment classification routes VALOR MERCADO PAGO and TRANSFEREN
   assert.equal(rowEf.mercadoPago, 0);
 });
 
+test('Dragonfish Ciudad regression: Date objects in Fecha never hijack Hora alta, and merged-cell shifted / coded / multiline sellers are extracted per invoice', async () => {
+  const { resolveCanonicalSellerName } = await import('./teamAccountsRules');
+  const staff = [
+    { id: '1', name: 'Romina Geminian', email: 'romina@pampero.com', role: 'employee' as const, roleLabel: 'Empleado' as const },
+    { id: '2', name: 'Agustín Abatte', email: 'agustin@pampero.com', role: 'employee' as const, roleLabel: 'Empleado' as const },
+    { id: '3', name: 'Luz Bertolo', email: 'luz@pampero.com', role: 'employee' as const, roleLabel: 'Empleado' as const },
+  ];
 
+  const matrix: unknown[][] = [
+    ['Fecha', 'Comprobante', 'Cliente', 'Cliente desc.', 'Subtotal bruto', 'Dtos.', 'Hora alta', 'Vendedor desc.', ''],
+    [new Date('2026-12-16T00:00:00.000Z'), 'FCV B 0001-00004001', '', '', '45.000,00', '0,00', 0.4375, '', '01 - ROMINA G'],
+    ['Artículo', 'Artículo descripción', 'Cantidad', 'Precio', 'Bruto', 'Total'],
+    ['101', 'CAMISA PAMPERO', 1, '45.000,00', '45.000,00', '45.000,00'],
+    ['Valor', 'Descripción', 'Recibido'],
+    ['0', 'PESOS', '45.000,00'],
+    [46372, 'FCV B 0001-00004002', '30111222', 'JUAN PEREZ', '60.000,00', '', '12:30:15 p. m.', 'AGUSTIN ABATTE', ''],
+    ['Artículo', 'Artículo descripción', 'Cantidad', 'Precio', 'Bruto', 'Total'],
+    ['102', 'PANTALON CARGO', 1, '60.000,00', '60.000,00', '60.000,00'],
+    ['Valor', 'Descripción', 'Recibido'],
+    ['1', 'MERCADO PAGO', '60.000,00'],
+    [46372, 'FCV B 0001-00004003', '', '', '30.000,00', '', '15:10:00', '', ''],
+    ['Vendedor:', 'LUZ'],
+    ['Artículo', 'Artículo descripción', 'Cantidad', 'Precio', 'Bruto', 'Total'],
+    ['103', 'GORRA', 1, '30.000,00', '30.000,00', '30.000,00'],
+    ['Valor', 'Descripción', 'Recibido'],
+    ['0', 'PESOS', '30.000,00'],
+  ];
+
+  const parsed = parseDragonfishReport(matrix, {
+    batchId: 'batch-ciudad-reg',
+    local: 'CIUDAD',
+    vendedor: 'General',
+    fallbackDateIso: '2026-12-16',
+    resolveSellerName: (raw) =>
+      resolveCanonicalSellerName(raw, staff, { fallback: raw, includeBranchLabels: false }),
+  });
+
+  assert.equal(parsed.invoices.length, 3);
+  assert.equal(parsed.diagnostics.detectedSellersCount, 3);
+
+  assert.equal(parsed.invoices[0].dateIso, '2026-12-16');
+  assert.equal(parsed.invoices[0].hora, '10:30:00');
+  assert.equal(parsed.invoices[0].vendedor, 'Romina Geminian');
+
+  assert.equal(parsed.invoices[1].hora, '12:30:15');
+  assert.equal(parsed.invoices[1].vendedor, 'Agustín Abatte');
+
+  assert.equal(parsed.invoices[2].hora, '15:10:00');
+  assert.equal(parsed.invoices[2].vendedor, 'Luz Bertolo');
+});

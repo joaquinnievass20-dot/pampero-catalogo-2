@@ -7663,7 +7663,10 @@ export async function saveSalesBatch(batch: SalesBatchRecord): Promise<{ success
   }
 }
 
-export async function saveSalesBatchesBulk(batches: SalesBatchRecord[]): Promise<{ success: boolean; error?: string }> {
+export async function saveSalesBatchesBulk(
+  batches: SalesBatchRecord[],
+  onProgress?: (savedCount: number, totalCount: number) => void
+): Promise<{ success: boolean; error?: string }> {
   if (!batches.length) return { success: true };
   const now = new Date().toISOString();
   const normalized = batches.map((b, idx) =>
@@ -7676,28 +7679,51 @@ export async function saveSalesBatchesBulk(batches: SalesBatchRecord[]): Promise
   );
 
   try {
-    const local: SalesBatchRecord[] = JSON.parse(localStorage.getItem(SALES_BATCHES_LS_KEY) || '[]');
+    const rawLocal = localStorage.getItem(SALES_BATCHES_LS_KEY);
+    const local: SalesBatchRecord[] = rawLocal ? JSON.parse(rawLocal) : [];
     const byId = new Map<string, SalesBatchRecord>();
-    local.forEach((b) => byId.set(b.id, b));
+    if (Array.isArray(local)) local.forEach((b) => byId.set(b.id, b));
     normalized.forEach((b) => byId.set(b.id, b));
     const updated = Array.from(byId.values()).sort(
       (a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || '')
     );
-    localStorage.setItem(SALES_BATCHES_LS_KEY, JSON.stringify(updated));
+    scheduleSafeLocalStorageWrite(SALES_BATCHES_LS_KEY, updated, 350_000, 300);
   } catch {}
 
   const firestoreDb = db || getFirebaseDb();
-  if (!firestoreDb) return { success: true };
+  if (!firestoreDb) {
+    onProgress?.(normalized.length, normalized.length);
+    return { success: true };
+  }
 
   try {
-    for (let i = 0; i < normalized.length; i += 200) {
-      const slice = normalized.slice(i, i + 200);
+    // Firestore limita cada writeBatch a 10 MB y cada documento a 1 MB.
+    // Agrupamos dinámicamente por tamaño (~1.5 MB máx. o 8 lotes por commit) para que nunca falle.
+    const MAX_COMMIT_BYTES = 1_500_000;
+    const MAX_DOCS_PER_COMMIT = 8;
+
+    let idx = 0;
+    while (idx < normalized.length) {
       const wb = writeBatch(firestoreDb);
-      slice.forEach((b) => {
-        const cleaned = JSON.parse(JSON.stringify(b, (_k, v) => (v === undefined ? null : v)));
+      let commitBytes = 0;
+      let commitDocs = 0;
+
+      while (idx < normalized.length && commitDocs < MAX_DOCS_PER_COMMIT) {
+        const b = normalized[idx];
+        const jsonStr = JSON.stringify(b, (_k, v) => (v === undefined ? null : v));
+        const estBytes = jsonStr.length * 2;
+        if (commitDocs > 0 && commitBytes + estBytes > MAX_COMMIT_BYTES) {
+          break;
+        }
+        const cleaned = JSON.parse(jsonStr);
         wb.set(doc(firestoreDb, 'sales_batches', b.id), cleaned, { merge: true });
-      });
+        commitBytes += estBytes;
+        commitDocs += 1;
+        idx += 1;
+      }
+
       await wb.commit();
+      onProgress?.(idx, normalized.length);
     }
     return { success: true };
   } catch (err: any) {

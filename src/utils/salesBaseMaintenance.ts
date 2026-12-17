@@ -176,9 +176,22 @@ export interface BaseGeneralPaymentTotals {
   mismatchRowsCount: number;
 }
 
+export type PaymentColumnOverrideKey =
+  | 'efectivo'
+  | 'debito'
+  | 'credito'
+  | 'mercadoPago'
+  | 'modo'
+  | 'cuentaCorriente'
+  | 'cheque'
+  | 'total';
+
+export type PaymentColumnOverrides = Partial<Record<PaymentColumnOverrideKey, number | null>>;
+
 export interface BaseGeneralImportDiagnostics {
   headerRowIndex: number;
   usedHeaderMapping: boolean;
+  detectedHeaders: Array<{ colIndex: number; colLetter: string; header: string }>;
   columnMapping: BaseGeneralColumnMappingItem[];
   unmappedHeaders: Array<{ colIndex: number; colLetter: string; header: string }>;
   paymentTotals: BaseGeneralPaymentTotals;
@@ -383,18 +396,19 @@ const matchBaseGeneralHeader = (norm: string): HeaderFieldKey | null => {
     return 'hora';
   }
 
-  // Medios de pago (columnas numéricas) — estrictos y sin solapamientos
-  if (norm === 'MERCADO PAGO' || norm === 'MERCADOPAGO' || norm === 'MP' || norm === 'M P') {
-    return 'mercadoPago';
-  }
+  // Medios de pago (columnas numéricas) — flexibles ante variantes argentinas y sin solapamientos
   if (
-    norm.includes('MERCADO PAGO') ||
+    norm === 'MERCADO PAGO' ||
+    norm === 'MERCADOPAGO' ||
+    norm === 'MP' ||
+    norm === 'M P' ||
+    norm === 'M PAGO' ||
+    norm === 'MPAGO' ||
+    norm === 'MERCADO P' ||
+    (norm.includes('MERCADO') && norm.includes('PAGO')) ||
     norm.includes('MERCADOPAGO') ||
-    norm === 'TRANSFERENCIA' ||
-    norm === 'TRANSFERENCIAS' ||
+    norm.includes('TRANSFER') ||
     norm === 'TRANSF' ||
-    norm === 'MP TRANSFERENCIA' ||
-    norm === 'TRANSFERENCIA MP' ||
     norm === 'QR' ||
     norm === 'BILLETERA'
   ) {
@@ -406,38 +420,27 @@ const matchBaseGeneralHeader = (norm: string): HeaderFieldKey | null => {
     norm === 'CTACTE' ||
     norm === 'CTA CORRIENTE' ||
     norm === 'CC' ||
-    norm.includes('CUENTA CORRIENTE') ||
-    norm.includes('CTA CTE')
+    (norm.includes('CTA') && norm.includes('CTE')) ||
+    norm.includes('CORRIENTE')
   ) {
     return 'cuentaCorriente';
   }
-  if (norm === 'MODO' || norm === 'MD' || norm === 'PAGO MODO') {
+  if (norm === 'MODO' || norm === 'MD' || norm.includes('MODO')) {
     return 'modo';
   }
-  if (norm === 'EFECTIVO' || norm === 'EF' || norm === 'CASH' || norm === 'PESOS') {
+  if (norm === 'EFECTIVO' || norm === 'EF' || norm === 'CASH' || norm === 'PESOS' || norm.includes('EFECTIVO')) {
     return 'efectivo';
   }
-  if (
-    norm === 'DEBITO' ||
-    norm === 'T DEBITO' ||
-    norm === 'TARJETA DEBITO' ||
-    norm === 'TARJETA DE DEBITO' ||
-    norm === 'DB'
-  ) {
+  if (norm === 'DEBITO' || norm === 'DB' || norm.includes('DEBITO')) {
     return 'debito';
   }
   if (
-    (norm === 'CREDITO' ||
-      norm === 'T CREDITO' ||
-      norm === 'TARJETA CREDITO' ||
-      norm === 'TARJETA DE CREDITO' ||
-      norm === 'TARJETA' ||
-      norm === 'CR') &&
+    (norm === 'CREDITO' || norm === 'TARJETA' || norm === 'CR' || norm.includes('CREDITO')) &&
     !norm.includes('NOTA')
   ) {
     return 'credito';
   }
-  if (norm === 'CHEQUE' || norm === 'CHEQUES' || norm === 'CHQ' || norm === 'ECHEQ') {
+  if (norm === 'CHEQUE' || norm === 'CHEQUES' || norm === 'CHQ' || norm === 'ECHEQ' || norm.includes('CHEQUE')) {
     return 'cheque';
   }
   if (
@@ -522,12 +525,13 @@ const matchBaseGeneralHeader = (norm: string): HeaderFieldKey | null => {
 
 export const parseBaseGeneralMatrix = (
   rawMatrix: unknown[][],
-  options: { createdBy: string; now?: Date }
+  options: { createdBy: string; now?: Date; columnOverrides?: PaymentColumnOverrides }
 ): ParseBaseGeneralMatrixResult => {
   const emptyTotals = summarizeBaseGeneralPayments([]);
   const emptyDiag: BaseGeneralImportDiagnostics = {
     headerRowIndex: 0,
     usedHeaderMapping: false,
+    detectedHeaders: [],
     columnMapping: [],
     unmappedHeaders: [],
     paymentTotals: emptyTotals,
@@ -541,10 +545,10 @@ export const parseBaseGeneralMatrix = (
     return { rows: [], batches: [], diagnostics: emptyDiag };
   }
 
-  // 1. Detectar automáticamente la fila de encabezados (primeras 5 filas)
+  // 1. Detectar automáticamente la fila de encabezados (primeras 12 filas)
   let headerRowIndex = 0;
   let bestScore = 0;
-  for (let r = 0; r < Math.min(5, rawMatrix.length); r++) {
+  for (let r = 0; r < Math.min(12, rawMatrix.length); r++) {
     const candidate = rawMatrix[r];
     if (!Array.isArray(candidate)) continue;
     let score = 0;
@@ -564,22 +568,47 @@ export const parseBaseGeneralMatrix = (
 
   const usedHeaderMapping = bestScore >= 3;
   const colIdxMap: Partial<Record<HeaderFieldKey, number>> = {};
-  const mpColIndices: number[] = [];
+  const paymentColIndices: Record<
+    'efectivo' | 'debito' | 'credito' | 'mercadoPago' | 'modo' | 'cuentaCorriente' | 'cheque',
+    number[]
+  > = {
+    efectivo: [],
+    debito: [],
+    credito: [],
+    mercadoPago: [],
+    modo: [],
+    cuentaCorriente: [],
+    cheque: [],
+  };
+
+  const detectedHeaders: Array<{ colIndex: number; colLetter: string; header: string }> = [];
   const columnMapping: BaseGeneralColumnMappingItem[] = [];
   const unmappedHeaders: Array<{ colIndex: number; colLetter: string; header: string }> = [];
 
+  const headerRow = rawMatrix[headerRowIndex] || [];
+  const maxCols = Math.max(headerRow.length, (rawMatrix[headerRowIndex + 1] || []).length);
+  for (let idx = 0; idx < maxCols; idx++) {
+    const rawHdr = String(headerRow[idx] ?? '').trim();
+    if (rawHdr) {
+      detectedHeaders.push({
+        colIndex: idx,
+        colLetter: colIndexToLetter(idx),
+        header: rawHdr,
+      });
+    }
+  }
+
   if (usedHeaderMapping) {
-    const headerRow = rawMatrix[headerRowIndex] || [];
     headerRow.forEach((cell, idx) => {
       const rawHdr = String(cell ?? '').trim();
       if (!rawHdr) return;
       const norm = normalizeHeaderToken(rawHdr);
       const field = matchBaseGeneralHeader(norm);
       if (field) {
-        if (field === 'mercadoPago') {
-          // Si la planilla tiene tanto "MERCADO PAGO" como "TRANSFERENCIA", sumamos ambas columnas en mercadoPago
-          mpColIndices.push(idx);
-          if (colIdxMap.mercadoPago === undefined) colIdxMap.mercadoPago = idx;
+        if (field in paymentColIndices) {
+          const pKey = field as keyof typeof paymentColIndices;
+          paymentColIndices[pKey].push(idx);
+          if (colIdxMap[field] === undefined) colIdxMap[field] = idx;
           columnMapping.push({
             field,
             label: HEADER_FIELD_LABELS[field],
@@ -618,13 +647,19 @@ export const parseBaseGeneralMatrix = (
     colIdxMap.cantidad = 8;
     colIdxMap.precioUnitario = 9;
     colIdxMap.efectivo = 10;
+    paymentColIndices.efectivo.push(10);
     colIdxMap.debito = 11;
+    paymentColIndices.debito.push(11);
     colIdxMap.credito = 12;
+    paymentColIndices.credito.push(12);
     colIdxMap.mercadoPago = 13;
-    mpColIndices.push(13);
+    paymentColIndices.mercadoPago.push(13);
     colIdxMap.modo = 14;
+    paymentColIndices.modo.push(14);
     colIdxMap.cuentaCorriente = 15;
+    paymentColIndices.cuentaCorriente.push(15);
     colIdxMap.cheque = 16;
+    paymentColIndices.cheque.push(16);
     colIdxMap.tipoEmpresa = 17;
     colIdxMap.fechaPago = 18;
     colIdxMap.total = 22;
@@ -632,14 +667,55 @@ export const parseBaseGeneralMatrix = (
     colIdxMap.horaGraf = 24;
   }
 
+  // Aplicar overrides manuales si el usuario ajustó alguna columna desde el modal de auditoría
+  if (options.columnOverrides) {
+    (Object.entries(options.columnOverrides) as Array<[PaymentColumnOverrideKey, number | null | undefined]>).forEach(
+      ([field, overrideIdx]) => {
+        if (overrideIdx === undefined) return;
+        // Quitar mapeos previos de ese campo
+        for (let i = columnMapping.length - 1; i >= 0; i--) {
+          if (columnMapping[i].field === field) columnMapping.splice(i, 1);
+        }
+        if (field === 'total') {
+          if (overrideIdx === null) {
+            delete colIdxMap.total;
+          } else {
+            colIdxMap.total = overrideIdx;
+            columnMapping.push({
+              field: 'total',
+              label: HEADER_FIELD_LABELS.total,
+              colIndex: overrideIdx,
+              colLetter: colIndexToLetter(overrideIdx),
+              excelHeader: String(headerRow[overrideIdx] ?? `Col ${colIndexToLetter(overrideIdx)}`).trim(),
+            });
+          }
+        } else {
+          paymentColIndices[field] = overrideIdx === null ? [] : [overrideIdx];
+          if (overrideIdx === null) {
+            delete colIdxMap[field];
+          } else {
+            colIdxMap[field] = overrideIdx;
+            columnMapping.push({
+              field,
+              label: HEADER_FIELD_LABELS[field],
+              colIndex: overrideIdx,
+              colLetter: colIndexToLetter(overrideIdx),
+              excelHeader: String(headerRow[overrideIdx] ?? `Col ${colIndexToLetter(overrideIdx)}`).trim(),
+            });
+          }
+        }
+      }
+    );
+  }
+
   const hasNumericPaymentColumns =
-    colIdxMap.efectivo !== undefined ||
-    colIdxMap.debito !== undefined ||
-    colIdxMap.credito !== undefined ||
-    mpColIndices.length > 0 ||
-    colIdxMap.modo !== undefined ||
-    colIdxMap.cuentaCorriente !== undefined ||
-    colIdxMap.cheque !== undefined;
+    paymentColIndices.efectivo.length > 0 ||
+    paymentColIndices.debito.length > 0 ||
+    paymentColIndices.credito.length > 0 ||
+    paymentColIndices.mercadoPago.length > 0 ||
+    paymentColIndices.modo.length > 0 ||
+    paymentColIndices.cuentaCorriente.length > 0 ||
+    paymentColIndices.cheque.length > 0;
 
   const singlePaymentMethodMode = !hasNumericPaymentColumns && colIdxMap.medioPagoSingle !== undefined;
 
@@ -648,6 +724,9 @@ export const parseBaseGeneralMatrix = (
     if (idx === undefined || idx < 0 || idx >= row.length) return '';
     return row[idx];
   };
+
+  const sumCols = (row: unknown[], cols: number[]): number =>
+    cols.reduce((sum, idx) => sum + (idx >= 0 && idx < row.length ? parseArgentineNumber(row[idx]) : 0), 0);
 
   const now = options.now || new Date();
   const batchIdBase = `hist-${now.getTime()}`;
@@ -685,13 +764,13 @@ export const parseBaseGeneralMatrix = (
     const rawPaymentDate = readCell(r, 'fechaPago');
     const paymentIso = rawPaymentDate ? parseFlexDateToIso(rawPaymentDate, '') : '';
 
-    let ef = colIdxMap.efectivo !== undefined ? parseArgentineNumber(readCell(r, 'efectivo')) : 0;
-    let db = colIdxMap.debito !== undefined ? parseArgentineNumber(readCell(r, 'debito')) : 0;
-    let cr = colIdxMap.credito !== undefined ? parseArgentineNumber(readCell(r, 'credito')) : 0;
-    let mp = mpColIndices.reduce((sum, idx) => sum + parseArgentineNumber(r[idx]), 0);
-    let md = colIdxMap.modo !== undefined ? parseArgentineNumber(readCell(r, 'modo')) : 0;
-    let cc = colIdxMap.cuentaCorriente !== undefined ? parseArgentineNumber(readCell(r, 'cuentaCorriente')) : 0;
-    let ch = colIdxMap.cheque !== undefined ? parseArgentineNumber(readCell(r, 'cheque')) : 0;
+    let ef = sumCols(r, paymentColIndices.efectivo);
+    let db = sumCols(r, paymentColIndices.debito);
+    let cr = sumCols(r, paymentColIndices.credito);
+    let mp = sumCols(r, paymentColIndices.mercadoPago);
+    let md = sumCols(r, paymentColIndices.modo);
+    let cc = sumCols(r, paymentColIndices.cuentaCorriente);
+    let ch = sumCols(r, paymentColIndices.cheque);
 
     const cant = parseArgentineNumber(readCell(r, 'cantidad')) || 1;
     const pUnit = parseArgentineNumber(readCell(r, 'precioUnitario'));
@@ -715,7 +794,8 @@ export const parseBaseGeneralMatrix = (
     const horaStr = String(readCell(r, 'hora') ?? '').trim();
     const horaGrafRaw = String(readCell(r, 'horaGraf') ?? '').trim();
 
-    const chunkIdx = Math.floor(importedRows.length / 700);
+    // 250 filas por documento Firestore (siempre bien debajo del límite de 1 MB por doc)
+    const chunkIdx = Math.floor(importedRows.length / 250);
     importedRows.push({
       id: `${batchIdBase}-${i}`,
       batchId: `${batchIdBase}-c${chunkIdx}`,
@@ -782,7 +862,7 @@ export const parseBaseGeneralMatrix = (
   const warnings: string[] = [];
   if (!usedHeaderMapping) {
     warnings.push(
-      'No se reconocieron encabezados estándar en las primeras filas; se usó orden posicional clásico. Revisá los totales antes de confirmar.'
+      'No se reconocieron encabezados estándar en las primeras filas; se usó orden posicional clásico. Revisá los totales o ajustá las columnas manualmente antes de confirmar.'
     );
   }
   if (paymentTotals.mismatchRowsCount > 0) {
@@ -790,9 +870,9 @@ export const parseBaseGeneralMatrix = (
       `Hay ${paymentTotals.mismatchRowsCount.toLocaleString('es-AR')} fila(s) donde la suma de los medios de pago no coincide con la columna TOTAL.`
     );
   }
-  if (mpColIndices.length > 1) {
+  if (paymentColIndices.mercadoPago.length > 1) {
     warnings.push(
-      `Se detectaron ${mpColIndices.length} columnas compatibles con Mercado Pago / Transferencia y sus importes se sumaron en MERCADO PAGO.`
+      `Se detectaron ${paymentColIndices.mercadoPago.length} columnas compatibles con Mercado Pago / Transferencia y sus importes se sumaron en MERCADO PAGO.`
     );
   }
   if (unmappedHeaders.length > 0) {
@@ -802,7 +882,7 @@ export const parseBaseGeneralMatrix = (
     });
     if (suspicious.length > 0) {
       warnings.push(
-        `Columnas financieras del Excel no mapeadas automáticamente: ${suspicious.map((s) => `${s.colLetter} ("${s.header}")`).join(', ')}.`
+        `Columnas financieras del Excel no mapeadas automáticamente: ${suspicious.map((s) => `${s.colLetter} ("${s.header}")`).join(', ')}. Podés asignarlas desde "Ajustar columnas manualmente".`
       );
     }
   }
@@ -813,6 +893,7 @@ export const parseBaseGeneralMatrix = (
     diagnostics: {
       headerRowIndex,
       usedHeaderMapping,
+      detectedHeaders,
       columnMapping,
       unmappedHeaders,
       paymentTotals,
@@ -870,13 +951,46 @@ export interface BaseGeneralExcelComparison {
   sampleOnlyInExcel: BaseGeneralMissingExcelRow[];
 }
 
-const buildRowMatchKey = (r: SalesGeneralRow): string => {
-  const loc = normalizeSalesLocal(r.local);
-  const comp = String(r.factura || '').trim().replace(/\s+/g, ' ').toUpperCase();
+const normalizeCompForMatch = (raw?: string): string =>
+  String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toUpperCase();
+
+const normalizeCodeOrDetailForMatch = (r: SalesGeneralRow): string => {
   const cod = String(r.codigo || '').trim().toUpperCase();
-  const det = String(r.detalle || '').trim().toUpperCase().slice(0, 32);
+  if (cod) return cod;
+  return String(r.detalle || '').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 32);
+};
+
+const buildTier1Key = (r: SalesGeneralRow): string => {
+  const loc = normalizeSalesLocal(r.local);
+  const comp = normalizeCompForMatch(r.factura);
+  const item = normalizeCodeOrDetailForMatch(r);
   const qty = Math.round((Number(r.cantidad) || 0) * 100);
-  return `${loc}|${r.dateIso}|${comp}|${cod || det}|${qty}`;
+  return `${loc}|${r.dateIso}|${comp}|${item}|${qty}`;
+};
+
+const buildTier2Key = (r: SalesGeneralRow): string | null => {
+  const comp = normalizeCompForMatch(r.factura);
+  if (!comp) return null;
+  const loc = normalizeSalesLocal(r.local);
+  const item = normalizeCodeOrDetailForMatch(r);
+  return `${loc}|${comp}|${item}`;
+};
+
+const buildTier3Key = (r: SalesGeneralRow): string | null => {
+  const comp = normalizeCompForMatch(r.factura);
+  if (!comp) return null;
+  const loc = normalizeSalesLocal(r.local);
+  return `${loc}|${comp}`;
+};
+
+const buildTier4Key = (r: SalesGeneralRow): string => {
+  const loc = normalizeSalesLocal(r.local);
+  const item = normalizeCodeOrDetailForMatch(r);
+  const qty = Math.round((Number(r.cantidad) || 0) * 100);
+  return `${loc}|${r.dateIso}|${item}|${qty}`;
 };
 
 const formatRowPaymentsSummary = (r: SalesGeneralRow): string => {
@@ -903,6 +1017,79 @@ const rowsHaveDifferentPayments = (a: SalesGeneralRow, b: SalesGeneralRow): bool
   );
 };
 
+interface PairedRowResult {
+  matchedExcelByPageIdx: Map<number, { excelIdx: number; tier: 1 | 2 | 3 | 4 }>;
+  unmatchedPageIndices: number[];
+  unmatchedExcelIndices: number[];
+}
+
+/**
+ * Emparejamiento unificado en 4 niveles entre filas de Página y filas de Excel:
+ * - Nivel 1: exacto (local + fecha + factura + código/detalle + cantidad)
+ * - Nivel 2: local + factura + código/detalle (rescata fechas corridas 1 día por zona horaria UTC-3 o cantidad corrida)
+ * - Nivel 3: local + factura en orden (rescata filas viejas donde columnas anteriores a EFECTIVO también quedaron corridas a la izquierda)
+ * - Nivel 4: local + fecha + código/detalle + cantidad (para filas sin número de factura)
+ */
+const pairPageAndExcelRows = (
+  pageRows: SalesGeneralRow[],
+  excelRows: SalesGeneralRow[]
+): PairedRowResult => {
+  const matchedExcelByPageIdx = new Map<number, { excelIdx: number; tier: 1 | 2 | 3 | 4 }>();
+  const usedPage = new Uint8Array(pageRows.length);
+  const usedExcel = new Uint8Array(excelRows.length);
+
+  const runPass = (
+    tier: 1 | 2 | 3 | 4,
+    keyFn: (r: SalesGeneralRow) => string | null
+  ) => {
+    const excelQueues = new Map<string, number[]>();
+    for (let eIdx = 0; eIdx < excelRows.length; eIdx++) {
+      if (usedExcel[eIdx]) continue;
+      const k = keyFn(excelRows[eIdx]);
+      if (!k) continue;
+      const arr = excelQueues.get(k);
+      if (arr) arr.push(eIdx);
+      else excelQueues.set(k, [eIdx]);
+    }
+    const queueCursor = new Map<string, number>();
+
+    for (let pIdx = 0; pIdx < pageRows.length; pIdx++) {
+      if (usedPage[pIdx]) continue;
+      const k = keyFn(pageRows[pIdx]);
+      if (!k) continue;
+      const list = excelQueues.get(k);
+      if (!list) continue;
+      const cursor = queueCursor.get(k) || 0;
+      if (cursor >= list.length) continue;
+      const eIdx = list[cursor];
+      queueCursor.set(k, cursor + 1);
+      usedPage[pIdx] = 1;
+      usedExcel[eIdx] = 1;
+      matchedExcelByPageIdx.set(pIdx, { excelIdx: eIdx, tier });
+    }
+  };
+
+  runPass(1, buildTier1Key);
+  runPass(2, buildTier2Key);
+  runPass(3, buildTier3Key);
+  runPass(4, buildTier4Key);
+
+  const unmatchedPageIndices: number[] = [];
+  for (let pIdx = 0; pIdx < pageRows.length; pIdx++) {
+    if (!usedPage[pIdx]) unmatchedPageIndices.push(pIdx);
+  }
+  const unmatchedExcelIndices: number[] = [];
+  for (let eIdx = 0; eIdx < excelRows.length; eIdx++) {
+    if (!usedExcel[eIdx]) unmatchedExcelIndices.push(eIdx);
+  }
+
+  return {
+    matchedExcelByPageIdx,
+    unmatchedPageIndices,
+    unmatchedExcelIndices,
+  };
+};
+
 /**
  * Compara en modo SOLO LECTURA la Base_General guardada en la página contra las filas
  * parseadas de un Excel de referencia para detectar medios de pago corridos o diferencias.
@@ -914,37 +1101,24 @@ export const compareBaseGeneralWithExcel = (
   const pageTotals = summarizeBaseGeneralPayments(pageRows);
   const excelTotals = summarizeBaseGeneralPayments(excelRows);
 
-  const excelBuckets = new Map<string, SalesGeneralRow[]>();
-  excelRows.forEach((er) => {
-    const k = buildRowMatchKey(er);
-    const arr = excelBuckets.get(k) || [];
-    arr.push(er);
-    excelBuckets.set(k, arr);
-  });
+  const paired = pairPageAndExcelRows(pageRows, excelRows);
 
-  const usedExcelIndexes = new Map<string, number>();
-  let matchedRowsCount = 0;
   let paymentMismatchRowsCount = 0;
-  let onlyInPageCount = 0;
   const sampleMismatches: BaseGeneralAuditRowDiff[] = [];
 
-  pageRows.forEach((pr) => {
-    const k = buildRowMatchKey(pr);
-    const list = excelBuckets.get(k);
-    const nextIdx = usedExcelIndexes.get(k) || 0;
-    if (!list || nextIdx >= list.length) {
-      onlyInPageCount += 1;
-      return;
-    }
-    const er = list[nextIdx];
-    usedExcelIndexes.set(k, nextIdx + 1);
-    matchedRowsCount += 1;
+  paired.matchedExcelByPageIdx.forEach(({ excelIdx }, pIdx) => {
+    const pr = pageRows[pIdx];
+    const er = excelRows[excelIdx];
+    const pUnitShifted =
+      Math.abs((Number(pr.precioUnitario) || 0) - (Number(er.precioUnitario) || 0)) > 1 &&
+      Math.abs((Number(pr.precioUnitario) || 0) - (Number(er.efectivo) || 0)) <= 1 &&
+      (Number(er.efectivo) || 0) > 0;
 
-    if (rowsHaveDifferentPayments(pr, er)) {
+    if (rowsHaveDifferentPayments(pr, er) || pUnitShifted) {
       paymentMismatchRowsCount += 1;
       if (sampleMismatches.length < 60) {
         sampleMismatches.push({
-          key: `${k}#${nextIdx}`,
+          key: `diff-${pIdx}-${excelIdx}`,
           fecha: pr.fecha || er.fecha,
           local: pr.local || er.local,
           factura: pr.factura || er.factura,
@@ -960,27 +1134,21 @@ export const compareBaseGeneralWithExcel = (
     }
   });
 
-  let onlyInExcelCount = 0;
   const sampleOnlyInExcel: BaseGeneralMissingExcelRow[] = [];
-  excelBuckets.forEach((list, k) => {
-    const used = usedExcelIndexes.get(k) || 0;
-    if (list.length > used) {
-      onlyInExcelCount += list.length - used;
-      for (let i = used; i < list.length && sampleOnlyInExcel.length < 60; i++) {
-        const er = list[i];
-        sampleOnlyInExcel.push({
-          key: `${k}#miss-${i}`,
-          fecha: er.fecha,
-          local: er.local,
-          factura: er.factura,
-          cliente: er.cliente,
-          detalle: er.detalle,
-          paymentsLabel: formatRowPaymentsSummary(er),
-          total: Number(er.total) || 0,
-        });
-      }
-    }
-  });
+  for (let i = 0; i < paired.unmatchedExcelIndices.length && sampleOnlyInExcel.length < 60; i++) {
+    const eIdx = paired.unmatchedExcelIndices[i];
+    const er = excelRows[eIdx];
+    sampleOnlyInExcel.push({
+      key: `miss-${eIdx}`,
+      fecha: er.fecha,
+      local: er.local,
+      factura: er.factura,
+      cliente: er.cliente,
+      detalle: er.detalle,
+      paymentsLabel: formatRowPaymentsSummary(er),
+      total: Number(er.total) || 0,
+    });
+  }
 
   return {
     pageTotals,
@@ -995,10 +1163,10 @@ export const compareBaseGeneralWithExcel = (
       cheque: round2(pageTotals.cheque - excelTotals.cheque),
       total: round2(pageTotals.total - excelTotals.total),
     },
-    matchedRowsCount,
+    matchedRowsCount: paired.matchedExcelByPageIdx.size,
     paymentMismatchRowsCount,
-    onlyInPageCount,
-    onlyInExcelCount,
+    onlyInPageCount: paired.unmatchedPageIndices.length,
+    onlyInExcelCount: paired.unmatchedExcelIndices.length,
     sampleMismatches,
     sampleOnlyInExcel,
   };
@@ -1011,8 +1179,8 @@ export interface RepairPaymentsPlan {
 }
 
 /**
- * Repara quirúrgicamente SOLO los medios de pago (y fecha de pago / total) en las filas
- * existentes de Base_General que coinciden con el Excel de referencia, sin borrar ni tocar
+ * Repara quirúrgicamente los medios de pago (y precio unitario / fecha de pago / columnas corridas)
+ * en las filas existentes de Base_General que coinciden con el Excel de referencia, sin borrar ni tocar
  * cierres nuevos ni otros lotes.
  */
 export const planRepairBaseGeneralPaymentsFromExcel = (
@@ -1020,70 +1188,92 @@ export const planRepairBaseGeneralPaymentsFromExcel = (
   excelRows: SalesGeneralRow[],
   now: Date = new Date()
 ): RepairPaymentsPlan => {
-  const excelBuckets = new Map<string, SalesGeneralRow[]>();
-  excelRows.forEach((er) => {
-    const k = buildRowMatchKey(er);
-    const arr = excelBuckets.get(k) || [];
-    arr.push(er);
-    excelBuckets.set(k, arr);
+  // Aplanar todas las filas de batches manteniendo su ubicación (batchIdx, rowIdx)
+  const flatPageRows: SalesGeneralRow[] = [];
+  const rowOrigin: Array<{ batchIdx: number; rowIdx: number }> = [];
+  (batches || []).forEach((batch, bIdx) => {
+    (batch.rows || []).forEach((row, rIdx) => {
+      flatPageRows.push(row);
+      rowOrigin.push({ batchIdx: bIdx, rowIdx: rIdx });
+    });
   });
 
-  const usedExcelIndexes = new Map<string, number>();
-  const batchesToUpdate: SalesBatchRecord[] = [];
-  let repairedRowsCount = 0;
-  let untouchedRowsCount = 0;
+  const paired = pairPageAndExcelRows(flatPageRows, excelRows);
   const nowIso = now.toISOString();
 
-  (batches || []).forEach((batch) => {
-    let batchChanged = false;
-    const nextRows = (batch.rows || []).map((row) => {
-      const k = buildRowMatchKey(row);
-      const list = excelBuckets.get(k);
-      const nextIdx = usedExcelIndexes.get(k) || 0;
-      if (!list || nextIdx >= list.length) {
-        untouchedRowsCount += 1;
-        return row;
-      }
-      const er = list[nextIdx];
-      usedExcelIndexes.set(k, nextIdx + 1);
+  const updatedRowsByBatch = new Map<number, SalesGeneralRow[]>();
+  let repairedRowsCount = 0;
+  let untouchedRowsCount = 0;
 
-      if (!rowsHaveDifferentPayments(row, er)) {
-        untouchedRowsCount += 1;
-        return row;
-      }
-
-      batchChanged = true;
-      repairedRowsCount += 1;
-      const repairedSum = round2(
-        er.efectivo + er.debito + er.credito + er.mercadoPago + er.modo + er.cuentaCorriente + er.cheque
-      );
-      return {
-        ...row,
-        efectivo: er.efectivo,
-        debito: er.debito,
-        credito: er.credito,
-        mercadoPago: er.mercadoPago,
-        modo: er.modo,
-        cuentaCorriente: er.cuentaCorriente,
-        cheque: er.cheque,
-        total: er.total || repairedSum || row.total,
-        ...(er.paymentDateIso
-          ? {
-              paymentDateIso: er.paymentDateIso,
-              fechaPago: er.fechaPago,
-              mesAnioPago: er.mesAnioPago,
-            }
-          : {}),
-      };
-    });
-
-    if (batchChanged) {
-      batchesToUpdate.push({
-        ...batch,
-        rows: nextRows,
-        updatedAt: nowIso,
-      });
+  for (let pIdx = 0; pIdx < flatPageRows.length; pIdx++) {
+    const match = paired.matchedExcelByPageIdx.get(pIdx);
+    const row = flatPageRows[pIdx];
+    if (!match) {
+      untouchedRowsCount += 1;
+      continue;
     }
+
+    const er = excelRows[match.excelIdx];
+    const pUnitShifted =
+      Math.abs((Number(row.precioUnitario) || 0) - (Number(er.precioUnitario) || 0)) > 1 &&
+      Math.abs((Number(row.precioUnitario) || 0) - (Number(er.efectivo) || 0)) <= 1 &&
+      (Number(er.efectivo) || 0) > 0;
+
+    if (!rowsHaveDifferentPayments(row, er) && !pUnitShifted) {
+      untouchedRowsCount += 1;
+      continue;
+    }
+
+    const { batchIdx, rowIdx } = rowOrigin[pIdx];
+    let targetRows = updatedRowsByBatch.get(batchIdx);
+    if (!targetRows) {
+      targetRows = [...(batches[batchIdx].rows || [])];
+      updatedRowsByBatch.set(batchIdx, targetRows);
+    }
+
+    const repairedSum = round2(
+      er.efectivo + er.debito + er.credito + er.mercadoPago + er.modo + er.cuentaCorriente + er.cheque
+    );
+
+    targetRows[rowIdx] = {
+      ...row,
+      // Si se rescató por nivel 3 (columnas corridas antes de EFECTIVO), también restauramos columnas desplazadas
+      ...(match.tier === 3
+        ? {
+            codigo: er.codigo || row.codigo,
+            detalle: er.detalle || row.detalle,
+            cantidad: er.cantidad || row.cantidad,
+          }
+        : {}),
+      precioUnitario: pUnitShifted || (er.precioUnitario > 0 && row.precioUnitario !== er.precioUnitario)
+        ? er.precioUnitario
+        : row.precioUnitario,
+      efectivo: er.efectivo,
+      debito: er.debito,
+      credito: er.credito,
+      mercadoPago: er.mercadoPago,
+      modo: er.modo,
+      cuentaCorriente: er.cuentaCorriente,
+      cheque: er.cheque,
+      total: er.total || repairedSum || row.total,
+      ...(er.paymentDateIso
+        ? {
+            paymentDateIso: er.paymentDateIso,
+            fechaPago: er.fechaPago,
+            mesAnioPago: er.mesAnioPago,
+          }
+        : {}),
+    };
+    repairedRowsCount += 1;
+  }
+
+  const batchesToUpdate: SalesBatchRecord[] = [];
+  updatedRowsByBatch.forEach((nextRows, batchIdx) => {
+    batchesToUpdate.push({
+      ...batches[batchIdx],
+      rows: nextRows,
+      updatedAt: nowIso,
+    });
   });
 
   return {
@@ -1102,19 +1292,15 @@ export interface MissingExcelRowsPlan {
 
 /**
  * Identifica únicamente las filas que existen en el Excel de referencia y NO están
- * cargadas en Base_General (usando conteo multiconjunto por clave de fila para no duplicar),
- * y las empaqueta en nuevos lotes listos para agregar sin tocar los cierres existentes.
+ * cargadas en Base_General (usando el mismo emparejamiento multinivel de la auditoría),
+ * y las empaqueta en nuevos lotes de 250 filas listos para agregar sin tocar los cierres existentes.
  */
 export const planAddMissingBaseGeneralRowsFromExcel = (
   pageRows: SalesGeneralRow[],
   excelRows: SalesGeneralRow[],
   options: { createdBy: string; now?: Date }
 ): MissingExcelRowsPlan => {
-  const remainingPageCounts = new Map<string, number>();
-  (pageRows || []).forEach((pr) => {
-    const k = buildRowMatchKey(pr);
-    remainingPageCounts.set(k, (remainingPageCounts.get(k) || 0) + 1);
-  });
+  const paired = pairPageAndExcelRows(pageRows || [], excelRows || []);
 
   const now = options.now || new Date();
   const batchIdBase = `hist-add-${now.getTime()}`;
@@ -1123,19 +1309,13 @@ export const planAddMissingBaseGeneralRowsFromExcel = (
   const invoices = new Set<string>();
   let missingTotal = 0;
 
-  (excelRows || []).forEach((er, idx) => {
-    const k = buildRowMatchKey(er);
-    const available = remainingPageCounts.get(k) || 0;
-    if (available > 0) {
-      remainingPageCounts.set(k, available - 1);
-      return;
-    }
-
-    const chunkIdx = Math.floor(missingRows.length / 700);
+  paired.unmatchedExcelIndices.forEach((eIdx, pos) => {
+    const er = excelRows[eIdx];
+    const chunkIdx = Math.floor(pos / 250);
     const batchId = `${batchIdBase}-c${chunkIdx}`;
     const clonedRow: SalesGeneralRow = {
       ...er,
-      id: `${batchIdBase}-${idx}`,
+      id: `${batchIdBase}-${eIdx}`,
       batchId,
     };
     missingRows.push(clonedRow);
@@ -1165,6 +1345,126 @@ export const planAddMissingBaseGeneralRowsFromExcel = (
     newBatches: Array.from(grouped.values()),
     missingInvoicesCount: invoices.size,
     missingTotal: round2(missingTotal),
+  };
+};
+
+export const isHistoricalSalesBatch = (batch: SalesBatchRecord): boolean => {
+  if (!batch) return false;
+  if (batch.source === 'historico') return true;
+  return String(batch.id || '').startsWith('hist-');
+};
+
+export interface ReplaceHistoricalPreserveLivePlan {
+  historicalBatchIdsToDelete: string[];
+  historicalBatchesCount: number;
+  historicalRowsCount: number;
+  preservedLiveBatchesCount: number;
+  preservedLiveRowsCount: number;
+  preservedPublicoCount: number;
+  preservedEmpresasCount: number;
+  preservedDateMin: string | null;
+  preservedDateMax: string | null;
+  excelRowsToImport: SalesGeneralRow[];
+  skippedAlreadyInLiveCount: number;
+  newHistoricalBatches: SalesBatchRecord[];
+}
+
+/**
+ * Reemplaza ÚNICAMENTE los lotes históricos importados desde Excel (`source === 'historico'` o `hist-*`),
+ * conservando 100% intactos todos los cierres y facturas cargados directamente en la página
+ * (`source === 'publico'` y `source === 'empresas'`).
+ * Además omite automáticamente cualquier fila del Excel que ya exista dentro de esos cierres nuevos
+ * para evitar duplicados en los días de solapamiento.
+ */
+export const planReplaceHistoricalPreserveLiveClosings = (
+  existingBatches: SalesBatchRecord[],
+  excelRows: SalesGeneralRow[],
+  options: { createdBy: string; now?: Date }
+): ReplaceHistoricalPreserveLivePlan => {
+  const historicalBatches: SalesBatchRecord[] = [];
+  const liveBatches: SalesBatchRecord[] = [];
+
+  (existingBatches || []).forEach((b) => {
+    if (isHistoricalSalesBatch(b)) {
+      historicalBatches.push(b);
+    } else {
+      liveBatches.push(b);
+    }
+  });
+
+  const liveRows: SalesGeneralRow[] = [];
+  let preservedPublicoCount = 0;
+  let preservedEmpresasCount = 0;
+  let preservedDateMin: string | null = null;
+  let preservedDateMax: string | null = null;
+
+  liveBatches.forEach((b) => {
+    if (b.source === 'empresas') preservedEmpresasCount += 1;
+    else preservedPublicoCount += 1;
+    (b.rows || []).forEach((r) => {
+      liveRows.push(r);
+      const d = String(r.dateIso || b.dateIso || '').trim();
+      if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        if (!preservedDateMin || d < preservedDateMin) preservedDateMin = d;
+        if (!preservedDateMax || d > preservedDateMax) preservedDateMax = d;
+      }
+    });
+  });
+
+  // Deduplicar contra los cierres nuevos conservados para no duplicar días solapados
+  const pairedAgainstLive = pairPageAndExcelRows(liveRows, excelRows || []);
+  const skippedAlreadyInLiveCount = (excelRows || []).length - pairedAgainstLive.unmatchedExcelIndices.length;
+
+  const now = options.now || new Date();
+  const batchIdBase = `hist-rep-${now.getTime()}`;
+  const createdAt = now.toISOString();
+
+  const excelRowsToImport: SalesGeneralRow[] = [];
+  pairedAgainstLive.unmatchedExcelIndices.forEach((eIdx, pos) => {
+    const er = excelRows[eIdx];
+    const chunkIdx = Math.floor(pos / 250);
+    const batchId = `${batchIdBase}-c${chunkIdx}`;
+    excelRowsToImport.push({
+      ...er,
+      id: `${batchIdBase}-${eIdx}`,
+      batchId,
+    });
+  });
+
+  const grouped = new Map<string, SalesBatchRecord>();
+  excelRowsToImport.forEach((row) => {
+    const b = grouped.get(row.batchId) || {
+      id: row.batchId,
+      source: 'historico' as const,
+      branch: row.local,
+      dateIso: row.dateIso,
+      rows: [],
+      createdBy: options.createdBy || 'Reemplazo Histórico Excel',
+      createdAt,
+      updatedAt: createdAt,
+    };
+    b.rows.push(row);
+    grouped.set(row.batchId, b);
+  });
+
+  const historicalRowsCount = historicalBatches.reduce(
+    (acc, b) => acc + (Array.isArray(b.rows) ? b.rows.length : 0),
+    0
+  );
+
+  return {
+    historicalBatchIdsToDelete: historicalBatches.map((b) => b.id),
+    historicalBatchesCount: historicalBatches.length,
+    historicalRowsCount,
+    preservedLiveBatchesCount: liveBatches.length,
+    preservedLiveRowsCount: liveRows.length,
+    preservedPublicoCount,
+    preservedEmpresasCount,
+    preservedDateMin,
+    preservedDateMax,
+    excelRowsToImport,
+    skippedAlreadyInLiveCount,
+    newHistoricalBatches: Array.from(grouped.values()),
   };
 };
 

@@ -494,10 +494,13 @@ export const excelSerialToDate = (serial: number): Date | null => {
 };
 
 export const excelTimeFractionToStr = (val: unknown): string => {
-  if (val instanceof Date) {
-    const hh = String(val.getHours()).padStart(2, '0');
-    const mm = String(val.getMinutes()).padStart(2, '0');
-    const ss = String(val.getSeconds()).padStart(2, '0');
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    // Solo tratar como hora un Date de época Excel (1899/1900/1901).
+    // Una fecha calendario real (ej. 2026-12-15T00:00:00Z -> 21:00 en UTC-3) NUNCA debe tomarse como Hora alta!
+    if (val.getUTCFullYear() > 1901) return '';
+    const hh = String(val.getUTCHours()).padStart(2, '0');
+    const mm = String(val.getUTCMinutes()).padStart(2, '0');
+    const ss = String(val.getUTCSeconds()).padStart(2, '0');
     return `${hh}:${mm}:${ss}`;
   }
   if (typeof val === 'number' && val > 0 && val < 1) {
@@ -508,15 +511,32 @@ export const excelTimeFractionToStr = (val: unknown): string => {
     return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
   }
   const txt = String(val || '').trim();
-  const m = txt.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  const m = txt.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap])\.?\s*m\.?)?$/i);
   if (m) {
-    return `${m[1].padStart(2, '0')}:${m[2]}:${m[3] || '00'}`;
+    let hh = Number(m[1]);
+    const mm = Number(m[2]);
+    const ss = Number(m[3] || '0');
+    const ampm = m[4]?.toLowerCase();
+    if (ampm === 'p' && hh < 12) hh += 12;
+    if (ampm === 'a' && hh === 12) hh = 0;
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && ss >= 0 && ss <= 59) {
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+    }
   }
   return '';
 };
 
 export const parseFlexDateToIso = (val: unknown, fallbackIso?: string): string => {
   if (val instanceof Date && !isNaN(val.getTime())) {
+    // SheetJS con cellDates crea fechas en 00:00:00Z (o con pocos segundos de redondeo);
+    // en zonas horarias negativas (Argentina UTC-3) getDate() local las corre 1 día atrás.
+    const isUtcMidnightLike =
+      (val.getUTCHours() === 0 && val.getUTCMinutes() <= 2) ||
+      (val.getUTCHours() === 23 && val.getUTCMinutes() >= 58);
+    if (isUtcMidnightLike) {
+      const rounded = new Date(val.getTime() + 12 * 3600 * 1000);
+      return `${rounded.getUTCFullYear()}-${String(rounded.getUTCMonth() + 1).padStart(2, '0')}-${String(rounded.getUTCDate()).padStart(2, '0')}`;
+    }
     return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
   }
   if (typeof val === 'number') {
@@ -815,23 +835,32 @@ export const sanitizeDragonfishClientName = (
 };
 
 const SELLER_HEADER_BLACKLIST_REGEX =
-  /^(nombre|vendedor|vend\.?|hora(\s+alta)?|subtotal(\s+bruto)?|dtos\.?|total|totale|rec\.?|cliente(\s+desc\.?)?|observaciones?)$/i;
+  /^(nombre|vendedor(\s+desc\.?)?|vend\.?|hora(\s+alta)?|subtotal(\s+bruto)?|dtos\.?|total|totale|rec\.?|cliente(\s+desc\.?)?|observaciones?|consumidor\s+final|c\.?\s*final|varios|pesos|efectivo|contado|anulado|cambio|devoluci[oó]n|s\/c|obs\.?)$/i;
 
 /**
  * Limpia y valida una celda candidata a nombre de vendedor en reportes Dragonfish
- * (ej. "ROMINA G", "AGUSTIN ABATTE"). Rechaza fechas, horas, importes numéricos y encabezados.
+ * (ej. "ROMINA G", "01 - AGUSTIN ABATTE"). Rechaza fechas, horas, importes numéricos, clientes genéricos y encabezados.
  */
 export const sanitizeDragonfishSellerName = (raw: unknown): string => {
   if (raw === null || raw === undefined) return '';
   if (raw instanceof Date) return '';
   if (typeof raw === 'number') return '';
 
-  const trimmed = String(raw).replace(/\s+/g, ' ').trim();
+  let trimmed = String(raw).replace(/\s+/g, ' ').trim();
   if (!trimmed || trimmed === '-' || trimmed === '0') return '';
-  if (TIME_ONLY_REGEX.test(trimmed)) return '';
+
+  // Quitar prefijo de etiqueta o código numérico de vendedor Dragonfish (ej. "Vendedor: ROMINA G", "01 - ROMINA G")
+  trimmed = trimmed
+    .replace(/^(vendedor|vend\.?|usuario|operador)\s*[:\-]\s*/i, '')
+    .replace(/^\d{1,4}\s*[-–:.]\s*/, '')
+    .trim();
+
+  if (!trimmed || trimmed === '-' || trimmed === '0') return '';
+  if (TIME_ONLY_REGEX.test(trimmed) || excelTimeFractionToStr(trimmed)) return '';
   if (DATE_ONLY_REGEX.test(trimmed)) return '';
   if (COMPROBANTE_LIKE_REGEX.test(trimmed)) return '';
   if (SELLER_HEADER_BLACKLIST_REGEX.test(trimmed)) return '';
+  if (OBSERVATION_FALLBACK_REGEX.test(trimmed)) return '';
 
   // Rechazar valores puramente numéricos o montos formateados (ej. "73.340,00", "-340,00")
   const lettersOnly = trimmed.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
@@ -905,6 +934,7 @@ export const parseDragonfishReport = (
   let colBruto = -1;
   let colCliDesc = -1;
   let colCliCuit = -1;
+  let colHora = -1;
   let colVendedor = -1;
 
   let detectedBrutoColumn = false;
@@ -962,68 +992,93 @@ export const parseDragonfishReport = (
       }
     }
 
-    // Detectar cabecera de cliente y vendedor (ej. "Fecha | Comprobante | Cliente | Cliente desc. | Subtotal bruto | Dtos. | Hora alta | Nombre")
+    // Detectar cabecera de cliente, hora y vendedor (ej. "Fecha | Comprobante | Cliente | Cliente desc. | Subtotal bruto | Dtos. | Hora alta | Nombre / Vendedor")
+    const normalizeDfHdr = (v: unknown): string =>
+      String(v ?? '')
+        .replace(/[\r\n\u00A0]+/g, ' ')
+        .trim()
+        .toUpperCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[.:]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
     if (
       txt.includes('CLIENTE DESC') ||
       (txt.includes('CLIENTE') &&
         (txt.includes('COMPROBANTE') ||
           txt.includes('FECHA') ||
           txt.includes('RAZON') ||
-          txt.includes('RAZÓN')))
+          txt.includes('RAZÓN'))) ||
+      (txt.includes('COMPROBANTE') &&
+        (txt.includes('FECHA') ||
+          txt.includes('HORA') ||
+          txt.includes('VENDEDOR') ||
+          txt.includes('VEND') ||
+          txt.includes('NOMBRE')))
     ) {
       let rowHasExplicitClientDesc = false;
       let rowHoraCol = -1;
       for (let c = 0; c < fila.length; c++) {
-        const cellHdr = String(fila[c] ?? '').trim().toUpperCase();
+        const cellHdr = normalizeDfHdr(fila[c]);
         if (!cellHdr) continue;
         if (
-          cellHdr === 'CLIENTE DESC.' ||
           cellHdr === 'CLIENTE DESC' ||
-          cellHdr === 'DESC. CLIENTE' ||
           cellHdr === 'DESC CLIENTE' ||
+          cellHdr === 'CLIENTE DESCRIPCION' ||
           cellHdr === 'NOMBRE CLIENTE' ||
-          cellHdr === 'RAZON SOCIAL' ||
-          cellHdr === 'RAZÓN SOCIAL'
+          cellHdr === 'RAZON SOCIAL'
         ) {
           rowHasExplicitClientDesc = true;
         }
-        if (cellHdr.includes('HORA')) {
+        if (cellHdr === 'HORA' || cellHdr === 'HORA ALTA' || cellHdr.startsWith('HORA ')) {
           rowHoraCol = c;
+          colHora = c;
         }
       }
 
       for (let c = 0; c < fila.length; c++) {
-        const cellCli = String(fila[c] ?? '').trim().toUpperCase();
-        if (!cellCli || cellCli.includes('OBS') || cellCli.includes('HORA')) continue;
+        const cellCli = normalizeDfHdr(fila[c]);
+        if (!cellCli || cellCli.includes('OBS') || cellCli.startsWith('HORA')) continue;
         if (
-          cellCli === 'CLIENTE DESC.' ||
           cellCli === 'CLIENTE DESC' ||
-          cellCli === 'DESC. CLIENTE' ||
           cellCli === 'DESC CLIENTE' ||
+          cellCli === 'CLIENTE DESCRIPCION' ||
           cellCli === 'NOMBRE CLIENTE' ||
-          cellCli === 'RAZON SOCIAL' ||
-          cellCli === 'RAZÓN SOCIAL'
+          cellCli === 'RAZON SOCIAL'
         ) {
           colCliDesc = c;
         } else if (
           cellCli === 'VENDEDOR' ||
+          cellCli === 'VEND' ||
+          cellCli === 'VENDEDOR DESC' ||
+          cellCli === 'VENDEDOR DESCRIPCION' ||
+          cellCli === 'DESC VENDEDOR' ||
           cellCli === 'NOMBRE VENDEDOR' ||
           cellCli === 'VENDEDOR NOMBRE' ||
-          cellCli === 'VEND.' ||
+          cellCli === 'VEND NOMBRE' ||
+          cellCli === 'NOMBRE VEND' ||
+          cellCli === 'NOMBRE DEL VENDEDOR' ||
           cellCli === 'ASESOR' ||
-          cellCli === 'EMPLEADO'
+          cellCli === 'EMPLEADO' ||
+          cellCli === 'USUARIO' ||
+          cellCli === 'OPERADOR' ||
+          (cellCli.includes('VENDEDOR') && !cellCli.includes('COD'))
         ) {
           colVendedor = c;
           detectedVendedorColumn = true;
         } else if (cellCli === 'NOMBRE') {
-          // En Dragonfish, cuando ya existe "Cliente desc." (o "Nombre" aparece tras "Hora alta" / "Subtotal"),
+          // En Dragonfish, cuando ya existe "Cliente desc." (o "Nombre" aparece tras "Hora alta" / "Subtotal" / "Cliente"),
           // la columna "Nombre" corresponde al VENDEDOR de la factura, nunca al cliente.
           if (
             rowHasExplicitClientDesc ||
             colCliDesc !== -1 ||
             (rowHoraCol !== -1 && c > rowHoraCol) ||
+            (colCliCuit !== -1 && c > colCliCuit) ||
             txt.includes('SUBTOTAL') ||
-            txt.includes('DTOS')
+            txt.includes('DTOS') ||
+            txt.includes('COMPROBANTE')
           ) {
             colVendedor = c;
             detectedVendedorColumn = true;
@@ -1034,8 +1089,8 @@ export const parseDragonfishReport = (
         if (
           cellCli === 'CLIENTE' ||
           cellCli === 'CUIT' ||
-          cellCli === 'DOC.' ||
-          cellCli === 'COD. CLIENTE'
+          cellCli === 'DOC' ||
+          cellCli === 'COD CLIENTE'
         ) {
           colCliCuit = c;
         }
@@ -1044,9 +1099,11 @@ export const parseDragonfishReport = (
 
     // Buscar número de comprobante real (nunca nombres de producto con guion)
     let compFound = '';
+    let compColIdx = -1;
     for (let c = 0; c < Math.min(22, fila.length); c++) {
       if (isDragonfishComprobante(fila[c], cfg.comprobantePrefixes)) {
         compFound = String(fila[c] ?? '').trim().toUpperCase();
+        compColIdx = c;
         break;
       }
     }
@@ -1060,34 +1117,49 @@ export const parseDragonfishReport = (
 
       // Fecha real de la fila
       let dateIso = options.fallbackDateIso;
+      let dateColIdx = -1;
       if (fila[0] instanceof Date) {
         dateIso = parseFlexDateToIso(fila[0], options.fallbackDateIso);
+        dateColIdx = 0;
       } else if (fila[1] instanceof Date) {
         dateIso = parseFlexDateToIso(fila[1], options.fallbackDateIso);
+        dateColIdx = 1;
       } else {
         for (let fCol = 0; fCol < Math.min(4, fila.length); fCol++) {
           const val = fila[fCol];
           if (typeof val === 'number' && val > 35000 && val < 90000) {
             dateIso = parseFlexDateToIso(val, options.fallbackDateIso);
+            dateColIdx = fCol;
             break;
           }
           const m = String(val ?? '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
           if (m) {
             dateIso = parseFlexDateToIso(m[0], options.fallbackDateIso);
+            dateColIdx = fCol;
             break;
           }
         }
       }
 
-      // Hora exacta (HH:mm:ss)
+      // Hora exacta (HH:mm:ss) — primero en colHora detectada, luego buscando sin pisar Fecha ni Comprobante
       let horaEncontrada = '';
       let horaColIdx = -1;
-      for (let h = 0; h < fila.length; h++) {
-        const hStr = excelTimeFractionToStr(fila[h]);
-        if (hStr) {
-          horaEncontrada = hStr;
-          horaColIdx = h;
-          break;
+      if (colHora !== -1 && colHora !== dateColIdx && colHora !== compColIdx) {
+        const directHora = excelTimeFractionToStr(fila[colHora]);
+        if (directHora) {
+          horaEncontrada = directHora;
+          horaColIdx = colHora;
+        }
+      }
+      if (!horaEncontrada) {
+        for (let h = 0; h < fila.length; h++) {
+          if (h === dateColIdx || h === compColIdx) continue;
+          const hStr = excelTimeFractionToStr(fila[h]);
+          if (hStr) {
+            horaEncontrada = hStr;
+            horaColIdx = h;
+            break;
+          }
         }
       }
 
@@ -1107,20 +1179,36 @@ export const parseDragonfishReport = (
         cuitCli = String(fila[colCliCuit]).trim() || '-';
       }
 
-      // Detectar vendedor de la factura (columna "Nombre" / "Vendedor" en Dragonfish)
+      // Detectar vendedor de la factura (columna "Nombre" / "Vendedor" en Dragonfish):
+      // 1) Columna exacta detectada en cabecera
+      // 2) Celda inmediatamente posterior a Hora alta (rescata filas $0 / celdas combinadas / reportes sin cabecera)
+      // 3) Columnas vecinas ±1/±2 a colVendedor (celdas combinadas de Crystal Reports)
       let rawInvoiceSeller = '';
       if (colVendedor !== -1) {
         rawInvoiceSeller = sanitizeDragonfishSellerName(fila[colVendedor]);
-        // En filas de cambio / $0 de Dragonfish donde Subtotal bruto y Dtos. vienen vacíos,
-        // Hora alta y Nombre pueden aparecer corridos a la izquierda justo después de la hora.
-        if (!rawInvoiceSeller && horaColIdx !== -1) {
-          for (let sc = horaColIdx + 1; sc < fila.length; sc++) {
-            if (sc === colCliDesc || sc === colCliCuit) continue;
-            const candidate = sanitizeDragonfishSellerName(fila[sc]);
-            if (candidate) {
-              rawInvoiceSeller = candidate;
-              break;
-            }
+      }
+      if (!rawInvoiceSeller && horaColIdx !== -1) {
+        for (let sc = horaColIdx + 1; sc < fila.length; sc++) {
+          if (sc === colCliDesc || sc === colCliCuit || sc === compColIdx || sc === dateColIdx) continue;
+          const candidate = sanitizeDragonfishSellerName(fila[sc]);
+          if (candidate) {
+            rawInvoiceSeller = candidate;
+            detectedVendedorColumn = true;
+            break;
+          }
+        }
+      }
+      if (!rawInvoiceSeller && colVendedor !== -1) {
+        for (const offset of [1, -1, 2, -2]) {
+          const sc = colVendedor + offset;
+          if (sc < 0 || sc >= fila.length) continue;
+          if (sc === colCliDesc || sc === colCliCuit || sc === compColIdx || sc === dateColIdx || sc === horaColIdx) {
+            continue;
+          }
+          const candidate = sanitizeDragonfishSellerName(fila[sc]);
+          if (candidate) {
+            rawInvoiceSeller = candidate;
+            break;
           }
         }
       }
@@ -1149,6 +1237,33 @@ export const parseDragonfishReport = (
     }
 
     if (!facActual) continue;
+
+    // Algunos formatos de reporte Dragonfish imprimen el Vendedor en una línea aparte debajo del comprobante
+    // (ej. "Vendedor: ROMINA G" o ["Vendedor", "01", "ROMINA G"]) antes de los artículos/pagos.
+    if (!facActual.enPagos && facActual.items.length === 0 && /\b(VENDEDOR|VEND\.?)\b/i.test(txt)) {
+      const vendCellIdx = fila.findIndex((c) => /^\s*(vendedor|vend\.?)\s*[:\-]?/i.test(String(c ?? '')));
+      if (vendCellIdx !== -1) {
+        let inlineSeller = sanitizeDragonfishSellerName(fila[vendCellIdx]);
+        if (!inlineSeller) {
+          for (let sc = vendCellIdx + 1; sc < fila.length; sc++) {
+            const candidate = sanitizeDragonfishSellerName(fila[sc]);
+            if (candidate) {
+              inlineSeller = candidate;
+              break;
+            }
+          }
+        }
+        if (inlineSeller) {
+          detectedVendedorColumn = true;
+          if (facActual.vendedor === vendedorFinal) detectedSellersCount++;
+          const resolved = options.resolveSellerName
+            ? options.resolveSellerName(inlineSeller)
+            : inlineSeller;
+          facActual.vendedor = String(resolved || inlineSeller).trim() || vendedorFinal;
+          continue;
+        }
+      }
+    }
 
     if (
       (txt.includes('VALOR') && txt.includes('RECIBIDO')) ||

@@ -365,4 +365,261 @@ test('planAddMissingBaseGeneralRowsFromExcel adds only absent Excel rows (respec
   assert.equal(addPlan.missingRows[1].cuentaCorriente, 140000);
 });
 
+test('multi-tier matching repairs 1-column left-shifted rows (including precioUnitario and 1-day UTC-3 date shift)', () => {
+  const excelMatrix: unknown[][] = [
+    [
+      'FECHA',
+      'LOCAL',
+      'FACTURA',
+      'CLIENTE',
+      'CODIGO',
+      'DETALLE',
+      'CANTIDAD',
+      'P. UNIT',
+      'EFECTIVO',
+      'DEBITO',
+      'CREDITO',
+      'MERCADO PAGO',
+      'TOTAL',
+    ],
+    [
+      '10/12/2026',
+      'CIUDAD',
+      'FCV B 0001-0500',
+      'Consumidor Final',
+      '3121',
+      'Pantalón Cargo',
+      1,
+      45000,
+      45000,
+      0,
+      0,
+      0,
+      45000,
+    ],
+    [
+      '10/12/2026',
+      'CIUDAD',
+      'FCV B 0001-0501',
+      'Empresa Norte',
+      '3122',
+      'Botín Seguridad',
+      2,
+      30000,
+      0,
+      0,
+      0,
+      60000,
+      60000,
+    ],
+  ];
+  const excelParsed = parseBaseGeneralMatrix(excelMatrix, { createdBy: 'excel' });
+
+  // Simulate old corrupted positional import where everything shifted 1 column LEFT:
+  // Row 0: efectivo (45000) landed in precioUnitario, efectivo became 0, AND dateIso shifted 1 day back (2026-12-09)!
+  // Row 1: mercadoPago (60000) landed in credito, AND codigo/detalle shifted too!
+  const shiftedRow0 = {
+    ...excelParsed.rows[0],
+    id: 'old-r0',
+    batchId: 'hist-corrupt',
+    dateIso: '2026-12-09',
+    fecha: '9/12/2026',
+    precioUnitario: 45000,
+    efectivo: 0,
+    debito: 0,
+    credito: 0,
+    mercadoPago: 0,
+    total: 45000,
+  };
+  const shiftedRow1 = {
+    ...excelParsed.rows[1],
+    id: 'old-r1',
+    batchId: 'hist-corrupt',
+    dateIso: '2026-12-09',
+    fecha: '9/12/2026',
+    codigo: 'Botín Seguridad',
+    detalle: '2',
+    cantidad: 30000,
+    precioUnitario: 0,
+    efectivo: 0,
+    debito: 0,
+    credito: 60000,
+    mercadoPago: 0,
+    total: 60000,
+  };
+
+  const comp = compareBaseGeneralWithExcel([shiftedRow0, shiftedRow1], excelParsed.rows);
+  assert.equal(comp.matchedRowsCount, 2);
+  assert.equal(comp.paymentMismatchRowsCount, 2);
+  assert.equal(comp.onlyInExcelCount, 0);
+
+  const pageBatches: SalesBatchRecord[] = [
+    {
+      id: 'hist-corrupt',
+      source: 'historico',
+      branch: 'CIUDAD',
+      dateIso: '2026-12-09',
+      rows: [shiftedRow0, shiftedRow1],
+      createdBy: 'admin',
+      createdAt: '2026-12-09T10:00:00.000Z',
+      updatedAt: '2026-12-09T10:00:00.000Z',
+    },
+  ];
+
+  const plan = planRepairBaseGeneralPaymentsFromExcel(pageBatches, excelParsed.rows);
+  assert.equal(plan.repairedRowsCount, 2);
+  assert.equal(plan.batchesToUpdate.length, 1);
+
+  const fixed0 = plan.batchesToUpdate[0].rows[0];
+  assert.equal(fixed0.efectivo, 45000);
+  assert.equal(fixed0.precioUnitario, 45000);
+
+  const fixed1 = plan.batchesToUpdate[0].rows[1];
+  assert.equal(fixed1.mercadoPago, 60000);
+  assert.equal(fixed1.credito, 0);
+  assert.equal(fixed1.codigo, '3122');
+  assert.equal(fixed1.detalle, 'Botín Seguridad');
+  assert.equal(fixed1.cantidad, 2);
+  assert.equal(fixed1.precioUnitario, 30000);
+});
+
+test('parseBaseGeneralMatrix supports manual columnOverrides to remap custom headers and clear unwanted columns', () => {
+  const matrix: unknown[][] = [
+    ['FECHA', 'LOCAL', 'FACTURA', 'CLIENTE', 'EFECTIVO', 'BILLETERA DIGITAL', 'TOTAL'],
+    ['12/12/2026', 'Maipú', 'FCV B 0002-0010', 'Carlos', 10000, 25000, 35000],
+  ];
+
+  // Without override, BILLETERA DIGITAL isn't automatically mapped to mercadoPago
+  const autoRes = parseBaseGeneralMatrix(matrix, { createdBy: 'test' });
+  assert.equal(autoRes.rows[0].mercadoPago, 0);
+  assert.equal(autoRes.diagnostics.detectedHeaders.length, 7);
+
+  // With manual override: map col 5 -> mercadoPago and clear col 4 (efectivo -> null)
+  const overrideRes = parseBaseGeneralMatrix(matrix, {
+    createdBy: 'test',
+    columnOverrides: {
+      mercadoPago: 5,
+      efectivo: null,
+    },
+  });
+  assert.equal(overrideRes.rows[0].mercadoPago, 25000);
+  assert.equal(overrideRes.rows[0].efectivo, 0);
+});
+
+test('parseFlexDateToIso preserves exact calendar date for UTC-midnight SheetJS Date objects regardless of negative timezone', async () => {
+  const { parseFlexDateToIso } = await import('./salesHelpers');
+  assert.equal(parseFlexDateToIso(new Date('2026-12-10T00:00:00.000Z')), '2026-12-10');
+  assert.equal(parseFlexDateToIso(new Date('2026-01-01T00:00:00.000Z')), '2026-01-01');
+  // Excel serial number for 2026-12-10 = 46366
+  assert.equal(parseFlexDateToIso(46366), '2026-12-10');
+});
+
+test('planReplaceHistoricalPreserveLiveClosings replaces ONLY historical batches, preserves live publico/empresas closings, and avoids overlapping duplicates', async () => {
+  const { planReplaceHistoricalPreserveLiveClosings } = await import('./salesBaseMaintenance');
+
+  const excelMatrix: unknown[][] = [
+    ['FECHA', 'LOCAL', 'FACTURA', 'CLIENTE', 'DETALLE', 'EFECTIVO', 'MERCADO PAGO', 'TOTAL'],
+    ['10/12/2026', 'CIUDAD', 'FCV B 0001-0001', 'Cliente Viejo', 'Camisa', 0, 50000, 50000],
+    ['11/12/2026', 'MAIPU', 'FCV B 0002-0002', 'Cliente Viejo 2', 'Pantalon', 40000, 0, 40000],
+    // This row ALSO already exists in a live publico closing on the page — must be skipped to prevent duplicates!
+    ['15/12/2026', 'CIUDAD', 'FCV B 0001-0900', 'Cliente Solapado', 'Botin', 0, 75000, 75000],
+  ];
+  const excelParsed = parseBaseGeneralMatrix(excelMatrix, { createdBy: 'excel' });
+
+  const oldCorruptedHistBatch: SalesBatchRecord = {
+    id: 'hist-1700000000000-c0',
+    source: 'historico',
+    branch: 'CIUDAD',
+    dateIso: '2026-12-09',
+    rows: [
+      {
+        ...excelParsed.rows[0],
+        id: 'old-corrupt-1',
+        batchId: 'hist-1700000000000-c0',
+        credito: 50000,
+        mercadoPago: 0,
+      },
+    ],
+    createdBy: 'admin',
+    createdAt: '2026-12-10T10:00:00.000Z',
+    updatedAt: '2026-12-10T10:00:00.000Z',
+  };
+
+  const livePublicoBatch: SalesBatchRecord = {
+    id: 'pub-2026-12-15-ciudad',
+    source: 'publico',
+    branch: 'CIUDAD',
+    dateIso: '2026-12-15',
+    rows: [
+      {
+        ...excelParsed.rows[2],
+        id: 'live-pub-1',
+        batchId: 'pub-2026-12-15-ciudad',
+      },
+      {
+        ...excelParsed.rows[2],
+        id: 'live-pub-2',
+        batchId: 'pub-2026-12-15-ciudad',
+        dateIso: '2026-12-16',
+        fecha: '16/12/2026',
+        factura: 'FCV B 0001-0999',
+        efectivo: 90000,
+        mercadoPago: 0,
+        total: 90000,
+      },
+    ],
+    createdBy: 'vendedor@pampero.com',
+    createdAt: '2026-12-16T18:00:00.000Z',
+    updatedAt: '2026-12-16T18:00:00.000Z',
+  };
+
+  const liveEmpresasBatch: SalesBatchRecord = {
+    id: 'emp-2026-12-17-maipu',
+    source: 'empresas',
+    branch: 'MAIPU',
+    dateIso: '2026-12-17',
+    rows: [
+      {
+        ...excelParsed.rows[1],
+        id: 'live-emp-1',
+        batchId: 'emp-2026-12-17-maipu',
+        dateIso: '2026-12-17',
+        fecha: '17/12/2026',
+        factura: 'FCV A 0002-0555',
+        cuentaCorriente: 320000,
+        efectivo: 0,
+        total: 320000,
+      },
+    ],
+    createdBy: 'admin@pampero.com',
+    createdAt: '2026-12-17T11:00:00.000Z',
+    updatedAt: '2026-12-17T11:00:00.000Z',
+  };
+
+  const plan = planReplaceHistoricalPreserveLiveClosings(
+    [oldCorruptedHistBatch, livePublicoBatch, liveEmpresasBatch],
+    excelParsed.rows,
+    { createdBy: 'admin@pampero.com', now: new Date('2026-12-17T12:00:00.000Z') }
+  );
+
+  // ONLY the historical batch is marked for deletion — live publico & empresas are 100% untouched!
+  assert.deepEqual(plan.historicalBatchIdsToDelete, ['hist-1700000000000-c0']);
+  assert.equal(plan.historicalBatchesCount, 1);
+  assert.equal(plan.historicalRowsCount, 1);
+  assert.equal(plan.preservedLiveBatchesCount, 2);
+  assert.equal(plan.preservedLiveRowsCount, 3);
+  assert.equal(plan.preservedPublicoCount, 1);
+  assert.equal(plan.preservedEmpresasCount, 1);
+  assert.equal(plan.preservedDateMin, '2026-12-15');
+  assert.equal(plan.preservedDateMax, '2026-12-17');
+
+  // Overlapping row from 15/12 was automatically skipped so we import only the 2 clean historical rows!
+  assert.equal(plan.skippedAlreadyInLiveCount, 1);
+  assert.equal(plan.excelRowsToImport.length, 2);
+  assert.equal(plan.excelRowsToImport[0].mercadoPago, 50000);
+  assert.equal(plan.excelRowsToImport[0].credito, 0);
+  assert.equal(plan.newHistoricalBatches.length, 1);
+  assert.ok(plan.newHistoricalBatches[0].id.startsWith('hist-rep-'));
+  assert.notEqual(plan.newHistoricalBatches[0].id, oldCorruptedHistBatch.id);
+});
 
