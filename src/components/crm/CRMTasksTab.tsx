@@ -2532,7 +2532,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                           Zona OK → Historial Automático
                         </p>
                         <p className="text-[11px] text-[#6F6860] leading-relaxed">
-                          Arrastrá una tarea acá o hacé clic en <strong>OK</strong> para archivarla en el Historial organizada por local y etiqueta.
+                          Arrastrá una tarea acá para archivarla en el Historial organizada por local y etiqueta.
                         </p>
                       </div>
                       <button
@@ -2854,42 +2854,25 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                                 </button>
                               )}
 
-                              {nextCol ? (
+                              {nextCol && !isTaskCompletedColumn(nextCol.id, lastColId) ? (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleMoveTask(task, nextCol.id);
                                   }}
-                                  className={`px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer ${
-                                    isTaskCompletedColumn(nextCol.id, lastColId)
-                                      ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                                      : 'bg-[#18231C] hover:bg-black text-white'
-                                  }`}
-                                  title={
-                                    isTaskCompletedColumn(nextCol.id, lastColId)
-                                      ? 'Marcar OK y enviar automáticamente al Historial'
-                                      : `Avanzar a ${fixUtf8Encoding(nextCol.label)}`
-                                  }
+                                  className="px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer bg-[#18231C] hover:bg-black text-white"
+                                  title={`Avanzar a ${fixUtf8Encoding(nextCol.label)}`}
                                 >
-                                  {isTaskCompletedColumn(nextCol.id, lastColId) ? (
-                                    <>
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      <span>OK</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <span>{fixUtf8Encoding(nextCol.label.replace(/^\d+\.\s*/, '').split('/')[0].split(' ')[0])}</span>
-                                      <ArrowRight className="w-2.5 h-2.5 text-[#FDB813]" />
-                                    </>
-                                  )}
+                                  <span>{fixUtf8Encoding(nextCol.label.replace(/^\d+\.\s*/, '').split('/')[0].split(' ')[0])}</span>
+                                  <ArrowRight className="w-2.5 h-2.5 text-[#FDB813]" />
                                 </button>
-                              ) : (
+                              ) : !nextCol ? (
                                 <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-xs flex items-center gap-1">
                                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
                                   <span>Lista</span>
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                           </div>
                         </div>
@@ -4354,7 +4337,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                     <Edit3 className="w-3.5 h-3.5 text-[#FDB813]" />
                     <span>Editar Ficha / Gestionar</span>
                   </button>
-                  {isTaskInHistory(viewingTask, lastColId) ? (
+                  {isTaskInHistory(viewingTask, lastColId) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -4366,19 +4349,6 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Reabrir al Tablero</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = viewingTask;
-                        setViewingTask(null);
-                        handleMoveTask(target, lastColId);
-                      }}
-                      className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Marcar OK → Historial</span>
                     </button>
                   )}
                 </div>

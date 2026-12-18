@@ -132,7 +132,10 @@ import {
   UploadCloud,
   X,
   XCircle,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
+import { EditableZone } from '../shared/VisualEditorContext';
 
 export type QuoteSubViewKey = 'builder' | 'approvals' | 'history';
 
@@ -145,6 +148,7 @@ interface PricingQuotesTabProps {
   userSession: UserSession;
   initialSubView?: QuoteSubViewKey;
   subViewTrigger?: number;
+  onSubViewChange?: (sv: QuoteSubViewKey) => void;
 }
 
 const PRICE_MODE_OPTIONS: Array<{ value: PriceQuotePriceMode; label: string; hint: string }> = [
@@ -590,6 +594,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   userSession,
   initialSubView,
   subViewTrigger,
+  onSubViewChange,
 }) => {
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
   const { branches: configuredBranches, branchNames: configuredBranchNames } =
@@ -670,6 +675,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       }
     }
   }, [initialSubView, subViewTrigger]);
+
+  useEffect(() => {
+    onSubViewChange?.(subView);
+  }, [subView, onSubViewChange]);
 
   const [quote, setQuote] = useState<PriceQuoteRecord>(() =>
     createBlankQuote(config, userSession, nextSeq)
@@ -1785,177 +1794,166 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         </div>
       )}
 
-      {/* Top Sub-Switch Bar */}
-      <div
-        style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
-        className="p-3.5 rounded-xs border flex flex-wrap items-center justify-between gap-3"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSubView('builder')}
-            className={`px-3.5 py-2 rounded-xs text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer border transition-colors ${
-              subView === 'builder'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100'
-            }`}
-          >
-            <Calculator className="w-3.5 h-3.5" />
-            Cotizador Activo (#{calculatedQuote.quoteNumber})
-          </button>
+      {/* Compact Executive Command Bar */}
+      <EditableZone id="pricing.quotes.commandBar" label="Barra Cotizador">
+        <div
+          style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
+          className="p-3 rounded-xs border flex flex-wrap items-center justify-between gap-2.5 shadow-2xs"
+        >
+          <div className="inline-flex flex-wrap items-center p-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+            <button
+              type="button"
+              onClick={() => setSubView('builder')}
+              className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors ${
+                subView === 'builder'
+                  ? 'bg-[#18231C] text-[#FDB813]'
+                  : 'text-[#6F6860] hover:text-[#18231C]'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Cotizador (#{calculatedQuote.quoteNumber})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setSubView('approvals');
-              if (pendingApprovalQuotes.length > 0) setApprovalsFilter('pending');
-              else if (observedQuotes.length > 0) setApprovalsFilter('observed');
-            }}
-            className={`px-3.5 py-2 rounded-xs text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer border transition-colors ${
-              subView === 'approvals'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : pendingApprovalQuotes.length > 0
-                  ? 'bg-amber-50 text-amber-950 border-amber-400 hover:bg-amber-100'
-                  : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Control / Aprobaciones</span>
-            {pendingApprovalQuotes.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-xs bg-red-600 text-white text-[10px] font-black tabular-nums leading-none">
-                {pendingApprovalQuotes.length}
-              </span>
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubView('approvals');
+                if (pendingApprovalQuotes.length > 0) setApprovalsFilter('pending');
+                else if (observedQuotes.length > 0) setApprovalsFilter('observed');
+              }}
+              className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors ${
+                subView === 'approvals'
+                  ? 'bg-[#18231C] text-[#FDB813]'
+                  : pendingApprovalQuotes.length > 0
+                    ? 'bg-amber-50 text-amber-950 hover:bg-amber-100'
+                    : 'text-[#6F6860] hover:text-[#18231C]'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Control</span>
+              {pendingApprovalQuotes.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-xs bg-red-600 text-white text-[10px] font-black tabular-nums leading-none">
+                  {pendingApprovalQuotes.length}
+                </span>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setSubView('history')}
-            className={`px-3.5 py-2 rounded-xs text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer border transition-colors ${
-              subView === 'history'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-neutral-100'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" />
-            Historial ({quotes.length})
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setSubView('history')}
+              className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-colors ${
+                subView === 'history'
+                  ? 'bg-[#18231C] text-[#FDB813]'
+                  : 'text-[#6F6860] hover:text-[#18231C]'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Historial ({quotes.length})</span>
+            </button>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleNewQuote}
-            className="px-3 py-2 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-neutral-200 text-[#18231C] text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            Nuevo
-          </button>
-
-          {/* Paso 1 Obligatorio: Enviar a Control / Aprobar */}
-          {!isQuoteApproved && (
-            <>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Paso 1 Obligatorio: Enviar a Control */}
+            {!isQuoteApproved && (
               <button
                 type="button"
                 disabled={saving}
                 onClick={handleRequestApproval}
-                className="px-3.5 py-2 rounded-xs border border-amber-600 bg-[#FDB813] hover:brightness-105 text-[#18231C] text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
+                className="px-3 py-1.5 rounded-xs border border-amber-600 bg-[#FDB813] hover:brightness-105 text-[#18231C] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
                 title="Paso 1 obligatorio: enviar a Administradores y Encargados para revisión y aprobación"
               >
                 <ShieldAlert className="w-3.5 h-3.5" />
-                {calculatedQuote.status === 'pendiente_aprobacion'
-                  ? 'Reenviar a Control'
-                  : 'Enviar a Control'}
+                <span>
+                  {calculatedQuote.status === 'pendiente_aprobacion'
+                    ? 'Reenviar a Control'
+                    : 'Enviar a Control'}
+                </span>
               </button>
+            )}
 
-              {isApprover && (
-                <button
-                  type="button"
-                  disabled={processingApproval || calculatedQuote.items.length === 0 || !calculatedQuote.companyName.trim()}
-                  onClick={() => handleApproveQuote(calculatedQuote, 'Aprobación directa desde Cotizador')}
-                  className="px-3.5 py-2 rounded-xs border border-emerald-700 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
-                  title="Aprobar inmediatamente (solo Admin / Encargado)"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  Aprobar Ahora
-                </button>
-              )}
-            </>
-          )}
+            <ActionDropdownMenu
+              label="Acciones"
+              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              items={[
+                {
+                  id: 'new-quote',
+                  label: 'Nueva Cotización en Blanco',
+                  icon: <FilePlus2 className="w-3.5 h-3.5" />,
+                  onClick: handleNewQuote,
+                },
+                ...(!isQuoteApproved && isApprover
+                  ? [
+                      {
+                        id: 'approve-direct',
+                        label: 'Aprobar Ahora (Directo)',
+                        icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                        tone: 'success' as const,
+                        disabled:
+                          processingApproval ||
+                          calculatedQuote.items.length === 0 ||
+                          !calculatedQuote.companyName.trim(),
+                        onClick: () =>
+                          handleApproveQuote(calculatedQuote, 'Aprobación directa desde Cotizador'),
+                        title: 'Aprobar inmediatamente (solo Admin / Encargado)',
+                      },
+                    ]
+                  : []),
+                {
+                  id: 'copy-whatsapp',
+                  label: isQuoteApproved ? 'Copiar Resumen WhatsApp' : 'WhatsApp (Requiere Aprobación)',
+                  icon: isQuoteApproved ? <Copy className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+                  tone: isQuoteApproved ? 'success' : 'default',
+                  disabled: !isQuoteApproved,
+                  dividerBefore: true,
+                  onClick: handleCopyWhatsApp,
+                  title: isQuoteApproved
+                    ? 'Copiar resumen para WhatsApp'
+                    : 'Bloqueado hasta aprobación de Admin o Encargado',
+                },
+                {
+                  id: 'print-pdf',
+                  label: isQuoteApproved ? 'PDF / Imprimir Planilla' : 'PDF / Imprimir (Requiere Aprobación)',
+                  icon: isQuoteApproved ? <Printer className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+                  disabled: !isQuoteApproved,
+                  onClick: () => {
+                    if (!guardApprovedBeforeOutbound()) return;
+                    setShowPrintModal(true);
+                  },
+                  title: isQuoteApproved
+                    ? 'Abrir planilla oficial Excel para imprimir o descargar PDF'
+                    : 'Bloqueado hasta aprobación de Admin o Encargado',
+                },
+                {
+                  id: 'send-crm',
+                  label: sendingToCrm
+                    ? 'Enviando a Gestión...'
+                    : isQuoteApproved
+                      ? 'Enviar a Gestión Empresas'
+                      : 'Enviar a Gestión (Requiere Aprobación)',
+                  icon: isQuoteApproved ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+                  tone: isQuoteApproved ? 'accent' : 'default',
+                  disabled: sendingToCrm || !isQuoteApproved,
+                  onClick: handleSendToCRM,
+                  title: isQuoteApproved
+                    ? 'Subir cotización aprobada a Gestión Empresas'
+                    : 'Bloqueado hasta aprobación de Admin o Encargado',
+                },
+              ]}
+            />
 
-          {/* Acciones de emisión: estrictamente bloqueadas hasta aprobación */}
-          <button
-            type="button"
-            onClick={handleCopyWhatsApp}
-            disabled={!isQuoteApproved}
-            title={
-              isQuoteApproved
-                ? 'Copiar resumen para WhatsApp'
-                : 'Bloqueado hasta aprobación de Admin o Encargado'
-            }
-            className={`px-3 py-2 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
-              isQuoteApproved
-                ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 cursor-pointer'
-                : 'border-[#DCD4C9] bg-neutral-100 text-neutral-400 cursor-not-allowed'
-            }`}
-          >
-            {isQuoteApproved ? <Copy className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            WhatsApp
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (!guardApprovedBeforeOutbound()) return;
-              setShowPrintModal(true);
-            }}
-            disabled={!isQuoteApproved}
-            title={
-              isQuoteApproved
-                ? 'Abrir planilla oficial Excel para imprimir o descargar PDF'
-                : 'Bloqueado hasta aprobación de Admin o Encargado'
-            }
-            className={`px-3 py-2 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
-              isQuoteApproved
-                ? 'border-[#DCD4C9] bg-white hover:bg-neutral-50 text-[#18231C] cursor-pointer'
-                : 'border-[#DCD4C9] bg-neutral-100 text-neutral-400 cursor-not-allowed'
-            }`}
-          >
-            {isQuoteApproved ? <Printer className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            PDF / Imprimir
-          </button>
-
-          <button
-            type="button"
-            disabled={sendingToCrm || !isQuoteApproved}
-            onClick={handleSendToCRM}
-            title={
-              isQuoteApproved
-                ? 'Subir cotización aprobada a Gestión Empresas'
-                : 'Bloqueado hasta aprobación de Admin o Encargado'
-            }
-            className={`px-3 py-2 rounded-xs border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
-              isQuoteApproved
-                ? 'border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-950 cursor-pointer disabled:opacity-50'
-                : 'border-[#DCD4C9] bg-neutral-100 text-neutral-400 cursor-not-allowed'
-            }`}
-          >
-            {isQuoteApproved ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-            {sendingToCrm ? 'Enviando...' : 'Enviar a Gestión'}
-          </button>
-
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleSaveQuote()}
-            style={{ backgroundColor: appearance.buttonBgColor, color: appearance.buttonTextColor }}
-            className="px-4 py-2 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer hover:brightness-110 disabled:opacity-50"
-          >
-            <Save className="w-3.5 h-3.5" />
-            {saving ? 'Guardando...' : 'Guardar'}
-          </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => handleSaveQuote()}
+              style={{ backgroundColor: appearance.buttonBgColor, color: appearance.buttonTextColor }}
+              className="px-3.5 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer hover:brightness-110 disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? 'Guardando...' : 'Guardar'}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      </EditableZone>
 
       {subView === 'approvals' ? (
         <div className="space-y-4">

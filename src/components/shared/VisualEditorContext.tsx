@@ -932,18 +932,16 @@ export const QuickTaskSidebarButton: React.FC<{
   }
 
   return (
-    <div className={`px-3 pt-2.5 pb-1 shrink-0 ${className}`}>
-      <button
-        type="button"
-        onClick={() => openQuickTask(moduleLabel)}
-        title={`Cargar una tarea rápida en Gestión sin salir de ${moduleLabel}`}
-        className="w-full py-2 px-3 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xs hover:brightness-95 transition-all cursor-pointer border border-black/15"
-        style={{ backgroundColor: customBg, color: customText }}
-      >
-        <Plus className="w-3.5 h-3.5 stroke-[3]" />
-        <ListPlus className="w-3.5 h-3.5" />
-        <span className="truncate">{customLabel}</span>
-      </button>
-    </div>
+    <button
+      type="button"
+      onClick={() => openQuickTask(moduleLabel)}
+      title={`Cargar una tarea rápida en Gestión sin salir de ${moduleLabel}`}
+      className={`w-full py-2 px-3 rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-xs hover:brightness-95 transition-all cursor-pointer border border-black/15 ${className}`}
+      style={{ backgroundColor: customBg, color: customText }}
+    >
+      <Plus className="w-3.5 h-3.5 stroke-[3] shrink-0" />
+      <ListPlus className="w-3.5 h-3.5 shrink-0" />
+      <span className="truncate">{customLabel}</span>
+    </button>
   );
 };

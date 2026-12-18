@@ -50,7 +50,10 @@ import {
   Star,
   AlertTriangle,
   Tag,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
+import { EditableZone } from '../shared/VisualEditorContext';
 import { exportVisitsToExcel, importVisitsFromExcel } from '../../utils/kanbanExcelUtils';
 import { normalizeLeadVisit } from '../../utils/crmNormalizers';
 import { CRMObservationsModal } from './CRMObservationsModal';
@@ -90,6 +93,8 @@ interface CRMVisitsTabProps {
   onPromoteToCompanies?: (visit: LeadVisit) => void | Promise<void>;
   onVisitsUpdated?: (visits: LeadVisit[]) => void;
   theme?: ThemeConfig;
+  externalSubTab?: 'active' | 'history';
+  onExternalSubTabChange?: (next: 'active' | 'history') => void;
 }
 
 export type VisitKanbanStep = 'primer_contacto' | 'reunion' | 'previo_cotizacion' | 'convertida';
@@ -138,6 +143,8 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   onPromoteToCompanies,
   onVisitsUpdated,
   theme,
+  externalSubTab,
+  onExternalSubTabChange,
 }) => {
   const st = theme?.siteTexts;
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
@@ -250,7 +257,19 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [visitStageFilter, setVisitStageFilter] = useState('todas');
   const [visitContactFilter, setVisitContactFilter] = useState<VisitContactFilter>('all');
   const [compactView, setCompactView] = useState(false);
-  const [visitSubTab, setVisitSubTab] = useState<'active' | 'history'>('active');
+  const [visitSubTab, setVisitSubTabState] = useState<'active' | 'history'>(externalSubTab || 'active');
+  useEffect(() => {
+    if (externalSubTab && externalSubTab !== visitSubTab) {
+      setVisitSubTabState(externalSubTab);
+    }
+  }, [externalSubTab, visitSubTab]);
+  const setVisitSubTab = React.useCallback(
+    (next: 'active' | 'history') => {
+      setVisitSubTabState(next);
+      onExternalSubTabChange?.(next);
+    },
+    [onExternalSubTabChange]
+  );
   const [showModal, setShowModal] = useState(false);
   const [editingVisit, setEditingVisit] = useState<LeadVisit | null>(null);
   const [viewingVisit, setViewingVisit] = useState<LeadVisit | null>(null);
@@ -872,63 +891,81 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
 
   return (
     <div className="flex flex-col h-full space-y-4">
-      {/* Top Banner and Filters */}
-      <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#18231C]" />
-              {st?.crmVisitsTitle || 'Visitas Comerciales'}
-            </h3>
-            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-xs bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9]">
-              Prospección a Empresas
+      {/* Compact Executive Command Bar */}
+      <EditableZone id="crm.visits.commandBar" label="Barra Visitas">
+        <div className="bg-white px-3 py-2.5 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <div className="inline-flex items-center p-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+              <button
+                type="button"
+                onClick={() => setVisitSubTab('active')}
+                className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  visitSubTab === 'active'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Tablero ({activeFilteredVisits.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisitSubTab('history')}
+                className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  visitSubTab === 'history'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Historial ({historyFilteredVisits.length})</span>
+              </button>
+            </div>
+            <span className="hidden xl:inline text-[11px] text-[#6F6860] truncate">
+              {st?.crmVisitsTitle || 'Prospección a Empresas'} · Al superar Paso 4 pasa automáticamente a Seguimiento.
             </span>
           </div>
-          <p className="text-xs text-[#6F6860] mt-0.5">
-            {st?.crmVisitsSubtitle ||
-              'Flujo paso a paso desde el primer contacto hasta superar "Previo a cotización" (momento en que la empresa pasa automáticamente al tablero de Seguimiento Empresas).'}
-          </p>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
-          {/* Excel Bulk Tools */}
-          <input
-            type="file"
-            ref={fileInputVisitsRef}
-            onChange={handleImportVisits}
-            accept=".xlsx,.xls,.csv"
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={handleExportVisits}
-            className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-            title="Descargar tarjetas de visitas comerciales en Excel"
-          >
-            <Download className="w-3.5 h-3.5 text-[#18231C]" />
-            <span>Descargar Excel</span>
-          </button>
-          <button
-            type="button"
-            disabled={isExcelProcessing}
-            onClick={() => fileInputVisitsRef.current?.click()}
-            className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title="Subir archivo Excel para actualizar fases y visitas en Firestore"
-          >
-            <Upload className="w-3.5 h-3.5 text-[#18231C]" />
-            <span>{isExcelProcessing ? 'Procesando...' : 'Subir Excel'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openNewModal('primer_contacto')}
-            className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{st?.crmNewVisitBtnText || 'Nueva Empresa / Visita'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              type="file"
+              ref={fileInputVisitsRef}
+              onChange={handleImportVisits}
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+            />
+            <ActionDropdownMenu
+              label="Herramientas"
+              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              items={[
+                {
+                  id: 'export-visits',
+                  label: 'Descargar Excel',
+                  icon: <Download className="w-3.5 h-3.5" />,
+                  onClick: handleExportVisits,
+                  title: 'Descargar tarjetas de visitas comerciales en Excel',
+                },
+                {
+                  id: 'import-visits',
+                  label: isExcelProcessing ? 'Procesando Excel...' : 'Subir Excel',
+                  icon: <Upload className="w-3.5 h-3.5" />,
+                  onClick: () => fileInputVisitsRef.current?.click(),
+                  disabled: isExcelProcessing,
+                  title: 'Subir archivo Excel para actualizar fases y visitas en Firestore',
+                },
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() => openNewModal('primer_contacto')}
+              className="px-3.5 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{st?.crmNewVisitBtnText || 'Nueva Visita'}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      </EditableZone>
 
       {/* Excel Notification Banners */}
       {excelError && (
@@ -959,39 +996,6 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           </button>
         </div>
       )}
-
-      {/* Sub-Tabs: Tablero Activo vs Historial de Visitas */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-xs border border-[#DCD4C9] shadow-2xs">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setVisitSubTab('active')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-              visitSubTab === 'active'
-                ? 'bg-[#18231C] text-[#FDB813]'
-                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Tablero Activo ({activeFilteredVisits.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setVisitSubTab('history')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-              visitSubTab === 'history'
-                ? 'bg-[#18231C] text-[#FDB813]'
-                : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
-            }`}
-          >
-            <Archive className="w-3.5 h-3.5" />
-            <span>Historial Visitas ({historyFilteredVisits.length})</span>
-          </button>
-        </div>
-        <span className="text-[11px] text-[#6F6860]">
-          Las visitas en Paso 4 que pasan a Seguimiento se archivan en Historial Visitas, donde podés reactivarlas o eliminarlas si hubo un error.
-        </span>
-      </div>
 
       {/* Compact Filters Bar */}
       <CompactFilterBar

@@ -56,8 +56,11 @@ import {
   Upload,
   Wrench,
   X,
+  SlidersHorizontal,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
+import { EditableZone } from '../shared/VisualEditorContext';
 
 interface SalesCuentaCorrienteTabProps {
   cuentaCorriente: SalesCuentaCorrienteRecord[];
@@ -65,6 +68,8 @@ interface SalesCuentaCorrienteTabProps {
   batches: SalesBatchRecord[];
   allRows: SalesGeneralRow[];
   userSession: UserSession;
+  externalSubView?: 'activas' | 'historial';
+  onExternalSubViewChange?: (next: 'activas' | 'historial') => void;
 }
 
 const HIGHLIGHT_CLASSES: Record<string, string> = {
@@ -82,9 +87,20 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   batches,
   allRows,
   userSession,
+  externalSubView,
+  onExternalSubViewChange,
 }) => {
   const { employees, activeOperator } = useIndividualCollaborators();
-  const [subView, setSubView] = useState<'activas' | 'historial'>('activas');
+  const [subView, setSubViewState] = useState<'activas' | 'historial'>(externalSubView || 'activas');
+  useEffect(() => {
+    if (externalSubView && externalSubView !== subView) {
+      setSubViewState(externalSubView);
+    }
+  }, [externalSubView, subView]);
+  const setSubView = (next: 'activas' | 'historial') => {
+    setSubViewState(next);
+    onExternalSubViewChange?.(next);
+  };
   const [historyFilter, setHistoryFilter] = useState<'todas' | 'cobradas' | 'anuladas'>('todas');
   const [search, setSearch] = useState('');
   const [isWorking, setIsWorking] = useState(false);
@@ -686,133 +702,141 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="bg-white p-3.5 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => setSubView('activas')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-black uppercase border cursor-pointer flex items-center gap-1.5 ${
-              subView === 'activas'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
-            }`}
-          >
-            <Landmark className="w-3.5 h-3.5" />
-            <span>Cuenta_Corriente ({cuentaCorriente.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubView('historial')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-black uppercase border cursor-pointer flex items-center gap-1.5 ${
-              subView === 'historial'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" />
-            <span>Historial_Cobros ({historialCobros.length})</span>
-          </button>
-
-          {subView === 'activas' ? (
-            <span className="px-2.5 py-1 bg-amber-50 border border-amber-300 rounded-xs text-xs font-black text-[#18231C]">
-              Deuda Activa Total: {formatARS(totalDebt)}
-            </span>
-          ) : (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="px-2.5 py-1 bg-emerald-50 border border-emerald-300 rounded-xs text-xs font-black text-emerald-950">
-                Cobrado: {formatARS(historyStats.totalCobrado)}
-              </span>
-              <div className="flex items-center gap-1">
-                {(
-                  [
-                    { key: 'todas', label: `Todas (${historialCobros.length})` },
-                    { key: 'cobradas', label: `Cobradas (${historyStats.cobradasCount})` },
-                    { key: 'anuladas', label: `Anuladas (${historyStats.anuladasCount})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setHistoryFilter(tab.key)}
-                    className={`px-2 py-1 rounded-xs text-[10px] font-bold uppercase border cursor-pointer ${
-                      historyFilter === tab.key
-                        ? tab.key === 'anuladas'
-                          ? 'bg-rose-700 text-white border-rose-700'
-                          : 'bg-[#18231C] text-white border-[#18231C]'
-                        : 'bg-white text-[#5C534A] border-[#DCD4C9] hover:bg-[#FAF8F5]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar cliente, CUIT, factura..."
-              className="pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] w-56"
-            />
-          </div>
-
-          {subView === 'activas' && (
-            <>
+      {/* Compact Executive Command Bar */}
+      <EditableZone id="sales.cc.commandBar" label="Barra Cuenta Corriente">
+        <div className="bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="inline-flex items-center p-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
               <button
                 type="button"
-                disabled={isWorking}
-                onClick={handleImportarHistorialCC}
-                className="px-3 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-                title="Escanear Base_General por comprobantes con saldo en Cta Cte que falten acá"
+                onClick={() => setSubView('activas')}
+                className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1.5 transition-colors ${
+                  subView === 'activas'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#6F6860] hover:text-[#18231C]'
+                }`}
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isWorking ? 'animate-spin' : ''}`} />
-                <span>Importar Historial CC</span>
+                <Landmark className="w-3.5 h-3.5" />
+                <span>Deudas ({cuentaCorriente.length})</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setSubView('historial')}
+                className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1.5 transition-colors ${
+                  subView === 'historial'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Historial ({historialCobros.length})</span>
+              </button>
+            </div>
+
+            {subView === 'activas' ? (
+              <span className="px-2.5 py-1 bg-amber-50 border border-amber-300 rounded-xs text-xs font-black text-[#18231C] tabular-nums">
+                Deuda Total: {formatARS(totalDebt)}
+              </span>
+            ) : (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="px-2.5 py-1 bg-emerald-50 border border-emerald-300 rounded-xs text-xs font-black text-emerald-950 tabular-nums">
+                  Cobrado: {formatARS(historyStats.totalCobrado)}
+                </span>
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { key: 'todas', label: `Todas (${historialCobros.length})` },
+                      { key: 'cobradas', label: `Cobradas (${historyStats.cobradasCount})` },
+                      { key: 'anuladas', label: `Anuladas (${historyStats.anuladasCount})` },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setHistoryFilter(tab.key)}
+                      className={`px-2 py-1 rounded-xs text-[10px] font-bold uppercase border cursor-pointer ${
+                        historyFilter === tab.key
+                          ? tab.key === 'anuladas'
+                            ? 'bg-rose-700 text-white border-rose-700'
+                            : 'bg-[#18231C] text-white border-[#18231C]'
+                          : 'bg-white text-[#5C534A] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar cliente, CUIT, factura..."
+                className="pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] w-52"
+              />
+            </div>
+
+            {subView === 'activas' && (
               <button
                 type="button"
                 disabled={isWorking || readyToSettleCount === 0}
                 onClick={handleLiquidarCobros}
-                className="px-4 py-1.5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border-2 border-[#18231C] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="px-3.5 py-1.5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] border border-[#18231C] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>LIQUIDAR COBROS {readyToSettleCount > 0 ? `(${readyToSettleCount})` : ''}</span>
               </button>
-            </>
-          )}
+            )}
 
-          <button
-            type="button"
-            disabled={isWorking}
-            onClick={() => setShowMasterSyncModal(true)}
-            className="px-3 py-1.5 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] border border-[#18231C] text-[11px] font-black uppercase tracking-wide rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title="Sincronizar Base_General e Historial_Cobros exactamente con la Planilla Oficial de Pagos"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>
-              Planilla Pagos
-              {masterPendingChangesCount > 0 ? ` (${masterPendingChangesCount})` : ''}
-            </span>
-          </button>
+            <button
+              type="button"
+              disabled={isWorking}
+              onClick={() => setShowMasterSyncModal(true)}
+              className="px-3 py-1.5 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] border border-[#18231C] text-[11px] font-black uppercase tracking-wide rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Sincronizar Base_General e Historial_Cobros exactamente con la Planilla Oficial de Pagos"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>
+                Planilla Pagos
+                {masterPendingChangesCount > 0 ? ` (${masterPendingChangesCount})` : ''}
+              </span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="px-3 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Excel</span>
-          </button>
+            <ActionDropdownMenu
+              label="Herramientas"
+              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              items={[
+                ...(subView === 'activas'
+                  ? [
+                      {
+                        id: 'import-cc-history',
+                        label: 'Importar Historial CC desde Base',
+                        icon: <RefreshCw className={`w-3.5 h-3.5 ${isWorking ? 'animate-spin' : ''}`} />,
+                        disabled: isWorking,
+                        onClick: handleImportarHistorialCC,
+                        title: 'Escanear Base_General por comprobantes con saldo en Cta Cte que falten acá',
+                      },
+                    ]
+                  : []),
+                {
+                  id: 'export-cc-excel',
+                  label: subView === 'activas' ? 'Exportar Deudas a Excel' : 'Exportar Historial a Excel',
+                  icon: <Download className="w-3.5 h-3.5" />,
+                  dividerBefore: subView === 'activas',
+                  onClick: handleExportExcel,
+                },
+              ]}
+            />
+          </div>
         </div>
-      </div>
+      </EditableZone>
 
       {notice && (
         <div

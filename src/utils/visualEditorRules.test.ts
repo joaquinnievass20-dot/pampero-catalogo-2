@@ -89,3 +89,27 @@ test('buildQuickTaskRecord creates a valid CRMTask ready for Firebase with activ
   assert.equal(task.activityLog?.length, 1);
   assert.ok(task.activityLog?.[0].summary.includes('Ventas'));
 });
+
+test('sidebar menu namespaces support independent drag reordering, custom labels, and hiding across modules', () => {
+  const crmDefaults = ['nav.crm.0.visits', 'nav.crm.0.board', 'nav.crm.0.tasks', 'nav.crm.0.suppliers'];
+  const reorderedCrm = reorderItemByDrag(crmDefaults, undefined, 'nav.crm.0.tasks', 'nav.crm.0.visits');
+  assert.deepEqual(reorderedCrm, [
+    'nav.crm.0.tasks',
+    'nav.crm.0.visits',
+    'nav.crm.0.board',
+    'nav.crm.0.suppliers',
+  ]);
+
+  const themed = patchThemeElementOverride(
+    patchThemeElementOverride(baseTheme, 'nav.sales.0.cuenta_corriente', {
+      label: 'Cta. Corriente VIP',
+      accentColor: '#FDB813',
+    }),
+    'nav.pricing.main.cotizador.sub.history',
+    { hidden: true }
+  );
+
+  assert.equal(themed.uiElementOverrides?.['nav.sales.0.cuenta_corriente']?.label, 'Cta. Corriente VIP');
+  assert.equal(themed.uiElementOverrides?.['nav.pricing.main.cotizador.sub.history']?.hidden, true);
+});
+

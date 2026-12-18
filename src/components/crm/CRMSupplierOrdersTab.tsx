@@ -44,8 +44,11 @@ import {
   PackageCheck,
   AlertTriangle,
   Boxes,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { exportSupplierOrdersToExcel, importSupplierOrdersFromExcel } from '../../utils/kanbanExcelUtils';
+import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
+import { EditableZone } from '../shared/VisualEditorContext';
 
 interface CRMSupplierOrdersTabProps {
   orders: SupplierOrder[];
@@ -56,6 +59,8 @@ interface CRMSupplierOrdersTabProps {
   products?: Product[];
   categories?: CategoryHierarchyItem[];
   activeStaffUser?: string;
+  externalSubTab?: 'shortages' | 'orders';
+  onExternalSubTabChange?: (next: 'shortages' | 'orders') => void;
 }
 
 interface StockDraftRow {
@@ -93,10 +98,21 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
   products = [],
   categories = [],
   activeStaffUser = 'Equipo',
+  externalSubTab,
+  onExternalSubTabChange,
 }) => {
   const st = theme?.siteTexts;
   const { branchNames: configuredBranchNames, resolveBranch: resolveConfiguredBranch } = useConfiguredBranches();
-  const [subTab, setSubTab] = useState<'shortages' | 'orders'>('shortages');
+  const [subTab, setSubTabState] = useState<'shortages' | 'orders'>(externalSubTab || 'shortages');
+  useEffect(() => {
+    if (externalSubTab && externalSubTab !== subTab) {
+      setSubTabState(externalSubTab);
+    }
+  }, [externalSubTab, subTab]);
+  const setSubTab = (next: 'shortages' | 'orders') => {
+    setSubTabState(next);
+    onExternalSubTabChange?.(next);
+  };
   const [supplierFilter, setSupplierFilter] = useState('todos');
   const [statusFilter, setStatusFilter] = useState('todos');
   const [shortageStatusFilter, setShortageStatusFilter] = useState<'all' | ShortageStatus>('pendiente');
@@ -930,107 +946,90 @@ export const CRMSupplierOrdersTab: React.FC<CRMSupplierOrdersTabProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Header Bar */}
-      <div className="bg-white p-4 sm:p-5 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider flex items-center gap-2">
-            <Truck className="w-5 h-5 text-[#18231C]" />
-            {st?.crmSuppliersTitle || 'Pedidos a Proveedor & Faltantes de Stock'}
-          </h3>
-          <p className="text-xs text-[#6F6860] mt-0.5">
-            {st?.crmSuppliersSubtitle ||
-              'Faltantes de pedidos de empresas + reposición de stock agrupados por proveedor, con control de llegadas parciales por cantidad.'}
-          </p>
+      {/* Compact Executive Command Bar */}
+      <EditableZone id="crm.suppliers.commandBar" label="Barra Proveedores">
+        <div className="bg-white px-3 py-2.5 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <div className="inline-flex items-center p-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+              <button
+                type="button"
+                onClick={() => setSubTab('shortages')}
+                className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  subTab === 'shortages'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <PackageX className="w-3.5 h-3.5" />
+                <span>Faltantes ({pendingShortagesCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('orders')}
+                className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  subTab === 'orders'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#6F6860] hover:text-[#18231C]'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>Órdenes ({orders.length})</span>
+              </button>
+            </div>
+            <span className="hidden xl:inline text-[11px] text-[#6F6860] truncate">
+              {st?.crmSuppliersTitle || 'Compras a Proveedores'} · Agrupación por proveedor y llegadas parciales.
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              type="file"
+              ref={fileInputSupplierRef}
+              onChange={handleImportOrders}
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+            />
+            <ActionDropdownMenu
+              label="Herramientas"
+              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              items={[
+                {
+                  id: 'stock-sheet',
+                  label: 'Cargar Faltantes de Stock',
+                  icon: <Boxes className="w-3.5 h-3.5" />,
+                  tone: 'accent',
+                  onClick: () => setShowStockSheetModal(true),
+                  title: 'Cargar planilla de faltantes de stock para combinar con pedidos a proveedores',
+                },
+                {
+                  id: 'export-suppliers',
+                  label: 'Descargar Excel',
+                  icon: <Download className="w-3.5 h-3.5" />,
+                  dividerBefore: true,
+                  onClick: handleExportOrders,
+                  title: 'Descargar pedidos a proveedores en Excel',
+                },
+                {
+                  id: 'import-suppliers',
+                  label: isExcelProcessing ? 'Procesando Excel...' : 'Subir Excel',
+                  icon: <Upload className="w-3.5 h-3.5" />,
+                  disabled: isExcelProcessing,
+                  onClick: () => fileInputSupplierRef.current?.click(),
+                  title: 'Subir archivo Excel para actualizar compras a proveedores',
+                },
+              ]}
+            />
+            <button
+              type="button"
+              onClick={() => openNewModal()}
+              className="px-3.5 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Nueva Orden</span>
+            </button>
+          </div>
         </div>
-
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          <input
-            type="file"
-            ref={fileInputSupplierRef}
-            onChange={handleImportOrders}
-            accept=".xlsx,.xls,.csv"
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => setShowStockSheetModal(true)}
-            className="px-3.5 py-2 bg-[#FDB813] hover:bg-[#E0A310] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-            title="Cargar planilla de faltantes de stock para combinar con pedidos a proveedores"
-          >
-            <Boxes className="w-4 h-4" />
-            <span>Cargar Faltantes Stock</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportOrders}
-            className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-            title="Descargar pedidos a proveedores en Excel"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Descargar Excel</span>
-          </button>
-          <button
-            type="button"
-            disabled={isExcelProcessing}
-            onClick={() => fileInputSupplierRef.current?.click()}
-            className="px-3 py-2 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold uppercase tracking-wider rounded-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title="Subir archivo Excel para actualizar compras a proveedores"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>{isExcelProcessing ? 'Procesando...' : 'Subir Excel'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openNewModal()}
-            className="px-4 py-2 bg-[#18231C] hover:bg-black text-white text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Nueva Orden a Proveedor
-          </button>
-        </div>
-      </div>
-
-      {/* Sub-navigation between Faltantes Agrupados and Órdenes de Compra */}
-      <div className="flex items-center gap-2 border-b border-[#DCD4C9]">
-        <button
-          type="button"
-          onClick={() => setSubTab('shortages')}
-          className={`px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
-            subTab === 'shortages'
-              ? 'border-[#18231C] text-[#18231C] bg-white'
-              : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
-          }`}
-        >
-          <PackageX className="w-4 h-4" />
-          <span>Faltantes Agrupados por Proveedor</span>
-          <span
-            className={`px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-bold tabular-nums ${
-              pendingShortagesCount > 0
-                ? 'bg-[#18231C] text-[#FDB813]'
-                : 'bg-[#ECE5DC] text-[#6F6860]'
-            }`}
-          >
-            {pendingShortagesCount}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('orders')}
-          className={`px-4 py-2.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${
-            subTab === 'orders'
-              ? 'border-[#18231C] text-[#18231C] bg-white'
-              : 'border-transparent text-[#6F6860] hover:text-[#18231C]'
-          }`}
-        >
-          <ClipboardList className="w-4 h-4" />
-          <span>Órdenes de Compra Emitidas</span>
-          <span className="px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-bold tabular-nums bg-[#ECE5DC] text-[#18231C]">
-            {orders.length}
-          </span>
-        </button>
-      </div>
+      </EditableZone>
 
       {/* Notification Banner */}
       {excelNotice && (

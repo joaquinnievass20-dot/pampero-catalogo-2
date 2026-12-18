@@ -66,7 +66,10 @@ import {
   Trash2,
   Upload,
   X,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
+import { EditableZone } from '../shared/VisualEditorContext';
 
 interface SalesBasesTabProps {
   initialSubTab?: 'base_general' | 'base_no_ventas';
@@ -987,63 +990,63 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Selector de Base + Acciones */}
-      <div className="bg-white p-3.5 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => handleSwitchSubTab('base_general')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-black uppercase border cursor-pointer flex items-center gap-1.5 ${
-              subTab === 'base_general'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
-            }`}
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>Base_General ({allRows.length})</span>
-          </button>
+      {/* Selector de Base + Acciones Agrupadas */}
+      <EditableZone id="sales.bases.commandBar" label="Barra Bases Ventas">
+        <div className="bg-white p-3 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
+          <div className="inline-flex items-center p-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+            <button
+              type="button"
+              onClick={() => handleSwitchSubTab('base_general')}
+              className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1.5 transition-colors ${
+                subTab === 'base_general'
+                  ? 'bg-[#18231C] text-[#FDB813]'
+                  : 'text-[#6F6860] hover:text-[#18231C]'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>Base_General ({allRows.length})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => handleSwitchSubTab('base_no_ventas')}
-            className={`px-3 py-1.5 rounded-xs text-xs font-black uppercase border cursor-pointer flex items-center gap-1.5 ${
-              subTab === 'base_no_ventas'
-                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]'
-            }`}
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Base_No_Ventas ({noVentas.length})</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar código, factura, cliente..."
-              className="pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none w-52"
-            />
+            <button
+              type="button"
+              onClick={() => handleSwitchSubTab('base_no_ventas')}
+              className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1.5 transition-colors ${
+                subTab === 'base_no_ventas'
+                  ? 'bg-[#18231C] text-[#FDB813]'
+                  : 'text-[#6F6860] hover:text-[#18231C]'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Base_No_Ventas ({noVentas.length})</span>
+            </button>
           </div>
 
-          <select
-            value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs font-bold border border-[#DCD4C9] rounded-xs bg-white outline-none cursor-pointer"
-          >
-            <option value="TODOS">Todos los locales</option>
-            {localOptions.map((loc) => (
-              <option key={loc} value={loc}>
-                {displayLocal(loc)}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar código, factura, cliente..."
+                className="pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] w-52"
+              />
+            </div>
 
-          {subTab === 'base_general' && (
-            <>
+            <select
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs font-bold border border-[#DCD4C9] rounded-xs bg-white outline-none cursor-pointer"
+            >
+              <option value="TODOS">Todos los locales</option>
+              {localOptions.map((loc) => (
+                <option key={loc} value={loc}>
+                  {displayLocal(loc)}
+                </option>
+              ))}
+            </select>
+
+            {subTab === 'base_general' && (
               <select
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
@@ -1053,88 +1056,96 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                 <option value="Salón">Solo Salón</option>
                 <option value="Empresa">Solo Empresa</option>
               </select>
+            )}
 
-              <button
-                type="button"
-                onClick={() => setShowAuditModal(true)}
-                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-400 text-[#18231C] text-[11px] font-black uppercase rounded-xs flex items-center gap-1 cursor-pointer"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-800" />
-                <span>Auditar / Comparar Excel</span>
-              </button>
-
+            {subTab === 'base_general' && showDuplicatesOnly && (
               <button
                 type="button"
                 onClick={handleCheckDuplicates}
-                className={`px-3 py-1.5 text-[11px] font-bold uppercase rounded-xs border flex items-center gap-1 cursor-pointer ${
-                  showDuplicatesOnly
-                    ? 'bg-red-600 text-white border-red-700'
-                    : 'bg-white text-red-700 border-red-300 hover:bg-red-50'
-                }`}
+                className="px-2.5 py-1.5 text-[11px] font-bold uppercase rounded-xs border bg-red-600 text-white border-red-700 flex items-center gap-1 cursor-pointer"
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
-                <span>{showDuplicatesOnly ? 'Ver Todos' : 'Detectar Duplicados'}</span>
+                <span>Salir de Duplicados</span>
               </button>
+            )}
 
-              <input
-                ref={baseGenFileRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleImportBaseGeneralExcel}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => baseGenFileRef.current?.click()}
-                className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-amber-50 border border-[#DCD4C9] text-[#18231C] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Importar Histórico Excel</span>
-              </button>
-            </>
-          )}
+            <input
+              ref={baseGenFileRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleImportBaseGeneralExcel}
+              className="hidden"
+            />
+            <input
+              ref={baseNoVentasFileRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleImportNoVentasExcel}
+              className="hidden"
+            />
 
-          {subTab === 'base_no_ventas' && (
-            <>
-              <input
-                ref={baseNoVentasFileRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleImportNoVentasExcel}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => baseNoVentasFileRef.current?.click()}
-                className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-amber-50 border border-[#DCD4C9] text-[#18231C] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Importar Excel</span>
-              </button>
-            </>
-          )}
+            <ActionDropdownMenu
+              label="Herramientas"
+              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+              items={[
+                ...(subTab === 'base_general'
+                  ? [
+                      {
+                        id: 'audit-excel',
+                        label: 'Auditar / Comparar Excel',
+                        icon: <ShieldCheck className="w-3.5 h-3.5" />,
+                        tone: 'accent' as const,
+                        onClick: () => setShowAuditModal(true),
+                      },
+                      {
+                        id: 'check-duplicates',
+                        label: showDuplicatesOnly ? 'Ver Todos los Registros' : 'Detectar Duplicados',
+                        icon: <AlertTriangle className="w-3.5 h-3.5" />,
+                        tone: 'danger' as const,
+                        onClick: handleCheckDuplicates,
+                      },
+                      {
+                        id: 'import-base-gen',
+                        label: 'Importar Histórico Excel',
+                        icon: <Upload className="w-3.5 h-3.5" />,
+                        dividerBefore: true,
+                        onClick: () => baseGenFileRef.current?.click(),
+                      },
+                    ]
+                  : [
+                      {
+                        id: 'import-no-ventas',
+                        label: 'Importar Excel No Ventas',
+                        icon: <Upload className="w-3.5 h-3.5" />,
+                        onClick: () => baseNoVentasFileRef.current?.click(),
+                      },
+                    ]),
+                ...(isAdmin
+                  ? [
+                      {
+                        id: 'cleanup-base',
+                        label: 'Limpiar / Borrar Registros',
+                        icon: <Trash2 className="w-3.5 h-3.5" />,
+                        tone: 'danger' as const,
+                        dividerBefore: true,
+                        onClick: () => setShowCleanupModal(true),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
 
-          {isAdmin && (
             <button
               type="button"
-              onClick={() => setShowCleanupModal(true)}
-              className="px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-300 text-red-800 text-[11px] font-bold uppercase rounded-xs flex items-center gap-1 cursor-pointer"
+              onClick={handleExportCurrentBase}
+              className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Limpiar / Borrar</span>
+              <Download className="w-3.5 h-3.5" />
+              <span>Exportar Excel</span>
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={handleExportCurrentBase}
-            className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-white text-[11px] font-bold uppercase rounded-xs flex items-center gap-1 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Exportar Excel</span>
-          </button>
+          </div>
         </div>
-      </div>
+      </EditableZone>
 
       {duplicateAlert && (
         <div className="p-3 bg-red-50 border border-red-300 text-red-900 rounded-xs text-xs font-bold flex items-center justify-between gap-3">

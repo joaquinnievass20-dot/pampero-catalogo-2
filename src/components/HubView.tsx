@@ -10,7 +10,7 @@ import {
   SalesCashWithdrawalRecord,
 } from '../types';
 import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History, Pencil, ArrowUp, ArrowDown, GripVertical, ChevronDown } from 'lucide-react';
-import { EditableZone, QuickTaskSidebarButton, useVisualEditor } from './shared/VisualEditorContext';
+import { EditableZone, useVisualEditor } from './shared/VisualEditorContext';
 import {
   DEFAULT_COMPANY_COLUMNS,
   KanbanColumnConfig,
@@ -691,8 +691,6 @@ export const HubView: React.FC<HubViewProps> = ({
               onDarkBackground={isHubDark}
               compact={true}
             />
-
-            <QuickTaskSidebarButton variant="compact" moduleLabel="Hub Central" />
 
             <HubNotificationBell
               items={hubNotifications}

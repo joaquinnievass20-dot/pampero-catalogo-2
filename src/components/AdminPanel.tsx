@@ -126,6 +126,7 @@ import {
 } from 'lucide-react';
 import { QuickTaskSidebarButton, useVisualEditor } from './shared/VisualEditorContext';
 import { InternalHeaderActions } from './shared/InternalHeaderActions';
+import { EditableSidebarNavGroup, SidebarNavItemConfig } from './shared/EditableSidebarNav';
 
 export type AdminTabKey = 
   | 'promos' 
@@ -1055,11 +1056,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           ...(adminSidebarOv?.borderColor ? { borderColor: adminSidebarOv.borderColor } : {}),
         }}
         className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col h-full transition-all duration-200 ease-in-out shrink-0 ${
-          isMobileSidebarOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
+          isMobileSidebarOpen ? 'translate-x-0 w-64 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
         } ${
           isDesktopSidebarCollapsed
             ? 'md:w-0 md:overflow-hidden md:border-r-0'
-            : 'md:w-72 border-r border-black/30'
+            : 'md:w-60 border-r border-black/30'
         } ${isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''}`}
       >
         {/* Sidebar Brand Header */}
@@ -1073,14 +1074,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               });
             }
           }}
-          className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
+          className={`p-3 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
             isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <PamperoLogo 
               customUrl={theme.customLogoUrl || theme.logoUrl}
-              height={theme.logoHeight ? Math.min(theme.logoHeight, 34) : 30}
+              height={theme.logoHeight ? Math.min(theme.logoHeight, 30) : 26}
               size="sm"
               onDarkBackground={isSidebarDark}
               variant={isSidebarDark ? 'light' : 'dark'}
@@ -1089,7 +1090,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="min-w-0 flex-1">
               <h2
                 style={{ color: sidebarAccent }}
-                className="font-display font-bold text-[13px] uppercase tracking-wide whitespace-normal leading-tight"
+                className="font-display font-bold text-[12px] uppercase tracking-wide whitespace-normal leading-tight"
               >
                 {adminSidebarOv?.label || st?.adminPanelTitle || 'Panel de Control'}
               </h2>
@@ -1120,70 +1121,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </button>
         </div>
 
-        {/* Botón rápido global para crear tarea sin salir del Panel */}
-        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Administración" />
-
-        {/* Sidebar Grouped Nav Categories */}
-        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4 scrollbar-thin">
+        {/* Sidebar Grouped Nav Categories (Live Visual Editor) */}
+        <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-3.5 scrollbar-thin">
           {TAB_CATEGORIES.map((cat, catIdx) => {
             const visibleTabs = cat.tabs.filter((t) => isTabVisible(t.key as AdminTabKey));
             if (visibleTabs.length === 0) return null;
 
             return (
-              <div key={catIdx} className="space-y-1">
-                <span
-                  style={{ color: sidebarMutedText }}
-                  className="px-3 text-[10px] font-black uppercase tracking-[0.18em] block"
-                >
-                  {cat.title}
-                </span>
-
-                <div className="space-y-0.5">
-                  {visibleTabs.map((t) => {
-                    const isSelected = activeTab === t.key;
-                    const TabIcon = t.icon;
-                    return (
-                      <button
-                        key={t.key}
-                        id={`admin-tab-${t.key}`}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(t.key as AdminTabKey);
-                          setIsMobileSidebarOpen(false);
-                        }}
-                        style={
-                          isSelected
-                            ? { backgroundColor: sidebarActiveBg, color: sidebarAccent }
-                            : { color: sidebarText }
-                        }
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xs text-xs font-bold transition-all cursor-pointer group text-left ${
-                          isSelected ? 'shadow-xs' : 'hover:bg-black/10'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <TabIcon
-                            style={{ color: isSelected ? sidebarAccent : sidebarMutedText }}
-                            className="w-4 h-4 shrink-0 transition-colors"
-                          />
-                          <span className="truncate">{t.label}</span>
-                        </div>
-                        {isSelected && (
-                          <span
-                            style={{ backgroundColor: sidebarAccent }}
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <EditableSidebarNavGroup
+                key={catIdx}
+                groupId={`admin.${catIdx}`}
+                title={cat.title}
+                compact
+                items={visibleTabs.map((t): SidebarNavItemConfig => ({
+                  key: t.key,
+                  label: t.label,
+                  icon: t.icon,
+                  buttonId: `admin-tab-${t.key}`,
+                  active: activeTab === t.key,
+                  onClick: () => {
+                    setActiveTab(t.key as AdminTabKey);
+                    setIsMobileSidebarOpen(false);
+                  },
+                }))}
+                sidebarText={sidebarText}
+                sidebarMutedText={sidebarMutedText}
+                sidebarAccent={sidebarAccent}
+                sidebarActiveBg={sidebarActiveBg}
+              />
             );
           })}
         </div>
 
         {/* Sidebar Bottom Footer Actions */}
-        <div className={`p-3 border-t ${sidebarBorderClass} space-y-2 bg-black/15`}>
+        <div className={`p-2.5 border-t ${sidebarBorderClass} space-y-2 bg-black/15`}>
           <button
             id="btn-sidebar-global-save"
             type="button"
@@ -1193,6 +1164,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <Save className="w-3.5 h-3.5" />
             <span>Guardar Cambios</span>
           </button>
+
+          <QuickTaskSidebarButton variant="sidebar" moduleLabel="Administración" />
 
           <button
             id="btn-sidebar-return-hub"
@@ -1213,7 +1186,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         className="flex-1 flex flex-col h-full min-w-0"
       >
         
-        {/* Top Header Navigation Bar */}
+        {/* Top Header Navigation Bar (Single-line compact) */}
         <header
           style={{
             backgroundColor: adminHeaderOv?.bgColor || '#FFFFFF',
@@ -1229,53 +1202,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               });
             }
           }}
-          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10 ${
+          className={`border-b px-3 sm:px-4 py-2 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10 ${
             isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 text-[#18231C] hover:bg-[#FAF8F5] rounded-xs cursor-pointer"
+              className="md:hidden p-1.5 text-[#18231C] hover:bg-[#FAF8F5] rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsDesktopSidebarCollapsed(false)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
-                  title="Mostrar barra lateral"
-                >
-                  <PanelLeftOpen className="w-4 h-4" />
-                  <span>Menú</span>
-                </button>
-                <QuickTaskSidebarButton variant="icon" moduleLabel="Administración" />
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
+              </button>
             )}
 
-            <div>
-              <div className="flex items-center gap-1.5 text-[11px] opacity-70 uppercase font-bold tracking-wider">
-                <span>{activeTabInfo.category}</span>
-                <ChevronRight className="w-3 h-3 text-[#A69E94]" />
-                <span style={{ color: panelAccent }}>{activeTabInfo.tab}</span>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
               <h1
                 style={{ color: adminHeaderOv?.textColor || panelText }}
-                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none"
+                className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate"
               >
-                <ActiveIcon className="w-5 h-5" style={{ color: panelAccent }} />
-                <span>{activeTabInfo.tab}</span>
+                <ActiveIcon className="w-4 h-4 shrink-0" style={{ color: panelAccent }} />
+                <span className="truncate">{activeTabInfo.tab}</span>
                 {savedNotice && (
-                  <span className="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-xs flex items-center gap-1 font-sans font-semibold">
+                  <span className="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-xs flex items-center gap-1 font-sans font-semibold shrink-0">
                     <Check className="w-3 h-3 text-emerald-600" /> Guardado
                   </span>
                 )}
               </h1>
+              <span className="hidden lg:inline-flex items-center gap-1 text-[10px] opacity-65 uppercase font-bold tracking-wider shrink-0">
+                <ChevronRight className="w-3 h-3 text-[#A69E94]" />
+                <span>{activeTabInfo.category}</span>
+              </span>
             </div>
           </div>
 
@@ -1305,8 +1274,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           />
         </header>
 
-        {/* Tab Content Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-[#FAF8F5]">
+        {/* Tab Content Body (Full width, compact padding) */}
+        <div className="flex-1 overflow-y-auto px-3 py-2.5 sm:px-4 sm:py-3 bg-[#FAF8F5]">
 
           {/* TAB 1: PROMOCIONES */}
           {activeTab === 'promos' && (

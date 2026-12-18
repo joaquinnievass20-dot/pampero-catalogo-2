@@ -63,6 +63,7 @@ import {
 } from 'lucide-react';
 import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
 import { InternalHeaderActions } from '../shared/InternalHeaderActions';
+import { EditableSidebarNavGroup, SidebarNavItemConfig } from '../shared/EditableSidebarNav';
 
 interface ContactsHubViewProps {
   userSession: UserSession | null;
@@ -533,8 +534,8 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
           ...(contactsSidebarOv?.borderColor ? { borderColor: contactsSidebarOv.borderColor } : {}),
         }}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
-          isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'} ${
+          isMobileSidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0'
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-60'} ${
           isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
         }`}
       >
@@ -548,21 +549,21 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
               });
             }
           }}
-          className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
+          className={`px-3 py-2.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
             isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
-              height={28}
+              height={26}
               navBgColor={contactsSidebarOv?.bgColor || sidebarBg}
               onDarkBackground={isSidebarDark}
             />
             <div className="min-w-0">
               <span
                 style={{ color: sidebarAccent }}
-                className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
+                className="font-display font-bold text-[12px] uppercase tracking-wider block leading-tight truncate"
               >
                 {contactsSidebarOv?.label || contactsModuleTitle}
               </span>
@@ -590,66 +591,29 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
           </button>
         </div>
 
-        {/* Botón rápido global para crear tarea sin salir de Contactos */}
-        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Contactos" />
+        {/* Sidebar Navigation by Contact Category (Live Visual Editor) */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-4">
+          <EditableSidebarNavGroup
+            groupId="contacts.categories"
+            title="Directorio por Tipo"
+            items={categoryNavItems.map((item): SidebarNavItemConfig => ({
+              key: item.id,
+              label: item.label,
+              icon: item.icon,
+              badge: item.count,
+              active: categoryFilter === item.id,
+              onClick: () => {
+                setCategoryFilter(item.id);
+                setIsMobileSidebarOpen(false);
+              },
+            }))}
+            sidebarAccent={sidebarAccent}
+            sidebarActiveBg={sidebarActiveBg}
+            sidebarActiveText={sidebarActiveText}
+          />
 
-        {/* Sidebar Navigation by Contact Category */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          <div className="space-y-1">
-            <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
-              Directorio por Tipo
-            </p>
-
-            {categoryNavItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = categoryFilter === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setCategoryFilter(item.id);
-                    setIsMobileSidebarOpen(false);
-                  }}
-                  style={
-                    isActive
-                      ? {
-                          backgroundColor: sidebarActiveBg,
-                          color: sidebarActiveText,
-                        }
-                      : undefined
-                  }
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xs text-xs font-bold transition-colors cursor-pointer text-left ${
-                    isActive
-                      ? 'shadow-2xs'
-                      : 'opacity-80 hover:opacity-100 hover:bg-white/10'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className="w-4 h-4 shrink-0"
-                      style={isActive ? { color: sidebarActiveText } : undefined}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span className="flex items-center gap-1.5 shrink-0">
-                    <span className="px-1.5 py-0.5 rounded-xs bg-white/10 text-[10px] font-mono tabular-nums">
-                      {item.count}
-                    </span>
-                    {isActive && (
-                      <span
-                        style={{ backgroundColor: sidebarAccent }}
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                      />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-1 pt-3 border-t border-white/10">
-            <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+          <div className="space-y-1 pt-2.5 border-t border-white/10">
+            <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1">
               Alta Rápida
             </p>
             <button
@@ -658,7 +622,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                 setIsMobileSidebarOpen(false);
                 openNewModal('cuenta_importante');
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-90 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-90 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
             >
               <Plus className="w-4 h-4 shrink-0" style={{ color: sidebarAccent }} />
               <span className="truncate">Nueva Cuenta / Organismo</span>
@@ -669,7 +633,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                 setIsMobileSidebarOpen(false);
                 openNewModal('proveedor');
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
             >
               <Truck className="w-4 h-4 shrink-0 text-amber-300" />
               <span className="truncate">Nuevo Proveedor</span>
@@ -680,7 +644,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                 setIsMobileSidebarOpen(false);
                 openNewModal('cliente');
               }}
-              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
             >
               <Building2 className="w-4 h-4 shrink-0 text-sky-300" />
               <span className="truncate">Nuevo Cliente / Empresa</span>
@@ -688,8 +652,8 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
           </div>
 
           {(canOpenDashboard || canOpenCostsModule) && (
-            <div className="space-y-1 pt-3 border-t border-white/10">
-              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+            <div className="space-y-1 pt-2.5 border-t border-white/10">
+              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1">
                 Accesos Directos
               </p>
               {canOpenDashboard && onOpenDashboards && (
@@ -699,7 +663,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                     setIsMobileSidebarOpen(false);
                     onOpenDashboards('resumen');
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <BarChart3 className="w-4 h-4 shrink-0" style={{ color: sidebarAccent }} />
                   <span className="truncate">Centro de Tableros</span>
@@ -712,7 +676,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                     setIsMobileSidebarOpen(false);
                     onOpenCosts();
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <Wallet className="w-4 h-4 shrink-0 text-emerald-400" />
                   <span className="truncate">Costos & Finanzas</span>
@@ -723,13 +687,15 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
         </nav>
 
         {/* Sidebar Footer */}
-        <div className={`p-3 border-t ${sb.borderClass} space-y-2 shrink-0`}>
+        <div className={`p-2.5 border-t ${sb.borderClass} space-y-2 shrink-0`}>
           <div className={`px-2 py-1.5 rounded-xs ${sb.subtleBgClass} border ${sb.borderClass}`}>
             <span className="text-[9px] uppercase tracking-widest opacity-60 block">
               Colaborador Activo
             </span>
             <span className="text-xs font-bold block truncate">{operatorName}</span>
           </div>
+
+          <QuickTaskSidebarButton variant="sidebar" moduleLabel="Contactos" />
 
           <button
             type="button"
@@ -745,7 +711,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
 
       {/* MAIN WORKSPACE CONTENT AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0">
-        {/* Crisp White Workspace Bar */}
+        {/* Crisp White Workspace Bar (Single-line compact) */}
         <header
           style={{
             backgroundColor: contactsHeaderOv?.bgColor || headerBg,
@@ -761,52 +727,48 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
               });
             }
           }}
-          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+          className={`border-b px-3 sm:px-4 py-2 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10 ${
             isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
               style={{ color: contactsHeaderOv?.textColor || headerText }}
-              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
+              className="md:hidden p-1.5 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsDesktopSidebarCollapsed(false)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
-                  title="Mostrar barra lateral"
-                >
-                  <PanelLeftOpen className="w-4 h-4" />
-                  <span>Menú</span>
-                </button>
-                <QuickTaskSidebarButton variant="icon" moduleLabel="Contactos" />
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
+              </button>
             )}
 
-            <div className="min-w-0">
-              <div
-                style={{ color: headerSub }}
-                className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider"
-              >
-                <span>{contactsSidebarOv?.label || st?.contactsTitle || st?.crmContactsTitle || 'Directorio de Contactos'}</span>
-                <ChevronRight className="w-3 h-3 opacity-60" />
-                <span>{st?.contactsSubtitle || st?.crmContactsSubtitle || 'Sincronizado en vivo'}</span>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
               <h1
                 style={{ color: contactsHeaderOv?.textColor || headerText }}
-                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
+                className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate"
               >
-                <ActiveIcon className="w-5 h-5 shrink-0 text-[#0F766E]" />
+                <ActiveIcon className="w-4 h-4 shrink-0 text-[#0F766E]" />
                 <span className="truncate">{activeCategoryMeta.label}</span>
               </h1>
+              <span
+                style={{ color: headerSub }}
+                className="hidden lg:inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-wider shrink-0"
+              >
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{st?.contactsSubtitle || st?.crmContactsSubtitle || 'Sincronizado en vivo'}</span>
+              </span>
             </div>
           </div>
 
@@ -851,9 +813,9 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
           />
         </header>
 
-        {/* Scrollable Content Viewport */}
+        {/* Scrollable Content Viewport (Full width, compact padding) */}
         <div className="flex-1 overflow-y-scroll min-w-0">
-          <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 space-y-4">
+          <div className="w-full px-3 py-2.5 sm:px-4 sm:py-3 space-y-3">
             {/* Search & Branch Filter */}
             <div
               style={{ backgroundColor: cardBg, borderColor: cardBorder }}

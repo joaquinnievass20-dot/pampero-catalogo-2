@@ -139,6 +139,7 @@ import {
 } from 'lucide-react';
 import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
 import { InternalHeaderActions } from '../shared/InternalHeaderActions';
+import { EditableSidebarNavGroup, SidebarNavItemConfig } from '../shared/EditableSidebarNav';
 
 interface DashboardsHubViewProps {
   userSession: UserSession;
@@ -967,8 +968,8 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
           ...(dashSidebarOv?.borderColor ? { borderColor: dashSidebarOv.borderColor } : {}),
         }}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
-          isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'} ${
+          isMobileSidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0'
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-60'} ${
           isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
         }`}
       >
@@ -983,21 +984,21 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               });
             }
           }}
-          className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
+          className={`px-3 py-2.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
             isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
-              height={28}
+              height={26}
               navBgColor={dashSidebarOv?.bgColor || sidebarBg}
               onDarkBackground={sidebarIsDark}
             />
             <div className="min-w-0">
               <span
                 style={{ color: accent }}
-                className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
+                className="font-display font-bold text-[12px] uppercase tracking-wider block leading-tight truncate"
               >
                 {dashSidebarOv?.label || moduleTitle}
               </span>
@@ -1025,80 +1026,39 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
           </button>
         </div>
 
-        {/* Botón rápido global para crear tarea sin salir de Tableros */}
-        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Tableros" />
-
-        {/* Navigation (Tableros por Área only — operational jumps are via clickable titles) */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          <div className="space-y-1">
-            <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
-              Tableros por Área
-            </p>
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    setActiveSection(item.key);
-                    setIsMobileSidebarOpen(false);
-                  }}
-                  style={
-                    isActive
-                      ? {
-                          backgroundColor: sidebarActiveBg,
-                          color: accent,
-                        }
-                      : undefined
-                  }
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xs text-xs font-bold transition-colors cursor-pointer text-left ${
-                    isActive
-                      ? 'shadow-2xs'
-                      : 'opacity-80 hover:opacity-100 hover:bg-white/10'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className="w-4 h-4 shrink-0"
-                      style={isActive ? { color: accent } : undefined}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span className="flex items-center gap-1.5 shrink-0">
-                    {typeof item.badge === 'number' && (
-                      <span
-                        className={`px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-black tabular-nums leading-none ${
-                          item.key === 'costos'
-                            ? 'bg-red-600 text-white'
-                            : 'bg-white/15 text-current'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
-                    {isActive && (
-                      <span
-                        style={{ backgroundColor: accent }}
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                      />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+        {/* Navigation (Tableros por Área — Live Visual Editor) */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-4">
+          <EditableSidebarNavGroup
+            groupId="dashboards.areas"
+            title="Tableros por Área"
+            items={navItems.map((item): SidebarNavItemConfig => ({
+              key: item.key,
+              label: item.label,
+              icon: item.icon,
+              alertBadge: item.key === 'costos' && typeof item.badge === 'number' ? item.badge : undefined,
+              badge: item.key !== 'costos' && typeof item.badge === 'number' ? item.badge : undefined,
+              active: activeSection === item.key,
+              onClick: () => {
+                setActiveSection(item.key);
+                setIsMobileSidebarOpen(false);
+              },
+            }))}
+            sidebarAccent={accent}
+            sidebarActiveBg={sidebarActiveBg}
+          />
         </nav>
 
         {/* Sidebar Footer */}
-        <div className={`p-3 border-t ${sb.borderClass} space-y-2 shrink-0`}>
-          <div className={`px-2.5 py-1.5 rounded-xs ${sb.subtleBgClass} border ${sb.borderClass}`}>
+        <div className={`p-2.5 border-t ${sb.borderClass} space-y-2 shrink-0`}>
+          <div className={`px-2 py-1.5 rounded-xs ${sb.subtleBgClass} border ${sb.borderClass}`}>
             <span className="text-[9px] uppercase tracking-widest opacity-60 block">
               Colaborador Activo
             </span>
             <span className="text-xs font-bold block truncate">{actorName}</span>
           </div>
+
+          <QuickTaskSidebarButton variant="sidebar" moduleLabel="Tableros" />
+
           <button
             type="button"
             onClick={onClose}
@@ -1113,7 +1073,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col h-full min-w-0">
-        {/* Crisp White Workspace Header (identical to CRM & Costos) */}
+        {/* Crisp White Workspace Header (Single-line compact) */}
         <header
           style={{
             backgroundColor: dashHeaderOv?.bgColor || headerBg,
@@ -1129,60 +1089,56 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               });
             }
           }}
-          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+          className={`border-b px-3 sm:px-4 py-2 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10 ${
             isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
+              className="md:hidden p-1.5 hover:bg-black/5 rounded-xs cursor-pointer"
               aria-label="Abrir menú"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsDesktopSidebarCollapsed(false)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
-                  title="Mostrar barra lateral"
-                >
-                  <PanelLeftOpen className="w-4 h-4" />
-                  <span>Menú</span>
-                </button>
-                <QuickTaskSidebarButton variant="icon" moduleLabel="Tableros" />
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
+              </button>
             )}
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] opacity-65 uppercase font-bold tracking-wider">
-                <span>{dashSidebarOv?.label || moduleTitle}</span>
-                <ChevronRight className="w-3 h-3 opacity-60" />
-                <span>{activeNavMeta?.label || 'Resumen General'}</span>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
               {activeSectionJump ? (
                 <button
                   type="button"
                   onClick={activeSectionJump.action}
                   title={`Clic para ${activeSectionJump.label}`}
-                  className="group font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate cursor-pointer hover:text-[#B9522F] transition-colors text-left"
+                  className="group font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate cursor-pointer hover:text-[#B9522F] transition-colors text-left"
                 >
-                  <ActiveNavIcon className="w-5 h-5 shrink-0 text-[#B9522F]" />
+                  <ActiveNavIcon className="w-4 h-4 shrink-0 text-[#B9522F]" />
                   <span className="truncate group-hover:underline">
                     {activeNavMeta?.label || 'Resumen General'}
                   </span>
                   <ArrowUpRight className="w-4 h-4 shrink-0 text-[#B9522F] opacity-75 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
                 </button>
               ) : (
-                <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate">
-                  <ActiveNavIcon className="w-5 h-5 shrink-0 text-[#B9522F]" />
+                <h1 className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate">
+                  <ActiveNavIcon className="w-4 h-4 shrink-0 text-[#B9522F]" />
                   <span className="truncate">{activeNavMeta?.label || 'Resumen General'}</span>
                 </h1>
               )}
+              <span className="hidden lg:inline-flex items-center gap-1 text-[10px] opacity-65 uppercase font-bold tracking-wider shrink-0">
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{dashSidebarOv?.label || moduleTitle}</span>
+              </span>
             </div>
           </div>
 
@@ -1221,9 +1177,9 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
           />
         </header>
 
-        {/* Scrollable Content Viewport */}
+        {/* Scrollable Content Viewport (Full width, compact padding) */}
         <main className="flex-1 overflow-y-scroll min-w-0 dark-chart-surface">
-          <div className="p-4 sm:p-6 max-w-[1600px] w-full mx-auto space-y-6">
+          <div className="px-3 py-2.5 sm:px-4 sm:py-3 w-full space-y-4">
           {/* ==============================================================
               0. RESUMEN GENERAL (Unified Dark Ventas Executive Control Center)
           ============================================================== */}

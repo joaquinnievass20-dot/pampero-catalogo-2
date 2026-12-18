@@ -66,6 +66,7 @@ import { RRHHPayrollTab } from './RRHHPayrollTab';
 import { AdminRRHHTab } from '../admin/AdminRRHHTab';
 import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
 import { InternalHeaderActions } from '../shared/InternalHeaderActions';
+import { EditableSidebarNavGroup, SidebarNavItemConfig } from '../shared/EditableSidebarNav';
 
 interface RRHHViewProps {
   userSession: UserSession;
@@ -648,11 +649,11 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
           ...(rrhhSidebarOv?.borderColor ? { borderColor: rrhhSidebarOv.borderColor } : {}),
         }}
         className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col h-full transition-all duration-200 ease-in-out shrink-0 ${
-          isMobileSidebarOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
+          isMobileSidebarOpen ? 'translate-x-0 w-64 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
         } ${
           isDesktopSidebarCollapsed
             ? 'md:w-0 md:overflow-hidden md:border-r-0'
-            : 'md:w-72 border-r border-black/30'
+            : 'md:w-60 border-r border-black/30'
         } ${isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''}`}
       >
         <div
@@ -665,14 +666,14 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               });
             }
           }}
-          className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
+          className={`p-3 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
             isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
-              height={theme?.logoHeight ? Math.min(theme.logoHeight, 34) : 30}
+              height={theme?.logoHeight ? Math.min(theme.logoHeight, 30) : 26}
               size="sm"
               onDarkBackground={isSidebarDark}
               variant={isSidebarDark ? 'light' : 'dark'}
@@ -681,7 +682,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
             <div className="min-w-0 flex-1">
               <h2
                 style={{ color: sidebarAccent }}
-                className="font-display font-bold text-[13px] uppercase tracking-wide whitespace-normal leading-tight"
+                className="font-display font-bold text-[12px] uppercase tracking-wide whitespace-normal leading-tight"
               >
                 {rrhhSidebarOv?.label || st?.rrhhTitle || 'RRHH & Personal'}
               </h2>
@@ -712,61 +713,31 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
           </button>
         </div>
 
-        {/* Botón rápido global para crear tarea sin salir de RRHH */}
-        <QuickTaskSidebarButton variant="sidebar" moduleLabel="RRHH" />
-
-        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5 scrollbar-thin">
-          <div className="space-y-1.5">
-            <span
-              style={{ color: sidebarMutedText }}
-              className="px-3 text-[10px] font-black uppercase tracking-[0.18em] block"
-            >
-              Mi Espacio RRHH
-            </span>
-            <div className="space-y-0.5">
-              {canUsePersonalRRHH &&
-                rrhhSections.map((sec) => {
-                  const isSelected = activeSection === sec.key;
-                  const SecIcon = sec.icon;
-                  return (
-                    <button
-                      key={sec.key}
-                      type="button"
-                      onClick={() => {
-                        setActiveSection(sec.key);
-                        setIsMobileSidebarOpen(false);
-                      }}
-                      style={
-                        isSelected
-                          ? { backgroundColor: sidebarActiveBg, color: sidebarAccent }
-                          : { color: sidebarText }
-                      }
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xs text-xs font-bold transition-all cursor-pointer group text-left ${
-                        isSelected ? 'shadow-xs' : 'hover:bg-black/10'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <SecIcon
-                          style={{ color: isSelected ? sidebarAccent : sidebarMutedText }}
-                          className="w-4 h-4 shrink-0 transition-colors"
-                        />
-                        <span className="truncate">{sec.label}</span>
-                      </div>
-                      {isSelected && (
-                        <span
-                          style={{ backgroundColor: sidebarAccent }}
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-            </div>
-          </div>
+        <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-4 scrollbar-thin">
+          {canUsePersonalRRHH && (
+            <EditableSidebarNavGroup
+              groupId="rrhh.main"
+              title="Mi Espacio RRHH"
+              items={rrhhSections.map((sec): SidebarNavItemConfig => ({
+                key: sec.key,
+                label: sec.label,
+                icon: sec.icon,
+                active: activeSection === sec.key,
+                onClick: () => {
+                  setActiveSection(sec.key);
+                  setIsMobileSidebarOpen(false);
+                },
+              }))}
+              sidebarText={sidebarText}
+              sidebarMutedText={sidebarMutedText}
+              sidebarAccent={sidebarAccent}
+              sidebarActiveBg={sidebarActiveBg}
+            />
+          )}
         </div>
 
-        <div className={`p-3 border-t ${sidebarBorderClass} space-y-2 bg-black/15`}>
-          <div className={`px-2.5 py-2 rounded-xs bg-white/5 border ${sidebarBorderClass}`}>
+        <div className={`p-2.5 border-t ${sidebarBorderClass} space-y-2 bg-black/15`}>
+          <div className={`px-2 py-1.5 rounded-xs bg-white/5 border ${sidebarBorderClass}`}>
             <span
               style={{ color: sidebarMutedText }}
               className="text-[9px] font-bold uppercase tracking-wider block"
@@ -792,6 +763,8 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               <span>{st?.rrhhAdminBtnText || 'Administrar RRHH'}</span>
             </button>
           )}
+
+          <QuickTaskSidebarButton variant="sidebar" moduleLabel="RRHH" />
 
           <button
             type="button"
@@ -825,49 +798,45 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               });
             }
           }}
-          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+          className={`border-b px-3 sm:px-4 py-2 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10 ${
             isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
               style={{ color: rrhhHeaderOv?.textColor || rrhhHeaderText }}
-              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
+              className="md:hidden p-1.5 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsDesktopSidebarCollapsed(false)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
-                  title="Mostrar barra lateral"
-                >
-                  <PanelLeftOpen className="w-4 h-4" />
-                  <span>Menú</span>
-                </button>
-                <QuickTaskSidebarButton variant="icon" moduleLabel="RRHH" />
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
+              </button>
             )}
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] opacity-75 uppercase font-bold tracking-wider">
-                <span>{rrhhSidebarOv?.label || st?.rrhhTitle || 'RRHH'}</span>
-                <ChevronRight className="w-3 h-3 opacity-60" />
-                <span>{activeSectionMeta.category}</span>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
               <h1
                 style={{ color: rrhhHeaderOv?.textColor || rrhhHeaderText }}
-                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
+                className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate"
               >
-                <ActiveSectionIcon className="w-5 h-5 shrink-0" />
+                <ActiveSectionIcon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{activeSectionMeta.label}</span>
               </h1>
+              <span className="hidden lg:inline-flex items-center gap-1 text-[10px] opacity-70 uppercase font-bold tracking-wider shrink-0">
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{activeSectionMeta.category}</span>
+              </span>
             </div>
           </div>
 
@@ -896,9 +865,9 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
           />
         </header>
 
-        {/* Scrollable Viewport */}
+        {/* Scrollable Viewport (Full width, compact padding) */}
         <div className="flex-1 overflow-y-scroll min-w-0">
-          <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 space-y-6">
+          <div className="w-full px-3 py-2.5 sm:px-4 sm:py-3 space-y-4">
         {activeSection === 'checkin' && canUsePersonalRRHH && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Check-in Action Card */}

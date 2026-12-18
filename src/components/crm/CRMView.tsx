@@ -61,10 +61,13 @@ import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import { HistoryFolderBrowser } from './HistoryFolderBrowser';
 import { buildDateBranchHistoryFolders } from '../../utils/historyFolders';
 import {
+  EditableZone,
   QuickTaskSidebarButton,
   useVisualEditor,
 } from '../shared/VisualEditorContext';
 import { InternalHeaderActions } from '../shared/InternalHeaderActions';
+import { EditableSidebarNavGroup, SidebarNavItemConfig } from '../shared/EditableSidebarNav';
+import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
 import { 
   LayoutDashboard, 
   Filter, 
@@ -113,6 +116,7 @@ import {
   RotateCcw,
   BarChart3,
   CreditCard,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { exportOrdersToExcel, importOrdersFromExcel } from '../../utils/kanbanExcelUtils';
 import {
@@ -304,8 +308,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const [visits, setVisits] = useState<LeadVisit[]>([]);
   const [supplierOrders, setSupplierOrders] = useState<SupplierOrder[]>([]);
   const [tasks, setTasks] = useState<CRMTask[]>([]);
+  const [visitsSubView, setVisitsSubView] = useState<'active' | 'history'>('active');
   const [tasksSubView, setTasksSubView] = useState<'active' | 'history'>('active');
-  const [tasksMenuExpanded, setTasksMenuExpanded] = useState(true);
+  const [suppliersSubView, setSuppliersSubView] = useState<'shortages' | 'orders'>('shortages');
   const { getElementOverride } = useVisualEditor();
   const [allShortages, setAllShortages] = useState<CRMOrderShortageItem[]>([]);
   const [sizingCampaigns, setSizingCampaigns] = useState<SizingCampaign[]>([]);
@@ -1968,18 +1973,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
       <aside
         style={{ backgroundColor: sidebarBg, color: sidebarText }}
         className={`fixed md:static inset-y-0 left-0 z-40 flex flex-col h-full transition-all duration-200 ease-in-out shrink-0 ${
-          isMobileSidebarOpen ? 'translate-x-0 w-72 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
+          isMobileSidebarOpen ? 'translate-x-0 w-64 max-w-[85vw]' : '-translate-x-full md:translate-x-0'
         } ${
           isDesktopSidebarCollapsed
             ? 'md:w-0 md:overflow-hidden md:border-r-0'
-            : 'md:w-72 border-r border-black/30'
+            : 'md:w-60 border-r border-black/30'
         }`}
       >
-        <div className={`p-3.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-2`}>
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className={`p-3 border-b ${sidebarBorderClass} flex items-center justify-between gap-2`}>
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
-              height={theme?.logoHeight ? Math.min(theme.logoHeight, 34) : 30}
+              height={theme?.logoHeight ? Math.min(theme.logoHeight, 30) : 26}
               size="sm"
               onDarkBackground={isSidebarDark}
               variant={isSidebarDark ? 'light' : 'dark'}
@@ -1988,7 +1993,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
             <div className="min-w-0 flex-1">
               <h2
                 style={{ color: sidebarAccent }}
-                className="font-display font-bold text-[13px] uppercase tracking-wide whitespace-normal leading-tight"
+                className="font-display font-bold text-[12px] uppercase tracking-wide whitespace-normal leading-tight"
               >
                 {st?.crmTitle || 'Gestión Pampero'}
               </h2>
@@ -2019,117 +2024,37 @@ export const CRMView: React.FC<CRMViewProps> = ({
           </button>
         </div>
 
-        {/* Acceso Rápido Global: Crear Tarea sin salir del módulo */}
-        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Gestión" />
+        <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-4 scrollbar-thin">
+          {crmNavGroups.map((grp, grpIdx) => {
+            const navItems: SidebarNavItemConfig[] = grp.items.map((tab) => ({
+              key: tab.key,
+              label: tab.label,
+              icon: tab.icon,
+              active: activeTab === tab.key,
+              onClick: () => {
+                setActiveTab(tab.key);
+                setIsMobileSidebarOpen(false);
+              },
+            }));
 
-        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5 scrollbar-thin">
-          {crmNavGroups.map((grp) => (
-            <div key={grp.title} className="space-y-1.5">
-              <span
-                style={{ color: sidebarMutedText }}
-                className="px-3 text-[10px] font-black uppercase tracking-[0.18em] block"
-              >
-                {grp.title}
-              </span>
-              <div className="space-y-0.5">
-                {grp.items.map((tab) => {
-                  const isSelected = activeTab === tab.key;
-                  const TabIcon = tab.icon;
-                  const isTasksItem = tab.key === 'tasks';
-                  return (
-                    <div key={tab.key}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isTasksItem && isSelected) {
-                            setTasksMenuExpanded((v) => !v);
-                          } else {
-                            setActiveTab(tab.key);
-                            if (isTasksItem) setTasksMenuExpanded(true);
-                          }
-                          setIsMobileSidebarOpen(false);
-                        }}
-                        style={
-                          isSelected
-                            ? { backgroundColor: sidebarActiveBg, color: sidebarAccent }
-                            : { color: sidebarText }
-                        }
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xs text-xs font-bold transition-all cursor-pointer group text-left ${
-                          isSelected ? 'shadow-xs' : 'hover:bg-black/10'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <TabIcon
-                            style={{ color: isSelected ? sidebarAccent : sidebarMutedText }}
-                            className="w-4 h-4 shrink-0 transition-colors"
-                          />
-                          <span className="truncate">{tab.label}</span>
-                        </div>
-                        {isTasksItem ? (
-                          <ChevronRight
-                            style={{ color: isSelected ? sidebarAccent : sidebarMutedText }}
-                            className={`w-3.5 h-3.5 shrink-0 transition-transform ${
-                              isSelected && tasksMenuExpanded ? 'rotate-90' : ''
-                            }`}
-                          />
-                        ) : (
-                          isSelected && (
-                            <span
-                              style={{ backgroundColor: sidebarAccent }}
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                            />
-                          )
-                        )}
-                      </button>
-
-                      {/* Desplegable integrado de Tablero Activo / Historial bajo 3. Tareas */}
-                      {isTasksItem && isSelected && tasksMenuExpanded && (
-                        <div className="mt-1 ml-4 pl-2.5 border-l border-white/15 space-y-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTasksSubView('active');
-                              setActiveTab('tasks');
-                              setIsMobileSidebarOpen(false);
-                            }}
-                            style={{
-                              color: tasksSubView === 'active' ? sidebarAccent : sidebarText,
-                              backgroundColor:
-                                tasksSubView === 'active' ? 'rgba(255,255,255,0.08)' : undefined,
-                            }}
-                            className="w-full px-2.5 py-1.5 rounded-xs text-[11px] font-bold text-left flex items-center justify-between hover:bg-white/10 cursor-pointer"
-                          >
-                            <span>Tablero Activo</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTasksSubView('history');
-                              setActiveTab('tasks');
-                              setIsMobileSidebarOpen(false);
-                            }}
-                            style={{
-                              color: tasksSubView === 'history' ? sidebarAccent : sidebarText,
-                              backgroundColor:
-                                tasksSubView === 'history' ? 'rgba(255,255,255,0.08)' : undefined,
-                            }}
-                            className="w-full px-2.5 py-1.5 rounded-xs text-[11px] font-bold text-left flex items-center justify-between hover:bg-white/10 cursor-pointer"
-                          >
-                            <span>Historial Tareas</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+            return (
+              <EditableSidebarNavGroup
+                key={grp.title}
+                groupId={`crm.${grpIdx}`}
+                title={grp.title}
+                items={navItems}
+                sidebarText={sidebarText}
+                sidebarMutedText={sidebarMutedText}
+                sidebarAccent={sidebarAccent}
+                sidebarActiveBg={sidebarActiveBg}
+              />
+            );
+          })}
         </div>
 
-        {/* Sidebar Bottom Operator & Hub Return */}
-        <div className={`p-3 border-t ${sidebarBorderClass} space-y-2.5 bg-black/15`}>
-          <div className={`px-2.5 py-2 rounded-xs bg-white/5 border ${sidebarBorderClass} space-y-0.5`}>
+        {/* Sidebar Bottom Operator, Quick Task & Hub Return */}
+        <div className={`p-2.5 border-t ${sidebarBorderClass} space-y-2 bg-black/15`}>
+          <div className={`px-2 py-1.5 rounded-xs bg-white/5 border ${sidebarBorderClass} space-y-0.5`}>
             <span
               style={{ color: sidebarMutedText }}
               className="text-[9px] font-bold uppercase tracking-wider block"
@@ -2153,6 +2078,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
             </div>
           </div>
 
+          <QuickTaskSidebarButton variant="sidebar" moduleLabel="Gestión" />
+
           <button
             type="button"
             onClick={onClose}
@@ -2167,61 +2094,57 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
       {/* MAIN WORKSPACE CONTENT AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0 bg-[#FAF8F5]">
-        {/* Top White Workspace Header */}
+        {/* Top White Workspace Header (Single-line compact) */}
         <header
           style={{
             backgroundColor: getElementOverride('crm.header')?.bgColor || crmHeaderBg,
             color: getElementOverride('crm.header')?.textColor || crmHeaderText,
             borderColor: getElementOverride('crm.header')?.borderColor || crmHeaderBorder,
           }}
-          className="border-b px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10"
+          className="border-b px-3 sm:px-4 py-2 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10"
         >
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
               style={{ color: crmHeaderText }}
-              className="md:hidden p-2 hover:bg-black/5 rounded-xs cursor-pointer"
+              className="md:hidden p-1.5 hover:bg-black/5 rounded-xs cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsDesktopSidebarCollapsed(false)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
-                  title="Mostrar barra lateral"
-                >
-                  <PanelLeftOpen className="w-4 h-4" />
-                  <span>Menú</span>
-                </button>
-                <QuickTaskSidebarButton variant="icon" moduleLabel="Gestión" />
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
+              </button>
             )}
 
-            <div className="min-w-0">
-              <div
-                style={{ color: crmSecondaryText }}
-                className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider"
-              >
-                <span>{st?.crmTitle || 'Gestión Pampero'}</span>
-                <ChevronRight className="w-3 h-3 opacity-60" />
-                <span style={{ color: crmHeaderText }}>{activeCrmMeta.category}</span>
-              </div>
+            <div className="flex items-center gap-2 min-w-0">
               <h1
                 style={{ color: crmHeaderText }}
-                className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate"
+                className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate"
               >
-                <ActiveCrmIcon className="w-5 h-5 shrink-0" />
+                <ActiveCrmIcon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{activeCrmMeta.label}</span>
               </h1>
+              <span
+                style={{ color: crmSecondaryText }}
+                className="hidden lg:inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-wider opacity-75 shrink-0"
+              >
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{activeCrmMeta.category}</span>
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap shrink-0">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             {/* Selector de Operador Individual solo en cuentas de sucursal */}
             {isCurrentBranchAccount && (
               <div
@@ -2340,9 +2263,9 @@ export const CRMView: React.FC<CRMViewProps> = ({
           </div>
         </header>
 
-        {/* Main Content Viewport */}
+        {/* Main Content Viewport (Full width, compact padding) */}
         <div className="flex-1 overflow-y-scroll min-w-0">
-          <div className="w-full max-w-[1700px] mx-auto p-4 sm:p-6 min-h-full flex flex-col">
+          <div className="w-full px-3 py-2.5 sm:px-4 sm:py-3 min-h-full flex flex-col">
         {/* === OVERVIEW: TABLERO GENERAL === */}
         {activeTab === 'overview' && (
           <CRMOverviewTab
@@ -2378,38 +2301,73 @@ export const CRMView: React.FC<CRMViewProps> = ({
         {/* === TAB 1: KANBAN BOARD === */}
         {activeTab === 'board' && (
           <div className="flex flex-col h-full space-y-4">
-            {/* Sub-Tabs: Tablero Activo vs Historial de Pedidos Cerrados */}
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-xs border border-[#DCD4C9] shadow-2xs">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setBoardSubTab('active')}
-                  className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    boardSubTab === 'active'
-                      ? 'bg-[#18231C] text-[#FDB813]'
-                      : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
-                  }`}
-                >
-                  <LayoutDashboard className="w-3.5 h-3.5" />
-                  <span>Tablero Activo ({activeKanbanOrders.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBoardSubTab('history')}
-                  className={`px-3 py-1.5 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    boardSubTab === 'history'
-                      ? 'bg-[#18231C] text-[#FDB813]'
-                      : 'bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9] hover:bg-[#ECE5DC]'
-                  }`}
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>Historial Pedidos ({historyOrders.length})</span>
-                </button>
+            {/* Compact Executive Command Bar: Tablero Activo vs Historial + Herramientas */}
+            <EditableZone id="crm.board.commandBar" label="Barra Seguimiento">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white px-3 py-2 rounded-xs border border-[#DCD4C9] shadow-2xs">
+                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                  <div className="inline-flex items-center p-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                    <button
+                      type="button"
+                      onClick={() => setBoardSubTab('active')}
+                      className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        boardSubTab === 'active'
+                          ? 'bg-[#18231C] text-[#FDB813]'
+                          : 'text-[#6F6860] hover:text-[#18231C]'
+                      }`}
+                    >
+                      <LayoutDashboard className="w-3.5 h-3.5" />
+                      <span>Tablero ({activeKanbanOrders.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBoardSubTab('history')}
+                      className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        boardSubTab === 'history'
+                          ? 'bg-[#18231C] text-[#FDB813]'
+                          : 'text-[#6F6860] hover:text-[#18231C]'
+                      }`}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>Historial ({historyOrders.length})</span>
+                    </button>
+                  </div>
+                  <span className="hidden xl:inline text-[11px] text-[#6F6860] truncate">
+                    Al retirar o entregar un pedido pasa al historial y sigue sumando en el Tablero General.
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="file"
+                    ref={fileInputOrdersRef}
+                    onChange={handleImportOrders}
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                  />
+                  <ActionDropdownMenu
+                    label="Herramientas"
+                    icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                    items={[
+                      {
+                        id: 'export-board',
+                        label: 'Descargar Excel',
+                        icon: <Download className="w-3.5 h-3.5" />,
+                        onClick: handleExportOrders,
+                        title: 'Descargar tarjetas actuales en Excel',
+                      },
+                      {
+                        id: 'import-board',
+                        label: isExcelProcessing ? 'Procesando Excel...' : 'Subir Excel',
+                        icon: <Upload className="w-3.5 h-3.5" />,
+                        disabled: isExcelProcessing,
+                        onClick: () => fileInputOrdersRef.current?.click(),
+                        title: 'Subir archivo Excel para actualizar tarjetas',
+                      },
+                    ]}
+                  />
+                </div>
               </div>
-              <span className="text-[11px] text-[#6F6860]">
-                Al retirar / entregar un pedido pasa al historial automáticamente y sigue sumando en el Tablero General.
-              </span>
-            </div>
+            </EditableZone>
 
             {/* Compact Collapsible Filters Bar */}
             {(() => {
@@ -2592,32 +2550,6 @@ export const CRMView: React.FC<CRMViewProps> = ({
                         />
                         <span>Solo nombres</span>
                       </label>
-                      <input
-                        type="file"
-                        ref={fileInputOrdersRef}
-                        onChange={handleImportOrders}
-                        accept=".xlsx,.xls,.csv"
-                        className="hidden"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleExportOrders}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold transition-colors cursor-pointer"
-                        title="Descargar tarjetas actuales en Excel"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span className="hidden xl:inline">Excel</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isExcelProcessing}
-                        onClick={() => fileInputOrdersRef.current?.click()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                        title="Subir archivo Excel para actualizar tarjetas"
-                      >
-                        <Upload className="w-3.5 h-3.5" />
-                        <span className="hidden xl:inline">{isExcelProcessing ? '...' : 'Subir'}</span>
-                      </button>
                       <span className="text-[10px] font-bold text-[#8C827A] uppercase tabular-nums pl-1">
                         {boardSubTab === 'history'
                           ? `${historyOrders.length} hist.`
@@ -3584,6 +3516,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
               onPromoteToCompanies={handlePromoteVisitToCompanyOrder}
               onVisitsUpdated={setVisits}
               theme={theme}
+              externalSubTab={visitsSubView}
+              onExternalSubTabChange={setVisitsSubView}
             />
           </CRMTabErrorBoundary>
         )}
@@ -3640,6 +3574,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
             products={catalogProducts}
             categories={categories}
             activeStaffUser={(isCurrentBranchAccount && activeOperator) ? activeOperator : activeStaffUser}
+            externalSubTab={suppliersSubView}
+            onExternalSubTabChange={setSuppliersSubView}
             onUpdateCrmOrder={(updated) =>
               setOrders((prev) => [updated, ...prev.filter((o) => o.id !== updated.id)])
             }

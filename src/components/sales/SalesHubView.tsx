@@ -90,6 +90,7 @@ import {
 } from 'lucide-react';
 import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
 import { InternalHeaderActions } from '../shared/InternalHeaderActions';
+import { EditableSidebarNavGroup, SidebarNavItemConfig } from '../shared/EditableSidebarNav';
 
 interface SalesHubViewProps {
   userSession: UserSession;
@@ -144,6 +145,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
   const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
+  const [ccSubView, setCcSubView] = useState<'activas' | 'historial'>('activas');
 
   const [batches, setBatches] = useState<SalesBatchRecord[]>([]);
   const [noVentas, setNoVentas] = useState<SalesNoVentaRecord[]>([]);
@@ -415,8 +417,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
           }
         }}
         className={`fixed md:static inset-y-0 left-0 z-50 flex flex-col shrink-0 border-r ${sb.borderClass} shadow-xl md:shadow-none transition-all duration-200 ${
-          isMobileSidebarOpen ? 'translate-x-0 w-72' : '-translate-x-full md:translate-x-0'
-        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-72'} ${
+          isMobileSidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full md:translate-x-0'
+        } ${isDesktopSidebarCollapsed ? 'md:w-0 md:overflow-hidden md:border-r-0' : 'md:w-60'} ${
           isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
         }`}
       >
@@ -431,21 +433,21 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               });
             }
           }}
-          className={`px-4 py-3.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
+          className={`px-3 py-2.5 border-b ${sb.borderClass} flex items-center justify-between gap-2 shrink-0 ${
             isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <PamperoLogo
               customUrl={theme?.customLogoUrl || theme?.logoUrl}
-              height={28}
+              height={26}
               navBgColor={salesSidebarOv?.bgColor || sidebarBg}
               onDarkBackground={isSidebarDark}
             />
             <div className="min-w-0">
               <span
                 style={{ color: sidebarAccent }}
-                className="font-display font-bold text-[13px] uppercase tracking-wider block leading-tight truncate"
+                className="font-display font-bold text-[12px] uppercase tracking-wider block leading-tight truncate"
               >
                 {salesSidebarOv?.label || appearanceConfig.moduleTitle || 'MÓDULO VENTA'}
               </span>
@@ -473,74 +475,37 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
           </button>
         </div>
 
-        {/* Botón rápido global para crear tarea sin salir de Ventas */}
-        <QuickTaskSidebarButton variant="sidebar" moduleLabel="Ventas" />
+        {/* Grouped Navigation (Live Visual Editor) */}
+        <nav className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-4">
+          {navGroups.grouped.map((group, grpIdx) => {
+            const navItems: SidebarNavItemConfig[] = group.items.map((item) => ({
+              key: item.key,
+              label: item.label,
+              icon: item.icon,
+              badge: item.badge,
+              active: activeTab === item.key,
+              onClick: () => {
+                setActiveTab(item.key);
+                setIsMobileSidebarOpen(false);
+              },
+            }));
 
-        {/* Grouped Navigation */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {navGroups.grouped.map((group) => (
-            <div key={group.title} className="space-y-1">
-              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
-                {group.title}
-              </p>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.key);
-                      setIsMobileSidebarOpen(false);
-                    }}
-                    style={
-                      isActive
-                        ? {
-                            backgroundColor: sidebarActiveBg,
-                            color: sidebarAccent,
-                          }
-                        : undefined
-                    }
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xs text-xs font-bold transition-colors cursor-pointer text-left ${
-                      isActive
-                        ? 'shadow-2xs'
-                        : 'opacity-80 hover:opacity-100 hover:bg-white/10'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        className="w-4 h-4 shrink-0"
-                        style={isActive ? { color: sidebarAccent } : undefined}
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      {typeof item.badge === 'number' && item.badge > 0 && (
-                        <span
-                          style={{ backgroundColor: sidebarAccent, color: '#18231C' }}
-                          className="px-1.5 py-0.5 rounded-xs text-[10px] font-mono font-black tabular-nums leading-none shrink-0"
-                        >
-                          {item.badge}
-                        </span>
-                      )}
-                      {isActive && (
-                        <span
-                          style={{ backgroundColor: sidebarAccent }}
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                        />
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+            return (
+              <EditableSidebarNavGroup
+                key={group.title}
+                groupId={`sales.${grpIdx}`}
+                title={group.title}
+                items={navItems}
+                sidebarAccent={sidebarAccent}
+                sidebarActiveBg={sidebarActiveBg}
+              />
+            );
+          })}
 
           {/* Direct Bridges Section */}
           {(canOpenDashboard || canJumpCosts || canJumpSalesAdmin) && (
-            <div className="space-y-1 pt-3 border-t border-white/10">
-              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1.5">
+            <div className="space-y-1 pt-2.5 border-t border-white/10">
+              <p className="px-2.5 text-[10px] font-black uppercase tracking-[0.18em] opacity-55 mb-1">
                 Accesos Directos
               </p>
               {canOpenDashboard && onOpenDashboards && (
@@ -550,7 +515,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                     setIsMobileSidebarOpen(false);
                     onOpenDashboards('ventas');
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-90 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-90 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <BarChart3 className="w-4 h-4 shrink-0" style={{ color: sidebarAccent }} />
                   <span className="truncate">{st?.salesDashBridgeBtnText || 'Dashboard Ventas'}</span>
@@ -563,7 +528,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                     setIsMobileSidebarOpen(false);
                     onOpenCosts();
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <Wallet className="w-4 h-4 shrink-0 text-emerald-400" />
                   <span className="truncate">{st?.salesCostsBridgeBtnText || 'Costos & Finanzas'}</span>
@@ -576,7 +541,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                     setIsMobileSidebarOpen(false);
                     onOpenSalesAdmin();
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xs text-xs font-bold opacity-80 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-80 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <Settings className="w-4 h-4 shrink-0 opacity-75" />
                   <span className="truncate">Configurar Ventas</span>
@@ -587,13 +552,15 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
         </nav>
 
         {/* Sidebar Footer */}
-        <div className={`p-3 border-t ${sb.borderClass} space-y-2 shrink-0`}>
+        <div className={`p-2.5 border-t ${sb.borderClass} space-y-2 shrink-0`}>
           <div className={`px-2 py-1.5 rounded-xs ${sb.subtleBgClass} border ${sb.borderClass}`}>
             <span className="text-[9px] uppercase tracking-widest opacity-60 block">
               Colaborador Activo
             </span>
             <span className="text-xs font-bold block truncate">{operatorName}</span>
           </div>
+
+          <QuickTaskSidebarButton variant="sidebar" moduleLabel="Ventas" />
 
           <button
             type="button"
@@ -609,7 +576,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
 
       {/* MAIN WORKSPACE CONTENT AREA */}
       <div className="flex-1 flex flex-col h-full min-w-0 bg-[#F5F2EC]">
-        {/* Crisp White Workspace Bar */}
+        {/* Crisp White Workspace Bar (Single-line compact) */}
         <header
           style={{
             backgroundColor: salesHeaderOv?.bgColor || '#FFFFFF',
@@ -625,45 +592,41 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               });
             }
           }}
-          className={`border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 shrink-0 shadow-2xs z-10 ${
+          className={`border-b px-3 sm:px-4 py-2 flex items-center justify-between gap-2 shrink-0 shadow-2xs z-10 ${
             isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden p-2 hover:bg-black/5 rounded-xs text-[#18231C] cursor-pointer"
+              className="md:hidden p-1.5 hover:bg-black/5 rounded-xs text-[#18231C] cursor-pointer"
               title="Abrir menú lateral"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             {isDesktopSidebarCollapsed && (
-              <div className="hidden md:inline-flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsDesktopSidebarCollapsed(false)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors"
-                  title="Mostrar barra lateral"
-                >
-                  <PanelLeftOpen className="w-4 h-4" />
-                  <span>Menú</span>
-                </button>
-                <QuickTaskSidebarButton variant="icon" moduleLabel="Ventas" />
-              </div>
+              <button
+                type="button"
+                onClick={() => setIsDesktopSidebarCollapsed(false)}
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold cursor-pointer transition-colors shrink-0"
+                title="Mostrar barra lateral"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                <span>Menú</span>
+              </button>
             )}
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] opacity-70 uppercase font-bold tracking-wider">
-                <span>{salesSidebarOv?.label || appearanceConfig.moduleTitle || 'Módulo Venta'}</span>
-                <ChevronRight className="w-3 h-3 opacity-60" />
-                <span>{activeTabMeta.category}</span>
-              </div>
-              <h1 className="font-display font-bold text-lg sm:text-xl uppercase tracking-wider flex items-center gap-2 mt-0.5 leading-none truncate">
-                <ActiveTabIcon className="w-5 h-5 shrink-0 text-[#B9522F]" />
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate">
+                <ActiveTabIcon className="w-4 h-4 shrink-0 text-[#B9522F]" />
                 <span className="truncate">{activeTabMeta.label}</span>
               </h1>
+              <span className="hidden lg:inline-flex items-center gap-1 text-[10px] opacity-65 uppercase font-bold tracking-wider shrink-0">
+                <ChevronRight className="w-3 h-3 opacity-60" />
+                <span>{activeTabMeta.category}</span>
+              </span>
             </div>
           </div>
 
@@ -719,9 +682,9 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
           />
         </header>
 
-        {/* Scrollable Content Viewport */}
+        {/* Scrollable Content Viewport (Full width, compact padding) */}
         <div className="flex-1 overflow-y-scroll min-w-0">
-          <div className="w-full max-w-[1600px] mx-auto p-4 sm:p-6 space-y-4">
+          <div className="w-full px-3 py-2.5 sm:px-4 sm:py-3 space-y-3">
             {activeTab === 'carga_publico' && allowedSet.has('carga_publico') && (
               <SalesCargaPublicoTab
                 branchNames={configuredBranchNames}
@@ -773,6 +736,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 batches={batches}
                 allRows={allRows}
                 userSession={userSession}
+                externalSubView={ccSubView}
+                onExternalSubViewChange={setCcSubView}
               />
             )}
 
