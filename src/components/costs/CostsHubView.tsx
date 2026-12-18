@@ -141,6 +141,7 @@ import {
 import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
 import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 import { EditableSidebarNavGroup, SidebarNavItemConfig } from '../shared/EditableSidebarNav';
+import { SupplierDirectorySelector } from '../shared/SupplierDirectorySelector';
 
 interface CostsHubViewProps {
   userSession: UserSession;
@@ -3547,32 +3548,49 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Proveedor / Ente Emisor *</label>
-                  <input
-                    type="text"
-                    list="costs-unified-suppliers"
-                    required
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Proveedor / Ente Emisor *
+                  </label>
+                  <SupplierDirectorySelector
                     value={invSupplier}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setInvSupplier(val);
+                    required
+                    onChange={(nextName) => {
+                      setInvSupplier(nextName);
                       const matched = directorySuppliers.find(
-                        (s) => s.name.toLowerCase() === val.trim().toLowerCase()
+                        (s) => s.name.toLowerCase() === nextName.trim().toLowerCase()
                       );
                       if (matched?.cuitOrDni && !invCuit.trim()) {
                         setInvCuit(matched.cuitOrDni);
                       }
                     }}
-                    placeholder="Elegí un proveedor sincronizado o escribí uno nuevo..."
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
+                    onSelectSupplier={(sup) => {
+                      setInvSupplier(sup.supplierName);
+                      if (sup.cuit) {
+                        setInvCuit(sup.cuit);
+                      }
+                      if (
+                        invDirectDraft.costNature === 'directo' &&
+                        invDirectDraft.scope === 'proveedor' &&
+                        !invDirectDraft.supplierName.trim()
+                      ) {
+                        setInvDirectDraft((prev) => ({
+                          ...prev,
+                          supplierName: sup.supplierName,
+                        }));
+                      }
+                    }}
+                    prefill={{
+                      cuit: invCuit,
+                      branch:
+                        invBranch && invBranch !== 'Administración Central'
+                          ? invBranch
+                          : undefined,
+                    }}
+                    actorName={activeOperatorName}
+                    branchOptions={branchOptions}
+                    placeholder="Elegí un proveedor sincronizado o tocá + para cargar uno nuevo..."
+                    onCreatedNotice={showToast}
                   />
-                  <datalist id="costs-unified-suppliers">
-                    {directorySuppliers.map((sup) => (
-                      <option key={sup.uid} value={sup.name}>
-                        {sup.cuitOrDni ? `CUIT ${sup.cuitOrDni}` : sup.subCategory || 'Proveedor'}
-                      </option>
-                    ))}
-                  </datalist>
                 </div>
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">CUIT (opcional)</label>

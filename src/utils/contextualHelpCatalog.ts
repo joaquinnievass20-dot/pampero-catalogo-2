@@ -1188,9 +1188,17 @@ export const CONTEXTUAL_HELP_GUIDES: HelpGuideEntry[] = [
         badge: 'Proveedores',
         description: 'Registra obligaciones y actualiza el estado cuando se cancelan.',
       },
+      {
+        id: 'inv-quick-supplier',
+        buttonLabel: '+ Proveedor (en la casilla Proveedor)',
+        badge: 'Guía rápida',
+        description:
+          'Permite cargar un proveedor nuevo directamente en Contactos con Razón Social, CUIT y rubro sin salir de la factura, detectando duplicados automáticamente.',
+        result: 'Guarda el proveedor en Contactos y completa nombre y CUIT en la factura al instante.',
+      },
     ],
     tips: [
-      'Vincular cada factura con el proveedor cargado en Contactos mantiene el historial ordenado.',
+      'Si el proveedor todavía no existe, tocá el botón + al lado de la casilla Proveedor para cargarlo en Contactos y usarlo enseguida sin duplicarlo.',
     ],
     connections: [
       {
