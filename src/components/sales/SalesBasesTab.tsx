@@ -58,6 +58,7 @@ import {
   AlertTriangle,
   Database,
   Download,
+  Eye,
   FileSpreadsheet,
   FilterX,
   Pencil,
@@ -479,6 +480,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   };
 
   const handleCheckDuplicates = () => {
+    if (!isAdmin) return;
     if (showDuplicatesOnly) {
       setShowDuplicatesOnly(false);
       setDuplicateAlert(null);
@@ -496,13 +498,14 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   };
 
   const handleSelectExtraDuplicateCopies = () => {
-    if (extraCopyRowIds.size === 0) return;
+    if (!isAdmin || extraCopyRowIds.size === 0) return;
     setSelectedIds(new Set(extraCopyRowIds));
     setConfirmBulkSelectedDelete(false);
   };
 
-  // Importar Base_General o Base_No_Ventas histórica desde Excel (abre Vista Previa antes de guardar)
+  // Importar Base_General o Base_No_Ventas histórica desde Excel (Solo Admin — abre Vista Previa antes de guardar)
   const handleImportBaseGeneralExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAdmin) return;
     const file = e.target.files?.[0];
     if (!file) return;
     setImportNotice(null);
@@ -565,8 +568,9 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     }
   };
 
-  // Importar Base_No_Ventas directamente desde Excel o CSV (abre Vista Previa antes de guardar)
+  // Importar Base_No_Ventas directamente desde Excel o CSV (Solo Admin — abre Vista Previa antes de guardar)
   const handleImportNoVentasExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAdmin) return;
     const file = e.target.files?.[0];
     if (!file) return;
     setImportNotice(null);
@@ -599,6 +603,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   };
 
   const handleOpenReplaceFromAudit = (payload: SalesBaseAuditReplacePayload) => {
+    if (!isAdmin) return;
     setShowAuditModal(false);
     setSyncCcOnImport(true);
     setPendingImport({
@@ -613,7 +618,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   };
 
   const handleConfirmPendingImport = async (mode: SalesImportMode) => {
-    if (!pendingImport) return;
+    if (!isAdmin || !pendingImport) return;
     setIsConfirmingImport(true);
     setImportNotice(null);
     try {
@@ -1069,7 +1074,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
               </select>
             )}
 
-            {subTab === 'base_general' && showDuplicatesOnly && (
+            {isAdmin && subTab === 'base_general' && showDuplicatesOnly && (
               <button
                 type="button"
                 onClick={handleCheckDuplicates}
@@ -1080,71 +1085,71 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
               </button>
             )}
 
-            <input
-              ref={baseGenFileRef}
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              onChange={handleImportBaseGeneralExcel}
-              className="hidden"
-            />
-            <input
-              ref={baseNoVentasFileRef}
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              onChange={handleImportNoVentasExcel}
-              className="hidden"
-            />
+            {isAdmin && (
+              <>
+                <input
+                  ref={baseGenFileRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleImportBaseGeneralExcel}
+                  className="hidden"
+                />
+                <input
+                  ref={baseNoVentasFileRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleImportNoVentasExcel}
+                  className="hidden"
+                />
 
-            <ActionDropdownMenu
-              label="Herramientas"
-              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
-              items={[
-                ...(subTab === 'base_general'
-                  ? [
-                      {
-                        id: 'audit-excel',
-                        label: 'Auditar / Comparar Excel',
-                        icon: <ShieldCheck className="w-3.5 h-3.5" />,
-                        tone: 'accent' as const,
-                        onClick: () => setShowAuditModal(true),
-                      },
-                      {
-                        id: 'check-duplicates',
-                        label: showDuplicatesOnly ? 'Ver Todos los Registros' : 'Detectar Duplicados',
-                        icon: <AlertTriangle className="w-3.5 h-3.5" />,
-                        tone: 'danger' as const,
-                        onClick: handleCheckDuplicates,
-                      },
-                      {
-                        id: 'import-base-gen',
-                        label: 'Importar Histórico Excel',
-                        icon: <Upload className="w-3.5 h-3.5" />,
-                        dividerBefore: true,
-                        onClick: () => baseGenFileRef.current?.click(),
-                      },
-                    ]
-                  : [
-                      {
-                        id: 'import-no-ventas',
-                        label: 'Importar Excel No Ventas',
-                        icon: <Upload className="w-3.5 h-3.5" />,
-                        onClick: () => baseNoVentasFileRef.current?.click(),
-                      },
-                    ]),
-                ...(isAdmin
-                  ? [
-                      {
-                        id: 'cleanup-base',
-                        label: 'Limpiar / Borrar Registros',
-                        icon: <Trash2 className="w-3.5 h-3.5" />,
-                        tone: 'danger' as const,
-                        dividerBefore: true,
-                        onClick: () => setShowCleanupModal(true),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
+                <ActionDropdownMenu
+                  label="Herramientas"
+                  icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                  items={[
+                    ...(subTab === 'base_general'
+                      ? [
+                          {
+                            id: 'audit-excel',
+                            label: 'Auditar / Comparar Excel',
+                            icon: <ShieldCheck className="w-3.5 h-3.5" />,
+                            tone: 'accent' as const,
+                            onClick: () => setShowAuditModal(true),
+                          },
+                          {
+                            id: 'check-duplicates',
+                            label: showDuplicatesOnly ? 'Ver Todos los Registros' : 'Detectar Duplicados',
+                            icon: <AlertTriangle className="w-3.5 h-3.5" />,
+                            tone: 'danger' as const,
+                            onClick: handleCheckDuplicates,
+                          },
+                          {
+                            id: 'import-base-gen',
+                            label: 'Importar Histórico Excel',
+                            icon: <Upload className="w-3.5 h-3.5" />,
+                            dividerBefore: true,
+                            onClick: () => baseGenFileRef.current?.click(),
+                          },
+                        ]
+                      : [
+                          {
+                            id: 'import-no-ventas',
+                            label: 'Importar Excel No Ventas',
+                            icon: <Upload className="w-3.5 h-3.5" />,
+                            onClick: () => baseNoVentasFileRef.current?.click(),
+                          },
+                        ]),
+                    {
+                      id: 'cleanup-base',
+                      label: 'Limpiar / Borrar Registros',
+                      icon: <Trash2 className="w-3.5 h-3.5" />,
+                      tone: 'danger' as const,
+                      dividerBefore: true,
+                      onClick: () => setShowCleanupModal(true),
+                    },
+                  ]}
+                />
+              </>
+            )}
 
             <button
               type="button"
@@ -1216,18 +1221,22 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         </div>
       )}
 
-      {/* Barra compacta de Edición Admin + Filtros Excel activos + Selección múltiple */}
-      {(isAdmin || hasAnyColumnFilterOrSort) && (
-        <div className="bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && (
-              <span className="inline-flex items-center gap-1.5 text-[#18231C] font-bold">
-                <Pencil className="w-3 h-3 text-[#B9522F]" />
-                <span>Edición rápida: clic en cualquier celda para corregir · Enter guarda · Esc cancela</span>
-              </span>
-            )}
+      {/* Barra compacta de Edición Admin o Modo Consulta (Sucursales) + Filtros Excel activos + Selección múltiple */}
+      <div className="bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin ? (
+            <span className="inline-flex items-center gap-1.5 text-[#18231C] font-bold">
+              <Pencil className="w-3 h-3 text-[#B9522F]" />
+              <span>Edición rápida: clic en cualquier celda para corregir · Enter guarda · Esc cancela</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-[#18231C] font-bold">
+              <Eye className="w-3.5 h-3.5 text-[#2D4A36]" />
+              <span>Modo Consulta (Solo Lectura) · Podés buscar, filtrar por columna y exportar sin modificar registros</span>
+            </span>
+          )}
 
-            {hasAnyColumnFilterOrSort && (
+          {hasAnyColumnFilterOrSort && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {activeColumnFilterEntries.map(([colKey, set]) => (
                   <span
@@ -1323,8 +1332,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
               )}
             </div>
           )}
-        </div>
-      )}
+      </div>
 
       {/* SUBTAB 1: BASE_GENERAL (25 COLUMNAS EXACTAS + FILTROS EXCEL + EDICIÓN EN LÍNEA) */}
       {subTab === 'base_general' && (() => {
@@ -1876,54 +1884,54 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
         );
       })()}
 
-      {/* Modal de Vista Previa de Importación (Sumar vs Reemplazar) */}
-      <SalesImportPreviewModal
-        open={Boolean(previewModalConfig)}
-        fileName={previewModalConfig?.fileName || ''}
-        sheetName={previewModalConfig?.sheetName}
-        baseLabel={previewModalConfig?.baseLabel || ''}
-        columns={previewModalConfig?.columns || []}
-        previewRows={previewModalConfig?.previewRows || []}
-        totalCount={previewModalConfig?.totalCount || 0}
-        existingCount={previewModalConfig?.existingCount || 0}
-        canReplaceAll={isAdmin}
-        defaultMode={previewModalConfig?.defaultMode}
-        diagnostics={previewModalConfig?.diagnostics}
-        syncReceivablesOption={previewModalConfig?.syncReceivablesOption}
-        replaceWarningNote={previewModalConfig?.replaceWarningNote}
-        isConfirming={isConfirmingImport}
-        onConfirm={handleConfirmPendingImport}
-        onCancel={() => {
-          if (!isConfirmingImport) setPendingImport(null);
-        }}
-      />
-
-      {/* Modal de Auditoría y Comparación contra Excel (Solo Lectura + Reparación segura) */}
-      <SalesBaseAuditModal
-        open={showAuditModal}
-        batches={batches}
-        allRows={allRows}
-        cuentaCorriente={cuentaCorriente}
-        historialCobros={historialCobros}
-        isAdmin={isAdmin}
-        userEmail={userSession.email || ''}
-        onClose={() => setShowAuditModal(false)}
-        onRepairedNotice={(msg) => setImportNotice(msg)}
-        onOpenReplaceImport={handleOpenReplaceFromAudit}
-      />
-
-      {/* Modal de Limpieza / Borrado en Lote (Solo Admin) */}
+      {/* Modales de Importación, Auditoría y Limpieza (Exclusivos Admin) */}
       {isAdmin && (
-        <SalesBaseCleanupModal
-          open={showCleanupModal}
-          baseLabel={cleanupModalConfig.baseLabel}
-          isBusy={isCleaningBase}
-          options={cleanupModalConfig.options}
-          footerNote={cleanupModalConfig.footerNote}
-          onClose={() => {
-            if (!isCleaningBase) setShowCleanupModal(false);
-          }}
-        />
+        <>
+          <SalesImportPreviewModal
+            open={Boolean(previewModalConfig)}
+            fileName={previewModalConfig?.fileName || ''}
+            sheetName={previewModalConfig?.sheetName}
+            baseLabel={previewModalConfig?.baseLabel || ''}
+            columns={previewModalConfig?.columns || []}
+            previewRows={previewModalConfig?.previewRows || []}
+            totalCount={previewModalConfig?.totalCount || 0}
+            existingCount={previewModalConfig?.existingCount || 0}
+            canReplaceAll={isAdmin}
+            defaultMode={previewModalConfig?.defaultMode}
+            diagnostics={previewModalConfig?.diagnostics}
+            syncReceivablesOption={previewModalConfig?.syncReceivablesOption}
+            replaceWarningNote={previewModalConfig?.replaceWarningNote}
+            isConfirming={isConfirmingImport}
+            onConfirm={handleConfirmPendingImport}
+            onCancel={() => {
+              if (!isConfirmingImport) setPendingImport(null);
+            }}
+          />
+
+          <SalesBaseAuditModal
+            open={showAuditModal}
+            batches={batches}
+            allRows={allRows}
+            cuentaCorriente={cuentaCorriente}
+            historialCobros={historialCobros}
+            isAdmin={isAdmin}
+            userEmail={userSession.email || ''}
+            onClose={() => setShowAuditModal(false)}
+            onRepairedNotice={(msg) => setImportNotice(msg)}
+            onOpenReplaceImport={handleOpenReplaceFromAudit}
+          />
+
+          <SalesBaseCleanupModal
+            open={showCleanupModal}
+            baseLabel={cleanupModalConfig.baseLabel}
+            isBusy={isCleaningBase}
+            options={cleanupModalConfig.options}
+            footerNote={cleanupModalConfig.footerNote}
+            onClose={() => {
+              if (!isCleaningBase) setShowCleanupModal(false);
+            }}
+          />
+        </>
       )}
     </div>
   );

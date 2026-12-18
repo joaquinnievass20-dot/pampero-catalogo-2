@@ -257,8 +257,8 @@ export const SALES_TAB_DEFINITIONS: SalesModuleTabDefinition[] = [
   {
     key: 'bases',
     label: 'Bases (General / No Venta)',
-    badge: 'Admin',
-    description: 'Ver, importar, exportar y eliminar lotes en Base_General y Base_No_Ventas',
+    badge: 'Consulta / Admin',
+    description: 'Consulta, filtros y exportación en Base_General y Base_No_Ventas (edición, importación y borrado exclusivos de Admin)',
   },
   {
     key: 'tableros',
@@ -273,8 +273,43 @@ export const SALES_OPERATOR_DEFAULT_TABS: SalesTabPermissionKey[] = [
   'carga_publico',
   'carga_empresas',
   'carga_no_venta',
+  'bases',
 ];
 export const SALES_TAB_KEY_SET = new Set<string>(ALL_SALES_TAB_KEYS);
+
+const isBranchSalesAccount = (account?: { isBranchAccount?: boolean; sellerRole?: string } | null): boolean =>
+  Boolean(account?.isBranchAccount || account?.sellerRole === 'local');
+
+const appendBranchReadOnlyBaseTab = (
+  tabs: SalesTabPermissionKey[],
+  isBranch: boolean
+): SalesTabPermissionKey[] => {
+  if (!isBranch || tabs.length === 0 || tabs.includes('bases')) return tabs;
+  return [...tabs, 'bases'];
+};
+
+export function resolveEmployeeSalesTabs(
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'salesTabsConfigured' | 'salesTabs' | 'isBranchAccount' | 'sellerRole'>
+): SalesTabPermissionKey[] {
+  const hasFlag = Boolean((target.allowedTabs || []).includes('sales'));
+  const isBranch = isBranchSalesAccount(target);
+
+  if (target.salesTabsConfigured) {
+    const valid = (target.salesTabs || []).filter((t): t is SalesTabPermissionKey =>
+      SALES_TAB_KEY_SET.has(t)
+    );
+    return appendBranchReadOnlyBaseTab(valid, isBranch);
+  }
+  if (!hasFlag) return [];
+  if (Array.isArray(target.salesTabs) && target.salesTabs.length > 0) {
+    const valid = target.salesTabs.filter((t): t is SalesTabPermissionKey =>
+      SALES_TAB_KEY_SET.has(t)
+    );
+    return appendBranchReadOnlyBaseTab(valid, isBranch);
+  }
+  // Por seguridad, Liq_Colaborador es solo para Admin salvo habilitación explícita
+  return ALL_SALES_TAB_KEYS.filter((k) => k !== 'liq_colaborador');
+}
 
 /**
  * Devuelve las pestañas habilitadas del Módulo Venta para la sesión actual.
@@ -289,15 +324,18 @@ export function getSalesAllowedTabs(userSession: UserSession | null | undefined)
   const hasModuleFlag = Array.isArray(rawAllowed) && rawAllowed.includes('sales');
   const isConfigured = Boolean(emp?.salesTabsConfigured || userSession.salesTabsConfigured);
   const explicitTabs = emp?.salesTabs || userSession.salesTabs;
+  const isBranch = isBranchSalesAccount(emp) || isBranchSalesAccount(userSession);
 
   if (isConfigured) {
     if (!Array.isArray(explicitTabs) || explicitTabs.length === 0) return [];
-    return explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
+    const valid = explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
+    return appendBranchReadOnlyBaseTab(valid, isBranch);
   }
 
   if (!hasModuleFlag) return [];
   if (Array.isArray(explicitTabs) && explicitTabs.length > 0) {
-    return explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
+    const valid = explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
+    return appendBranchReadOnlyBaseTab(valid, isBranch);
   }
   // Por seguridad, Liq_Colaborador es solo para Admin salvo habilitación explícita
   return ALL_SALES_TAB_KEYS.filter((k) => k !== 'liq_colaborador');

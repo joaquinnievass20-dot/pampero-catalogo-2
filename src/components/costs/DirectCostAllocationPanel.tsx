@@ -27,6 +27,7 @@ import {
   Building2,
   Tag,
 } from 'lucide-react';
+import { SupplierDirectorySelector } from '../shared/SupplierDirectorySelector';
 
 export interface DirectAllocationDraftState {
   costNature: ExpenseCostNature;
@@ -341,19 +342,21 @@ export const DirectCostAllocationPanel: React.FC<DirectCostAllocationPanelProps>
                 <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
                   Proveedor de Lista de Precios *
                 </label>
-                <select
-                  id={`${idPrefix}-supplier`}
+                <SupplierDirectorySelector
+                  inputId={`${idPrefix}-supplier`}
+                  testIdPrefix={`${idPrefix}-quick-supplier`}
                   value={draft.supplierName}
-                  onChange={(e) => onChange({ ...draft, supplierName: e.target.value })}
-                  className="w-full px-2.5 py-2 text-xs border border-[#DCD4C9] rounded-xs bg-white font-semibold text-[#18231C] outline-none focus:border-[#B9522F] cursor-pointer"
-                >
-                  <option value="">Seleccioná un proveedor...</option>
-                  {supplierOptions.map((sup) => (
-                    <option key={sup.name} value={sup.name}>
-                      {sup.name} {sup.count > 0 ? `(${sup.count} art. en lista)` : '(Directorio)'}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(nextName) => onChange({ ...draft, supplierName: nextName })}
+                  onSelectSupplier={(sup) =>
+                    onChange({ ...draft, supplierName: sup.supplierName })
+                  }
+                  extraSupplierOptions={supplierOptions.map((sup) => ({
+                    name: sup.name,
+                    articleCount: sup.count,
+                  }))}
+                  placeholder="Seleccioná un proveedor o tocá + para cargar uno nuevo..."
+                  inputClassName="w-full pl-2.5 pr-8 py-2 text-xs border border-[#DCD4C9] rounded-xs bg-white font-semibold text-[#18231C] outline-none focus:border-[#B9522F]"
+                />
               </div>
               <div>
                 <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">

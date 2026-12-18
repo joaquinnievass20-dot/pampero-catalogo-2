@@ -15,6 +15,7 @@ import {
   SALES_OPERATOR_DEFAULT_TABS,
   SALES_TAB_DEFINITIONS,
   SALES_TAB_KEY_SET,
+  resolveEmployeeSalesTabs,
 } from '../../utils/permissions';
 import {
   ShieldCheck,
@@ -215,21 +216,8 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     return Boolean((target.allowedTabs || []).includes('costs'));
   };
 
-  const getResolvedSalesTabs = (target: EmployeeAccount): SalesTabPermissionKey[] => {
-    const hasFlag = Boolean((target.allowedTabs || []).includes('sales'));
-    if (target.salesTabsConfigured) {
-      return (target.salesTabs || []).filter((t): t is SalesTabPermissionKey =>
-        SALES_TAB_KEY_SET.has(t)
-      );
-    }
-    if (!hasFlag) return [];
-    if (Array.isArray(target.salesTabs) && target.salesTabs.length > 0) {
-      return target.salesTabs.filter((t): t is SalesTabPermissionKey =>
-        SALES_TAB_KEY_SET.has(t)
-      );
-    }
-    return [...ALL_SALES_TAB_KEYS];
-  };
+  const getResolvedSalesTabs = (target: EmployeeAccount): SalesTabPermissionKey[] =>
+    resolveEmployeeSalesTabs(target);
 
   const getResolvedPricingTabs = (target: EmployeeAccount): PricingTabPermissionKey[] => {
     const hasFlag = Boolean((target.allowedTabs || []).includes('pricing'));

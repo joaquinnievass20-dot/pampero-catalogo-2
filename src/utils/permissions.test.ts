@@ -5,9 +5,13 @@ import {
   canManageRRHH,
   canManageRRHHSchedules,
   getEmployeePanelTabs,
+  getSalesAllowedTabs,
   hasRRHHAccess,
   isEncargadoUser,
+  resolveEmployeeSalesTabs,
+  SALES_OPERATOR_DEFAULT_TABS,
 } from './permissions';
+import { isSalesBaseAdmin } from './salesBaseMaintenance';
 
 const employeesFixture: EmployeeAccount[] = [
   {
@@ -96,4 +100,80 @@ test('Regular vendedor cannot manage team schedules while admin always can', () 
 
   assert.equal(canManageRRHHSchedules(vendedorSession, undefined, employeesFixture), false);
   assert.equal(canManageRRHHSchedules(adminSession, undefined, employeesFixture), true);
+});
+
+test('Branch accounts with Sales access automatically get Base_General in read-only mode', () => {
+  assert.ok(SALES_OPERATOR_DEFAULT_TABS.includes('bases'));
+
+  const legacyBranchSession: UserSession = {
+    id: 'emp-branch-sales',
+    email: 'maipu@pampero.com',
+    role: 'employee',
+    branch: 'Pampero Maipú',
+    isBranchAccount: true,
+    sellerRole: 'local',
+    allowedTabs: ['crm', 'sales'],
+    salesTabsConfigured: true,
+    salesTabs: ['carga_publico', 'carga_empresas', 'carga_no_venta'],
+  };
+
+  const allowed = getSalesAllowedTabs(legacyBranchSession);
+  assert.deepEqual(allowed, ['carga_publico', 'carga_empresas', 'carga_no_venta', 'bases']);
+
+  const resolvedFromEmp = resolveEmployeeSalesTabs({
+    allowedTabs: ['crm', 'sales'],
+    isBranchAccount: true,
+    sellerRole: 'local',
+    salesTabsConfigured: true,
+    salesTabs: ['carga_publico', 'carga_empresas', 'carga_no_venta'],
+  });
+  assert.deepEqual(resolvedFromEmp, ['carga_publico', 'carga_empresas', 'carga_no_venta', 'bases']);
+
+  // Branch without Sales access stays empty
+  const branchWithoutSales: UserSession = {
+    id: 'emp-branch-nosales',
+    email: 'nosales@pampero.com',
+    role: 'employee',
+    branch: 'Pampero Maipú',
+    isBranchAccount: true,
+    sellerRole: 'local',
+    allowedTabs: ['crm'],
+    salesTabsConfigured: true,
+    salesTabs: [],
+  };
+  assert.deepEqual(getSalesAllowedTabs(branchWithoutSales), []);
+
+  // Non-branch seller with explicit restricted sales tabs does NOT unexpectedly receive bases
+  const restrictedSeller: UserSession = {
+    id: 'emp-seller-restricted',
+    email: 'vendedor@pampero.com',
+    role: 'employee',
+    branch: 'Pampero Ciudad',
+    sellerRole: 'vendedor',
+    allowedTabs: ['sales'],
+    salesTabsConfigured: true,
+    salesTabs: ['carga_publico'],
+  };
+  assert.deepEqual(getSalesAllowedTabs(restrictedSeller), ['carga_publico']);
+
+  // Strictly read-only: only admin can edit/import/delete in Base_General
+  assert.equal(isSalesBaseAdmin(legacyBranchSession), false);
+  assert.equal(isSalesBaseAdmin(restrictedSeller), false);
+  assert.equal(
+    isSalesBaseAdmin({
+      id: 'emp-enc-1',
+      email: 'sofia@pampero.com',
+      role: 'employee',
+      sellerRole: 'encargado',
+    }),
+    false
+  );
+  assert.equal(
+    isSalesBaseAdmin({
+      id: 'admin-1',
+      email: 'admin@pampero.com',
+      role: 'admin',
+    }),
+    true
+  );
 });

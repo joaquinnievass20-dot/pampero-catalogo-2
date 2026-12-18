@@ -39,9 +39,12 @@ interface SupplierDirectorySelectorProps {
   prefill?: SupplierDirectoryPrefill;
   actorName?: string;
   branchOptions?: string[];
+  extraSupplierOptions?: Array<{ name: string; articleCount?: number }>;
   placeholder?: string;
   required?: boolean;
   inputClassName?: string;
+  inputId?: string;
+  testIdPrefix?: string;
   onCreatedNotice?: (message: string) => void;
 }
 
@@ -52,9 +55,12 @@ export const SupplierDirectorySelector: React.FC<SupplierDirectorySelectorProps>
   prefill,
   actorName = 'Equipo Pampero',
   branchOptions,
+  extraSupplierOptions,
   placeholder = 'Elegí un proveedor sincronizado o escribí uno nuevo...',
   required = false,
   inputClassName,
+  inputId,
+  testIdPrefix = 'invoice-quick-add-supplier',
   onCreatedNotice,
 }) => {
   const { entries, customContacts, configuredBranchNames } = useUnifiedDirectory();
@@ -80,10 +86,49 @@ export const SupplierDirectorySelector: React.FC<SupplierDirectorySelectorProps>
     [branchOptions, configuredBranchNames]
   );
 
-  const candidates = useMemo(
-    () => buildDeduplicatedSupplierCandidates(entries),
-    [entries]
-  );
+  const articleCountBySupplierKey = useMemo(() => {
+    const map = new Map<string, number>();
+    (extraSupplierOptions || []).forEach((opt) => {
+      const k = normalizeCompanyKey(opt.name);
+      if (k && typeof opt.articleCount === 'number' && opt.articleCount > 0) {
+        map.set(k, (map.get(k) || 0) + opt.articleCount);
+      }
+    });
+    return map;
+  }, [extraSupplierOptions]);
+
+  const candidates = useMemo(() => {
+    const base = buildDeduplicatedSupplierCandidates(entries);
+    if (!extraSupplierOptions || extraSupplierOptions.length === 0) return base;
+
+    const existingKeys = new Set(base.map((c) => normalizeCompanyKey(c.supplierName)));
+    const extras: DirectorySupplierCandidate[] = [];
+    for (const opt of extraSupplierOptions) {
+      const nm = String(opt.name || '').trim();
+      const k = normalizeCompanyKey(nm);
+      if (!k || existingKeys.has(k)) continue;
+      existingKeys.add(k);
+      extras.push({
+        uid: `extra-sup-${k}`,
+        source: 'proveedor_precios',
+        supplierName: nm,
+        activity:
+          opt.articleCount && opt.articleCount > 0
+            ? `${opt.articleCount} art. en lista de precios`
+            : 'Lista de precios',
+        isCanonicalContact: false,
+      });
+    }
+    return [...base, ...extras].sort((a, b) => {
+      const aCount = articleCountBySupplierKey.get(normalizeCompanyKey(a.supplierName)) || 0;
+      const bCount = articleCountBySupplierKey.get(normalizeCompanyKey(b.supplierName)) || 0;
+      if (bCount !== aCount) return bCount - aCount;
+      if (a.isCanonicalContact !== b.isCanonicalContact) {
+        return a.isCanonicalContact ? -1 : 1;
+      }
+      return a.supplierName.localeCompare(b.supplierName, 'es', { sensitivity: 'base' });
+    });
+  }, [entries, extraSupplierOptions, articleCountBySupplierKey]);
 
   const suggestions = useMemo(
     () => searchSupplierCandidates(value, candidates, 8),
@@ -223,6 +268,7 @@ export const SupplierDirectorySelector: React.FC<SupplierDirectorySelectorProps>
         <div className="relative flex-1 min-w-0">
           <input
             type="text"
+            id={inputId}
             required={required}
             value={value}
             onFocus={() => setDropdownOpen(true)}
@@ -252,7 +298,7 @@ export const SupplierDirectorySelector: React.FC<SupplierDirectorySelectorProps>
         <button
           type="button"
           onClick={openQuickCreateModal}
-          data-testid="invoice-quick-add-supplier-btn"
+          data-testid={`${testIdPrefix}-btn`}
           title={
             isCanonicalSynced
               ? 'Ver o editar proveedor en Contactos'
@@ -363,6 +409,16 @@ export const SupplierDirectorySelector: React.FC<SupplierDirectorySelectorProps>
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-[#18231C] flex items-center gap-1.5 flex-wrap">
                         <span className="truncate">{cand.supplierName}</span>
+                        {(() => {
+                          const artCount = articleCountBySupplierKey.get(
+                            normalizeCompanyKey(cand.supplierName)
+                          );
+                          return artCount && artCount > 0 ? (
+                            <span className="px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded-xs text-[9px] font-bold">
+                              {artCount} art. en lista
+                            </span>
+                          ) : null;
+                        })()}
                         {cand.isCanonicalContact ? (
                           <span className="px-1.5 py-0.2 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-xs text-[9px] font-black uppercase">
                             Contactos

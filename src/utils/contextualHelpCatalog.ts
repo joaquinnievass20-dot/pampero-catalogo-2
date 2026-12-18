@@ -647,26 +647,25 @@ export const CONTEXTUAL_HELP_GUIDES: HelpGuideEntry[] = [
     screenTitle: '6. Base General',
     subtitle: 'Tabla maestra de 25 columnas, filtros tipo Excel y detector de duplicados',
     summary:
-      'Es el libro maestro de todas las ventas de Pampero Gran Mendoza. Permite filtrar por cualquier columna como en Excel, editar registros (Admin), detectar facturas cargadas dos veces y comparar contra planillas externas.',
+      'Es el libro maestro de todas las ventas de Pampero Gran Mendoza. Las sucursales pueden consultar, buscar, filtrar por columna y exportar en modo solo lectura; la edición, importación y limpieza quedan reservadas a Administración.',
     flowSteps: [
       {
         stepNumber: 1,
         title: 'Filtrá por fecha, sucursal, vendedor o medio de pago',
         detail:
-          'Usá la barra de búsqueda o los filtros desplegables en cada encabezado de columna.',
+          'Usá la barra de búsqueda o los filtros desplegables en cada encabezado de columna para revisar comprobantes sin modificar datos.',
       },
       {
         stepNumber: 2,
-        title: 'Controlá copias repetidas con Detectar Duplicados',
+        title: 'Exportá la vista filtrada a Excel',
         detail:
-          'El detector marca en amarillo la factura original y en rojo las copias idénticas cargadas dos veces, con selección automática de copias en 1 clic.',
-        role: 'admin',
+          'Usá "Exportar Excel" para descargar los registros visibles según tus filtros activos.',
       },
       {
         stepNumber: 3,
-        title: 'Exportá o auditá contra Excel',
+        title: 'Controlá copias repetidas o auditá contra Excel',
         detail:
-          'Podés descargar la vista filtrada o subir un archivo de control para verificar diferencias.',
+          'El detector marca en amarillo la factura original y en rojo las copias idénticas cargadas dos veces, con selección automática en 1 clic.',
         role: 'admin',
       },
     ],
@@ -677,6 +676,13 @@ export const CONTEXTUAL_HELP_GUIDES: HelpGuideEntry[] = [
         badge: 'Consulta rápida',
         description:
           'Permite combinar múltiples filtros (sucursal, vendedor, cliente, comprobante, medio de pago) y ver totales en vivo.',
+      },
+      {
+        id: 'bg-export',
+        buttonLabel: 'Exportar Excel',
+        badge: 'Solo lectura',
+        description:
+          'Descarga en formato Excel los registros actualmente filtrados sin alterar la base.',
       },
       {
         id: 'bg-dups',
@@ -696,8 +702,8 @@ export const CONTEXTUAL_HELP_GUIDES: HelpGuideEntry[] = [
       },
     ],
     tips: [
+      'En cuentas de sucursal, la tabla abre en Modo Consulta (Solo Lectura): podés buscar, filtrar y exportar con tranquilidad sin riesgo de modificar ni borrar ventas.',
       'Cada fila muestra el vendedor que figuraba en la factura escaneada de Dragonfish, lo que alimenta automáticamente Liq. Colaborador.',
-      'Al usar Detectar Duplicados, las compras con varios productos de una misma factura NO se marcan como duplicadas: solo las copias cargadas doble.',
     ],
     connections: [
       {
