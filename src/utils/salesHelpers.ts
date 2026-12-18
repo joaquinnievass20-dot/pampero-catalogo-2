@@ -948,6 +948,7 @@ export const parseDragonfishReport = (
   const facturas: ParsedDragonfishInvoice[] = [];
   let facActual: (ParsedDragonfishInvoice & { enPagos: boolean }) | null = null;
   const detectedBranchesSet = new Set<string>();
+  let lastValidDateIso = '';
 
 
   for (let i = 0; i < matrix.length; i++) {
@@ -1110,37 +1111,46 @@ export const parseDragonfishReport = (
     }
 
     if (compFound) {
-      if (facActual && facActual.comprobante === compFound) continue;
-      if (facActual) {
-        const { enPagos: _ep, ...cleanFac } = facActual;
-        facturas.push(cleanFac);
-      }
-
-      // Fecha real de la fila
-      let dateIso = options.fallbackDateIso;
+      // Fecha real de la fila (detectar ANTES de cerrar la factura actual para distinguir referencias de pago sin fecha)
+      let dateIso = lastValidDateIso || options.fallbackDateIso;
       let dateColIdx = -1;
       if (fila[0] instanceof Date) {
-        dateIso = parseFlexDateToIso(fila[0], options.fallbackDateIso);
+        dateIso = parseFlexDateToIso(fila[0], lastValidDateIso || options.fallbackDateIso);
         dateColIdx = 0;
       } else if (fila[1] instanceof Date) {
-        dateIso = parseFlexDateToIso(fila[1], options.fallbackDateIso);
+        dateIso = parseFlexDateToIso(fila[1], lastValidDateIso || options.fallbackDateIso);
         dateColIdx = 1;
       } else {
         for (let fCol = 0; fCol < Math.min(4, fila.length); fCol++) {
           const val = fila[fCol];
           if (typeof val === 'number' && val > 35000 && val < 90000) {
-            dateIso = parseFlexDateToIso(val, options.fallbackDateIso);
+            dateIso = parseFlexDateToIso(val, lastValidDateIso || options.fallbackDateIso);
             dateColIdx = fCol;
             break;
           }
           const m = String(val ?? '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
           if (m) {
-            dateIso = parseFlexDateToIso(m[0], options.fallbackDateIso);
+            dateIso = parseFlexDateToIso(m[0], lastValidDateIso || options.fallbackDateIso);
             dateColIdx = fCol;
             break;
           }
         }
       }
+
+      // Si estamos dentro del bloque de pagos (Valor / Recibido) y aparece un comprobante de referencia
+      // (ej. aplicación de seña / vale / devolución) SIN fecha en columnas iniciales, NO abrir factura fantasma.
+      const isPaymentReferenceWithoutDate =
+        Boolean(facActual?.enPagos) && dateColIdx === -1 && compColIdx >= 3;
+
+      if (!isPaymentReferenceWithoutDate) {
+        if (dateColIdx !== -1 && dateIso) {
+          lastValidDateIso = dateIso;
+        }
+        if (facActual && facActual.comprobante === compFound) continue;
+        if (facActual) {
+          const { enPagos: _ep, ...cleanFac } = facActual;
+          facturas.push(cleanFac);
+        }
 
       // Hora exacta (HH:mm:ss) — primero en colHora detectada, luego buscando sin pisar Fecha ni Comprobante
       let horaEncontrada = '';
@@ -1235,6 +1245,7 @@ export const parseDragonfishReport = (
         enPagos: false,
       };
       continue;
+      }
     }
 
     if (!facActual) continue;
@@ -1482,63 +1493,272 @@ const isReturnOrCreditNoteRow = (r: SalesGeneralRow): boolean => {
   return false;
 };
 
-// Detector de cierres duplicados (LOCAL + FECHA + COMPROBANTE, ignorando Notas de Crédito y Devoluciones)
-export const findDuplicateInvoiceBatchIds = (
-  batches: SalesBatchRecord[],
-  ignoreCreditNotes = true
-): {
+const getLogicalUploadGroupKey = (batch: SalesBatchRecord): { uploadKey: string; chunkOrder: number } => {
+  const idStr = String(batch.id || '').trim();
+  const histChunkMatch = idStr.match(/^(hist(?:-(?:add|rep))?-\d+)-c(\d+)$/i);
+  if (histChunkMatch) {
+    return {
+      uploadKey: histChunkMatch[1].toLowerCase(),
+      chunkOrder: parseInt(histChunkMatch[2], 10) || 0,
+    };
+  }
+  return { uploadKey: idStr || `batch-${batch.createdAt || ''}`, chunkOrder: 0 };
+};
+
+const roundMoney2 = (val: unknown): number => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+};
+
+const buildItemCoreSignature = (r: SalesGeneralRow): string => {
+  const code = String(r.codigo || '').trim().toUpperCase();
+  const det = String(r.detalle || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  const qty = Math.round((Number(r.cantidad) || 0) * 1000) / 1000;
+  const unit = roundMoney2(r.precioUnitario);
+  return `${code}|${det}|${qty}|${unit}`;
+};
+
+const buildPaymentSignature = (r: SalesGeneralRow): string => {
+  return [
+    roundMoney2(r.efectivo),
+    roundMoney2(r.debito),
+    roundMoney2(r.credito),
+    roundMoney2(r.mercadoPago),
+    roundMoney2(r.modo),
+    roundMoney2(r.cuentaCorriente),
+    roundMoney2(r.cheque),
+    roundMoney2(r.total),
+  ].join('|');
+};
+
+const rowHasNonZeroPaymentOrTotal = (r: SalesGeneralRow): boolean => {
+  return (
+    Math.abs(roundMoney2(r.total)) > 0.009 ||
+    Math.abs(roundMoney2(r.efectivo)) > 0.009 ||
+    Math.abs(roundMoney2(r.debito)) > 0.009 ||
+    Math.abs(roundMoney2(r.credito)) > 0.009 ||
+    Math.abs(roundMoney2(r.mercadoPago)) > 0.009 ||
+    Math.abs(roundMoney2(r.modo)) > 0.009 ||
+    Math.abs(roundMoney2(r.cuentaCorriente)) > 0.009 ||
+    Math.abs(roundMoney2(r.cheque)) > 0.009
+  );
+};
+
+const buildFullRowCloneSignature = (r: SalesGeneralRow): string => {
+  const cliente = String(r.cliente || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  const hora = String(r.hora || '').trim();
+  return `${buildItemCoreSignature(r)}|${buildPaymentSignature(r)}|${cliente}|${hora}`;
+};
+
+export interface DuplicateClosingDetectionResult {
   duplicateComprobantes: Set<string>;
   duplicateCompositeKeys: Set<string>;
   duplicateBatchIds: Set<string>;
+  duplicateRowIds: Set<string>;
+  extraCopyRowIds: Set<string>;
   duplicateRowCount: number;
-} => {
+  duplicateCopyRowCount: number;
+}
+
+// Detector preciso de cierres/facturas cargados 2 o más veces (evita falsos positivos por
+// lotes históricos divididos en chunks, filas de devolución/NC intercaladas, promos $0 o
+// facturas multi-ítem ordenadas). Solo marca facturas que realmente están cargadas más de una vez.
+export const findDuplicateInvoiceBatchIds = (
+  batches: SalesBatchRecord[],
+  ignoreCreditNotes = true
+): DuplicateClosingDetectionResult => {
+  // Ordenamos los chunks de una misma importación histórica en su orden original (c0, c1, c2...)
+  const orderedBatches = [...batches].sort((a, b) => {
+    const ga = getLogicalUploadGroupKey(a);
+    const gb = getLogicalUploadGroupKey(b);
+    if (ga.uploadKey === gb.uploadKey) {
+      return ga.chunkOrder - gb.chunkOrder;
+    }
+    return String(a.createdAt || a.id || '').localeCompare(String(b.createdAt || b.id || ''));
+  });
+
+  interface RowEntry {
+    row: SalesGeneralRow;
+    batchId: string;
+    uploadKey: string;
+    streamSeq: number;
+    itemSig: string;
+    paySig: string;
+    fullSig: string;
+    hasPay: boolean;
+  }
+
+  // Secuencia por stream (uploadKey + local + fecha) para que filas de otros locales/fechas
+  // o filas saltadas (NC/DEV) NUNCA rompan la contigüidad de una factura válida.
+  const streamCounters = new Map<string, number>();
   const keyMap = new Map<
     string,
-    { comp: string; entries: Array<{ batchId: string; invoiceGroupIdx: number }> }
+    { comp: string; legacyKey: string; entries: RowEntry[] }
   >();
 
-  let globalSeq = 0;
-  batches.forEach((b) => {
+  orderedBatches.forEach((b) => {
+    const { uploadKey } = getLogicalUploadGroupKey(b);
     (b.rows || []).forEach((r) => {
-      globalSeq++;
-      const comp = String(r.factura || '').trim().toUpperCase();
+      const comp = String(r.factura || '').trim().toUpperCase().replace(/\s+/g, ' ');
       if (!comp || !comp.includes('-')) return;
       if (ignoreCreditNotes && isReturnOrCreditNoteRow(r)) return;
 
       const loc = normalizeSalesLocal(r.local);
       const fechaStr = String(r.dateIso || r.fecha || '').trim();
-      const clave = `${loc}|${fechaStr}|${comp}`;
+      const tipo = String(r.tipoCliente || 'Salón').trim().toUpperCase();
+
+      const streamKey = `${uploadKey}|${loc}|${fechaStr}`;
+      const nextSeq = (streamCounters.get(streamKey) || 0) + 1;
+      streamCounters.set(streamKey, nextSeq);
+
+      const clave = `${loc}|${fechaStr}|${tipo}|${comp}`;
+      const legacyKey = `${loc}|${fechaStr}|${comp}`;
 
       if (!keyMap.has(clave)) {
-        keyMap.set(clave, { comp, entries: [] });
+        keyMap.set(clave, { comp, legacyKey, entries: [] });
       }
-      keyMap.get(clave)!.entries.push({ batchId: b.id, invoiceGroupIdx: globalSeq });
+      keyMap.get(clave)!.entries.push({
+        row: r,
+        batchId: b.id,
+        uploadKey,
+        streamSeq: nextSeq,
+        itemSig: buildItemCoreSignature(r),
+        paySig: buildPaymentSignature(r),
+        fullSig: buildFullRowCloneSignature(r),
+        hasPay: rowHasNonZeroPaymentOrTotal(r),
+      });
     });
   });
 
   const duplicateComprobantes = new Set<string>();
   const duplicateCompositeKeys = new Set<string>();
   const duplicateBatchIds = new Set<string>();
-  let duplicateRowCount = 0;
+  const duplicateRowIds = new Set<string>();
+  const extraCopyRowIds = new Set<string>();
 
-  keyMap.forEach((info, clave) => {
+  const registerDuplicateOccurrence = (
+    info: { comp: string; legacyKey: string },
+    originalEntries: RowEntry[],
+    extraEntries: RowEntry[]
+  ) => {
+    if (extraEntries.length === 0) return;
+    duplicateCompositeKeys.add(info.legacyKey);
+    duplicateComprobantes.add(info.comp);
+    originalEntries.forEach((e) => {
+      duplicateRowIds.add(e.row.id);
+      duplicateBatchIds.add(e.batchId);
+    });
+    extraEntries.forEach((e) => {
+      duplicateRowIds.add(e.row.id);
+      extraCopyRowIds.add(e.row.id);
+      duplicateBatchIds.add(e.batchId);
+    });
+  };
+
+  keyMap.forEach((info) => {
     if (info.entries.length <= 1) return;
-    const distinctBatches = new Set(info.entries.map((e) => e.batchId));
-    let hasNonContiguousBlock = false;
-    for (let j = 1; j < info.entries.length; j++) {
-      if (info.entries[j].invoiceGroupIdx - info.entries[j - 1].invoiceGroupIdx > 1) {
-        hasNonContiguousBlock = true;
-        break;
+
+    // Agrupamos por carga lógica (chunks hist-X-c0 y hist-X-c1 pertenecen a UNA sola carga)
+    const byUpload = new Map<string, RowEntry[]>();
+    info.entries.forEach((entry) => {
+      const list = byUpload.get(entry.uploadKey) || [];
+      list.push(entry);
+      byUpload.set(entry.uploadKey, list);
+    });
+
+    const uploadEntriesList = Array.from(byUpload.values());
+
+    // CASO 1: La misma factura aparece en 2 o más cargas lógicas distintas
+    // (ej. el local apretó ENVIAR dos veces, o un cierre en vivo ya estaba en un histórico Excel).
+    if (uploadEntriesList.length > 1) {
+      const baseEntries = uploadEntriesList[0];
+      const baseItemSigs = new Set(baseEntries.map((e) => e.itemSig));
+      const baseTotal = roundMoney2(baseEntries.reduce((s, e) => s + (Number(e.row.total) || 0), 0));
+      const baseHasPay = baseEntries.some((e) => e.hasPay);
+
+      for (let u = 1; u < uploadEntriesList.length; u++) {
+        const candidate = uploadEntriesList[u];
+        const candTotal = roundMoney2(candidate.reduce((s, e) => s + (Number(e.row.total) || 0), 0));
+        const candHasPay = candidate.some((e) => e.hasPay);
+        const sharesItemSig = candidate.some((e) => baseItemSigs.has(e.itemSig));
+        const bothCarryInvoicePayment = baseHasPay && candHasPay && Math.abs(baseTotal) > 0.009 && Math.abs(candTotal) > 0.009;
+
+        if (sharesItemSig || bothCarryInvoicePayment) {
+          registerDuplicateOccurrence(info, baseEntries, candidate);
+        }
       }
     }
-    if (distinctBatches.size > 1 || hasNonContiguousBlock) {
-      duplicateCompositeKeys.add(clave);
-      duplicateComprobantes.add(info.comp);
-      distinctBatches.forEach((bid) => duplicateBatchIds.add(bid));
-      duplicateRowCount += info.entries.length;
-    }
+
+    // CASO 2: Dentro de una MISMA carga lógica (ej. un Excel donde pegaron un cierre 2 veces)
+    uploadEntriesList.forEach((entriesInUpload) => {
+      if (entriesInUpload.length <= 1) return;
+
+      // Dividimos en bloques contiguos dentro del mismo stream (upload + local + fecha)
+      const blocks: RowEntry[][] = [];
+      let currentBlock: RowEntry[] = [entriesInUpload[0]];
+      for (let i = 1; i < entriesInUpload.length; i++) {
+        if (entriesInUpload[i].streamSeq === entriesInUpload[i - 1].streamSeq + 1) {
+          currentBlock.push(entriesInUpload[i]);
+        } else {
+          blocks.push(currentBlock);
+          currentBlock = [entriesInUpload[i]];
+        }
+      }
+      blocks.push(currentBlock);
+
+      if (blocks.length > 1) {
+        // Dos o más bloques separados por OTRAS facturas del mismo local y fecha.
+        // Solo es duplicado real si un bloque posterior repite ítems o el pago completo del bloque base
+        // (evita falsos positivos si la planilla fue ordenada y una factura multi-ítem quedó separada).
+        const baseBlock = blocks[0];
+        const baseItemSigs = new Set(baseBlock.map((e) => e.itemSig));
+        const basePaySigs = new Set(baseBlock.filter((e) => e.hasPay).map((e) => e.paySig));
+
+        for (let bIdx = 1; bIdx < blocks.length; bIdx++) {
+          const candBlock = blocks[bIdx];
+          const sharesItem = candBlock.some((e) => baseItemSigs.has(e.itemSig));
+          const sharesNonZeroPay = candBlock.some((e) => e.hasPay && basePaySigs.has(e.paySig));
+          if (sharesItem || sharesNonZeroPay) {
+            registerDuplicateOccurrence(info, baseBlock, candBlock);
+          }
+        }
+      }
+
+      // Caso 2B: Renglones 100% clonados dentro del mismo bloque contiguo (ej. una factura de 1 renglón
+      // pegada 2 veces seguidas con el mismo código, cantidad, precio, cliente, hora Y el mismo pago/total > 0).
+      // En Dragonfish, las líneas adicionales de una misma factura SIEMPRE tienen total = 0 y pagos = 0,
+      // por lo que dos líneas idénticas con el mismo pago/total > 0 jamás ocurren en una venta real única.
+      blocks.forEach((block) => {
+        if (block.length <= 1) return;
+        const firstByFullSig = new Map<string, RowEntry>();
+        const origHits: RowEntry[] = [];
+        const extraHits: RowEntry[] = [];
+        block.forEach((entry) => {
+          if (!entry.hasPay) return;
+          const prev = firstByFullSig.get(entry.fullSig);
+          if (prev) {
+            origHits.push(prev);
+            extraHits.push(entry);
+          } else {
+            firstByFullSig.set(entry.fullSig, entry);
+          }
+        });
+        if (extraHits.length > 0) {
+          registerDuplicateOccurrence(info, origHits, extraHits);
+        }
+      });
+    });
   });
 
-  return { duplicateComprobantes, duplicateCompositeKeys, duplicateBatchIds, duplicateRowCount };
+  return {
+    duplicateComprobantes,
+    duplicateCompositeKeys,
+    duplicateBatchIds,
+    duplicateRowIds,
+    extraCopyRowIds,
+    duplicateRowCount: duplicateRowIds.size,
+    duplicateCopyRowCount: extraCopyRowIds.size,
+  };
 };
 

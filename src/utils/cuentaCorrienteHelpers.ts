@@ -1,6 +1,7 @@
 import {
   CRMOrder,
   SalesBatchRecord,
+  SalesClientType,
   SalesCuentaCorrienteRecord,
   SalesGeneralRow,
   SalesHistorialCobroRecord,
@@ -8,6 +9,8 @@ import {
 import {
   classifySalesPaymentBucket,
   formatSalesMesAnioPago,
+  parseArgentineNumber,
+  SALES_CC_PAYMENT_METHODS,
   SalesPaymentBucket,
   toSalesDisplayDate,
 } from './salesHelpers';
@@ -18,6 +21,260 @@ export const normalizeComprobanteKey = (raw?: string): string =>
     .trim()
     .replace(/\s+/g, ' ')
     .toUpperCase();
+
+const stripAccentsUpper = (value?: string): string =>
+  String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim();
+
+export interface ComprobanteStructuralKey {
+  exactKey: string;
+  familyKey: string; // e.g. F|A|1|74, FEN|A|9|260, FCV|B|1|2659, R||1|4062
+  looseInvoiceKey: string; // e.g. FACT|A|1|74 (permite cruzar F/FA/FCV cuando el origen coincide)
+}
+
+/**
+ * Extrae claves canónicas de comprobante que absorben variaciones reales de carga:
+ * - `F A 0001-00000043`, `F A 00001 00000061`, `FA Nº 00001 00000074`, `FA 0002-00000004`,
+ * - `FA Nº 00002 0000005` (sin cero adelante), `F  A 001_00001_00000049` (con prefijo 001_),
+ * - `"F A 0001-00000064\t"` (comillas + tab final).
+ */
+export const extractComprobanteStructuralKey = (raw?: string): ComprobanteStructuralKey => {
+  const cleanedRaw = String(raw || '')
+    .replace(/["'`]/g, '')
+    .replace(/[\t\r\n]+/g, ' ')
+    .trim();
+  const exactKey = normalizeComprobanteKey(cleanedRaw);
+  if (!exactKey) {
+    return { exactKey: '', familyKey: '', looseInvoiceKey: '' };
+  }
+
+  const norm = stripAccentsUpper(cleanedRaw)
+    .replace(/\bN[O°º.]*\b/g, ' ')
+    .replace(/[_/]+/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Detectar familia de documento
+  let family = 'F';
+  if (/^FEN\b/.test(norm)) family = 'FEN';
+  else if (/^FCV\b/.test(norm)) family = 'FCV';
+  else if (/^NC\b/.test(norm)) family = 'NC';
+  else if (/^ND\b/.test(norm)) family = 'ND';
+  else if (/^(REM|REC|R)\b/.test(norm)) family = 'R';
+  else if (/^(F|FA|FB|FC|FAC|FCE)\b/.test(norm)) family = 'F';
+
+  // Detectar letra A / B / C (soporta "FA", "FB", "F A", "FCV B", "FEN A")
+  let letter = '';
+  const mergedLetterMatch = norm.match(/^(?:F|FA|FB|FC|FAC|FCE|FCV|FEN|NC|ND)\s*([ABC])\b/);
+  if (mergedLetterMatch) {
+    letter = mergedLetterMatch[1];
+  } else if (/^FA\b/.test(norm)) {
+    letter = 'A';
+  } else if (/^FB\b/.test(norm)) {
+    letter = 'B';
+  } else if (/^FC\b/.test(norm)) {
+    letter = 'C';
+  }
+
+  // Extraer bloques numéricos; si hay 3 (ej. 001_00001_00000049), usar los últimos 2 (ptoVta + numero)
+  const digitGroups = norm.match(/\d+/g) || [];
+  let ptoVta = 0;
+  let num = 0;
+  if (digitGroups.length >= 2) {
+    ptoVta = parseInt(digitGroups[digitGroups.length - 2], 10) || 0;
+    num = parseInt(digitGroups[digitGroups.length - 1], 10) || 0;
+  } else if (digitGroups.length === 1) {
+    num = parseInt(digitGroups[0], 10) || 0;
+  }
+
+  if (num <= 0) {
+    return { exactKey, familyKey: exactKey, looseInvoiceKey: exactKey };
+  }
+
+  const familyKey = `${family}|${letter}|${ptoVta}|${num}`;
+  const looseFamily =
+    family === 'FEN' || family === 'R' || family === 'NC' || family === 'ND' ? family : 'FACT';
+  const looseInvoiceKey = `${looseFamily}|${letter}|${ptoVta}|${num}`;
+  return { exactKey, familyKey, looseInvoiceKey };
+};
+
+/**
+ * Normaliza medios de pago cargados/importados (ej. "MP", "DÉBITO", "crédito", "transf")
+ * al valor exacto del selector SALES_CC_PAYMENT_METHODS para evitar desplegables en blanco.
+ */
+export const normalizeCuentaCorrientePaymentMethodInput = (raw?: string): string => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const norm = stripAccentsUpper(trimmed).replace(/\s+/g, ' ');
+
+  const exactOption = (SALES_CC_PAYMENT_METHODS as readonly string[]).find((opt) => opt === norm);
+  if (exactOption) return exactOption;
+
+  if (
+    norm === 'MP' ||
+    norm === 'M.P' ||
+    norm === 'M.P.' ||
+    norm === 'MERCADOPAGO' ||
+    norm === 'MERCADO PAGO'
+  ) {
+    return 'MERCADO PAGO';
+  }
+  if (
+    norm === 'TRANSFERENCIA' ||
+    norm === 'TRANSF' ||
+    norm === 'TRANSF.' ||
+    norm === 'CBU' ||
+    norm === 'ALIAS'
+  ) {
+    return 'TRANSFERENCIA';
+  }
+  if (norm === 'DEBITO' || norm === 'TARJETA DEBITO') return 'DEBITO';
+  if (norm === 'CREDITO' || norm === 'TARJETA CREDITO') return 'CREDITO';
+  if (norm === 'EFECTIVO' || norm === 'PESOS' || norm === 'CONTADO') return 'EFECTIVO';
+  if (norm === 'MODO' || norm === 'MD') return 'MODO';
+  if (norm === 'CHEQUE' || norm === 'CHQ' || norm === 'ECHEQ') return 'CHEQUE';
+
+  return trimmed;
+};
+
+const tryParseDateToIso = (raw?: string): string => {
+  const txt = String(raw || '').trim();
+  if (!txt || txt === '-') return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(txt)) return txt.slice(0, 10);
+  const m = txt.match(/(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
+  if (m) {
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    let year = Number(m[3]);
+    if (year < 100) year += 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return '';
+};
+
+const getRowComprobanteText = (row: SalesGeneralRow, batch?: SalesBatchRecord): string =>
+  String(row.factura || batch?.comprobante || '').trim();
+
+export const doComprobantesStructurallyMatch = (
+  aComp?: string,
+  bComp?: string,
+  aOrigen?: SalesClientType,
+  bOrigen?: SalesClientType
+): boolean => {
+  const ka = extractComprobanteStructuralKey(aComp);
+  const kb = extractComprobanteStructuralKey(bComp);
+  if (!ka.exactKey || !kb.exactKey) return false;
+  if (ka.exactKey === kb.exactKey) return true;
+  if (ka.familyKey && ka.familyKey === kb.familyKey) {
+    if (aOrigen && bOrigen && aOrigen !== bOrigen) return false;
+    return true;
+  }
+  if (
+    ka.looseInvoiceKey &&
+    ka.looseInvoiceKey === kb.looseInvoiceKey &&
+    aOrigen &&
+    bOrigen &&
+    aOrigen === bOrigen
+  ) {
+    return true;
+  }
+  return false;
+};
+
+interface MatchedBatchRowRef {
+  batchId: string;
+  rowIdx: number;
+  row: SalesGeneralRow;
+  rowKey: ComprobanteStructuralKey;
+}
+
+const findMatchingBatchRowsForInvoice = (
+  batches: SalesBatchRecord[],
+  target: {
+    comprobante?: string;
+    origen?: SalesClientType;
+    fechaFacturaIso?: string;
+    cliente?: string;
+  }
+): MatchedBatchRowRef[] => {
+  const targetKey = extractComprobanteStructuralKey(target.comprobante);
+  if (!targetKey.exactKey) return [];
+
+  const tier1a: MatchedBatchRowRef[] = []; // exactKey + same origen
+  const tier1b: MatchedBatchRowRef[] = []; // exactKey (any origen)
+  const tier2a: MatchedBatchRowRef[] = []; // familyKey + same origen
+  const tier2b: MatchedBatchRowRef[] = []; // familyKey (any origen)
+  const tier3: MatchedBatchRowRef[] = []; // looseInvoiceKey + STRICT same origen
+
+  (batches || []).forEach((b) => {
+    (b.rows || []).forEach((row, rowIdx) => {
+      const compText = getRowComprobanteText(row, b);
+      if (!compText) return;
+      const rowKey = extractComprobanteStructuralKey(compText);
+      if (!rowKey.exactKey) return;
+
+      const sameOrigen = Boolean(target.origen && row.tipoCliente && row.tipoCliente === target.origen);
+      const origenCompatible = !target.origen || !row.tipoCliente || row.tipoCliente === target.origen;
+      const ref: MatchedBatchRowRef = { batchId: b.id, rowIdx, row, rowKey };
+
+      if (rowKey.exactKey === targetKey.exactKey) {
+        if (origenCompatible) tier1a.push(ref);
+        else tier1b.push(ref);
+      } else if (rowKey.familyKey && rowKey.familyKey === targetKey.familyKey) {
+        if (origenCompatible) tier2a.push(ref);
+        else tier2b.push(ref);
+      } else if (
+        rowKey.looseInvoiceKey &&
+        rowKey.looseInvoiceKey === targetKey.looseInvoiceKey &&
+        sameOrigen
+      ) {
+        tier3.push(ref);
+      }
+    });
+  });
+
+  let chosen =
+    tier1a.length > 0
+      ? tier1a
+      : tier1b.length > 0
+      ? tier1b
+      : tier2a.length > 0
+      ? tier2a
+      : tier2b.length > 0
+      ? tier2b
+      : tier3;
+
+  // Si hubo colisión entre facturas distintas en niveles estructurales, desambiguar por fecha/cliente
+  if (chosen.length > 1 && chosen !== tier1a && chosen !== tier1b) {
+    const distinctExactKeys = new Set(chosen.map((c) => c.rowKey.exactKey));
+    const distinctDates = new Set(chosen.map((c) => tryParseDateToIso(c.row.dateIso || c.row.fecha)).filter(Boolean));
+    if (distinctExactKeys.size > 1 || distinctDates.size > 1) {
+      const targetDateIso = tryParseDateToIso(target.fechaFacturaIso);
+      if (targetDateIso) {
+        const byDate = chosen.filter(
+          (c) => tryParseDateToIso(c.row.dateIso || c.row.fecha) === targetDateIso
+        );
+        if (byDate.length > 0) chosen = byDate;
+      }
+      const normClient = stripAccentsUpper(target.cliente);
+      if (normClient && normClient !== 'CONSUMIDOR FINAL') {
+        const byClient = chosen.filter((c) => {
+          const rc = stripAccentsUpper(c.row.cliente);
+          return rc && (rc === normClient || rc.includes(normClient) || normClient.includes(rc));
+        });
+        if (byClient.length > 0) chosen = byClient;
+      }
+    }
+  }
+
+  return chosen;
+};
 
 export const isVoidedHistoryRecord = (record?: SalesHistorialCobroRecord | null): boolean => {
   if (!record) return false;
@@ -53,6 +310,11 @@ export const getSettledComprobanteSet = (
 
 const round2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
 
+const hasValidDisplayDate = (raw?: string): boolean => {
+  const txt = String(raw || '').trim();
+  return Boolean(txt && txt !== '-');
+};
+
 export interface SettleCuentaCorrientePlan {
   batchesToUpdate: SalesBatchRecord[];
   settledHistory: SalesHistorialCobroRecord[];
@@ -68,8 +330,10 @@ export interface SettleCuentaCorrientePlan {
 /**
  * Planifica de forma pura la liquidación/ejecución de cobros de Cuenta Corriente:
  * - Usa classifySalesPaymentBucket (NUNCA manda MP/Transferencia/desconocidos a Crédito).
- * - Empareja comprobantes normalizados contra Base_General y fichas Gestión.
- * - Reporta explícitamente si alguna factura no encontró filas pendientes en Base_General.
+ * - Empareja comprobantes estructuralmente (absorbe diferencias de espacios, ceros, Nº, guiones y batch.comprobante).
+ * - Actualiza todas las filas de la factura (incluyendo filas $0/bonificadas y recuperación de filas sin saldo CC asignado)
+ *   recalculando `total` y aplicando la fecha/mes de pago exacta.
+ * - Reporta explícitamente si alguna factura no encontró filas en Base_General.
  */
 export const planSettleCuentaCorrientePayments = (params: {
   toSettle: SalesCuentaCorrienteRecord[];
@@ -100,68 +364,179 @@ export const planSettleCuentaCorrientePayments = (params: {
   let matchedBaseRowsCount = 0;
   let matchedInvoicesCount = 0;
 
+  const updateRowInBatch = (batchId: string, rowIdx: number, nextRow: SalesGeneralRow) => {
+    const baseBatch =
+      modifiedBatchesMap.get(batchId) || (batches || []).find((b) => b.id === batchId);
+    if (!baseBatch) return;
+    const nextRows = [...(baseBatch.rows || [])];
+    nextRows[rowIdx] = nextRow;
+    modifiedBatchesMap.set(batchId, {
+      ...baseBatch,
+      rows: nextRows,
+      updatedAt: nowIso,
+    });
+  };
+
   (toSettle || []).forEach((ccRow, idx) => {
-    const rawMethod = String(ccRow.medioPago || '').trim();
+    const rawMethod = normalizeCuentaCorrientePaymentMethodInput(ccRow.medioPago);
     const bucket = classifySalesPaymentBucket(rawMethod);
     if (!bucket || bucket === 'cuentaCorriente') {
       invalidPaymentRows.push({
         id: ccRow.id,
         comprobante: ccRow.comprobante,
-        medioPago: rawMethod,
+        medioPago: String(ccRow.medioPago || '').trim(),
       });
       return;
     }
 
     const compKey = normalizeComprobanteKey(ccRow.comprobante);
     const payMethodLabel = rawMethod.toUpperCase() === 'MP' ? 'MERCADO PAGO' : rawMethod.toUpperCase();
-    const payIso =
-      ccRow.fechaPagoIso && /^\d{4}-\d{2}-\d{2}$/.test(ccRow.fechaPagoIso)
-        ? ccRow.fechaPagoIso
-        : todayIso;
+    const payIso = tryParseDateToIso(ccRow.fechaPagoIso) || todayIso;
     const payDisplay = toSalesDisplayDate(payIso);
     const mesAnioPago = formatSalesMesAnioPago(payIso);
 
+    const workingBatches = (batches || []).map((b) => modifiedBatchesMap.get(b.id) || b);
+    const matchedRefs = findMatchingBatchRowsForInvoice(workingBatches, {
+      comprobante: ccRow.comprobante,
+      origen: ccRow.origen,
+      fechaFacturaIso: ccRow.fechaFacturaIso || ccRow.fechaFactura,
+      cliente: ccRow.cliente,
+    });
+
     let invoiceMatchedRows = 0;
 
-    (batches || []).forEach((b) => {
-      const targetBatch = modifiedBatchesMap.get(b.id) || b;
-      let changed = false;
-      const nextRows = (targetBatch.rows || []).map((r) => {
-        if (compKey && normalizeComprobanteKey(r.factura) === compKey) {
-          const ccAmount = Number(r.cuentaCorriente) || 0;
-          if (ccAmount > 0) {
-            changed = true;
-            invoiceMatchedRows += 1;
-            const nextRow: SalesGeneralRow = {
-              ...r,
+    if (matchedRefs.length > 0) {
+      const hasPositiveCC = matchedRefs.some(
+        ({ row }) => parseArgentineNumber(row.cuentaCorriente) > 0.005
+      );
+
+      if (hasPositiveCC) {
+        // Caso normal: al menos una fila tiene saldo en Cuenta Corriente
+        matchedRefs.forEach(({ batchId, rowIdx, row }) => {
+          const curEf = parseArgentineNumber(row.efectivo);
+          const curDb = parseArgentineNumber(row.debito);
+          const curCr = parseArgentineNumber(row.credito);
+          const curMp = parseArgentineNumber(row.mercadoPago);
+          const curMd = parseArgentineNumber(row.modo);
+          const curCc = parseArgentineNumber(row.cuentaCorriente);
+          const curCh = parseArgentineNumber(row.cheque);
+
+          if (curCc > 0.005) {
+            const nextEf = bucket === 'efectivo' ? round2(curEf + curCc) : round2(curEf);
+            const nextDb = bucket === 'debito' ? round2(curDb + curCc) : round2(curDb);
+            const nextCr = bucket === 'credito' ? round2(curCr + curCc) : round2(curCr);
+            const nextMp = bucket === 'mercadoPago' ? round2(curMp + curCc) : round2(curMp);
+            const nextMd = bucket === 'modo' ? round2(curMd + curCc) : round2(curMd);
+            const nextCh = bucket === 'cheque' ? round2(curCh + curCc) : round2(curCh);
+            const nextTotal = round2(nextEf + nextDb + nextCr + nextMp + nextMd + nextCh);
+
+            updateRowInBatch(batchId, rowIdx, {
+              ...row,
               cuentaCorriente: 0,
-              efectivo: bucket === 'efectivo' ? round2((Number(r.efectivo) || 0) + ccAmount) : Number(r.efectivo) || 0,
-              debito: bucket === 'debito' ? round2((Number(r.debito) || 0) + ccAmount) : Number(r.debito) || 0,
-              credito: bucket === 'credito' ? round2((Number(r.credito) || 0) + ccAmount) : Number(r.credito) || 0,
-              mercadoPago:
-                bucket === 'mercadoPago'
-                  ? round2((Number(r.mercadoPago) || 0) + ccAmount)
-                  : Number(r.mercadoPago) || 0,
-              modo: bucket === 'modo' ? round2((Number(r.modo) || 0) + ccAmount) : Number(r.modo) || 0,
-              cheque: bucket === 'cheque' ? round2((Number(r.cheque) || 0) + ccAmount) : Number(r.cheque) || 0,
+              efectivo: nextEf,
+              debito: nextDb,
+              credito: nextCr,
+              mercadoPago: nextMp,
+              modo: nextMd,
+              cheque: nextCh,
+              total: nextTotal,
               paymentDateIso: payIso,
               fechaPago: payDisplay,
               mesAnioPago,
-            };
-            return nextRow;
+            });
+            invoiceMatchedRows += 1;
+          } else {
+            // Fila hermana $0 (ej. bonificación Dragonfish o ítem secundario cuya deuda estaba en fila 1):
+            // estampar fecha de pago sin inventar dinero ni tocar filas que ya tengan otro cobro real.
+            const sumNonCc = round2(curEf + curDb + curCr + curMp + curMd + curCh);
+            if (Math.abs(sumNonCc) <= 0.005) {
+              updateRowInBatch(batchId, rowIdx, {
+                ...row,
+                cuentaCorriente: 0,
+                paymentDateIso: payIso,
+                fechaPago: payDisplay,
+                mesAnioPago,
+              });
+              invoiceMatchedRows += 1;
+            }
           }
-        }
-        return r;
-      });
-
-      if (changed) {
-        modifiedBatchesMap.set(b.id, {
-          ...targetBatch,
-          rows: nextRows,
-          updatedAt: nowIso,
         });
+      } else {
+        // Caso recuperación: la factura existe en Base_General pero ninguna fila tenía saldo > 0 en cuentaCorriente
+        const hasUnassignedMoneyRow = matchedRefs.some(({ row }) => {
+          const sumBuckets = round2(
+            parseArgentineNumber(row.efectivo) +
+              parseArgentineNumber(row.debito) +
+              parseArgentineNumber(row.credito) +
+              parseArgentineNumber(row.mercadoPago) +
+              parseArgentineNumber(row.modo) +
+              parseArgentineNumber(row.cuentaCorriente) +
+              parseArgentineNumber(row.cheque)
+          );
+          const rowTotal = parseArgentineNumber(row.total);
+          const lineCalc = round2(
+            parseArgentineNumber(row.cantidad) * parseArgentineNumber(row.precioUnitario)
+          );
+          return Math.abs(sumBuckets) <= 0.005 && (rowTotal > 0.005 || lineCalc > 0.005);
+        });
+
+        const allMissingPayDate = matchedRefs.every(
+          ({ row }) => !tryParseDateToIso(row.paymentDateIso) && !hasValidDisplayDate(row.fechaPago)
+        );
+
+        if (hasUnassignedMoneyRow || allMissingPayDate) {
+          matchedRefs.forEach(({ batchId, rowIdx, row }) => {
+            const sumBuckets = round2(
+              parseArgentineNumber(row.efectivo) +
+                parseArgentineNumber(row.debito) +
+                parseArgentineNumber(row.credito) +
+                parseArgentineNumber(row.mercadoPago) +
+                parseArgentineNumber(row.modo) +
+                parseArgentineNumber(row.cuentaCorriente) +
+                parseArgentineNumber(row.cheque)
+            );
+            const rowTotal = parseArgentineNumber(row.total);
+            const lineCalc = round2(
+              parseArgentineNumber(row.cantidad) * parseArgentineNumber(row.precioUnitario)
+            );
+
+            let targetAmount = 0;
+            if (hasUnassignedMoneyRow && Math.abs(sumBuckets) <= 0.005) {
+              targetAmount = round2(rowTotal > 0.005 ? rowTotal : lineCalc);
+            } else if (allMissingPayDate) {
+              targetAmount = round2(rowTotal > 0.005 ? rowTotal : sumBuckets);
+            }
+
+            if (targetAmount > 0.005) {
+              updateRowInBatch(batchId, rowIdx, {
+                ...row,
+                efectivo: bucket === 'efectivo' ? targetAmount : 0,
+                debito: bucket === 'debito' ? targetAmount : 0,
+                credito: bucket === 'credito' ? targetAmount : 0,
+                mercadoPago: bucket === 'mercadoPago' ? targetAmount : 0,
+                modo: bucket === 'modo' ? targetAmount : 0,
+                cuentaCorriente: 0,
+                cheque: bucket === 'cheque' ? targetAmount : 0,
+                total: targetAmount,
+                paymentDateIso: payIso,
+                fechaPago: payDisplay,
+                mesAnioPago,
+              });
+              invoiceMatchedRows += 1;
+            } else if (Math.abs(sumBuckets) <= 0.005) {
+              updateRowInBatch(batchId, rowIdx, {
+                ...row,
+                cuentaCorriente: 0,
+                paymentDateIso: payIso,
+                fechaPago: payDisplay,
+                mesAnioPago,
+              });
+              invoiceMatchedRows += 1;
+            }
+          });
+        }
       }
-    });
+    }
 
     if (invoiceMatchedRows > 0) {
       matchedInvoicesCount += 1;
@@ -170,7 +545,8 @@ export const planSettleCuentaCorrientePayments = (params: {
       unmatchedComprobantes.push(ccRow.comprobante);
     }
 
-    settledBucketTotals[bucket] = round2(settledBucketTotals[bucket] + (Number(ccRow.montoDeuda) || 0));
+    const debtAmount = round2(parseArgentineNumber(ccRow.montoDeuda));
+    settledBucketTotals[bucket] = round2(settledBucketTotals[bucket] + debtAmount);
 
     settledHistory.push({
       id: `hcc-${now.getTime()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -180,7 +556,7 @@ export const planSettleCuentaCorrientePayments = (params: {
       fechaFacturaIso: ccRow.fechaFacturaIso,
       comprobante: ccRow.comprobante,
       origen: ccRow.origen,
-      monto: round2(Number(ccRow.montoDeuda) || 0),
+      monto: debtAmount,
       fechaPago: payDisplay,
       fechaPagoIso: payIso,
       medioPago: payMethodLabel,
@@ -199,12 +575,14 @@ export const planSettleCuentaCorrientePayments = (params: {
       crmOrders.find(
         (o) =>
           Array.isArray(o.linkedSalesInvoices) &&
-          o.linkedSalesInvoices.some((inv) => normalizeComprobanteKey(inv.comprobante) === compKey)
+          o.linkedSalesInvoices.some((inv) =>
+            doComprobantesStructurallyMatch(inv.comprobante, ccRow.comprobante)
+          )
       );
 
     if (matchedOrd) {
       const baseOrd = modifiedCrmOrdersMap.get(matchedOrd.id) || matchedOrd;
-      const paidDelta = Math.max(0, Number(ccRow.montoDeuda) || 0);
+      const paidDelta = Math.max(0, debtAmount);
       const nextAmountPaid = round2((Number(baseOrd.amountPaid) || 0) + paidDelta);
       const refTotal = Math.max(
         Number(baseOrd.totalInvoiced) || 0,
@@ -219,7 +597,7 @@ export const planSettleCuentaCorrientePayments = (params: {
 
       const nextLinkedInvoices = Array.isArray(baseOrd.linkedSalesInvoices)
         ? baseOrd.linkedSalesInvoices.map((inv) =>
-            normalizeComprobanteKey(inv.comprobante) === compKey
+            doComprobantesStructurallyMatch(inv.comprobante, ccRow.comprobante)
               ? {
                   ...inv,
                   amountPaidNow: round2((Number(inv.amountPaidNow) || 0) + paidDelta),
@@ -262,6 +640,40 @@ export interface SyncReceivablesPlan {
   activeCcTotal: number;
 }
 
+const buildStructuralComprobanteMembership = (
+  items: Array<{ comprobante?: string; origen?: SalesClientType }>
+) => {
+  const exactSet = new Set<string>();
+  const familyOrigSet = new Set<string>();
+  const familySet = new Set<string>();
+  const looseOrigSet = new Set<string>();
+
+  items.forEach((it) => {
+    const k = extractComprobanteStructuralKey(it.comprobante);
+    if (!k.exactKey) return;
+    exactSet.add(k.exactKey);
+    if (k.familyKey) {
+      familySet.add(k.familyKey);
+      if (it.origen) familyOrigSet.add(`${k.familyKey}|${it.origen}`);
+    }
+    if (k.looseInvoiceKey && it.origen) {
+      looseOrigSet.add(`${k.looseInvoiceKey}|${it.origen}`);
+    }
+  });
+
+  return {
+    has: (comp?: string, origen?: SalesClientType): boolean => {
+      const k = extractComprobanteStructuralKey(comp);
+      if (!k.exactKey) return false;
+      if (exactSet.has(k.exactKey)) return true;
+      if (k.familyKey && origen && familyOrigSet.has(`${k.familyKey}|${origen}`)) return true;
+      if (k.familyKey && !origen && familySet.has(k.familyKey)) return true;
+      if (k.looseInvoiceKey && origen && looseOrigSet.has(`${k.looseInvoiceKey}|${origen}`)) return true;
+      return false;
+    },
+  };
+};
+
 /**
  * Compara Base_General contra Cuenta_Corriente e Historial_Cobros para:
  * 1) Traer facturas impagas faltantes sin duplicar ni resucitar facturas ya cobradas/anuladas.
@@ -275,11 +687,14 @@ export const planSyncReceivablesFromBaseGeneral = (params: {
 }): SyncReceivablesPlan => {
   const { allRows, cuentaCorriente, historialCobros, now = new Date() } = params;
   const nowIso = now.toISOString();
-  const existingComps = new Set(
-    (cuentaCorriente || []).map((c) => normalizeComprobanteKey(c.comprobante)).filter(Boolean)
+
+  const existingMember = buildStructuralComprobanteMembership(cuentaCorriente || []);
+  const voidedMember = buildStructuralComprobanteMembership(
+    (historialCobros || []).filter((h) => isVoidedHistoryRecord(h))
   );
-  const voidedComps = getVoidedComprobanteSet(historialCobros || []);
-  const settledComps = getSettledComprobanteSet(historialCobros || []);
+  const settledMember = buildStructuralComprobanteMembership(
+    (historialCobros || []).filter((h) => !isVoidedHistoryRecord(h))
+  );
 
   const debtsByComp = new Map<
     string,
@@ -297,23 +712,25 @@ export const planSyncReceivablesFromBaseGeneral = (params: {
 
   (allRows || []).forEach((r) => {
     const comp = String(r.factura || '').trim();
-    const montoCC = Number(r.cuentaCorriente) || 0;
+    const montoCC = parseArgentineNumber(r.cuentaCorriente);
     if (montoCC > 0) {
       baseGeneralCcTotal += montoCC;
     }
     if (comp && montoCC > 0) {
-      const key = normalizeComprobanteKey(comp);
-      if (voidedComps.has(key)) return;
-      const cur = debtsByComp.get(key) || {
+      const origen: SalesClientType = r.tipoCliente || 'Salón';
+      if (voidedMember.has(comp, origen)) return;
+      const sk = extractComprobanteStructuralKey(comp);
+      const groupKey = `${sk.familyKey || sk.exactKey}|${origen}`;
+      const cur = debtsByComp.get(groupKey) || {
         rawComprobante: comp,
         cliente: r.cliente || 'Consumidor Final',
         fecha: r.fecha || toSalesDisplayDate(r.dateIso),
         fechaIso: r.dateIso,
-        origen: r.tipoCliente || 'Salón',
+        origen,
         monto: 0,
       };
       cur.monto += montoCC;
-      debtsByComp.set(key, cur);
+      debtsByComp.set(groupKey, cur);
     }
   });
 
@@ -321,9 +738,9 @@ export const planSyncReceivablesFromBaseGeneral = (params: {
   const alreadySettledStillInBase: Array<{ comprobante: string; cliente: string; monto: number }> = [];
 
   let addIdx = 0;
-  debtsByComp.forEach((val, key) => {
-    if (existingComps.has(key)) return;
-    if (settledComps.has(key)) {
+  debtsByComp.forEach((val) => {
+    if (existingMember.has(val.rawComprobante, val.origen)) return;
+    if (settledMember.has(val.rawComprobante, val.origen)) {
       alreadySettledStillInBase.push({
         comprobante: val.rawComprobante,
         cliente: val.cliente,
@@ -346,15 +763,19 @@ export const planSyncReceivablesFromBaseGeneral = (params: {
     });
   });
 
+  const baseDebtMember = buildStructuralComprobanteMembership(
+    Array.from(debtsByComp.values())
+      .filter((d) => d.monto > 0)
+      .map((d) => ({ comprobante: d.rawComprobante, origen: d.origen }))
+  );
+
   const activeWithoutBaseDebt = (cuentaCorriente || []).filter((cc) => {
-    const key = normalizeComprobanteKey(cc.comprobante);
-    if (!key) return true;
-    const hit = debtsByComp.get(key);
-    return !hit || hit.monto <= 0;
+    if (!normalizeComprobanteKey(cc.comprobante)) return true;
+    return !baseDebtMember.has(cc.comprobante, cc.origen);
   });
 
   const activeCcTotal = round2(
-    (cuentaCorriente || []).reduce((sum, c) => sum + (Number(c.montoDeuda) || 0), 0)
+    (cuentaCorriente || []).reduce((sum, c) => sum + parseArgentineNumber(c.montoDeuda), 0)
   );
 
   return {
@@ -396,17 +817,14 @@ export const planVoidCuentaCorrienteInvoice = (params: {
   const todayDisplay = toSalesDisplayDate(todayIso);
   const cleanReason = reason.trim();
 
-  // 1. Encontrar todas las filas de Base_General pertenecientes a esta factura
-  const matchingRowIds = new Set<string>();
-  if (compKey) {
-    (batches || []).forEach((b) => {
-      (b.rows || []).forEach((r) => {
-        if (normalizeComprobanteKey(r.factura) === compKey) {
-          matchingRowIds.add(r.id);
-        }
-      });
-    });
-  }
+  // 1. Encontrar todas las filas de Base_General pertenecientes a esta factura (matching estructural)
+  const matchedRefs = findMatchingBatchRowsForInvoice(batches || [], {
+    comprobante: ccRow.comprobante,
+    origen: ccRow.origen,
+    fechaFacturaIso: ccRow.fechaFacturaIso || ccRow.fechaFactura,
+    cliente: ccRow.cliente,
+  });
+  const matchingRowIds = new Set<string>(matchedRefs.map((m) => m.row.id));
 
   const batchPlan = planBatchUpdatesForRowDeletion(batches || [], matchingRowIds, now);
 
@@ -426,7 +844,7 @@ export const planVoidCuentaCorrienteInvoice = (params: {
     fechaFacturaIso: ccRow.fechaFacturaIso,
     comprobante: ccRow.comprobante,
     origen: ccRow.origen,
-    monto: ccRow.montoDeuda,
+    monto: round2(parseArgentineNumber(ccRow.montoDeuda)),
     fechaPago: todayDisplay,
     fechaPagoIso: todayIso,
     medioPago: 'ANULADA',
@@ -444,16 +862,20 @@ export const planVoidCuentaCorrienteInvoice = (params: {
       const hasById = Boolean(ccRow.linkedCrmOrderId && ord.id === ccRow.linkedCrmOrderId);
       const hasLinkedInv =
         Array.isArray(ord.linkedSalesInvoices) &&
-        ord.linkedSalesInvoices.some((inv) => normalizeComprobanteKey(inv.comprobante) === compKey);
+        ord.linkedSalesInvoices.some((inv) =>
+          doComprobantesStructurallyMatch(inv.comprobante, ccRow.comprobante)
+        );
 
       if (!hasById && !hasLinkedInv) return;
 
       const remainingInvoices = Array.isArray(ord.linkedSalesInvoices)
-        ? ord.linkedSalesInvoices.filter((inv) => normalizeComprobanteKey(inv.comprobante) !== compKey)
+        ? ord.linkedSalesInvoices.filter(
+            (inv) => !doComprobantesStructurallyMatch(inv.comprobante, ccRow.comprobante)
+          )
         : ord.linkedSalesInvoices;
 
       const currentInvoiced = Number(ord.totalInvoiced) || 0;
-      const voidedAmount = Math.max(0, Number(ccRow.montoDeuda) || 0);
+      const voidedAmount = Math.max(0, parseArgentineNumber(ccRow.montoDeuda));
       const nextTotalInvoiced =
         currentInvoiced > 0
           ? Math.max(0, Math.round((currentInvoiced - voidedAmount) * 100) / 100)
@@ -491,13 +913,13 @@ const BUCKET_LABELS: Record<SalesPaymentBucket, string> = {
 
 const describeRowPaymentBuckets = (r: SalesGeneralRow): string => {
   const parts: string[] = [];
-  if (Math.abs(Number(r.efectivo) || 0) > 0.01) parts.push('Efectivo');
-  if (Math.abs(Number(r.debito) || 0) > 0.01) parts.push('Débito');
-  if (Math.abs(Number(r.credito) || 0) > 0.01) parts.push('Crédito');
-  if (Math.abs(Number(r.mercadoPago) || 0) > 0.01) parts.push('Mercado Pago');
-  if (Math.abs(Number(r.modo) || 0) > 0.01) parts.push('MODO');
-  if (Math.abs(Number(r.cuentaCorriente) || 0) > 0.01) parts.push('Cuenta Corriente');
-  if (Math.abs(Number(r.cheque) || 0) > 0.01) parts.push('Cheque');
+  if (Math.abs(parseArgentineNumber(r.efectivo)) > 0.01) parts.push('Efectivo');
+  if (Math.abs(parseArgentineNumber(r.debito)) > 0.01) parts.push('Débito');
+  if (Math.abs(parseArgentineNumber(r.credito)) > 0.01) parts.push('Crédito');
+  if (Math.abs(parseArgentineNumber(r.mercadoPago)) > 0.01) parts.push('Mercado Pago');
+  if (Math.abs(parseArgentineNumber(r.modo)) > 0.01) parts.push('MODO');
+  if (Math.abs(parseArgentineNumber(r.cuentaCorriente)) > 0.01) parts.push('Cuenta Corriente');
+  if (Math.abs(parseArgentineNumber(r.cheque)) > 0.01) parts.push('Cheque');
   return parts.length > 0 ? parts.join(' + ') : 'Sin medio ($0)';
 };
 
@@ -520,11 +942,23 @@ export interface ReconcileHistorialToBasePlan {
   totalAmountAffected: number;
 }
 
+interface SettledHistorialAgg {
+  aggKey: string;
+  comprobante: string;
+  origen?: SalesClientType;
+  cliente: string;
+  payIso: string;
+  payDisplay: string;
+  rawMethods: string[];
+  bucketWeights: Partial<Record<SettledPaymentBucket, number>>;
+  totalHistAmount: number;
+}
+
 /**
  * Reconcilia de forma pura y quirúrgica Base_General contra Historial_Cobros:
  * Detecta facturas ya cobradas (no anuladas) en Historial_Cobros que al volver a Base_General
  * quedaron mal asignadas (ej. Mercado Pago/Transferencia guardado en Crédito, o todavía en Cuenta Corriente,
- * o sin fecha de pago), y genera los lotes corregidos sin borrar ni tocar ningún otro comprobante.
+ * o sin/con fecha de pago incorrecta), usando matching estructural de comprobantes sin tocar ningún otro cierre.
  */
 export const planReconcileBaseGeneralFromHistorialCobros = (params: {
   batches: SalesBatchRecord[];
@@ -534,29 +968,21 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
   const { batches, historialCobros, now = new Date() } = params;
   const nowIso = now.toISOString();
 
-  // 1. Agrupar cobros válidos (no anulados) de Historial_Cobros por comprobante normalizado
-  const settledByComp = new Map<
-    string,
-    {
-      comprobante: string;
-      cliente: string;
-      payIso: string;
-      payDisplay: string;
-      rawMethods: string[];
-      bucketWeights: Partial<Record<SettledPaymentBucket, number>>;
-      totalHistAmount: number;
-    }
-  >();
+  // 1. Agrupar cobros válidos (no anulados) de Historial_Cobros por clave estructural + origen
+  const settledByAggKey = new Map<string, SettledHistorialAgg>();
 
   (historialCobros || []).forEach((h) => {
     if (isVoidedHistoryRecord(h)) return;
-    const compKey = normalizeComprobanteKey(h.comprobante);
-    if (!compKey) return;
+    const sk = extractComprobanteStructuralKey(h.comprobante);
+    if (!sk.exactKey) return;
     const bucket = classifySalesPaymentBucket(h.medioPago);
     if (!bucket || bucket === 'cuentaCorriente') return;
 
-    const existing = settledByComp.get(compKey) || {
+    const aggKey = `${sk.familyKey || sk.exactKey}|${h.origen || ''}`;
+    const existing = settledByAggKey.get(aggKey) || {
+      aggKey,
       comprobante: h.comprobante,
+      origen: h.origen,
       cliente: h.cliente || 'Consumidor Final',
       payIso: '',
       payDisplay: '',
@@ -565,28 +991,29 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
       totalHistAmount: 0,
     };
 
-    const amt = Math.max(0.01, Math.abs(Number(h.monto) || 0));
+    const amt = Math.max(0.01, Math.abs(parseArgentineNumber(h.monto)));
     existing.bucketWeights[bucket] = (existing.bucketWeights[bucket] || 0) + amt;
     existing.totalHistAmount += amt;
 
-    const methodLabel = String(h.medioPago || '').trim().toUpperCase();
+    const methodLabel = normalizeCuentaCorrientePaymentMethodInput(h.medioPago).toUpperCase();
     if (methodLabel && !existing.rawMethods.includes(methodLabel)) {
       existing.rawMethods.push(methodLabel);
     }
 
-    const isoCandidate =
-      h.fechaPagoIso && /^\d{4}-\d{2}-\d{2}$/.test(h.fechaPagoIso) ? h.fechaPagoIso : '';
+    const isoCandidate = tryParseDateToIso(h.fechaPagoIso) || tryParseDateToIso(h.fechaPago);
     if (isoCandidate && (!existing.payIso || isoCandidate > existing.payIso)) {
       existing.payIso = isoCandidate;
-      existing.payDisplay = h.fechaPago || toSalesDisplayDate(isoCandidate);
-    } else if (!existing.payDisplay && h.fechaPago) {
-      existing.payDisplay = h.fechaPago;
+      existing.payDisplay = hasValidDisplayDate(h.fechaPago)
+        ? String(h.fechaPago).trim()
+        : toSalesDisplayDate(isoCandidate);
+    } else if (!existing.payDisplay && hasValidDisplayDate(h.fechaPago)) {
+      existing.payDisplay = String(h.fechaPago).trim();
     }
 
-    settledByComp.set(compKey, existing);
+    settledByAggKey.set(aggKey, existing);
   });
 
-  if (settledByComp.size === 0) {
+  if (settledByAggKey.size === 0) {
     return {
       batchesToUpdate: [],
       mismatchedInvoices: [],
@@ -595,6 +1022,58 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
       totalAmountAffected: 0,
     };
   }
+
+  // Construir índices de búsqueda estructural por niveles
+  const byExactAndOrigen = new Map<string, SettledHistorialAgg>();
+  const byExact = new Map<string, SettledHistorialAgg>();
+  const byFamilyAndOrigen = new Map<string, SettledHistorialAgg>();
+  const byFamily = new Map<string, SettledHistorialAgg>();
+  const byLooseAndOrigen = new Map<string, SettledHistorialAgg>();
+
+  settledByAggKey.forEach((entry) => {
+    const sk = extractComprobanteStructuralKey(entry.comprobante);
+    if (sk.exactKey) {
+      if (entry.origen && !byExactAndOrigen.has(`${sk.exactKey}|${entry.origen}`)) {
+        byExactAndOrigen.set(`${sk.exactKey}|${entry.origen}`, entry);
+      }
+      if (!byExact.has(sk.exactKey)) byExact.set(sk.exactKey, entry);
+    }
+    if (sk.familyKey) {
+      if (entry.origen && !byFamilyAndOrigen.has(`${sk.familyKey}|${entry.origen}`)) {
+        byFamilyAndOrigen.set(`${sk.familyKey}|${entry.origen}`, entry);
+      }
+      if (!byFamily.has(sk.familyKey)) byFamily.set(sk.familyKey, entry);
+    }
+    if (sk.looseInvoiceKey && entry.origen) {
+      const lk = `${sk.looseInvoiceKey}|${entry.origen}`;
+      if (!byLooseAndOrigen.has(lk)) byLooseAndOrigen.set(lk, entry);
+    }
+  });
+
+  const lookupSettled = (compText: string, origen?: SalesClientType): SettledHistorialAgg | null => {
+    const sk = extractComprobanteStructuralKey(compText);
+    if (!sk.exactKey) return null;
+    if (origen) {
+      const exactOrig = byExactAndOrigen.get(`${sk.exactKey}|${origen}`);
+      if (exactOrig) return exactOrig;
+    }
+    const exact = byExact.get(sk.exactKey);
+    if (exact && (!origen || !exact.origen || exact.origen === origen)) return exact;
+
+    if (sk.familyKey && origen) {
+      const famOrig = byFamilyAndOrigen.get(`${sk.familyKey}|${origen}`);
+      if (famOrig) return famOrig;
+    }
+    if (sk.familyKey) {
+      const fam = byFamily.get(sk.familyKey);
+      if (fam && (!origen || !fam.origen || fam.origen === origen)) return fam;
+    }
+    if (sk.looseInvoiceKey && origen) {
+      const looseOrig = byLooseAndOrigen.get(`${sk.looseInvoiceKey}|${origen}`);
+      if (looseOrig) return looseOrig;
+    }
+    return exact || null;
+  };
 
   const modifiedBatchesMap = new Map<string, SalesBatchRecord>();
   const invoicePreviewMap = new Map<
@@ -617,23 +1096,42 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
   (batches || []).forEach((b) => {
     let batchChanged = false;
     const nextRows = (b.rows || []).map((r) => {
-      const compKey = normalizeComprobanteKey(r.factura);
-      if (!compKey) return r;
-      const settled = settledByComp.get(compKey);
+      const compText = getRowComprobanteText(r, b);
+      if (!compText) return r;
+      const settled = lookupSettled(compText, r.tipoCliente);
       if (!settled) return r;
 
-      const curEf = Number(r.efectivo) || 0;
-      const curDb = Number(r.debito) || 0;
-      const curCr = Number(r.credito) || 0;
-      const curMp = Number(r.mercadoPago) || 0;
-      const curMd = Number(r.modo) || 0;
-      const curCc = Number(r.cuentaCorriente) || 0;
-      const curCh = Number(r.cheque) || 0;
+      const curEf = parseArgentineNumber(r.efectivo);
+      const curDb = parseArgentineNumber(r.debito);
+      const curCr = parseArgentineNumber(r.credito);
+      const curMp = parseArgentineNumber(r.mercadoPago);
+      const curMd = parseArgentineNumber(r.modo);
+      const curCc = parseArgentineNumber(r.cuentaCorriente);
+      const curCh = parseArgentineNumber(r.cheque);
       const sumBuckets = round2(curEf + curDb + curCr + curMp + curMd + curCc + curCh);
-      const rowAmount = round2(Number(r.total) || sumBuckets);
-      if (Math.abs(rowAmount) <= 0.01) return r;
+      const rowAmount = round2(parseArgentineNumber(r.total) || sumBuckets);
 
-      const bucketEntries = Object.entries(settled.bucketWeights) as Array<[SettledPaymentBucket, number]>;
+      const rowPayIso =
+        tryParseDateToIso(r.paymentDateIso) || tryParseDateToIso(r.fechaPago);
+      const dateDiffers = Boolean(settled.payIso && rowPayIso !== settled.payIso);
+
+      // Filas $0 bonificadas: solo actualizar fecha si falta/difiere
+      if (Math.abs(rowAmount) <= 0.01) {
+        if (!dateDiffers || !settled.payIso) return r;
+        batchChanged = true;
+        mismatchedRowsCount += 1;
+        return {
+          ...r,
+          cuentaCorriente: 0,
+          paymentDateIso: settled.payIso,
+          fechaPago: settled.payDisplay || toSalesDisplayDate(settled.payIso),
+          mesAnioPago: formatSalesMesAnioPago(settled.payIso),
+        };
+      }
+
+      const bucketEntries = Object.entries(settled.bucketWeights) as Array<
+        [SettledPaymentBucket, number]
+      >;
       const expected: Record<SettledPaymentBucket, number> = {
         efectivo: 0,
         debito: 0,
@@ -668,12 +1166,7 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
         Math.abs(curMd - expected.modo) > 1 ||
         Math.abs(curCh - expected.cheque) > 1;
 
-      const hasValidFechaPago = Boolean(
-        r.fechaPago && r.fechaPago.trim() !== '' && r.fechaPago.trim() !== '-'
-      );
-      const missingPayDate = Boolean(settled.payIso && !r.paymentDateIso && !hasValidFechaPago);
-
-      if (!paymentDiffers && !missingPayDate) {
+      if (!paymentDiffers && !dateDiffers) {
         return r;
       }
 
@@ -684,7 +1177,7 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
       const curLabel = describeRowPaymentBuckets(r);
       const expectedLabel = bucketEntries.map(([bk]) => BUCKET_LABELS[bk]).join(' + ');
 
-      const preview = invoicePreviewMap.get(compKey) || {
+      const preview = invoicePreviewMap.get(settled.aggKey) || {
         comprobante: r.factura || settled.comprobante,
         cliente: r.cliente || settled.cliente,
         fechaPago: settled.payDisplay || r.fechaPago || '-',
@@ -694,13 +1187,18 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
         rowsCount: 0,
         monto: 0,
       };
-      preview.currentLabels.add(curLabel);
+      preview.currentLabels.add(
+        !paymentDiffers && dateDiffers
+          ? `${curLabel} (Fecha: ${r.fechaPago || '-'})`
+          : curLabel
+      );
       preview.rowsCount += 1;
       preview.monto = round2(preview.monto + rowAmount);
-      invoicePreviewMap.set(compKey, preview);
+      invoicePreviewMap.set(settled.aggKey, preview);
 
-      const finalPayIso = settled.payIso || r.paymentDateIso || r.dateIso;
-      const finalPayDisplay = settled.payDisplay || (finalPayIso ? toSalesDisplayDate(finalPayIso) : '');
+      const finalPayIso = settled.payIso || rowPayIso || tryParseDateToIso(r.dateIso);
+      const finalPayDisplay =
+        settled.payDisplay || (finalPayIso ? toSalesDisplayDate(finalPayIso) : '');
 
       return {
         ...r,
@@ -752,4 +1250,3 @@ export const planReconcileBaseGeneralFromHistorialCobros = (params: {
     totalAmountAffected: round2(totalAmountAffected),
   };
 };
-

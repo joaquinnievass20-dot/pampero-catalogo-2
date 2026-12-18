@@ -47,6 +47,8 @@ import {
   logoutFirebaseAuth,
   subscribeToUserChatThreads,
   getChatParticipantKey,
+  upsertUserPresence,
+  removeUserPresence,
   db,
   getFirebaseDb,
 } from './services/firebase';
@@ -69,12 +71,19 @@ import { BranchOperatorAuthModal } from './components/BranchOperatorAuthModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { setActivePcOperator } from './utils/staffHelpers';
 import { VisualEditorProvider } from './components/shared/VisualEditorContext';
+import { ContextualHelpProvider } from './components/shared/ContextualHelpContext';
 import { GlobalQuickTaskModal } from './components/shared/GlobalQuickTaskModal';
 import { isColorDark, applyThemeToDocument } from './context/ThemeContext';
 import { HorseshoeLoader, persistHorseshoeVariantLocal } from './components/HorseshoeLoader';
 import type { AdminTabKey } from './components/AdminPanel';
 import type { CRMTabKey } from './components/crm/CRMView';
 import type { CostsSubTab } from './components/costs/CostsHubView';
+import type { SalesTabKey } from './components/sales/SalesHubView';
+import type { HelpModuleKey, HelpNavigationTarget } from './utils/contextualHelpCatalog';
+import {
+  classifyPresenceCategory,
+  resolvePresenceViewLabel,
+} from './utils/onlinePresenceHelpers';
 import { 
   Settings, 
   MessageCircle, 
@@ -624,6 +633,7 @@ export default function App() {
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTabKey | undefined>(undefined);
   const [dashboardsInitialSection, setDashboardsInitialSection] = useState<DashboardHubSectionKey>('resumen');
   const [costsInitialTab, setCostsInitialTab] = useState<CostsSubTab | undefined>(undefined);
+  const [salesInitialTab, setSalesInitialTab] = useState<SalesTabKey | undefined>(undefined);
   const [pricingInitialQuoteSubView, setPricingInitialQuoteSubView] = useState<
     'builder' | 'approvals' | 'history' | undefined
   >(undefined);
@@ -636,6 +646,11 @@ export default function App() {
   const openCostsModule = (tab?: CostsSubTab) => {
     setCostsInitialTab(tab);
     setViewMode('costs');
+  };
+
+  const openSalesModule = (tab?: SalesTabKey) => {
+    setSalesInitialTab(tab);
+    setViewMode('sales');
   };
 
   const openPricingModule = (quoteSubView?: 'builder' | 'approvals' | 'history') => {
@@ -658,6 +673,83 @@ export default function App() {
       sessionStorage.setItem('pampero_active_view', viewMode);
     } catch {}
   }, [viewMode]);
+
+  // Real-time online presence heartbeat for internal staff (Admins, Encargados, Sucursales, Colaboradores)
+  useEffect(() => {
+    if (!userSession || (userSession.role !== 'admin' && userSession.role !== 'employee')) {
+      return;
+    }
+
+    let sessionId = '';
+    try {
+      sessionId = sessionStorage.getItem('pampero_presence_session_id') || '';
+      if (!sessionId) {
+        sessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        sessionStorage.setItem('pampero_presence_session_id', sessionId);
+      }
+    } catch {
+      sessionId = `sess_${userSession.id || 'user'}`;
+    }
+
+    const sendHeartbeat = () => {
+      let activeOperatorName = '';
+      try {
+        const rawOp = sessionStorage.getItem('pampero_active_branch_operator');
+        if (rawOp) {
+          const parsed = JSON.parse(rawOp);
+          activeOperatorName = String(parsed?.name || '').trim();
+        }
+        if (!activeOperatorName) {
+          activeOperatorName = String(localStorage.getItem('pampero_active_pc_operator') || '').trim();
+        }
+      } catch {}
+
+      const { category, roleLabel } = classifyPresenceCategory({
+        role: userSession.role,
+        sellerRole: userSession.sellerRole,
+        isBranchAccount: userSession.isBranchAccount,
+        email: userSession.email,
+        name: userSession.name,
+        activeOperatorName,
+      });
+
+      upsertUserPresence({
+        sessionId,
+        userId: userSession.id,
+        userName: activeOperatorName
+          ? `${activeOperatorName} (${userSession.name || userSession.branch || 'Sucursal'})`
+          : userSession.name || userSession.email?.split('@')[0] || 'Usuario',
+        userEmail: userSession.email || '',
+        category,
+        roleLabel,
+        branch: userSession.branch || '',
+        activeView: viewMode,
+        activeViewLabel: resolvePresenceViewLabel(viewMode),
+        activeOperatorName: activeOperatorName || undefined,
+        deviceType: typeof window !== 'undefined' && window.innerWidth < 768 ? 'mobile' : 'desktop',
+      }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const interval = window.setInterval(sendHeartbeat, 35_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') sendHeartbeat();
+    };
+    const onUnload = () => {
+      removeUserPresence(sessionId).catch(() => {});
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('pagehide', onUnload);
+    };
+  }, [userSession, viewMode]);
 
   // Suscripciones bajo demanda para catálogo, promociones y lookbook:
   // No descargan el catálogo entero al entrar al Hub, Costos, RRHH, Contactos o Tableros.
@@ -1208,6 +1300,11 @@ export default function App() {
   const handleLogout = () => {
     const currentKey = getCartStorageKey(userSession);
     try {
+      const presenceSid = sessionStorage.getItem('pampero_presence_session_id');
+      if (presenceSid) {
+        removeUserPresence(presenceSid).catch(() => {});
+        sessionStorage.removeItem('pampero_presence_session_id');
+      }
       localStorage.removeItem(currentKey);
       localStorage.removeItem('pampero_cart_guest');
       localStorage.removeItem('pampero_quote_cart');
@@ -1225,6 +1322,7 @@ export default function App() {
     setIsProfileOpen(false);
     setIsCartOpen(false);
     setAdminInitialTab(undefined);
+    setSalesInitialTab(undefined);
     setChatInitialThreadId(undefined);
     setChatThreads([]);
     setCart([]);
@@ -1401,6 +1499,68 @@ export default function App() {
 
   const categoriesList: MainCategory[] = ['Hombre', 'Mujer', 'Infantil', 'Venta Corporativa'];
 
+  const isInternalStaff =
+    Boolean(userSession) && (userSession?.role === 'admin' || userSession?.role === 'employee');
+
+  const helpNavPermissions = {
+    canSeeSales: Boolean(userSession && hasSalesAccess(userSession)),
+    canSeeCRM: isInternalStaff,
+    canSeeCosts: Boolean(userSession && hasCostsAccess(userSession)),
+    canSeePricing: Boolean(userSession && hasPricingAccess(userSession)),
+    canSeeRRHH: Boolean(userSession && hasRRHHAccess(userSession)),
+    canSeeDashboards: Boolean(userSession && hasDashboardsAccess(userSession)),
+    canSeeContacts: isInternalStaff,
+    canSeeAdmin: Boolean(userSession && hasAdminPanelAccess(userSession)),
+    canSeeChat: isInternalStaff,
+  };
+
+  const handleHelpNavigate = (target: HelpNavigationTarget) => {
+    switch (target.module) {
+      case 'hub':
+        setViewMode('hub');
+        break;
+      case 'sales':
+        openSalesModule(target.subTab as SalesTabKey | undefined);
+        break;
+      case 'crm':
+        openCRMModule((target.subTab as CRMTabKey) || 'overview');
+        break;
+      case 'costs':
+        openCostsModule(target.subTab as CostsSubTab | undefined);
+        break;
+      case 'pricing':
+        openPricingModule(
+          target.subTab === 'builder' ||
+            target.subTab === 'approvals' ||
+            target.subTab === 'history'
+            ? target.subTab
+            : undefined
+        );
+        break;
+      case 'rrhh':
+        setViewMode('rrhh');
+        break;
+      case 'dashboards':
+        openDashboards((target.subTab as DashboardHubSectionKey) || 'resumen');
+        break;
+      case 'contacts':
+        setViewMode('contacts');
+        break;
+      case 'admin':
+        openAdminModule(target.subTab as AdminTabKey | undefined);
+        break;
+      case 'chat':
+        openChatModal();
+        break;
+    }
+  };
+
+  const activeHelpModuleFallback: HelpModuleKey = (
+    ['hub', 'sales', 'crm', 'costs', 'pricing', 'rrhh', 'dashboards', 'contacts', 'admin'] as const
+  ).includes(viewMode as any)
+    ? (viewMode as HelpModuleKey)
+    : 'hub';
+
   return (
     <AppErrorBoundary onRecover={() => {
       setIsChatOpen(false);
@@ -1412,6 +1572,12 @@ export default function App() {
       theme={theme}
       onUpdateTheme={handleUpdateTheme}
       userSession={userSession}
+    >
+    <ContextualHelpProvider
+      userSession={userSession}
+      navPermissions={helpNavPermissions}
+      onNavigate={handleHelpNavigate}
+      activeModuleFallback={activeHelpModuleFallback}
     >
     <div className="min-h-screen flex flex-col bg-[#F5F2EC] text-[#22201D] font-sans antialiased selection:bg-[#FDB813] selection:text-black">
       
@@ -1680,10 +1846,14 @@ export default function App() {
               theme={theme}
               branches={branches}
               products={products}
+              initialTab={salesInitialTab}
               onOpenDashboards={openDashboards}
               onOpenCosts={() => openCostsModule('costs')}
               onOpenSalesAdmin={() => openAdminModule('sales_studio')}
-              onClose={() => setViewMode('hub')}
+              onClose={() => {
+                setSalesInitialTab(undefined);
+                setViewMode('hub');
+              }}
             />
           )}
 
@@ -1887,6 +2057,7 @@ export default function App() {
       <OfflineIndicator />
 
     </div>
+    </ContextualHelpProvider>
     </VisualEditorProvider>
     </AppErrorBoundary>
   );

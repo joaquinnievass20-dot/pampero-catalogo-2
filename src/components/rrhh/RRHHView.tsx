@@ -701,7 +701,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
             className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
             title="Ocultar barra lateral"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -842,6 +842,8 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
 
           <InternalHeaderActions
             moduleLabel="RRHH"
+            helpModule="rrhh"
+            helpSubTab={activeSection}
             onBackToHub={onClose}
             backLabel={st?.rrhhBackBtnText || 'Volver al Hub'}
             extraMenuItems={

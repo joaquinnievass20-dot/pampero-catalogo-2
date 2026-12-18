@@ -88,6 +88,7 @@ import {
   SalesHistorialCobroRecord,
   SalesBaseProductoItem,
   SalesCashWithdrawalRecord,
+  BranchCashFloorConfig,
   CustomSalesChartConfig,
   DragonfishParserConfig,
   SalesModuleAppearanceConfig,
@@ -3965,6 +3966,12 @@ export async function saveCRMExpense(expense: CRMExpense): Promise<{ success: bo
         )
       );
       await setDoc(docRef, cleaned, { merge: true });
+      recordAuditLog({
+        module: 'Costos & Finanzas',
+        action: expense.id ? 'Editar Gasto' : 'Registrar Gasto',
+        details: `${cleanExpense.type} (${cleanExpense.branch || 'General'}) · ${cleanExpense.category || 'Sin categoría'}: $${Number(cleanExpense.amount || 0).toLocaleString('es-AR')} — ${cleanExpense.detail || ''}.`,
+        targetId: cleanExpense.id,
+      }).catch(() => {});
       return { success: true, id: cleanExpense.id };
     } catch (err: any) {
       console.warn('[FIREBASE] saveCRMExpense warning:', err?.message || err);
@@ -3986,6 +3993,12 @@ export async function deleteCRMExpense(expenseId: string): Promise<{ success: bo
     try {
       const docRef = doc(firestoreDb, 'crm_expenses', expenseId);
       await deleteDoc(docRef);
+      recordAuditLog({
+        module: 'Costos & Finanzas',
+        action: 'Eliminar Gasto',
+        details: `Gasto eliminado (ID: ${expenseId}).`,
+        targetId: expenseId,
+      }).catch(() => {});
       return { success: true };
     } catch (err: any) {
       console.warn('[FIREBASE] deleteCRMExpense error:', err?.message || err);
@@ -4486,6 +4499,11 @@ export async function saveCostCategories(categories: CostCategoryConfig[]): Prom
         categories,
         updatedAt: new Date().toISOString(),
       }, { merge: true });
+      recordAuditLog({
+        module: 'Costos & Finanzas',
+        action: 'Actualizar Categorías de Costos',
+        details: `Se guardaron ${categories.length} categorías de costos fijos/variables.`,
+      }).catch(() => {});
     }
     return true;
   } catch (err) {
@@ -4793,6 +4811,12 @@ export async function saveCRMTask(task: CRMTask): Promise<{ success: boolean; id
         JSON.stringify(cleanTask, (_k, v) => (v === undefined ? null : v))
       );
       await setDoc(docRef, cleaned, { merge: true });
+      recordAuditLog({
+        module: 'Gestión / CRM',
+        action: task.id ? 'Actualizar Tarea' : 'Crear Tarea',
+        details: `Tarea "${cleanTask.title}" (${cleanTask.branch || 'General'} · Prioridad: ${cleanTask.importance || 'media'} · Responsables: ${(cleanTask.assignedToList || []).join(', ') || cleanTask.assignedTo || 'Sin asignar'}).`,
+        targetId: cleanTask.id,
+      }).catch(() => {});
       return { success: true, id: cleanTask.id };
     } catch (err: any) {
       console.warn('[FIREBASE] saveCRMTask warning:', err?.message || err);
@@ -4813,6 +4837,12 @@ export async function deleteCRMTask(taskId: string): Promise<{ success: boolean;
   if (firestoreDb) {
     try {
       await deleteDoc(doc(firestoreDb, 'crm_tareas', taskId));
+      recordAuditLog({
+        module: 'Gestión / CRM',
+        action: 'Eliminar Tarea',
+        details: `Tarea eliminada (ID: ${taskId}).`,
+        targetId: taskId,
+      }).catch(() => {});
       return { success: true };
     } catch (err: any) {
       console.warn('[FIREBASE] deleteCRMTask warning:', err?.message || err);
@@ -5615,12 +5645,42 @@ export async function recordAuditLog(
 
   if (!activeUserEmail || !activeUserName || !activeUserRole) {
     try {
-      const sessStr = typeof window !== 'undefined' ? localStorage.getItem('pampero_user_session') : null;
-      if (sessStr) {
-        const sess = JSON.parse(sessStr);
-        if (!activeUserEmail && sess.email) activeUserEmail = sess.email;
-        if (!activeUserName) activeUserName = sess.clientData?.fullName || sess.name || sess.username || sess.displayName || sess.email?.split('@')[0] || 'Administrador Pampero';
-        if (!activeUserRole) activeUserRole = sess.role || sess.type || 'admin';
+      if (typeof window !== 'undefined') {
+        const opRaw = sessionStorage.getItem('pampero_active_branch_operator');
+        const op = opRaw ? JSON.parse(opRaw) : null;
+        const adminRaw = sessionStorage.getItem('pampero_admin_session');
+        const localRaw = localStorage.getItem('pampero_user_session');
+        const sess = adminRaw ? JSON.parse(adminRaw) : localRaw ? JSON.parse(localRaw) : null;
+
+        if (op?.name && !activeUserName) {
+          activeUserName = sess?.assignedBranch
+            ? `${op.name} (${sess.assignedBranch})`
+            : String(op.name);
+        }
+        if (op?.email && !activeUserEmail) activeUserEmail = String(op.email);
+
+        if (sess) {
+          if (!activeUserEmail && sess.email) activeUserEmail = sess.email;
+          if (!activeUserName) {
+            activeUserName =
+              sess.clientData?.fullName ||
+              sess.name ||
+              sess.username ||
+              sess.displayName ||
+              sess.email?.split('@')[0] ||
+              'Administrador Pampero';
+          }
+          if (!activeUserRole) {
+            activeUserRole =
+              sess.role === 'admin'
+                ? 'admin'
+                : sess.sellerRole === 'encargado'
+                  ? 'encargado'
+                  : sess.isBranchAccount
+                    ? 'sucursal'
+                    : sess.role || sess.type || 'colaborador';
+          }
+        }
       }
     } catch {}
   }
@@ -5685,7 +5745,7 @@ export function subscribeToAuditLogs(
 
       try {
         const colRef = collection(firestoreDb, 'audit_logs');
-        const q = query(colRef, orderBy('timestamp', 'desc'), limit(400));
+        const q = query(colRef, orderBy('timestamp', 'desc'), limit(500));
         const unsubscribe = onSnapshot(
           q,
           (snapshot) => {
@@ -6164,6 +6224,12 @@ export async function saveRRHHLegajo(record: RRHHEmployeeRecord): Promise<{ succ
   try {
     const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
     await setDoc(doc(firestoreDb, 'rrhh_legajos', docId), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'RRHH',
+      action: record.id ? 'Actualizar Legajo' : 'Crear Legajo',
+      details: `Legajo de "${payload.fullName || payload.name || docId}" (${payload.assignedBranch || 'Sin sucursal'}) guardado.`,
+      targetId: docId,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     console.warn('[FIREBASE RRHH] Error guardando legajo:', err?.message || err);
@@ -6180,6 +6246,12 @@ export async function deleteRRHHLegajo(id: string): Promise<void> {
   if (!firestoreDb) return;
   try {
     await deleteDoc(doc(firestoreDb, 'rrhh_legajos', id));
+    recordAuditLog({
+      module: 'RRHH',
+      action: 'Eliminar Legajo',
+      details: `Legajo eliminado (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
   } catch {}
 }
 
@@ -6282,6 +6354,12 @@ export async function saveRRHHCheckIn(record: RRHHCheckInRecord): Promise<{ succ
   try {
     const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
     await setDoc(doc(firestoreDb, 'rrhh_fichajes', docId), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'RRHH',
+      action: 'Fichaje de Personal',
+      details: `${payload.employeeName || 'Colaborador'} registró ${payload.type || 'fichaje'} en ${payload.branch || 'sucursal'}.`,
+      targetId: docId,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     console.warn('[FIREBASE RRHH] Error guardando fichaje:', err?.message || err);
@@ -6298,6 +6376,12 @@ export async function deleteRRHHCheckIn(id: string): Promise<void> {
   if (!firestoreDb) return;
   try {
     await deleteDoc(doc(firestoreDb, 'rrhh_fichajes', id));
+    recordAuditLog({
+      module: 'RRHH',
+      action: 'Eliminar Fichaje',
+      details: `Registro de fichaje eliminado (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
   } catch {}
 }
 
@@ -6905,6 +6989,12 @@ export async function deletePettyCashMovement(id: string): Promise<void> {
   if (!firestoreDb) return;
   try {
     await deleteDoc(doc(firestoreDb, 'finance_petty_cash', id));
+    recordAuditLog({
+      module: 'Costos & Finanzas',
+      action: 'Eliminar Movimiento Caja Chica',
+      details: `Movimiento de Caja Chica eliminado (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
   } catch {}
 }
 
@@ -7467,6 +7557,12 @@ export async function deleteCRMContact(id: string): Promise<{ success: boolean; 
 
   try {
     await deleteDoc(doc(firestoreDb, 'crm_contacts', id));
+    recordAuditLog({
+      module: 'Contactos',
+      action: 'Eliminar Contacto',
+      details: `Contacto eliminado (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -7656,6 +7752,12 @@ export async function saveSalesBatch(batch: SalesBatchRecord): Promise<{ success
   try {
     const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
     await setDoc(doc(firestoreDb, 'sales_batches', docId), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: payload.source === 'empresas' ? 'Guardar Venta Empresa' : 'Guardar Cierre / Lote Venta',
+      details: `Lote ${payload.branch || 'Sin sucursal'} (${payload.dateIso || '-'}) · ${Array.isArray(payload.rows) ? payload.rows.length : 0} fila(s) · Origen: ${payload.source || 'publico'}.`,
+      targetId: docId,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     console.warn('[FIREBASE VENTA] Error guardando batch de venta:', err?.message || err);
@@ -7725,6 +7827,12 @@ export async function saveSalesBatchesBulk(
       await wb.commit();
       onProgress?.(idx, normalized.length);
     }
+    const totalRows = normalized.reduce((acc, b) => acc + (Array.isArray(b.rows) ? b.rows.length : 0), 0);
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Actualizar Base General (Lote)',
+      details: `Se guardaron ${normalized.length} lote(s) con ${totalRows} fila(s) en Base General.`,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     console.warn('[FIREBASE VENTA] Error guardando batches masivos:', err?.message || err);
@@ -7741,6 +7849,12 @@ export async function deleteSalesBatch(batchId: string): Promise<void> {
   if (!firestoreDb) return;
   try {
     await deleteDoc(doc(firestoreDb, 'sales_batches', batchId));
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Eliminar Lote de Venta',
+      details: `Lote de ventas eliminado de Base General (ID: ${batchId}).`,
+      targetId: batchId,
+    }).catch(() => {});
   } catch {}
 }
 
@@ -7771,6 +7885,11 @@ export async function deleteSalesBatchesBulk(
       });
       await wb.commit();
     }
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Eliminar Lotes Masivos',
+      details: `Se eliminaron ${uniqueIds.length} lote(s) de ventas de Base General.`,
+    }).catch(() => {});
     return { success: true, deletedCount: uniqueIds.length };
   } catch (err: any) {
     console.warn('[FIREBASE VENTA] Error eliminando batches masivos:', err?.message || err);
@@ -7983,6 +8102,12 @@ export async function saveSalesCuentaCorriente(
   try {
     const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
     await setDoc(doc(firestoreDb, 'sales_cuenta_corriente', docId), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Cuenta Corriente',
+      details: `Registro Cta. Cte. ${payload.comprobante || docId} (${payload.cliente || 'Cliente'}) por $${Number(payload.montoDeuda || 0).toLocaleString('es-AR')}.`,
+      targetId: docId,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -8024,6 +8149,11 @@ export async function saveSalesCuentaCorrienteBulk(
       });
       await wb.commit();
     }
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Actualizar Cuenta Corriente',
+      details: `Se guardaron ${normalized.length} registro(s) en Cuenta Corriente.`,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -8039,6 +8169,12 @@ export async function deleteSalesCuentaCorriente(id: string): Promise<void> {
   if (!firestoreDb) return;
   try {
     await deleteDoc(doc(firestoreDb, 'sales_cuenta_corriente', id));
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Eliminar Cuenta Corriente',
+      details: `Registro de Cuenta Corriente eliminado o liquidado (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
   } catch {}
 }
 
@@ -8110,6 +8246,11 @@ export async function saveSalesHistorialCobrosBulk(
       });
       await wb.commit();
     }
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Liquidar Cobros (Cta. Cte.)',
+      details: `Se registraron ${normalized.length} cobro(s) en Historial de Cobros (${normalized.slice(0, 3).map((x) => x.comprobante).join(', ')}${normalized.length > 3 ? '...' : ''}).`,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -8502,6 +8643,68 @@ export async function saveSalesParserConfig(
   }
 }
 
+const BRANCH_CASH_FLOOR_CONFIG_LS_KEY = 'pampero_branch_cash_floors_config_v1';
+
+export function subscribeToBranchCashFloorConfig(
+  onUpdate: (cfg: BranchCashFloorConfig | null) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(BRANCH_CASH_FLOOR_CONFIG_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      doc(firestoreDb, 'store_config', 'branch_cash_floors'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as BranchCashFloorConfig;
+        try {
+          localStorage.setItem(BRANCH_CASH_FLOOR_CONFIG_LS_KEY, JSON.stringify(data));
+        } catch {}
+        onUpdate(data);
+      },
+      (err) => console.warn('[FIREBASE CAJA CHICA] Cash floor config listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveBranchCashFloorConfig(
+  cfg: BranchCashFloorConfig
+): Promise<{ success: boolean; error?: string }> {
+  const payload: BranchCashFloorConfig = {
+    ...cfg,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    localStorage.setItem(BRANCH_CASH_FLOOR_CONFIG_LS_KEY, JSON.stringify(payload));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'store_config', 'branch_cash_floors'), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'Panel de Control',
+      action: 'Actualizar Fondo Fijo Caja Chica',
+      details: `Se actualizó la configuración de Fondo Fijo por sucursal (${Object.entries(payload.floorsByBranch || {}).map(([k, v]) => `${k}: $${Number(v || 0).toLocaleString('es-AR')}`).join(' · ')}).`,
+    }).catch(() => {});
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
 export function subscribeToSalesAppearanceConfig(
   onUpdate: (cfg: SalesModuleAppearanceConfig | null) => void
 ): () => void {
@@ -8618,6 +8821,12 @@ export async function saveSalesLiqColaborador(
   try {
     const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
     await setDoc(doc(firestoreDb, 'sales_liq_colaborador', payload.id), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Actualizar Liq. Colaborador',
+      details: `Perfil de liquidación de "${payload.collaboratorName || payload.id}" actualizado.`,
+      targetId: payload.id,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -8641,6 +8850,12 @@ export async function deleteSalesLiqColaborador(
 
   try {
     await deleteDoc(doc(firestoreDb, 'sales_liq_colaborador', profileId));
+    recordAuditLog({
+      module: 'Módulo Venta',
+      action: 'Eliminar Liq. Colaborador',
+      details: `Perfil de liquidación eliminado (ID: ${profileId}).`,
+      targetId: profileId,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -9372,6 +9587,11 @@ export async function saveBranchOperatorIdleTimeoutSeconds(
       ),
       8000
     );
+    recordAuditLog({
+      module: 'Panel de Control',
+      action: 'Seguridad de Sucursal',
+      details: `Tiempo de inactividad de operador en PCs de sucursal actualizado a ${clean}s.`,
+    }).catch(() => {});
     return { success: true, seconds: clean };
   } catch (err: any) {
     console.warn('[BRANCH SECURITY] Error guardando tiempo de inactividad:', err?.message || err);
@@ -9383,12 +9603,173 @@ export async function saveBranchOperatorIdleTimeoutSeconds(
   }
 }
 
+// ==========================================
+// AYUDA CONTEXTUAL: NOTAS INTERNAS DE ADMINISTRACIÓN
+// ==========================================
+const CONTEXTUAL_HELP_NOTES_LS_KEY = 'pampero_contextual_help_notes_v1';
 
+export function subscribeToContextualHelpNotes(
+  onUpdate: (notes: Record<string, string>) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(CONTEXTUAL_HELP_NOTES_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') onUpdate(parsed);
+    }
+  } catch {}
 
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
 
+  try {
+    return onSnapshot(
+      doc(firestoreDb, 'store_config', 'contextual_help_notes'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { notes?: Record<string, string> } | undefined;
+        const notes = data?.notes && typeof data.notes === 'object' ? data.notes : {};
+        try {
+          localStorage.setItem(CONTEXTUAL_HELP_NOTES_LS_KEY, JSON.stringify(notes));
+        } catch {}
+        onUpdate(notes);
+      },
+      (err) => console.warn('[HELP NOTES] Listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
 
+export async function saveContextualHelpNote(
+  guideId: string,
+  note: string,
+  updatedBy?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const raw = localStorage.getItem(CONTEXTUAL_HELP_NOTES_LS_KEY);
+    const prev: Record<string, string> = raw ? JSON.parse(raw) : {};
+    const next = { ...prev, [guideId]: note };
+    localStorage.setItem(CONTEXTUAL_HELP_NOTES_LS_KEY, JSON.stringify(next));
+  } catch {}
 
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
 
+  try {
+    await setDoc(
+      doc(firestoreDb, 'store_config', 'contextual_help_notes'),
+      {
+        notes: { [guideId]: note },
+        updatedAt: new Date().toISOString(),
+        updatedBy: updatedBy || 'admin',
+      },
+      { merge: true }
+    );
+    recordAuditLog({
+      module: 'Panel de Control',
+      action: 'Actualizar Nota de Tutorial',
+      details: `Nota interna del tutorial "${guideId}" actualizada.`,
+      targetId: guideId,
+    }).catch(() => {});
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
 
+// ==========================================
+// PRESENCIA EN LÍNEA EN TIEMPO REAL (active_presence)
+// Muestra Admins, Encargados, Sucursales y Colaboradores conectados en Auditoría
+// ==========================================
+export async function upsertUserPresence(record: {
+  sessionId: string;
+  userId?: string;
+  userName: string;
+  userEmail: string;
+  category: 'admin' | 'encargado' | 'sucursal' | 'colaborador';
+  roleLabel: string;
+  branch?: string;
+  activeView: string;
+  activeViewLabel: string;
+  activeOperatorName?: string;
+  deviceType?: 'desktop' | 'mobile';
+}): Promise<void> {
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb || !record.sessionId) return;
+  try {
+    const nowMs = Date.now();
+    const cleaned = JSON.parse(
+      JSON.stringify(
+        sanitizeObjectEncoding({
+          ...record,
+          lastSeenAt: new Date(nowMs).toISOString(),
+          lastSeenMs: nowMs,
+        }),
+        (_k, v) => (v === undefined ? null : v)
+      )
+    );
+    await setDoc(doc(firestoreDb, 'active_presence', record.sessionId), cleaned, { merge: true });
+  } catch {
+    // Presencia silenciosa: nunca interrumpir la UI
+  }
+}
 
+export async function removeUserPresence(sessionId: string): Promise<void> {
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb || !sessionId) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'active_presence', sessionId));
+  } catch {}
+}
 
+export function subscribeToOnlinePresence(
+  onUpdate: (records: Array<{
+    sessionId: string;
+    userId?: string;
+    userName: string;
+    userEmail: string;
+    category: 'admin' | 'encargado' | 'sucursal' | 'colaborador';
+    roleLabel: string;
+    branch?: string;
+    activeView: string;
+    activeViewLabel: string;
+    activeOperatorName?: string;
+    lastSeenAt: string;
+    lastSeenMs: number;
+    deviceType?: 'desktop' | 'mobile';
+  }>) => void
+): () => void {
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'active_presence'),
+      (snap) => {
+        const list = snap.docs.map((d) => {
+          const data = d.data() as any;
+          return sanitizeObjectEncoding({
+            sessionId: d.id,
+            userId: data.userId || '',
+            userName: data.userName || 'Usuario',
+            userEmail: data.userEmail || '',
+            category: data.category || 'colaborador',
+            roleLabel: data.roleLabel || 'Colaborador',
+            branch: data.branch || '',
+            activeView: data.activeView || 'hub',
+            activeViewLabel: data.activeViewLabel || 'Sistema Interno',
+            activeOperatorName: data.activeOperatorName || '',
+            lastSeenAt: data.lastSeenAt || '',
+            lastSeenMs: typeof data.lastSeenMs === 'number' ? data.lastSeenMs : Date.parse(data.lastSeenAt || '') || 0,
+            deviceType: data.deviceType || 'desktop',
+          });
+        });
+        onUpdate(list);
+      },
+      (err) => console.warn('[PRESENCE] Listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}

@@ -21,6 +21,7 @@ import {
   PricingModuleConfig,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
+  BranchCashFloorConfig,
 } from '../../types';
 import {
   subscribeToCRMExpenses,
@@ -48,7 +49,14 @@ import {
   subscribeToKanbanColumns,
   DEFAULT_COMPANY_COLUMNS,
   KanbanColumnConfig,
+  subscribeToBranchCashFloorConfig,
 } from '../../services/firebase';
+import {
+  DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
+  normalizeBranchCashFloorConfig,
+  resolveBranchCashFloor,
+} from '../../utils/autoWithdrawalHelpers';
+import { BranchCashFloorConfigCard } from '../admin/BranchCashFloorConfigCard';
 import { mergeSalesWithVentaBatches } from '../../utils/salesCostsSync';
 import {
   subscribeToPriceListItems,
@@ -342,6 +350,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [showPcModal, setShowPcModal] = useState(false);
   const [editingPc, setEditingPc] = useState<PettyCashMovement | null>(null);
   const [confirmDeletePcId, setConfirmDeletePcId] = useState<string | null>(null);
+  const [cashFloorConfig, setCashFloorConfig] = useState<BranchCashFloorConfig>(
+    DEFAULT_BRANCH_CASH_FLOOR_CONFIG
+  );
+  const [showCashFloorConfig, setShowCashFloorConfig] = useState(false);
 
   // Petty Cash Form State
   const [pcBranch, setPcBranch] = useState('Pampero Maipú');
@@ -389,6 +401,9 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     const unsubReads = subscribeToReadNotifications(notifUserKey, setReadNotifIds);
     const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);
     const unsubPricingCfg = subscribeToPricingModuleConfig(setPricingConfig);
+    const unsubCashFloor = subscribeToBranchCashFloorConfig((cfg) => {
+      if (cfg) setCashFloorConfig(normalizeBranchCashFloorConfig(cfg));
+    });
     return () => {
       unsubExp();
       unsubSales();
@@ -404,6 +419,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       unsubReads();
       unsubPriceItems();
       unsubPricingCfg();
+      unsubCashFloor();
     };
   }, [notifUserKey]);
 
@@ -1634,7 +1650,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
             title="Ocultar barra lateral"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -1809,6 +1825,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
           <InternalHeaderActions
             moduleLabel="Costos"
+            helpModule="costs"
+            helpSubTab={activeTab}
             onBackToHub={onClose}
             backLabel={st?.costsBackBtnText || 'Volver al Hub'}
             onOpenNotifications={() => setShowNotifModal(true)}
@@ -2946,10 +2964,37 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         {/* === SUB-TAB 5: CAJA CHICA POR LOCAL === */}
         {activeTab === 'petty_cash' && (
           <div className="space-y-4 animate-fadeIn">
+            {userSession.role === 'admin' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-4 py-2.5">
+                <span className="text-xs font-bold text-[#18231C]">
+                  Retiro automático al cerrar caja:{' '}
+                  <strong className={cashFloorConfig.autoWithdrawalEnabled ? 'text-emerald-700' : 'text-[#6F6860]'}>
+                    {cashFloorConfig.autoWithdrawalEnabled ? 'ACTIVO' : 'DESACTIVADO'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCashFloorConfig((v) => !v)}
+                  className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs cursor-pointer"
+                >
+                  {showCashFloorConfig ? 'Ocultar Fondo Fijo' : 'Configurar Fondo Fijo por Local'}
+                </button>
+              </div>
+            )}
+
+            {userSession.role === 'admin' && showCashFloorConfig && (
+              <BranchCashFloorConfigCard
+                branches={remoteBranches.length > 0 ? remoteBranches : propBranches}
+                updatedBy={activeOperatorName}
+                compact
+              />
+            )}
+
             {/* Branch Petty Cash Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {branchPettyCashSummaries.map((bSum) => {
                 const isSelected = pcBranchFilter !== 'todas' && branchMatches(bSum.branch, pcBranchFilter);
+                const targetFloor = resolveBranchCashFloor(cashFloorConfig, bSum.branch);
                 return (
                   <div
                     key={bSum.branch}
@@ -2982,6 +3027,13 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                     <div className="flex items-center justify-between text-[11px] text-[#6F6860] border-t border-[#ECE5DC] pt-2 tabular-nums">
                       <span>Ingresos: <strong className="text-[#18231C] font-mono">{formatARS(bSum.ingresos)}</strong></span>
                       <span>Egresos: <strong className="text-[#18231C] font-mono">{formatARS(bSum.egresos)}</strong></span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-2.5 py-1.5 tabular-nums">
+                      <span className="text-[#6F6860] font-semibold">Fondo fijo objetivo:</span>
+                      <strong className="text-[#18231C] font-mono">
+                        {targetFloor > 0 ? formatARS(targetFloor) : 'Sin piso ($0)'}
+                      </strong>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-1">

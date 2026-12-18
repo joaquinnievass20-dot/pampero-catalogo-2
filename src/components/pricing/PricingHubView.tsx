@@ -290,7 +290,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
             className="hidden md:flex p-1.5 rounded-xs hover:bg-white/10 opacity-75 hover:opacity-100 cursor-pointer transition-colors"
             title="Ocultar barra lateral"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -430,6 +430,8 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
 
           <InternalHeaderActions
             moduleLabel="Precios"
+            helpModule="pricing"
+            helpSubTab={activeTab}
             onBackToHub={onClose}
             extraMenuItems={
               canJumpToAdminPanel && onOpenAdminPricing

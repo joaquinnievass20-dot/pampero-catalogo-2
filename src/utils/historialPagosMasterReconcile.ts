@@ -12,7 +12,14 @@ import {
   SalesPaymentBucket,
   toSalesDisplayDate,
 } from './salesHelpers';
-import { normalizeComprobanteKey } from './cuentaCorrienteHelpers';
+import {
+  ComprobanteStructuralKey,
+  extractComprobanteStructuralKey,
+  normalizeComprobanteKey,
+} from './cuentaCorrienteHelpers';
+
+export { extractComprobanteStructuralKey };
+export type { ComprobanteStructuralKey };
 
 const round2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -219,78 +226,6 @@ export const parseDelimitedLine = (line: string, delimiter: string): string[] =>
   }
   fields.push(current.trim());
   return fields;
-};
-
-export interface ComprobanteStructuralKey {
-  exactKey: string;
-  familyKey: string; // e.g. F|A|1|74, FEN|A|9|260, FCV|B|1|2659, R||1|4062
-  looseInvoiceKey: string; // e.g. A|1|74 (permite cruzar F/FA/FCV cuando el origen coincide)
-}
-
-/**
- * Extrae claves canónicas de comprobante que absorben variaciones reales de carga:
- * - `F A 0001-00000043`, `F A 00001 00000061`, `FA Nº 00001 00000074`, `FA 0002-00000004`,
- * - `FA Nº 00002 0000005` (sin cero adelante), `F  A 001_00001_00000049` (con prefijo 001_),
- * - `"F A 0001-00000064\t"` (comillas + tab final).
- */
-export const extractComprobanteStructuralKey = (raw?: string): ComprobanteStructuralKey => {
-  const cleanedRaw = String(raw || '')
-    .replace(/["'`]/g, '')
-    .replace(/[\t\r\n]+/g, ' ')
-    .trim();
-  const exactKey = normalizeComprobanteKey(cleanedRaw);
-  if (!exactKey) {
-    return { exactKey: '', familyKey: '', looseInvoiceKey: '' };
-  }
-
-  const norm = stripAccents(cleanedRaw)
-    .replace(/\bN[O°º.]*\b/g, ' ')
-    .replace(/[_/]+/g, ' ')
-    .replace(/-/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  // Detectar familia de documento
-  let family = 'F';
-  if (/^FEN\b/.test(norm)) family = 'FEN';
-  else if (/^FCV\b/.test(norm)) family = 'FCV';
-  else if (/^NC\b/.test(norm)) family = 'NC';
-  else if (/^ND\b/.test(norm)) family = 'ND';
-  else if (/^(REM|REC|R)\b/.test(norm)) family = 'R';
-  else if (/^(F|FA|FB|FC|FAC|FCE)\b/.test(norm)) family = 'F';
-
-  // Detectar letra A / B / C (soporta "FA", "FB", "F A", "FCV B", "FEN A")
-  let letter = '';
-  const mergedLetterMatch = norm.match(/^(?:F|FA|FB|FC|FAC|FCE|FCV|FEN|NC|ND)\s*([ABC])\b/);
-  if (mergedLetterMatch) {
-    letter = mergedLetterMatch[1];
-  } else if (/^FA\b/.test(norm)) {
-    letter = 'A';
-  } else if (/^FB\b/.test(norm)) {
-    letter = 'B';
-  } else if (/^FC\b/.test(norm)) {
-    letter = 'C';
-  }
-
-  // Extraer bloques numéricos; si hay 3 (ej. 001_00001_00000049), usar los últimos 2 (ptoVta + numero)
-  const digitGroups = norm.match(/\d+/g) || [];
-  let ptoVta = 0;
-  let num = 0;
-  if (digitGroups.length >= 2) {
-    ptoVta = parseInt(digitGroups[digitGroups.length - 2], 10) || 0;
-    num = parseInt(digitGroups[digitGroups.length - 1], 10) || 0;
-  } else if (digitGroups.length === 1) {
-    num = parseInt(digitGroups[0], 10) || 0;
-  }
-
-  if (num <= 0) {
-    return { exactKey, familyKey: exactKey, looseInvoiceKey: exactKey };
-  }
-
-  const familyKey = `${family}|${letter}|${ptoVta}|${num}`;
-  const looseFamily = family === 'FEN' || family === 'R' || family === 'NC' || family === 'ND' ? family : 'FACT';
-  const looseInvoiceKey = `${looseFamily}|${letter}|${ptoVta}|${num}`;
-  return { exactKey, familyKey, looseInvoiceKey };
 };
 
 export const normalizeMasterPaymentMethod = (

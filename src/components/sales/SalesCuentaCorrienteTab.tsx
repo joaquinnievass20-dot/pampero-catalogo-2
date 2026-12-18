@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CRMOrder,
   SalesBatchRecord,
@@ -22,6 +22,7 @@ import {
   formatARS,
   getTodayIsoLocal,
   SALES_CC_PAYMENT_METHODS,
+  SALES_PAYMENT_BUCKET_LABELS,
   toSalesDisplayDate,
 } from '../../utils/salesHelpers';
 import {
@@ -30,8 +31,9 @@ import {
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import {
+  doComprobantesStructurallyMatch,
   isVoidedHistoryRecord,
-  normalizeComprobanteKey,
+  normalizeCuentaCorrientePaymentMethodInput,
   planReconcileBaseGeneralFromHistorialCobros,
   planSettleCuentaCorrientePayments,
   planSyncReceivablesFromBaseGeneral,
@@ -109,6 +111,14 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   const [voidTarget, setVoidTarget] = useState<SalesCuentaCorrienteRecord | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [localDrafts, setLocalDrafts] = useState<Record<string, Partial<SalesCuentaCorrienteRecord>>>({});
+  const localDraftsRef = useRef<Record<string, Partial<SalesCuentaCorrienteRecord>>>({});
+  const batchesRef = useRef<SalesBatchRecord[]>(batches);
+  const historialCobrosRef = useRef<SalesHistorialCobroRecord[]>(historialCobros);
+  const crmOrdersRef = useRef<CRMOrder[]>(crmOrders);
+  batchesRef.current = batches;
+  historialCobrosRef.current = historialCobros;
+  crmOrdersRef.current = crmOrders;
+
   const [showReconcilePreview, setShowReconcilePreview] = useState(false);
   const [reconcileProgress, setReconcileProgress] = useState<{ done: number; total: number } | null>(null);
   const [showMasterSyncModal, setShowMasterSyncModal] = useState(false);
@@ -126,11 +136,15 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
     return cuentaCorriente.map((item) => {
       const draft = localDrafts[item.id];
       const merged = draft ? { ...item, ...draft } : item;
-      const rawPm = String(merged.medioPago || '').trim();
-      const normalizedPm = rawPm.toUpperCase() === 'MP' ? 'MERCADO PAGO' : rawPm;
-      return normalizedPm !== merged.medioPago ? { ...merged, medioPago: normalizedPm } : merged;
+      const normalizedPm = normalizeCuentaCorrientePaymentMethodInput(merged.medioPago);
+      return normalizedPm !== (merged.medioPago || '')
+        ? { ...merged, medioPago: normalizedPm }
+        : merged;
     });
   }, [cuentaCorriente, localDrafts]);
+
+  const effectiveCuentaCorrienteRef = useRef<SalesCuentaCorrienteRecord[]>(effectiveCuentaCorriente);
+  effectiveCuentaCorrienteRef.current = effectiveCuentaCorriente;
 
   const filteredActive = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -298,9 +312,9 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
     try {
       const freshPlan = planApplyHistorialPagosMaster({
         rawMasterText: masterRawText,
-        batches,
-        historialCobros,
-        cuentaCorriente: effectiveCuentaCorriente,
+        batches: batchesRef.current,
+        historialCobros: historialCobrosRef.current,
+        cuentaCorriente: effectiveCuentaCorrienteRef.current,
         actorName: verifiedActor,
       });
 
@@ -392,8 +406,8 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
     setNotice(null);
     try {
       const plan = planReconcileBaseGeneralFromHistorialCobros({
-        batches,
-        historialCobros,
+        batches: batchesRef.current,
+        historialCobros: historialCobrosRef.current,
       });
       if (plan.batchesToUpdate.length === 0) {
         setShowReconcilePreview(false);
@@ -433,22 +447,30 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
 
   const voidTargetMatchingBaseRowsCount = useMemo(() => {
     if (!voidTarget) return 0;
-    const compKey = normalizeComprobanteKey(voidTarget.comprobante);
-    if (!compKey) return 0;
-    return allRows.filter((r) => normalizeComprobanteKey(r.factura) === compKey).length;
+    return allRows.filter((r) =>
+      doComprobantesStructurallyMatch(r.factura, voidTarget.comprobante, r.tipoCliente, voidTarget.origen)
+    ).length;
   }, [voidTarget, allRows]);
 
   const handleFieldChange = async (
     item: SalesCuentaCorrienteRecord,
     patch: Partial<SalesCuentaCorrienteRecord>
   ) => {
+    const mergedDraft: Partial<SalesCuentaCorrienteRecord> = {
+      ...(localDraftsRef.current[item.id] || {}),
+      ...patch,
+    };
+    localDraftsRef.current = {
+      ...localDraftsRef.current,
+      [item.id]: mergedDraft,
+    };
     setLocalDrafts((prev) => ({
       ...prev,
-      [item.id]: { ...(prev[item.id] || {}), ...patch },
+      [item.id]: mergedDraft,
     }));
     const res = await saveSalesCuentaCorriente({
       ...item,
-      ...patch,
+      ...mergedDraft,
       updatedAt: new Date().toISOString(),
     });
     if (res && res.success === false) {
@@ -522,13 +544,25 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
     if (!auth.ok) return;
     const verifiedSettler = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
 
+    const targetIds = new Set(validCandidates.map((c) => c.id));
+
     setIsWorking(true);
     setNotice(null);
     try {
+      // Re-leer la versión más reciente después del modal de contraseña para evitar datos desactualizados
+      const freshById = new Map<string, SalesCuentaCorrienteRecord>(
+        effectiveCuentaCorrienteRef.current.map((c) => [c.id, c])
+      );
+      const freshToSettle: SalesCuentaCorrienteRecord[] = validCandidates.map((c) => {
+        const latest = freshById.get(c.id) || c;
+        const draft = localDraftsRef.current[c.id];
+        return draft ? { ...latest, ...draft } : latest;
+      });
+
       const plan = planSettleCuentaCorrientePayments({
-        toSettle: validCandidates,
-        batches,
-        crmOrders,
+        toSettle: freshToSettle,
+        batches: batchesRef.current,
+        crmOrders: crmOrdersRef.current,
         actorName: verifiedSettler,
       });
 
@@ -576,20 +610,31 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
         await deleteSalesCuentaCorriente(id);
       }
 
-      setLocalDrafts((prev) => {
-        const next = { ...prev };
-        plan.settledCCIds.forEach((id) => delete next[id]);
-        return next;
+      const nextDrafts = { ...localDraftsRef.current };
+      plan.settledCCIds.forEach((id) => delete nextDrafts[id]);
+      targetIds.forEach((id) => {
+        if (plan.settledCCIds.includes(id)) delete nextDrafts[id];
       });
+      localDraftsRef.current = nextDrafts;
+      setLocalDrafts(nextDrafts);
+
+      const bucketSummary = (
+        Object.entries(plan.settledBucketTotals) as Array<
+          [keyof typeof plan.settledBucketTotals, number]
+        >
+      )
+        .filter(([, amt]) => amt > 0)
+        .map(([bk, amt]) => `${SALES_PAYMENT_BUCKET_LABELS[bk]}: ${formatARS(amt)}`)
+        .join(' · ');
 
       const baseMsg =
         plan.matchedBaseRowsCount > 0
-          ? `Se actualizaron ${plan.matchedBaseRowsCount} fila(s) en Base_General (${plan.matchedInvoicesCount} factura(s))`
-          : 'Atención: no se encontraron filas con saldo pendiente en Base_General para esos comprobantes';
+          ? `Se actualizaron ${plan.matchedBaseRowsCount} fila(s) en Base_General (${plan.matchedInvoicesCount} factura(s)${bucketSummary ? ` → ${bucketSummary}` : ''})`
+          : 'Atención: no se encontraron filas en Base_General para esos comprobantes';
 
       const unmatchedNote =
         plan.unmatchedComprobantes.length > 0
-          ? ` · Comprobantes sin fila Cta. Cte. en Base_General: ${plan.unmatchedComprobantes.slice(0, 4).join(', ')}${plan.unmatchedComprobantes.length > 4 ? '...' : ''}`
+          ? ` · Comprobantes sin coincidencia en Base_General: ${plan.unmatchedComprobantes.slice(0, 4).join(', ')}${plan.unmatchedComprobantes.length > 4 ? '...' : ''}`
           : '';
 
       const crmNote =
@@ -612,7 +657,9 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   };
 
   const handleLiquidarCobros = async () => {
-    const toSettle = effectiveCuentaCorriente.filter((c) => Boolean(c.medioPago && c.medioPago.trim()));
+    const toSettle = effectiveCuentaCorrienteRef.current.filter((c) =>
+      Boolean(c.medioPago && c.medioPago.trim())
+    );
     await executeSettlePayments(toSettle);
   };
 
@@ -634,8 +681,8 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
     try {
       const plan = planVoidCuentaCorrienteInvoice({
         ccRow: voidTarget,
-        batches,
-        crmOrders,
+        batches: batchesRef.current,
+        crmOrders: crmOrdersRef.current,
         actorName: verifiedActor,
         reason: voidReason,
       });

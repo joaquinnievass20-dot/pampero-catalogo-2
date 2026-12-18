@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History, Pencil, ArrowUp, ArrowDown, GripVertical, ChevronDown } from 'lucide-react';
 import { EditableZone, useVisualEditor } from './shared/VisualEditorContext';
+import { ContextualHelpTriggerButton } from './shared/ContextualHelpContext';
 import {
   DEFAULT_COMPANY_COLUMNS,
   KanbanColumnConfig,
@@ -684,12 +685,17 @@ export const HubView: React.FC<HubViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap lg:flex-nowrap justify-end">
+          <div data-help-anchor="hub-header-actions" className="flex items-center gap-2 flex-wrap lg:flex-nowrap justify-end">
             <CustomActionButtonsBar
               buttons={theme?.hubCustomButtons}
               fallbackWhatsapp={theme?.whatsappNumber}
               onDarkBackground={isHubDark}
               compact={true}
+            />
+
+            <ContextualHelpTriggerButton
+              module="hub"
+              variant={isHubDark ? 'dark' : 'light'}
             />
 
             <HubNotificationBell

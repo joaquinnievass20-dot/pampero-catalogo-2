@@ -8,6 +8,8 @@ import {
   Pencil,
 } from 'lucide-react';
 import { useVisualEditor } from './VisualEditorContext';
+import { HelpModuleKey } from '../../utils/contextualHelpCatalog';
+import { ContextualHelpTriggerButton } from './ContextualHelpContext';
 
 export interface InternalHeaderActionItem {
   label: string;
@@ -17,6 +19,8 @@ export interface InternalHeaderActionItem {
 
 interface InternalHeaderActionsProps {
   moduleLabel: string;
+  helpModule?: HelpModuleKey;
+  helpSubTab?: string;
   onBackToHub: () => void;
   backLabel?: string;
   onOpenChat?: () => void;
@@ -35,6 +39,8 @@ interface InternalHeaderActionsProps {
  * si no, muestra un único botón directo "Volver al Hub".
  */
 export const InternalHeaderActions: React.FC<InternalHeaderActionsProps> = ({
+  helpModule,
+  helpSubTab,
   onBackToHub,
   backLabel = 'Volver al Hub',
   onOpenChat,
@@ -70,8 +76,16 @@ export const InternalHeaderActions: React.FC<InternalHeaderActionsProps> = ({
   }, [menuOpen]);
 
   return (
-    <div className="flex items-center gap-1.5 shrink-0">
+    <div data-help-anchor="header-actions" className="flex items-center gap-1.5 shrink-0">
       {rightSlot}
+
+      {helpModule && (
+        <ContextualHelpTriggerButton
+          module={helpModule}
+          subTab={helpSubTab}
+          variant="light"
+        />
+      )}
 
       {onOpenChat && (
         <button

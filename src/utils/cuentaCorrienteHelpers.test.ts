@@ -519,3 +519,337 @@ test('planReconcileBaseGeneralFromHistorialCobros fixes misrouted MP/Transferenc
   assert.equal(untouchedOk.credito, 0);
 });
 
+test('planSettleCuentaCorrientePayments matches structural comprobante variants without colliding Salon vs Empresa', async () => {
+  const { planSettleCuentaCorrientePayments } = await import('./cuentaCorrienteHelpers');
+
+  const empRow1 = makeRow('r-emp-1', 'b-emp', 'F A 0001-00000074', 142800);
+  const empRow2 = makeRow('r-emp-2', 'b-emp', 'F A 0001-00000064', 304678);
+  const empRow3 = makeRow('r-emp-3', 'b-emp', 'F B 00001-00000003', 500000);
+  const salonRowSameNum: SalesGeneralRow = {
+    ...makeRow('r-sal-3', 'b-sal', 'FCV B 0001-00000003', 35000),
+    tipoCliente: 'Salón',
+    cliente: 'CLIENTE SALON',
+  };
+
+  const batches: SalesBatchRecord[] = [
+    {
+      id: 'b-emp',
+      source: 'empresas',
+      branch: 'CIUDAD',
+      dateIso: '2026-09-18',
+      rows: [empRow1, empRow2, empRow3],
+      createdAt: '2026-09-18T10:00:00.000Z',
+      updatedAt: '2026-09-18T10:00:00.000Z',
+    },
+    {
+      id: 'b-sal',
+      source: 'publico',
+      branch: 'CIUDAD',
+      dateIso: '2026-09-18',
+      rows: [salonRowSameNum],
+      createdAt: '2026-09-18T10:00:00.000Z',
+      updatedAt: '2026-09-18T10:00:00.000Z',
+    },
+  ];
+
+  const toSettle: SalesCuentaCorrienteRecord[] = [
+    {
+      id: 'cc-1',
+      cuit: '20253491117',
+      cliente: 'FUNEZ ERNESTO MARTIN',
+      fechaFactura: '18/9/2026',
+      fechaFacturaIso: '2026-09-18',
+      comprobante: 'FA Nº 00001 00000074',
+      origen: 'Empresa',
+      montoDeuda: 142800,
+      medioPago: 'MP',
+      fechaPagoIso: '20/9/2026',
+      createdAt: '2026-09-18T10:00:00.000Z',
+      updatedAt: '2026-09-18T10:00:00.000Z',
+    },
+    {
+      id: 'cc-2',
+      cuit: '33712093469',
+      cliente: 'BARROS Y DI MATTEO SRL',
+      fechaFactura: '11/9/2026',
+      fechaFacturaIso: '2026-09-11',
+      comprobante: '"F A 0001-00000064\t"',
+      origen: 'Empresa',
+      montoDeuda: 304678,
+      medioPago: 'CHEQUE',
+      fechaPagoIso: '2026-09-22T15:30:00.000Z',
+      createdAt: '2026-09-11T10:00:00.000Z',
+      updatedAt: '2026-09-11T10:00:00.000Z',
+    },
+    {
+      id: 'cc-3',
+      cuit: '30999130700',
+      cliente: 'PODER JUDICIAL',
+      fechaFactura: '18/9/2026',
+      fechaFacturaIso: '2026-09-18',
+      comprobante: 'F B 0001 00000003',
+      origen: 'Empresa',
+      montoDeuda: 500000,
+      medioPago: 'DÉBITO',
+      fechaPagoIso: '2026-09-25',
+      createdAt: '2026-09-18T10:00:00.000Z',
+      updatedAt: '2026-09-18T10:00:00.000Z',
+    },
+  ];
+
+  const plan = planSettleCuentaCorrientePayments({
+    toSettle,
+    batches,
+    actorName: 'Admin',
+    now: new Date('2026-10-01T12:00:00.000Z'),
+  });
+
+  assert.equal(plan.unmatchedComprobantes.length, 0);
+  assert.equal(plan.matchedInvoicesCount, 3);
+  assert.equal(plan.matchedBaseRowsCount, 3);
+  // Only b-emp should be updated; b-sal (Salón FCV B 0001-00000003) MUST remain untouched!
+  assert.equal(plan.batchesToUpdate.length, 1);
+  assert.equal(plan.batchesToUpdate[0].id, 'b-emp');
+
+  const [u1, u2, u3] = plan.batchesToUpdate[0].rows;
+  assert.equal(u1.mercadoPago, 142800);
+  assert.equal(u1.cuentaCorriente, 0);
+  assert.equal(u1.fechaPago, '20/9/2026');
+  assert.equal(u1.mesAnioPago, '2026-09');
+  assert.equal(u1.total, 142800);
+
+  assert.equal(u2.cheque, 304678);
+  assert.equal(u2.cuentaCorriente, 0);
+  assert.equal(u2.fechaPago, '22/9/2026');
+  assert.equal(u2.mesAnioPago, '2026-09');
+
+  assert.equal(u3.debito, 500000);
+  assert.equal(u3.cuentaCorriente, 0);
+  assert.equal(u3.fechaPago, '25/9/2026');
+  assert.equal(plan.settledHistory[2].medioPago, 'DEBITO');
+});
+
+test('planSettleCuentaCorrientePayments stamps $0 sibling rows, preserves split payments, recovers unassigned/formatted rows, and uses batch.comprobante fallback', async () => {
+  const { planSettleCuentaCorrientePayments } = await import('./cuentaCorrienteHelpers');
+
+  // Multi-row Dragonfish invoice: row 1 has split Efectivo + CC, row 2 is $0 promo line
+  const splitMainRow: SalesGeneralRow = {
+    ...makeRow('r-split-1', 'b-mix', 'FCV B 0001-00003538', 20000),
+    tipoCliente: 'Salón',
+    efectivo: 10000,
+    cuentaCorriente: 20000,
+    total: 30000,
+  };
+  const promoZeroRow: SalesGeneralRow = {
+    ...makeRow('r-split-2', 'b-mix', 'FCV B 0001-00003538', 0),
+    tipoCliente: 'Salón',
+    precioUnitario: 0,
+    cuentaCorriente: 0,
+    total: 0,
+  };
+  // Unassigned money row (all payment columns 0, total > 0) + empty r.factura rescued via batch.comprobante
+  const unassignedRow: SalesGeneralRow = {
+    ...makeRow('r-unassigned', 'b-emp-fallback', '', 0),
+    factura: '',
+    cuentaCorriente: 0,
+    total: 95000,
+  };
+  // Row with Argentine-formatted string stored in cuentaCorriente
+  const formattedStringRow = {
+    ...makeRow('r-str', 'b-mix', 'FCV B 0001-00004000', 0),
+    tipoCliente: 'Salón',
+    cuentaCorriente: '350.000,50' as unknown as number,
+    total: '350.000,50' as unknown as number,
+  } as SalesGeneralRow;
+
+  const batches: SalesBatchRecord[] = [
+    {
+      id: 'b-mix',
+      source: 'publico',
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      rows: [splitMainRow, promoZeroRow, formattedStringRow],
+      createdAt: '2026-12-15T12:00:00.000Z',
+      updatedAt: '2026-12-15T12:00:00.000Z',
+    },
+    {
+      id: 'b-emp-fallback',
+      source: 'empresas',
+      branch: 'MAIPU',
+      dateIso: '2026-12-15',
+      comprobante: 'F A 0001-00000199',
+      rows: [unassignedRow],
+      createdAt: '2026-12-15T12:00:00.000Z',
+      updatedAt: '2026-12-15T12:00:00.000Z',
+    },
+  ];
+
+  const toSettle: SalesCuentaCorrienteRecord[] = [
+    {
+      id: 'cc-split',
+      cuit: '-',
+      cliente: 'VERONICA RAINA',
+      fechaFactura: '15/12/2026',
+      fechaFacturaIso: '2026-12-15',
+      comprobante: 'FCV B 0001-00003538',
+      origen: 'Salón',
+      montoDeuda: 20000,
+      medioPago: 'MERCADO PAGO',
+      fechaPagoIso: '2026-12-18',
+      createdAt: '2026-12-15T12:00:00.000Z',
+      updatedAt: '2026-12-15T12:00:00.000Z',
+    },
+    {
+      id: 'cc-unassigned',
+      cuit: '30-99999999-9',
+      cliente: 'EMPRESA SIN BUCKET',
+      fechaFactura: '15/12/2026',
+      fechaFacturaIso: '2026-12-15',
+      comprobante: 'FA 00001 00000199',
+      origen: 'Empresa',
+      montoDeuda: 95000,
+      medioPago: 'MODO',
+      fechaPagoIso: '2026-12-19',
+      createdAt: '2026-12-15T12:00:00.000Z',
+      updatedAt: '2026-12-15T12:00:00.000Z',
+    },
+    {
+      id: 'cc-str',
+      cuit: '-',
+      cliente: 'CLIENTE FORMATO ARG',
+      fechaFactura: '15/12/2026',
+      fechaFacturaIso: '2026-12-15',
+      comprobante: 'FCV B 0001-00004000',
+      origen: 'Salón',
+      montoDeuda: 350000.5,
+      medioPago: 'EFECTIVO',
+      fechaPagoIso: '2026-12-20',
+      createdAt: '2026-12-15T12:00:00.000Z',
+      updatedAt: '2026-12-15T12:00:00.000Z',
+    },
+  ];
+
+  const plan = planSettleCuentaCorrientePayments({
+    toSettle,
+    batches,
+    actorName: 'Admin',
+    now: new Date('2026-12-20T12:00:00.000Z'),
+  });
+
+  assert.equal(plan.unmatchedComprobantes.length, 0);
+  assert.equal(plan.matchedInvoicesCount, 3);
+  assert.equal(plan.matchedBaseRowsCount, 4);
+
+  const bMix = plan.batchesToUpdate.find((b) => b.id === 'b-mix')!;
+  const uMain = bMix.rows.find((r) => r.id === 'r-split-1')!;
+  assert.equal(uMain.efectivo, 10000);
+  assert.equal(uMain.mercadoPago, 20000);
+  assert.equal(uMain.cuentaCorriente, 0);
+  assert.equal(uMain.total, 30000);
+  assert.equal(uMain.fechaPago, '18/12/2026');
+
+  const uPromo = bMix.rows.find((r) => r.id === 'r-split-2')!;
+  assert.equal(uPromo.mercadoPago, 0);
+  assert.equal(uPromo.total, 0);
+  assert.equal(uPromo.fechaPago, '18/12/2026');
+  assert.equal(uPromo.mesAnioPago, '2026-12');
+
+  const uStr = bMix.rows.find((r) => r.id === 'r-str')!;
+  assert.equal(uStr.efectivo, 350000.5);
+  assert.equal(uStr.cuentaCorriente, 0);
+  assert.equal(uStr.total, 350000.5);
+
+  const bFallback = plan.batchesToUpdate.find((b) => b.id === 'b-emp-fallback')!;
+  assert.equal(bFallback.rows[0].modo, 95000);
+  assert.equal(bFallback.rows[0].cuentaCorriente, 0);
+  assert.equal(bFallback.rows[0].total, 95000);
+  assert.equal(bFallback.rows[0].fechaPago, '19/12/2026');
+});
+
+test('normalizeCuentaCorrientePaymentMethodInput maps accents, MP, and casing to exact dropdown values', async () => {
+  const { normalizeCuentaCorrientePaymentMethodInput } = await import('./cuentaCorrienteHelpers');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('MP'), 'MERCADO PAGO');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('  dÉbito '), 'DEBITO');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('CRÉDITO'), 'CREDITO');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('transf.'), 'TRANSFERENCIA');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('efectivo'), 'EFECTIVO');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('cheque'), 'CHEQUE');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('MODO'), 'MODO');
+  assert.equal(normalizeCuentaCorrientePaymentMethodInput('OTRO RARO'), 'OTRO RARO');
+});
+
+test('planReconcileBaseGeneralFromHistorialCobros and planVoidCuentaCorrienteInvoice match structural comprobantes and detect wrong pay dates', async () => {
+  const {
+    planReconcileBaseGeneralFromHistorialCobros,
+    planVoidCuentaCorrienteInvoice,
+  } = await import('./cuentaCorrienteHelpers');
+
+  const rowWrongDate: SalesGeneralRow = {
+    ...makeRow('r-date', 'b-1', 'F A 0001-00000074', 0),
+    mercadoPago: 142800,
+    total: 142800,
+    paymentDateIso: '2026-09-10',
+    fechaPago: '10/9/2026',
+    mesAnioPago: '2026-09',
+  };
+  const rowToVoid = makeRow('r-void', 'b-1', 'F A 0001-00000088', 50000);
+
+  const batches: SalesBatchRecord[] = [
+    {
+      id: 'b-1',
+      source: 'empresas',
+      branch: 'MAIPU',
+      dateIso: '2026-09-10',
+      rows: [rowWrongDate, rowToVoid],
+      createdAt: '2026-09-10T10:00:00.000Z',
+      updatedAt: '2026-09-10T10:00:00.000Z',
+    },
+  ];
+
+  const hist: SalesHistorialCobroRecord[] = [
+    {
+      id: 'h-struct',
+      cuit: '-',
+      cliente: 'FUNEZ',
+      fechaFactura: '10/9/2026',
+      comprobante: 'FA Nº 00001 00000074',
+      origen: 'Empresa',
+      monto: 142800,
+      fechaPago: '18/9/2026',
+      fechaPagoIso: '2026-09-18',
+      medioPago: 'MP',
+      recordType: 'cobro',
+      settledAt: '2026-09-18T12:00:00.000Z',
+    },
+  ];
+
+  const recPlan = planReconcileBaseGeneralFromHistorialCobros({
+    batches,
+    historialCobros: hist,
+  });
+  assert.equal(recPlan.mismatchedInvoicesCount, 1);
+  assert.equal(recPlan.batchesToUpdate[0].rows[0].paymentDateIso, '2026-09-18');
+  assert.equal(recPlan.batchesToUpdate[0].rows[0].fechaPago, '18/9/2026');
+
+  const voidPlan = planVoidCuentaCorrienteInvoice({
+    ccRow: {
+      id: 'cc-void',
+      cuit: '-',
+      cliente: 'TEST',
+      fechaFactura: '10/9/2026',
+      fechaFacturaIso: '2026-09-10',
+      comprobante: 'FA 00001 00000088',
+      origen: 'Empresa',
+      montoDeuda: 50000,
+      createdAt: '2026-09-10T10:00:00.000Z',
+      updatedAt: '2026-09-10T10:00:00.000Z',
+    },
+    batches,
+    actorName: 'Admin',
+  });
+  assert.equal(voidPlan.removedBaseGeneralRows, 1);
+  assert.equal(voidPlan.batchesToUpdate[0].rows.length, 1);
+  assert.equal(voidPlan.batchesToUpdate[0].rows[0].id, 'r-date');
+});
+
+

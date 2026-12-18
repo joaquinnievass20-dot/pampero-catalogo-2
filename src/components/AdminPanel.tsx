@@ -967,7 +967,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       title: 'Finanzas & Costos',
       tabs: [
         { key: 'prices', label: 'Precios & Descuentos', icon: DollarSign },
-        { key: 'cost_categories', label: 'Categorías de Costo', icon: Scale },
+        { key: 'cost_categories', label: 'Caja Chica & Costos', icon: Scale },
       ],
     },
     {
@@ -1109,7 +1109,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
             title="Ocultar barra lateral"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -1250,6 +1250,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
           <InternalHeaderActions
             moduleLabel="Administración"
+            helpModule="admin"
+            helpSubTab={activeTab}
             onBackToHub={onClose}
             backLabel={st?.adminPanelBackBtnText || 'Volver al Menú'}
             rightSlot={
@@ -3019,10 +3021,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             />
           )}
 
-          {/* TAB: CATEGORÍAS DE COSTOS (FIJO / VARIABLE) */}
+          {/* TAB: CAJA CHICA & CATEGORÍAS DE COSTOS (FIJO / VARIABLE) */}
           {activeTab === 'cost_categories' && (
             <AdminCostCategoriesTab
               triggerSaveNotice={triggerSaveNotice}
+              branches={branches}
+              updatedBy={userSession?.name || userSession?.email || 'Administrador'}
             />
           )}
 

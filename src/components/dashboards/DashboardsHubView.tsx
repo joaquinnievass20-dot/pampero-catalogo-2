@@ -1014,7 +1014,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
             className="hidden md:flex p-1.5 rounded-xs hover:bg-white/10 opacity-75 hover:opacity-100 cursor-pointer transition-colors"
             title="Ocultar barra lateral"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -1144,6 +1144,8 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
 
           <InternalHeaderActions
             moduleLabel="Tableros"
+            helpModule="dashboards"
+            helpSubTab={activeSection}
             onBackToHub={onClose}
             backLabel={backBtnLabel}
             extraMenuItems={[

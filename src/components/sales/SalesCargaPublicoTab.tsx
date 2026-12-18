@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  BranchCashFloorConfig,
   CashWithdrawalStatus,
   DragonfishParserConfig,
+  PettyCashMovement,
   RegisteredUser,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
@@ -13,6 +15,7 @@ import {
 import {
   deletePettyCashMovement,
   deleteSalesCashWithdrawal,
+  savePettyCashMovement,
   saveSalesBatch,
   saveSalesBatchesBulk,
   saveSalesCashWithdrawal,
@@ -20,6 +23,14 @@ import {
   saveSalesCuentaCorrienteBulk,
   subscribeToFirestoreUsers,
 } from '../../services/firebase';
+import {
+  buildAutoFloorPettyCashMovement,
+  buildAutoWithdrawalRecord,
+  calculateAutoWithdrawalForClosing,
+  computeBranchPettyCashBalance,
+  DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
+  resolveBranchCashFloor,
+} from '../../utils/autoWithdrawalHelpers';
 import {
   DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
   DEFAULT_CLOSING_SUMMARY_TEMPLATE,
@@ -99,6 +110,8 @@ interface SalesCargaPublicoTabProps {
   parserConfig?: DragonfishParserConfig;
   appearanceConfig?: SalesModuleAppearanceConfig;
   cashWithdrawals?: SalesCashWithdrawalRecord[];
+  cashFloorConfig?: BranchCashFloorConfig;
+  pettyCashMovements?: PettyCashMovement[];
 }
 
 export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
@@ -110,6 +123,8 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   parserConfig = DEFAULT_DRAGONFISH_PARSER_CONFIG,
   appearanceConfig = DEFAULT_SALES_APPEARANCE_CONFIG,
   cashWithdrawals = [],
+  cashFloorConfig = DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
+  pettyCashMovements = [],
 }) => {
   const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
   const { collaborators, employees, activeOperator, staffAccounts: hookStaffAccounts, registeredUsers: hookRegisteredUsers } =
@@ -165,15 +180,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
 
-  // Retiros de Efectivo (Caja principal -> Tilde estilo Proveedores -> Entrega y Confirmación)
-  const [showWithdrawalForm, setShowWithdrawalForm] = useState<boolean>(false);
-  const [retDateIso, setRetDateIso] = useState<string>(getTodayIsoLocal());
-  const [retLocal, setRetLocal] = useState<string>('');
-  const [retAmount, setRetAmount] = useState<string>('');
-  const [retConcept, setRetConcept] = useState<string>('Retiro de caja principal');
+  // Retiros de Efectivo (Automáticos al cerrar caja según fondo fijo -> Tilde -> Entrega y Confirmación)
   const [retError, setRetError] = useState<string | null>(null);
   const [retNotice, setRetNotice] = useState<string | null>(null);
-  const [retSaving, setRetSaving] = useState<boolean>(false);
   const [retListBranchFilter, setRetListBranchFilter] = useState<string>('TODOS');
   const [retStatusFilter, setRetStatusFilter] = useState<'todos' | CashWithdrawalStatus>('todos');
   const [selectedRetIds, setSelectedRetIds] = useState<Record<string, boolean>>({});
@@ -339,11 +348,57 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         await saveSalesCuentaCorrienteBulk(parsed.newReceivables as SalesCuentaCorrienteRecord[]);
       }
 
-      const dayWithdrawals = cashWithdrawals.filter(
+      // Cálculo y generación AUTOMÁTICA del retiro según fondo fijo configurado por local
+      const branchFloor = resolveBranchCashFloor(cashFloorConfig, localNorm);
+      const currentPcBalance = computeBranchPettyCashBalance(pettyCashMovements, localNorm);
+      const autoCalc = calculateAutoWithdrawalForClosing({
+        branch: localNorm,
+        closingEfectivo: parsed.totals.ef,
+        currentPettyCashBalance: currentPcBalance,
+        floorAmount: branchFloor,
+        autoWithdrawalEnabled: cashFloorConfig.autoWithdrawalEnabled,
+      });
+
+      let generatedAutoWithdrawal: SalesCashWithdrawalRecord | null = null;
+      if (autoCalc.shouldCreateWithdrawal && autoCalc.autoWithdrawalAmount > 0) {
+        const autoRec = buildAutoWithdrawalRecord({
+          batchId,
+          branch: localNorm,
+          dateIso: mainDateIso,
+          amount: autoCalc.autoWithdrawalAmount,
+          actorName,
+          floorAmount: autoCalc.floorAmount,
+          closingEfectivo: parsed.totals.ef,
+        });
+        const autoRes = await saveSalesCashWithdrawal(autoRec);
+        if (autoRes.success) {
+          generatedAutoWithdrawal = autoRec;
+        }
+      }
+
+      if (Math.abs(autoCalc.pettyCashDelta) >= 0.01) {
+        const floorPcMovement = buildAutoFloorPettyCashMovement({
+          batchId,
+          branchDisplayName: displayLocal(localNorm),
+          dateIso: mainDateIso,
+          delta: autoCalc.pettyCashDelta,
+          actorName,
+          floorAmount: autoCalc.floorAmount,
+        });
+        if (floorPcMovement) {
+          await savePettyCashMovement(floorPcMovement);
+        }
+      }
+
+      const existingDayWithdrawals = cashWithdrawals.filter(
         (w) =>
           w.dateIso === mainDateIso &&
-          normalizeSalesLocal(w.local) === localNorm
+          normalizeSalesLocal(w.local) === localNorm &&
+          (!generatedAutoWithdrawal || w.id !== generatedAutoWithdrawal.id)
       );
+      const dayWithdrawals = generatedAutoWithdrawal
+        ? [generatedAutoWithdrawal, ...existingDayWithdrawals]
+        : existingDayWithdrawals;
       const dayWithdrawalsTotal = dayWithdrawals.reduce(
         (sum, w) => sum + (Number(w.amount) || 0),
         0
@@ -410,7 +465,18 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         msg += `\n\n${renderClosingSummaryTemplate(receivablesTemplate, summaryVars)}`;
       }
 
+      if (generatedAutoWithdrawal) {
+        msg += `\n\n💸 Retiro automático generado: ${formatARS(generatedAutoWithdrawal.amount)} (Fondo fijo en caja: ${formatARS(autoCalc.floorAmount)} · Queda pendiente para tildar entrega a Admin/Encargado).`;
+      } else if (autoCalc.enabled && parsed.totals.ef > 0 && autoCalc.floorAmount > 0) {
+        msg += `\n\n🏦 Caja Chica: ${autoCalc.explanation}`;
+      }
+
       setSummaryModal(msg);
+      if (generatedAutoWithdrawal) {
+        showRetToast(
+          `Retiro automático de ${formatARS(generatedAutoWithdrawal.amount)} generado en pendientes (${displayLocal(localNorm)}). Tildalo abajo cuando se lo entreguen al Admin o Encargado.`
+        );
+      }
       setRawPaste('');
       setUploadedMatrix(null);
       setUploadedFileName('');
@@ -514,6 +580,20 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     [previewDayWithdrawals]
   );
 
+  const previewAutoWithdrawal = useMemo(() => {
+    if (!previewResult) return null;
+    const targetLocal = normalizeSalesLocal(selectedLocal || defaultLocal);
+    const floorAmount = resolveBranchCashFloor(cashFloorConfig, targetLocal);
+    const currentBalance = computeBranchPettyCashBalance(pettyCashMovements, targetLocal);
+    return calculateAutoWithdrawalForClosing({
+      branch: targetLocal,
+      closingEfectivo: previewResult.totals.ef,
+      currentPettyCashBalance: currentBalance,
+      floorAmount,
+      autoWithdrawalEnabled: cashFloorConfig.autoWithdrawalEnabled,
+    });
+  }, [previewResult, selectedLocal, defaultLocal, cashFloorConfig, pettyCashMovements]);
+
   const approverOptions = useMemo(
     () => getWithdrawalApprovers(employees, registeredUsers),
     [employees, registeredUsers]
@@ -605,76 +685,6 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   const showRetToast = (msg: string) => {
     setRetNotice(msg);
     setTimeout(() => setRetNotice(null), 5000);
-  };
-
-  const handleOpenWithdrawalForm = () => {
-    setRetError(null);
-    setRetDateIso(fallbackDate || getTodayIsoLocal());
-    setRetLocal(selectedLocal || defaultLocal || 'CIUDAD');
-    setShowWithdrawalForm(true);
-  };
-
-  const handleSaveWithdrawal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setRetError(null);
-    const chosenLocal = normalizeSalesLocal(retLocal || selectedLocal || defaultLocal);
-    const amountNum = parseFloat(retAmount);
-    if (!chosenLocal) {
-      setRetError('Seleccioná el local donde se realiza el retiro.');
-      return;
-    }
-    if (!retDateIso) {
-      setRetError('Indicá la fecha del retiro.');
-      return;
-    }
-    if (isNaN(amountNum) || amountNum <= 0) {
-      setRetError('Ingresá un monto válido mayor a $0.');
-      return;
-    }
-
-    const auth = await ensureBranchOperatorSession(
-      userSession,
-      employees,
-      'Validá tu contraseña de colaborador para registrar este retiro de caja.'
-    );
-    if (!auth.ok) return;
-    const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
-
-    setRetSaving(true);
-    try {
-      const now = new Date();
-      const hora = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const retId = `ret-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-
-      const record: SalesCashWithdrawalRecord = {
-        id: retId,
-        dateIso: retDateIso,
-        fecha: toSalesDisplayDate(retDateIso),
-        hora,
-        local: chosenLocal,
-        amount: amountNum,
-        responsible: actorName,
-        concept: retConcept.trim() || 'Retiro de caja principal',
-        status: 'pendiente_entrega',
-        syncToPettyCash: false,
-        createdBy: actorName,
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-      };
-
-      const res = await saveSalesCashWithdrawal(record);
-      if (!res.success) {
-        setRetError(`No se pudo guardar el retiro: ${res.error || 'Error de conexión'}`);
-        return;
-      }
-
-      setRetAmount('');
-      setRetConcept('Retiro de caja principal');
-      setShowWithdrawalForm(false);
-      showRetToast(`Retiro de ${formatARS(amountNum)} guardado en pendientes de entrega. Tildalo abajo cuando se lo entreguen al Admin o Encargado.`);
-    } finally {
-      setRetSaving(false);
-    }
   };
 
   const handleToggleSelectRet = (id: string) => {
@@ -1130,15 +1140,39 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
             ))}
           </div>
 
+          {previewAutoWithdrawal && (
+            <div className="text-[11px] bg-emerald-50/70 border border-emerald-200 rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <span className="font-bold text-[#18231C] block">
+                  💸 Retiro automático estimado al enviar ({displayLocal(previewAutoWithdrawal.branchNormalized)}):{' '}
+                  <strong className="font-mono text-emerald-900 text-xs">
+                    {formatARS(previewAutoWithdrawal.autoWithdrawalAmount)}
+                  </strong>
+                </span>
+                <span className="text-[10px] text-[#4A453F] block">
+                  Fondo fijo en caja: <strong>{formatARS(previewAutoWithdrawal.floorAmount)}</strong> · Caja chica actual:{' '}
+                  <strong>{formatARS(previewAutoWithdrawal.currentPettyCashBalance)}</strong> · Efectivo del cierre:{' '}
+                  <strong>{formatARS(previewAutoWithdrawal.closingEfectivo)}</strong> · Saldo proyectado en caja:{' '}
+                  <strong>{formatARS(previewAutoWithdrawal.projectedPettyCashBalance)}</strong>
+                </span>
+              </div>
+              <span className="text-[10px] text-emerald-900 font-black uppercase">
+                {previewAutoWithdrawal.shouldCreateWithdrawal
+                  ? 'Se generará en pendientes de entrega'
+                  : 'Sin excedente a retirar'}
+              </span>
+            </div>
+          )}
+
           {previewDayWithdrawals.length > 0 && (
             <div className="text-[11px] bg-amber-50/70 border border-amber-200 rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-[#18231C]">
                 📝 Retiros en planilla hoy ({previewDayWithdrawals.length}):{' '}
-                <strong>{formatARS(previewWithdrawalsTotal)}</strong> · Se lo llevó:{' '}
+                <strong>{formatARS(previewWithdrawalsTotal)}</strong> · Responsable:{' '}
                 {Array.from(new Set(previewDayWithdrawals.map((w) => w.responsible))).join(', ')}
               </span>
               <span className="text-[10px] text-[#6F6860] font-bold uppercase">
-                Solo registro en planilla (no descuenta)
+                Tildá abajo para entregar a Admin/Encargado
               </span>
             </div>
           )}
@@ -1188,10 +1222,10 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           <div>
             <h4 className="font-bold text-xs sm:text-sm uppercase tracking-wider text-[#18231C] flex items-center gap-2">
               <Banknote className="w-4 h-4 text-[#B9522F]" />
-              <span>Retiros de Caja Principal y Entregas a Administración</span>
+              <span>Retiros Automáticos de Caja y Entregas a Administración</span>
             </h4>
             <p className="text-[11px] text-[#6F6860] mt-0.5">
-              Cargá el efectivo que sacás de la caja principal; después tildá los retiros que entregás juntos al Administrador o Encargado para enviarle notificación y que confirme la recepción.
+              Los retiros se generan solos al cerrar caja según el efectivo fijo que debe quedar en cada local. Tildá abajo los retiros que entregás y elegí a qué Administrador o Encargado se los das para confirmar la recepción.
             </p>
           </div>
 
@@ -1219,16 +1253,33 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                 <span>Exportar Planilla</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={handleOpenWithdrawalForm}
-              className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Registrar Retiro de Caja</span>
-            </button>
           </div>
+        </div>
+
+        {/* Resumen de Fondo Fijo configurado por local (Panel de Control -> Caja Chica) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-3 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-black uppercase text-[10px] tracking-wider text-[#6F6860]">
+              Fondo fijo en caja por local:
+            </span>
+            {localOptions.map((loc) => {
+              const floor = resolveBranchCashFloor(cashFloorConfig, loc);
+              return (
+                <span
+                  key={loc}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-[#DCD4C9] rounded-xs text-[#18231C] font-semibold tabular-nums"
+                >
+                  <span>{displayLocal(loc)}:</span>
+                  <strong className="font-mono">{formatARS(floor)}</strong>
+                </span>
+              );
+            })}
+          </div>
+          <span className="text-[10px] font-bold text-[#6F6860]">
+            {cashFloorConfig.autoWithdrawalEnabled
+              ? 'Cálculo automático activo al enviar cierre'
+              : 'Retiro automático pausado en Panel de Control'}
+          </span>
         </div>
 
         {/* Filtros de estado estilo Pedidos a Proveedor */}
@@ -1261,6 +1312,22 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           </div>
         </div>
 
+        {retError && (
+          <div className="p-2.5 bg-red-50 border border-red-300 text-red-900 rounded-xs text-xs font-bold flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              {retError}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRetError(null)}
+              className="text-red-800 hover:text-black cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {retNotice && (
           <div className="p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-950 rounded-xs text-xs font-semibold flex items-center justify-between gap-2">
             <span className="flex items-center gap-2">
@@ -1277,135 +1344,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           </div>
         )}
 
-        {/* Formulario inline simplificado (sin firma) */}
-        {showWithdrawalForm && (
-          <form
-            onSubmit={handleSaveWithdrawal}
-            className="p-4 bg-[#FAF8F5] border-2 border-[#18231C] rounded-xs space-y-3.5 animate-fadeIn"
-          >
-            <div className="flex items-center justify-between border-b border-[#DCD4C9] pb-2">
-              <span className="text-xs font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
-                <Banknote className="w-4 h-4 text-[#B9522F]" />
-                Nuevo Retiro de Caja Principal
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowWithdrawalForm(false)}
-                className="text-[#6F6860] hover:text-[#18231C] cursor-pointer p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            {retError && (
-              <div className="p-2.5 bg-red-50 border border-red-300 text-red-900 rounded-xs text-xs font-bold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-                <span>{retError}</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div>
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Fecha del Retiro *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={retDateIso}
-                  onChange={(e) => setRetDateIso(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-mono outline-none focus:border-[#18231C]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Local *
-                </label>
-                <select
-                  value={retLocal}
-                  onChange={(e) => setRetLocal(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-bold text-[#18231C] outline-none cursor-pointer"
-                >
-                  <option value="">Seleccionar local...</option>
-                  {localOptions.map((loc) => (
-                    <option key={loc} value={loc}>
-                      {displayLocal(loc)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Monto Retirado (ARS) *
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3 top-2 font-bold text-[#6F6860]">$</span>
-                  <input
-                    type="number"
-                    min={1}
-                    step="0.01"
-                    required
-                    value={retAmount}
-                    onChange={(e) => setRetAmount(e.target.value)}
-                    placeholder="0"
-                    className="w-full pl-7 pr-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-black font-mono tabular-nums text-[#18231C] outline-none focus:border-[#18231C]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              <label className="block text-[10px] font-black uppercase text-[#6F6860]">
-                Motivo / Observación *
-              </label>
-              <input
-                type="text"
-                required
-                value={retConcept}
-                onChange={(e) => setRetConcept(e.target.value)}
-                placeholder="Ej: Efectivo separado para entregar a administración, Rendición diaria..."
-                className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
-              />
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {[
-                  'Retiro de caja principal',
-                  'Rendición diaria',
-                  'Efectivo para gerencia',
-                  'Depósito Bancario',
-                ].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setRetConcept(preset)}
-                    className="px-2 py-1 text-[10px] font-bold bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer"
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#DCD4C9]">
-              <button
-                type="button"
-                onClick={() => setShowWithdrawalForm(false)}
-                className="px-4 py-2 text-xs font-bold text-[#6F6860] border border-[#DCD4C9] bg-white rounded-xs cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={retSaving}
-                className="px-5 py-2 text-xs font-black uppercase bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] rounded-xs cursor-pointer"
-              >
-                {retSaving ? 'Guardando...' : 'Guardar en Pendientes'}
-              </button>
-            </div>
-          </form>
-        )}
 
         {/* Barra de acción agrupada estilo Pedidos a Proveedor (aparece al tildar retiros pendientes) */}
         {selectedPendingWithdrawals.length > 0 && (
@@ -1577,7 +1516,7 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
               {filteredWithdrawals.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-[#6F6860]">
-                    No hay retiros de caja registrados en este filtro. Usá &ldquo;Registrar Retiro de Caja&rdquo; para cargar uno.
+                    No hay retiros de caja registrados en este filtro. Se generan automáticamente al enviar el cierre diario según el fondo fijo configurado por local.
                   </td>
                 </tr>
               ) : (

@@ -175,7 +175,14 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const latestNoVentasImport = useMemo(() => findLatestNoVentasImportBatch(noVentas), [noVentas]);
   const latestGeneralImport = useMemo(() => findLatestHistoricalSalesBatches(batches), [batches]);
 
-  const { duplicateCompositeKeys, duplicateBatchIds, duplicateRowCount } = useMemo(
+  const {
+    duplicateCompositeKeys,
+    duplicateBatchIds,
+    duplicateRowIds,
+    extraCopyRowIds,
+    duplicateRowCount,
+    duplicateCopyRowCount,
+  } = useMemo(
     () => findDuplicateInvoiceBatchIds(batches, ignoreCreditNotesInDuplicateCheck),
     [batches, ignoreCreditNotesInDuplicateCheck]
   );
@@ -256,9 +263,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const baseGeneralPreColumnFilter = useMemo(() => {
     const q = search.toLowerCase().trim();
     return allRows.filter((r) => {
-      const comp = String(r.factura || '').trim().toUpperCase();
-      const rowKey = `${normalizeSalesLocal(r.local)}|${String(r.dateIso || r.fecha || '').trim()}|${comp}`;
-      if (showDuplicatesOnly && !duplicateCompositeKeys.has(rowKey)) {
+      if (showDuplicatesOnly && !duplicateRowIds.has(r.id)) {
         return false;
       }
       if (branchFilter !== 'TODOS' && normalizeSalesLocal(r.local) !== branchFilter) return false;
@@ -276,7 +281,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       }
       return true;
     });
-  }, [allRows, search, branchFilter, typeFilter, showDuplicatesOnly, duplicateCompositeKeys]);
+  }, [allRows, search, branchFilter, typeFilter, showDuplicatesOnly, duplicateRowIds]);
 
   const filteredBaseGeneral = useMemo(
     () =>
@@ -479,15 +484,21 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       setDuplicateAlert(null);
       return;
     }
-    if (duplicateCompositeKeys.size > 0) {
+    if (duplicateRowIds.size > 0) {
       setShowDuplicatesOnly(true);
       setDuplicateAlert(
-        `⚠️ ATENCIÓN: Se detectaron ${duplicateRowCount} renglones en ${duplicateCompositeKeys.size} comprobantes duplicados en el mismo local y fecha (resaltados en ROJO${ignoreCreditNotesInDuplicateCheck ? ', ignorando Notas de Crédito NC y Devoluciones' : ''}). Podés tildar las filas repetidas y borrarlas o tocar "Ver Todos" para salir.`
+        `⚠️ ATENCIÓN: Se detectaron ${duplicateCopyRowCount} renglones repetidos (${duplicateRowCount} en total con sus originales) en ${duplicateCompositeKeys.size} comprobantes cargados más de una vez${ignoreCreditNotesInDuplicateCheck ? ' (ignorando Notas de Crédito y Devoluciones)' : ''}. Las copias repetidas están resaltadas en ROJO y las originales en amarillo suave.`
       );
     } else {
       setShowDuplicatesOnly(false);
-      setDuplicateAlert('✅ TODO LIMPIO. No hay cierres duplicados en la base.');
+      setDuplicateAlert('✅ TODO LIMPIO. No hay cierres ni facturas cargadas 2 veces en la base.');
     }
+  };
+
+  const handleSelectExtraDuplicateCopies = () => {
+    if (extraCopyRowIds.size === 0) return;
+    setSelectedIds(new Set(extraCopyRowIds));
+    setConfirmBulkSelectedDelete(false);
   };
 
   // Importar Base_General o Base_No_Ventas histórica desde Excel (abre Vista Previa antes de guardar)
@@ -1148,17 +1159,46 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       </EditableZone>
 
       {duplicateAlert && (
-        <div className="p-3 bg-red-50 border border-red-300 text-red-900 rounded-xs text-xs font-bold flex items-center justify-between gap-3">
+        <div
+          className={`p-3 rounded-xs text-xs font-bold flex flex-wrap items-center justify-between gap-3 border ${
+            extraCopyRowIds.size > 0
+              ? 'bg-red-50 border-red-300 text-red-900'
+              : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+          }`}
+        >
           <span>{duplicateAlert}</span>
-          {duplicateBatchIds.size > 0 && (
-            <button
-              type="button"
-              onClick={() => setDuplicateAlert(null)}
-              className="underline text-[11px] shrink-0 cursor-pointer"
-            >
-              Cerrar aviso
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {isAdmin && extraCopyRowIds.size > 0 && (
+              <button
+                type="button"
+                onClick={handleSelectExtraDuplicateCopies}
+                className="px-2.5 py-1 bg-red-700 hover:bg-red-800 text-white text-[10px] font-black uppercase rounded-xs cursor-pointer"
+              >
+                Seleccionar solo copias repetidas ({extraCopyRowIds.size})
+              </button>
+            )}
+            {showDuplicatesOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDuplicatesOnly(false);
+                  setDuplicateAlert(null);
+                }}
+                className="px-2.5 py-1 bg-white border border-red-300 text-red-900 text-[10px] font-bold uppercase rounded-xs hover:bg-red-100 cursor-pointer"
+              >
+                Ver Todos
+              </button>
+            )}
+            {duplicateBatchIds.size === 0 && (
+              <button
+                type="button"
+                onClick={() => setDuplicateAlert(null)}
+                className="underline text-[11px] shrink-0 cursor-pointer"
+              >
+                Cerrar aviso
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1367,9 +1407,8 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                 </thead>
                 <tbody className="divide-y divide-[#ECE5DC] whitespace-nowrap">
                   {visibleRows.map((r) => {
-                    const comp = String(r.factura || '').trim().toUpperCase();
-                    const rowKey = `${normalizeSalesLocal(r.local)}|${String(r.dateIso || r.fecha || '').trim()}|${comp}`;
-                    const isDup = duplicateCompositeKeys.has(rowKey);
+                    const isExtraDupCopy = extraCopyRowIds.has(r.id);
+                    const isOrigDup = !isExtraDupCopy && duplicateRowIds.has(r.id);
                     const isSelected = selectedIds.has(r.id);
                     return (
                       <tr
@@ -1377,9 +1416,11 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                         className={
                           isSelected
                             ? 'bg-amber-100/80'
-                            : isDup
+                            : isExtraDupCopy
                               ? 'bg-red-100 hover:bg-red-200/80'
-                              : 'hover:bg-amber-50/40'
+                              : isOrigDup
+                                ? 'bg-amber-50/70 hover:bg-amber-100/60'
+                                : 'hover:bg-amber-50/40'
                         }
                       >
                         {isAdmin && (

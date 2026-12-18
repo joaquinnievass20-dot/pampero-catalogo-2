@@ -196,6 +196,12 @@ export async function savePriceListItem(
       JSON.stringify(payload, (_k, v) => (v === undefined ? null : v))
     );
     await setDoc(doc(firestoreDb, 'price_list_items', docId), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'Precios & Cotizador',
+      action: item.id ? 'Editar Artículo de Precio' : 'Crear Artículo de Precio',
+      details: `${payload.code || docId} · ${payload.name || 'Artículo'} (${payload.sector}) — Público: $${Math.round(Number(payload.publico || payload.lista || payload.costo || 0)).toLocaleString('es-AR')}.`,
+      targetId: docId,
+    }).catch(() => {});
     return { success: true, id: docId };
   } catch (err: any) {
     console.warn('[FIREBASE PRECIOS] Error guardando artículo:', err?.message || err);
@@ -284,6 +290,12 @@ export async function deletePriceListItem(
 
   try {
     await deleteDoc(doc(firestoreDb, 'price_list_items', id));
+    recordAuditLog({
+      module: 'Precios & Cotizador',
+      action: 'Eliminar Artículo de Precio',
+      details: `Artículo eliminado de lista de precios (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -369,6 +381,12 @@ export async function savePriceSupplier(
       JSON.stringify(payload, (_k, v) => (v === undefined ? null : v))
     );
     await setDoc(doc(firestoreDb, 'price_suppliers', docId), cleaned, { merge: true });
+    recordAuditLog({
+      module: 'Precios & Cotizador',
+      action: supplier.id ? 'Editar Proveedor' : 'Crear Proveedor',
+      details: `Proveedor "${payload.name}" guardado.`,
+      targetId: docId,
+    }).catch(() => {});
     return { success: true, id: docId };
   } catch (err: any) {
     return { success: false, id: docId, error: err?.message || String(err) };
@@ -393,6 +411,12 @@ export async function deletePriceSupplier(
 
   try {
     await deleteDoc(doc(firestoreDb, 'price_suppliers', id));
+    recordAuditLog({
+      module: 'Precios & Cotizador',
+      action: 'Eliminar Proveedor',
+      details: `Proveedor de precios eliminado (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -514,6 +538,12 @@ export async function deletePriceQuote(
 
   try {
     await deleteDoc(doc(firestoreDb, 'price_quotes', id));
+    recordAuditLog({
+      module: 'Cotizador Empresarial',
+      action: 'Eliminar Presupuesto',
+      details: `Presupuesto eliminado (ID: ${id}).`,
+      targetId: id,
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };
@@ -628,6 +658,11 @@ export async function savePricingModuleConfig(
     await setDoc(doc(firestoreDb, 'store_config', 'pricing_module_config'), cleaned, {
       merge: true,
     });
+    recordAuditLog({
+      module: 'Precios & Cotizador',
+      action: 'Configuración de Precios',
+      details: 'Se actualizó la configuración de sectores, columnas o apariencia del módulo Precios.',
+    }).catch(() => {});
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };

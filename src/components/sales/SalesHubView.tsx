@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  BranchCashFloorConfig,
   BranchLocation,
   CRMExpense,
   DragonfishParserConfig,
+  PettyCashMovement,
   PriceListItem,
   PricingModuleConfig,
   Product,
@@ -18,8 +20,10 @@ import {
   UserSession,
 } from '../../types';
 import {
+  subscribeToBranchCashFloorConfig,
   subscribeToCRMExpenses,
   subscribeToFirestoreBranches,
+  subscribeToPettyCashMovements,
   subscribeToSalesAppearanceConfig,
   subscribeToSalesBatches,
   subscribeToSalesCashWithdrawals,
@@ -29,6 +33,10 @@ import {
   subscribeToSalesNoVentas,
   subscribeToSalesParserConfig,
 } from '../../services/firebase';
+import {
+  DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
+  normalizeBranchCashFloorConfig,
+} from '../../utils/autoWithdrawalHelpers';
 import {
   subscribeToPriceListItems,
   subscribeToPricingModuleConfig,
@@ -97,13 +105,14 @@ interface SalesHubViewProps {
   theme?: ThemeConfig;
   branches?: BranchLocation[];
   products?: Product[];
+  initialTab?: SalesTabKey;
   onClose: () => void;
   onOpenDashboards?: (section?: DashboardHubSectionKey) => void;
   onOpenCosts?: () => void;
   onOpenSalesAdmin?: () => void;
 }
 
-type SalesTabKey =
+export type SalesTabKey =
   | 'carga_publico'
   | 'carga_empresas'
   | 'carga_no_venta'
@@ -118,6 +127,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   theme,
   branches = [],
   products = [],
+  initialTab,
   onClose,
   onOpenDashboards,
   onOpenCosts,
@@ -132,6 +142,11 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
 
   const [activeTab, setActiveTab] = useState<SalesTabKey>(() => {
     const initialAllowed = new Set(getSalesAllowedTabs(userSession));
+    if (initialTab) {
+      const permKey: SalesTabPermissionKey =
+        initialTab === 'base_general' || initialTab === 'base_no_ventas' ? 'bases' : initialTab;
+      if (initialAllowed.has(permKey)) return initialTab;
+    }
     if (initialAllowed.has('carga_publico')) return 'carga_publico';
     if (initialAllowed.has('carga_empresas')) return 'carga_empresas';
     if (initialAllowed.has('carga_no_venta')) return 'carga_no_venta';
@@ -141,6 +156,15 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     if (initialAllowed.has('liq_colaborador')) return 'liq_colaborador';
     return 'base_general';
   });
+
+  useEffect(() => {
+    if (!initialTab) return;
+    const permKey: SalesTabPermissionKey =
+      initialTab === 'base_general' || initialTab === 'base_no_ventas' ? 'bases' : initialTab;
+    if (allowedSet.has(permKey)) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, allowedSet]);
 
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
@@ -165,6 +189,10 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   const [appearanceConfig, setAppearanceConfig] = useState<SalesModuleAppearanceConfig>(
     DEFAULT_SALES_APPEARANCE_CONFIG
   );
+  const [cashFloorConfig, setCashFloorConfig] = useState<BranchCashFloorConfig>(
+    DEFAULT_BRANCH_CASH_FLOOR_CONFIG
+  );
+  const [pettyCashMovements, setPettyCashMovements] = useState<PettyCashMovement[]>([]);
 
   useEffect(() => {
     const unsubBatches = subscribeToSalesBatches(setBatches);
@@ -207,6 +235,10 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     const unsubBranches = subscribeToFirestoreBranches((list) => {
       if (Array.isArray(list) && list.length > 0) setLiveBranches(list);
     });
+    const unsubCashFloor = subscribeToBranchCashFloorConfig((cfg) => {
+      if (cfg) setCashFloorConfig(normalizeBranchCashFloorConfig(cfg));
+    });
+    const unsubPettyCash = subscribeToPettyCashMovements(setPettyCashMovements);
 
     return () => {
       unsubBatches();
@@ -221,6 +253,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
       unsubParser();
       unsubAppearance();
       unsubBranches();
+      unsubCashFloor();
+      unsubPettyCash();
     };
   }, []);
 
@@ -463,7 +497,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
             className="hidden md:flex p-1.5 rounded-xs hover:bg-white/10 opacity-75 hover:opacity-100 cursor-pointer transition-colors"
             title="Ocultar barra lateral"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -632,6 +666,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
 
           <InternalHeaderActions
             moduleLabel="Ventas"
+            helpModule="sales"
+            helpSubTab={activeTab}
             onBackToHub={onClose}
             backLabel={st?.salesBackBtnText || 'Volver al Hub'}
             onOpenDashboards={
@@ -695,6 +731,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 parserConfig={parserConfig}
                 appearanceConfig={appearanceConfig}
                 cashWithdrawals={cashWithdrawals}
+                cashFloorConfig={cashFloorConfig}
+                pettyCashMovements={pettyCashMovements}
               />
             )}
 

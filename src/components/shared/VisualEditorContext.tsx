@@ -904,6 +904,7 @@ export const QuickTaskSidebarButton: React.FC<{
     return (
       <button
         type="button"
+        data-help-anchor="sidebar-quick-task"
         onClick={() => openQuickTask(moduleLabel)}
         title={`Crear nueva tarea rápida sin salir de ${moduleLabel}`}
         aria-label="Nueva tarea rápida"
@@ -919,6 +920,7 @@ export const QuickTaskSidebarButton: React.FC<{
     return (
       <button
         type="button"
+        data-help-anchor="sidebar-quick-task"
         onClick={() => openQuickTask(moduleLabel)}
         title={`Crear nueva tarea rápida sin salir de ${moduleLabel}`}
         aria-label="Nueva tarea rápida"
@@ -934,6 +936,7 @@ export const QuickTaskSidebarButton: React.FC<{
   return (
     <button
       type="button"
+      data-help-anchor="sidebar-quick-task"
       onClick={() => openQuickTask(moduleLabel)}
       title={`Cargar una tarea rápida en Gestión sin salir de ${moduleLabel}`}
       className={`w-full py-2 px-3 rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-xs hover:brightness-95 transition-all cursor-pointer border border-black/15 ${className}`}

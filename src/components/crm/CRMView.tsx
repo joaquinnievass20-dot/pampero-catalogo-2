@@ -2012,7 +2012,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
             className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
             title="Ocultar barra lateral"
           >
-            <PanelLeftClose className="w-4 h-4" />
+            <X className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -2248,6 +2248,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
             <InternalHeaderActions
               moduleLabel="Gestión"
+              helpModule="crm"
+              helpSubTab={activeTab}
               onBackToHub={onClose}
               backLabel={st?.crmBackBtnText || 'Volver al Hub'}
               onOpenChat={onOpenChat ? () => onOpenChat() : undefined}

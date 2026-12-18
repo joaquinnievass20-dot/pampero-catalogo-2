@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CRMExpense,
   SalesBatchRecord,
   SalesCuentaCorrienteRecord,
   SalesGeneralRow,
-  SalesHistorialCobroRecord,
   SalesLiqColaboradorAdvance,
   SalesLiqColaboradorPayment,
   SalesLiqColaboradorProfile,
@@ -20,10 +19,10 @@ import {
 } from '../../services/firebase';
 import {
   DEFAULT_LIQ_COLABORADOR_PROFILE,
-  formatSalesMesAnioPago,
   normalizeSalesLocal,
   toSalesDisplayDate,
 } from '../../utils/salesHelpers';
+import { planSettleCuentaCorrientePayments } from '../../utils/cuentaCorrienteHelpers';
 import {
   ensureBranchOperatorSession,
   resolveActorDisplayName,
@@ -253,6 +252,9 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
   useEffect(() => {
     fetchOfficialUsd();
   }, []);
+
+  const batchesRef = useRef<SalesBatchRecord[]>(batches);
+  batchesRef.current = batches;
 
   // UI controls
   const [showConfigPanel, setShowConfigPanel] = useState(false);
@@ -813,65 +815,35 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
     // 1. Sincronización automática con Cuenta Corriente -> Historial de Cobros + Base_General
     if (settleCtaCteOnPay && ctaCteRows.length > 0) {
       const payIso = newPayment.paidAtIso;
-      const payDisplay = toSalesDisplayDate(payIso);
-      const mesAnioPago = formatSalesMesAnioPago(payIso);
-      const histItems: SalesHistorialCobroRecord[] = [];
-      const modifiedBatchesMap = new Map<string, SalesBatchRecord>();
+      const liqObs = `Descontado en Liq_Colaborador (${newPayment.periodLabel}) · ${payMedio.trim()}`;
+      const toSettleRows: SalesCuentaCorrienteRecord[] = ctaCteRows.map((cc) => ({
+        ...cc,
+        fechaPagoIso: payIso,
+        medioPago: 'EFECTIVO',
+        observaciones: [cc.observaciones?.trim(), liqObs].filter(Boolean).join(' · '),
+      }));
 
-      for (const cc of ctaCteRows) {
-        histItems.push({
-          id: `HC-LIQ-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          cuit: cc.cuit || '',
-          cliente: cc.cliente,
-          fechaFactura: cc.fechaFactura,
-          fechaFacturaIso: cc.fechaFacturaIso,
-          comprobante: cc.comprobante,
-          origen: cc.origen || 'Salón',
-          monto: cc.montoDeuda,
-          fechaPago: payDisplay,
-          fechaPagoIso: payIso,
-          medioPago: 'Descuento Liq_Colaborador',
-          observaciones: `Descontado en Liq_Colaborador (${newPayment.periodLabel}) · ${payMedio.trim()}`,
-          settledBy: actorName,
-          settledAt: new Date().toISOString(),
-        });
+      const settlePlan = planSettleCuentaCorrientePayments({
+        toSettle: toSettleRows,
+        batches: batchesRef.current,
+        actorName,
+      });
 
-        // Actualizar mesAnioPago / paymentDateIso en Base_General si coincide el comprobante
-        batches.forEach((b) => {
-          const baseBatch = modifiedBatchesMap.get(b.id) || b;
-          let changed = false;
-          const updatedRows = (baseBatch.rows || []).map((r) => {
-            if (
-              r.comprobante &&
-              cc.comprobante &&
-              normalizeMatchText(r.comprobante) === normalizeMatchText(cc.comprobante)
-            ) {
-              changed = true;
-              return {
-                ...r,
-                paymentDateIso: payIso,
-                fechaPago: payDisplay,
-                mesAnioPago,
-              };
-            }
-            return r;
-          });
-          if (changed) {
-            modifiedBatchesMap.set(b.id, { ...baseBatch, rows: updatedRows });
-          }
-        });
+      if (settlePlan.batchesToUpdate.length > 0) {
+        await saveSalesBatchesBulk(settlePlan.batchesToUpdate);
       }
-
-      if (histItems.length > 0) {
-        await saveSalesHistorialCobrosBulk(histItems);
+      if (settlePlan.settledHistory.length > 0) {
+        await saveSalesHistorialCobrosBulk(settlePlan.settledHistory);
       }
-      for (const cc of ctaCteRows) {
-        await deleteSalesCuentaCorriente(cc.id);
+      for (const ccId of settlePlan.settledCCIds) {
+        await deleteSalesCuentaCorriente(ccId);
       }
-      if (modifiedBatchesMap.size > 0) {
-        await saveSalesBatchesBulk(Array.from(modifiedBatchesMap.values()));
-      }
-      syncNotes.push(`${ctaCteRows.length} fact. de Cta. Cte. liquidadas`);
+      syncNotes.push(
+        `${settlePlan.settledCCIds.length} fact. de Cta. Cte. liquidadas` +
+          (settlePlan.matchedBaseRowsCount > 0
+            ? ` (${settlePlan.matchedBaseRowsCount} filas en Base_General)`
+            : '')
+      );
     }
 
     // 2. Sincronización automática con Costos y Finanzas (egreso de comisiones/rentabilidad)

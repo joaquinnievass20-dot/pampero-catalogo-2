@@ -12,19 +12,26 @@ import {
   CheckCircle2,
   RotateCcw
 } from 'lucide-react';
-import { CostCategoryConfig, ExpenseType } from '../../types';
+import { BranchLocation, CostCategoryConfig, ExpenseType } from '../../types';
 import { 
   DEFAULT_COST_CATEGORIES, 
   fetchCostCategories, 
   saveCostCategories, 
   subscribeToCostCategories 
 } from '../../services/firebase';
+import { BranchCashFloorConfigCard } from './BranchCashFloorConfigCard';
 
 interface AdminCostCategoriesTabProps {
   triggerSaveNotice?: () => void;
+  branches?: BranchLocation[];
+  updatedBy?: string;
 }
 
-export const AdminCostCategoriesTab: React.FC<AdminCostCategoriesTabProps> = ({ triggerSaveNotice }) => {
+export const AdminCostCategoriesTab: React.FC<AdminCostCategoriesTabProps> = ({
+  triggerSaveNotice,
+  branches = [],
+  updatedBy,
+}) => {
   const [categories, setCategories] = useState<CostCategoryConfig[]>(DEFAULT_COST_CATEGORIES);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -148,6 +155,13 @@ export const AdminCostCategoriesTab: React.FC<AdminCostCategoriesTabProps> = ({ 
 
   return (
     <div className="p-4 sm:p-6 space-y-6 animate-fadeIn">
+      {/* Configuración de Caja Chica: Fondo Fijo por Sucursal para Retiro Automático */}
+      <BranchCashFloorConfigCard
+        branches={branches}
+        updatedBy={updatedBy}
+        triggerSaveNotice={triggerSaveNotice}
+      />
+
       {/* Header */}
       <div className="bg-white p-5 rounded-xs border border-[#DCD4C9] shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">

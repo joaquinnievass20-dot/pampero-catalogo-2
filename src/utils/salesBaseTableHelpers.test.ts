@@ -546,3 +546,230 @@ test('Dragonfish Ciudad screenshot exact layout (VERONICA RAINA / AGUSTIN ABATTE
   );
 });
 
+test('findDuplicateInvoiceBatchIds eliminates false positives on chunked imports, skipped return rows, sorted items, promo $0 lines, and Salon vs Empresa', async () => {
+  const { findDuplicateInvoiceBatchIds } = await import('./salesHelpers');
+
+  const mkRow = (overrides: Record<string, any>) => ({
+    id: overrides.id || 'r-' + Math.random().toString(36).slice(2, 7),
+    batchId: overrides.batchId || 'b1',
+    dateIso: overrides.dateIso || '2026-12-15',
+    fecha: overrides.fecha || '15/12/2026',
+    local: overrides.local || 'CIUDAD',
+    vendedor: overrides.vendedor || 'Romina Geminian',
+    factura: overrides.factura || 'FCV B 0001-00003538',
+    tipoCliente: (overrides.tipoCliente || 'Salón') as 'Salón' | 'Empresa',
+    cliente: overrides.cliente || 'VERONICA RAINA',
+    codigo: overrides.codigo || '22121304M',
+    detalle: overrides.detalle || 'ALPARGATA GOMA EVA',
+    cantidad: overrides.cantidad ?? 1,
+    precioUnitario: overrides.precioUnitario ?? 30000,
+    efectivo: overrides.efectivo ?? 0,
+    debito: overrides.debito ?? 0,
+    credito: overrides.credito ?? 0,
+    mercadoPago: overrides.mercadoPago ?? 0,
+    modo: overrides.modo ?? 0,
+    cuentaCorriente: overrides.cuentaCorriente ?? 0,
+    cheque: overrides.cheque ?? 0,
+    tipoEmpresa: '' as const,
+    fechaPago: overrides.fechaPago || '15/12/2026',
+    mesAnioPago: '2026-12',
+    mesAnio: 'diciembre 2026',
+    dia: '2-Martes',
+    total: overrides.total ?? 0,
+    hora: overrides.hora ?? '12:01:35',
+    horaGraf: '12:00',
+  });
+
+  // 1. Multi-item invoice split across historical import sibling chunks (c0 & c1)
+  // Even if c1 arrives BEFORE c0 in Firestore array order!
+  const chunkedHistorical = [
+    {
+      id: 'hist-1700000000000-c1',
+      source: 'historico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T20:00:00Z',
+      updatedAt: '2026-12-15T20:00:00Z',
+      rows: [
+        mkRow({
+          id: 'h-r2',
+          batchId: 'hist-1700000000000-c1',
+          factura: 'FEN B 0009-00004241',
+          codigo: '812543001',
+          detalle: 'CAPRI ERNESTINA',
+          precioUnitario: 50000,
+          credito: 0,
+          total: 0,
+        }),
+      ],
+    },
+    {
+      id: 'hist-1700000000000-c0',
+      source: 'historico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T20:00:00Z',
+      updatedAt: '2026-12-15T20:00:00Z',
+      rows: [
+        mkRow({
+          id: 'h-r1',
+          batchId: 'hist-1700000000000-c0',
+          factura: 'FEN B 0009-00004241',
+          codigo: '111138002',
+          detalle: 'CHOMBA MICROPIQUE',
+          precioUnitario: 35000,
+          credito: 85000,
+          total: 85000,
+        }),
+      ],
+    },
+  ];
+  assert.equal(findDuplicateInvoiceBatchIds(chunkedHistorical, true).duplicateRowCount, 0);
+
+  // 2. Single invoice with a skipped negative return item between 2 positive items
+  const withInterleavedReturn = [
+    {
+      id: 'pub-1',
+      source: 'publico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T20:00:00Z',
+      updatedAt: '2026-12-15T20:00:00Z',
+      rows: [
+        mkRow({ id: 'ret-1', codigo: 'SKU-A', detalle: 'CAMISA', cantidad: 1, precioUnitario: 40000, efectivo: 40000, total: 40000 }),
+        mkRow({ id: 'ret-2', codigo: 'SKU-OLD', detalle: 'CAMBIO', cantidad: -1, precioUnitario: 0, efectivo: 0, total: 0 }),
+        mkRow({ id: 'ret-3', codigo: 'SKU-B', detalle: 'PANTALON', cantidad: 1, precioUnitario: 40000, efectivo: 0, total: 0 }),
+      ],
+    },
+  ];
+  assert.equal(findDuplicateInvoiceBatchIds(withInterleavedReturn, true).duplicateRowCount, 0);
+
+  // 3. Sorted/interleaved multi-item invoice (different items separated by another invoice) + Promo 2x1 ($30k + $0) + Salon vs Empresa
+  const sortedAndPromo = [
+    {
+      id: 'hist-2000-c0',
+      source: 'historico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T20:00:00Z',
+      updatedAt: '2026-12-15T20:00:00Z',
+      rows: [
+        mkRow({ id: 'p1', factura: 'FCV B 0001-00003538', codigo: '22121304M', precioUnitario: 30000, mercadoPago: 30000, total: 30000 }),
+        mkRow({ id: 'p2', factura: 'FCV B 0001-00003538', codigo: '22121304M', precioUnitario: 0, mercadoPago: 0, total: 0 }),
+        mkRow({ id: 's1', factura: 'FCV B 0001-00000003', tipoCliente: 'Salón', codigo: 'SKU-1', precioUnitario: 20000, efectivo: 50000, total: 50000 }),
+        mkRow({ id: 'other', factura: 'FCV B 0001-00009999', tipoCliente: 'Salón', codigo: 'SKU-X', precioUnitario: 10000, efectivo: 10000, total: 10000 }),
+        mkRow({ id: 's2', factura: 'FCV B 0001-00000003', tipoCliente: 'Salón', codigo: 'SKU-2', detalle: 'OTRO ARTICULO', precioUnitario: 30000, efectivo: 0, total: 0 }),
+        mkRow({ id: 'emp1', factura: 'FCV B 0001-00000003', tipoCliente: 'Empresa', codigo: 'SKU-1', precioUnitario: 20000, mercadoPago: 20000, total: 20000 }),
+      ],
+    },
+  ];
+  assert.equal(findDuplicateInvoiceBatchIds(sortedAndPromo, true).duplicateRowCount, 0);
+});
+
+test('findDuplicateInvoiceBatchIds accurately flags genuine double-loaded closings and isolates extraCopyRowIds', async () => {
+  const { findDuplicateInvoiceBatchIds } = await import('./salesHelpers');
+
+  const mkRow = (overrides: Record<string, any>) => ({
+    id: overrides.id,
+    batchId: overrides.batchId,
+    dateIso: '2026-12-15',
+    fecha: '15/12/2026',
+    local: 'CIUDAD',
+    vendedor: 'Agustín Abatte',
+    factura: overrides.factura || 'FCV B 0001-00003537',
+    tipoCliente: 'Salón' as const,
+    cliente: 'MELISA TREBIS',
+    codigo: overrides.codigo || '411122237',
+    detalle: overrides.detalle || 'POLO RAICES',
+    cantidad: 1,
+    precioUnitario: 77200,
+    efectivo: overrides.efectivo ?? 73000,
+    debito: 0,
+    credito: 0,
+    mercadoPago: 0,
+    modo: 0,
+    cuentaCorriente: 0,
+    cheque: 0,
+    tipoEmpresa: '' as const,
+    fechaPago: '15/12/2026',
+    mesAnioPago: '2026-12',
+    mesAnio: 'diciembre 2026',
+    dia: '2-Martes',
+    total: overrides.total ?? 73000,
+    hora: '12:00:05',
+    horaGraf: '12:00',
+  });
+
+  // Case A: Same closing uploaded twice in 2 distinct live batches
+  const doubleLiveUpload = [
+    {
+      id: 'pub-first',
+      source: 'publico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T19:00:00Z',
+      updatedAt: '2026-12-15T19:00:00Z',
+      rows: [mkRow({ id: 'orig-1', batchId: 'pub-first' })],
+    },
+    {
+      id: 'pub-second',
+      source: 'publico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T19:05:00Z',
+      updatedAt: '2026-12-15T19:05:00Z',
+      rows: [mkRow({ id: 'dup-1', batchId: 'pub-second' })],
+    },
+  ];
+  const resA = findDuplicateInvoiceBatchIds(doubleLiveUpload, true);
+  assert.equal(resA.duplicateRowCount, 2);
+  assert.equal(resA.duplicateCopyRowCount, 1);
+  assert.equal(resA.duplicateRowIds.has('orig-1'), true);
+  assert.equal(resA.duplicateRowIds.has('dup-1'), true);
+  assert.equal(resA.extraCopyRowIds.has('orig-1'), false);
+  assert.equal(resA.extraCopyRowIds.has('dup-1'), true);
+
+  // Case B: Same closing pasted twice inside ONE historical Excel sheet (F1, F2, F1, F2)
+  const pastedTwiceInSheet = [
+    {
+      id: 'hist-3000-c0',
+      source: 'historico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T20:00:00Z',
+      updatedAt: '2026-12-15T20:00:00Z',
+      rows: [
+        mkRow({ id: 'a1', batchId: 'hist-3000-c0', factura: 'FCV B 0001-00003537' }),
+        mkRow({ id: 'b1', batchId: 'hist-3000-c0', factura: 'FCV B 0001-00003538', codigo: '22121304M', detalle: 'ALPARGATA' }),
+        mkRow({ id: 'a2', batchId: 'hist-3000-c0', factura: 'FCV B 0001-00003537' }),
+        mkRow({ id: 'b2', batchId: 'hist-3000-c0', factura: 'FCV B 0001-00003538', codigo: '22121304M', detalle: 'ALPARGATA' }),
+      ],
+    },
+  ];
+  const resB = findDuplicateInvoiceBatchIds(pastedTwiceInSheet, true);
+  assert.equal(resB.duplicateRowCount, 4);
+  assert.equal(resB.duplicateCopyRowCount, 2);
+  assert.deepEqual(Array.from(resB.extraCopyRowIds).sort(), ['a2', 'b2']);
+
+  // Case C: Single-row invoice literally pasted twice back-to-back with identical payment/total > 0
+  const backToBackClone = [
+    {
+      id: 'hist-4000-c0',
+      source: 'historico' as const,
+      branch: 'CIUDAD',
+      dateIso: '2026-12-15',
+      createdAt: '2026-12-15T20:00:00Z',
+      updatedAt: '2026-12-15T20:00:00Z',
+      rows: [
+        mkRow({ id: 'c1', batchId: 'hist-4000-c0', factura: 'FCV B 0001-00003537' }),
+        mkRow({ id: 'c2', batchId: 'hist-4000-c0', factura: 'FCV B 0001-00003537' }),
+      ],
+    },
+  ];
+  const resC = findDuplicateInvoiceBatchIds(backToBackClone, true);
+  assert.equal(resC.duplicateRowCount, 2);
+  assert.equal(resC.duplicateCopyRowCount, 1);
+  assert.deepEqual(Array.from(resC.extraCopyRowIds), ['c2']);
+});
+
+

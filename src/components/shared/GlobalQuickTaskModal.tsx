@@ -50,7 +50,7 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
   onGoToTasks,
 }) => {
   const { quickTaskOpen, quickTaskContext, closeQuickTask } = useVisualEditor();
-  const { employees, activeOperator } = useIndividualCollaborators();
+  const { employees, activeOperator, staffAccounts } = useIndividualCollaborators();
 
   const [templates, setTemplates] = useState<CRMTaskTemplate[]>(DEFAULT_TASK_TEMPLATES);
   const [availableTags, setAvailableTags] = useState<CRMTaskTag[]>(DEFAULT_TASK_TAGS);
@@ -104,13 +104,54 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [quickTaskOpen, isSaving, closeQuickTask]);
 
+  const currentActorName = useMemo(() => {
+    if (!userSession) return '';
+    const resolved = resolveActorDisplayName(userSession, activeOperator, employees).trim();
+    if (resolved && resolved.toLowerCase() !== 'usuario') return resolved;
+    return (userSession.name || userSession.email || '').trim();
+  }, [userSession, activeOperator, employees]);
+
   const assigneeOptions = useMemo(() => {
-    const names = employees
+    const seenKeys = new Set<string>();
+    const list: string[] = [];
+    const normKey = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const addName = (raw?: string | null) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+      const key = normKey(clean);
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      list.push(clean);
+    };
+
+    // Siempre incluir al usuario actual primero para poder auto-asignarse con un clic
+    if (currentActorName) addName(currentActorName);
+
+    const others: string[] = [];
+    const addOther = (raw?: string | null) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+      const key = normKey(clean);
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      others.push(clean);
+    };
+
+    staffAccounts.forEach((acc) => addOther(acc.name));
+    employees
       .filter((e) => e.active !== false)
-      .map((e) => e.name)
-      .filter((n): n is string => Boolean(n));
-    return Array.from(new Set<string>(names)).sort((a, b) => a.localeCompare(b));
-  }, [employees]);
+      .forEach((e) => addOther(e.name));
+
+    others.sort((a, b) => a.localeCompare(b));
+    return [...list, ...others];
+  }, [currentActorName, staffAccounts, employees]);
 
   const handleApplyTemplate = (templateId: string) => {
     setSelectedTemplateId(templateId);
@@ -279,8 +320,8 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
                 />
               </div>
 
-              {/* Local + Prioridad + Fecha límite */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* Local + Fecha límite */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-[10px] font-black uppercase text-[#5C534A] flex items-center gap-1">
                     <MapPin className="w-3 h-3" />
@@ -289,7 +330,7 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
                   <select
                     value={branch}
                     onChange={(e) => setBranch(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
+                    className="w-full px-2.5 py-2 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
                   >
                     {branchNames.map((b) => (
                       <option key={b} value={b}>
@@ -297,28 +338,6 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-[#5C534A]">
-                    Prioridad
-                  </label>
-                  <div className="grid grid-cols-3 gap-1">
-                    {IMPORTANCE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setImportance(opt.value)}
-                        className={`py-1.5 px-1 text-[10px] font-black uppercase rounded-xs border cursor-pointer transition-colors ${
-                          importance === opt.value
-                            ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
-                            : opt.cls
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
                 </div>
 
                 <div className="space-y-1">
@@ -330,20 +349,54 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
+                    className="w-full px-2.5 py-2 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none focus:border-[#18231C]"
                   />
+                </div>
+              </div>
+
+              {/* Prioridad en fila completa de 4 columnas iguales (sin desbordes) */}
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-[#5C534A]">
+                  Prioridad
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {IMPORTANCE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setImportance(opt.value)}
+                      className={`w-full py-1.5 px-2 text-[11px] font-black uppercase tracking-wide rounded-xs border text-center whitespace-nowrap cursor-pointer transition-colors ${
+                        importance === opt.value
+                          ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                          : opt.cls
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
               {/* Responsables */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-black uppercase text-[#5C534A] flex items-center gap-1">
-                  <UserCheck className="w-3 h-3" />
-                  <span>
-                    Responsables ({selectedAssignees.length > 0 ? selectedAssignees.length : 'vos por defecto'})
-                  </span>
-                </label>
-                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-black uppercase text-[#5C534A] flex items-center gap-1">
+                    <UserCheck className="w-3 h-3" />
+                    <span>
+                      Responsables ({selectedAssignees.length > 0 ? selectedAssignees.length : 'vos por defecto'})
+                    </span>
+                  </label>
+                  {currentActorName && !selectedAssignees.includes(currentActorName) && (
+                    <button
+                      type="button"
+                      onClick={() => toggleAssignee(currentActorName)}
+                      className="text-[10px] font-black uppercase text-[#B9522F] hover:text-[#18231C] underline cursor-pointer"
+                    >
+                      + Asignarme a mí
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
                   {assigneeOptions.length === 0 ? (
                     <span className="text-[11px] text-[#78716C]">
                       Se asignará automáticamente a tu usuario.
@@ -351,18 +404,21 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
                   ) : (
                     assigneeOptions.map((name) => {
                       const active = selectedAssignees.includes(name);
+                      const isSelf =
+                        Boolean(currentActorName) &&
+                        name.toLowerCase() === currentActorName.toLowerCase();
                       return (
                         <button
                           key={name}
                           type="button"
                           onClick={() => toggleAssignee(name)}
-                          className={`px-2 py-1 text-[11px] font-bold rounded-xs border transition-colors cursor-pointer ${
+                          className={`px-2.5 py-1 text-[11px] font-bold rounded-xs border transition-colors cursor-pointer ${
                             active
                               ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
                               : 'bg-white text-[#18231C] border-[#DCD4C9] hover:border-[#18231C]'
                           }`}
                         >
-                          {name}
+                          {isSelf ? `${name} (Yo)` : name}
                         </button>
                       );
                     })
@@ -378,23 +434,32 @@ export const GlobalQuickTaskModal: React.FC<GlobalQuickTaskModalProps> = ({
                     <span>Etiquetas</span>
                   </label>
                   <div className="flex flex-wrap gap-1.5">
-                    {availableTags.map((t) => {
-                      const active = selectedTags.includes(t.label);
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => toggleTag(t.label)}
-                          className={`px-2 py-0.5 text-[10px] font-bold rounded-xs border cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[#18231C] text-white border-[#18231C]'
-                              : 'bg-white text-[#5C534A] border-[#DCD4C9] hover:border-[#18231C]'
-                          }`}
-                        >
-                          {t.label}
-                        </button>
-                      );
-                    })}
+                    {availableTags
+                      .filter((t) => Boolean(String(t.name || '').trim()))
+                      .map((t) => {
+                        const tagLabel = String(t.name || '').trim();
+                        const active = selectedTags.includes(tagLabel);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => toggleTag(tagLabel)}
+                            className={`px-2.5 py-1 text-[10px] font-bold rounded-xs border cursor-pointer transition-colors flex items-center gap-1.5 ${
+                              active
+                                ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                                : 'bg-white text-[#5C534A] border-[#DCD4C9] hover:border-[#18231C]'
+                            }`}
+                          >
+                            {t.color && (
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: t.color }}
+                              />
+                            )}
+                            <span>{tagLabel}</span>
+                          </button>
+                        );
+                      })}
                   </div>
                 </div>
               )}

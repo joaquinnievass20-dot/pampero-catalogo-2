@@ -33,6 +33,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ContextualHelpTriggerButton } from './shared/ContextualHelpContext';
 
 interface InternalChatModalProps {
   isOpen: boolean;
@@ -321,6 +322,7 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
       >
         {/* Top Header */}
         <div
+          data-help-anchor="chat-modal-header"
           style={{ backgroundColor: chatHeaderBg, color: chatHeaderText }}
           className="px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0 border-b border-black/30"
         >
@@ -349,15 +351,18 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            style={{ color: chatHeaderText }}
-            className="opacity-80 hover:opacity-100 p-1.5 rounded-xs hover:bg-white/10 cursor-pointer transition-colors"
-            aria-label="Cerrar chat"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <ContextualHelpTriggerButton module="chat" variant="dark" />
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ color: chatHeaderText }}
+              className="opacity-80 hover:opacity-100 p-1.5 rounded-xs hover:bg-white/10 cursor-pointer transition-colors"
+              aria-label="Cerrar chat"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Main 2-Pane Chat Body */}
@@ -367,6 +372,7 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
         >
           {/* LEFT PANE: Conversations & Recipient Directory */}
           <div
+            data-help-anchor="chat-left-pane"
             className={`${
               activeThread ? 'hidden md:flex' : 'flex'
             } w-full md:w-80 lg:w-96 flex-col border-r border-[#DCD4C9] bg-white shrink-0 min-h-0`}

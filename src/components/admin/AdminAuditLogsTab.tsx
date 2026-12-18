@@ -1,23 +1,34 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { AuditLogEntry } from '../../types';
-import { subscribeToAuditLogs } from '../../services/firebase';
+import {
+  subscribeToAuditLogs,
+  subscribeToOnlinePresence,
+} from '../../services/firebase';
+import {
+  OnlinePresenceCategory,
+  OnlinePresenceRecord,
+  filterActiveOnlinePresence,
+  formatPresenceRelativeTime,
+  summarizeOnlinePresenceByCategory,
+} from '../../utils/onlinePresenceHelpers';
 import { 
   ShieldCheck, 
   Search, 
-  Filter, 
   Clock, 
   User, 
-  Calendar, 
-  RefreshCw, 
-  FileText, 
-  Layers, 
-  Activity,
-  ArrowUpDown,
-  Download
+  Download,
+  Users,
+  Monitor,
+  Smartphone,
+  Building2,
+  Radio,
 } from 'lucide-react';
 
 export const AdminAuditLogsTab: React.FC = () => {
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+  const [rawPresence, setRawPresence] = useState<OnlinePresenceRecord[]>([]);
+  const [presenceCategoryFilter, setPresenceCategoryFilter] = useState<'all' | OnlinePresenceCategory>('all');
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedModule, setSelectedModule] = useState('todos');
   const [selectedAction, setSelectedAction] = useState('todas');
@@ -32,6 +43,46 @@ export const AdminAuditLogsTab: React.FC = () => {
     });
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    const unsub = subscribeToOnlinePresence((records) => {
+      setRawPresence(records);
+      setNowTick(Date.now());
+    });
+    const timer = window.setInterval(() => setNowTick(Date.now()), 15_000);
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const activeOnlineUsers = useMemo(
+    () => filterActiveOnlinePresence(rawPresence, nowTick),
+    [rawPresence, nowTick]
+  );
+
+  const presenceCounts = useMemo(
+    () => summarizeOnlinePresenceByCategory(activeOnlineUsers),
+    [activeOnlineUsers]
+  );
+
+  const filteredOnlineUsers = useMemo(() => {
+    if (presenceCategoryFilter === 'all') return activeOnlineUsers;
+    return activeOnlineUsers.filter((u) => u.category === presenceCategoryFilter);
+  }, [activeOnlineUsers, presenceCategoryFilter]);
+
+  const getPresenceBadgeStyle = (category: OnlinePresenceCategory) => {
+    switch (category) {
+      case 'admin':
+        return 'bg-[#18231C] text-[#FDB813] border-[#18231C]';
+      case 'encargado':
+        return 'bg-amber-100 text-amber-900 border-amber-300';
+      case 'sucursal':
+        return 'bg-indigo-100 text-indigo-900 border-indigo-300';
+      default:
+        return 'bg-sky-100 text-sky-900 border-sky-300';
+    }
+  };
 
   const formatDateTime = (isoDate: string) => {
     if (!isoDate) return '-';
@@ -95,27 +146,27 @@ export const AdminAuditLogsTab: React.FC = () => {
   const uniqueModules = useMemo(() => {
     const set = new Set<string>();
     logs.forEach((l) => { if (l.module) set.add(l.module); });
-    return Array.from(set);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [logs]);
 
   const uniqueActions = useMemo(() => {
     const set = new Set<string>();
     logs.forEach((l) => { if (l.action) set.add(l.action); });
-    return Array.from(set);
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [logs]);
 
   const getActionBadgeStyle = (action: string) => {
     const act = (action || '').toLowerCase();
-    if (act.includes('crear') || act.includes('nuevo')) {
+    if (act.includes('crear') || act.includes('nuevo') || act.includes('cargar') || act.includes('registrar')) {
       return 'bg-emerald-50 text-emerald-800 border-emerald-300';
     }
     if (act.includes('eliminar') || act.includes('borrar')) {
       return 'bg-red-50 text-red-800 border-red-300';
     }
-    if (act.includes('pdf') || act.includes('subir') || act.includes('archivo')) {
+    if (act.includes('pdf') || act.includes('subir') || act.includes('archivo') || act.includes('masiv')) {
       return 'bg-purple-50 text-purple-800 border-purple-300';
     }
-    if (act.includes('estado') || act.includes('fase') || act.includes('aprob')) {
+    if (act.includes('estado') || act.includes('fase') || act.includes('aprob') || act.includes('cobro') || act.includes('liquid')) {
       return 'bg-amber-50 text-amber-800 border-amber-300';
     }
     return 'bg-blue-50 text-blue-800 border-blue-300';
@@ -123,10 +174,13 @@ export const AdminAuditLogsTab: React.FC = () => {
 
   const getModuleBadgeStyle = (mod: string) => {
     const m = (mod || '').toLowerCase();
-    if (m.includes('crm') || m.includes('pedido')) return 'bg-amber-100 text-amber-900 border-amber-300';
-    if (m.includes('usuario') || m.includes('perfil')) return 'bg-indigo-100 text-indigo-900 border-indigo-300';
-    if (m.includes('catálogo') || m.includes('producto')) return 'bg-emerald-100 text-emerald-900 border-emerald-300';
-    if (m.includes('precio') || m.includes('costo')) return 'bg-cyan-100 text-cyan-900 border-cyan-300';
+    if (m.includes('venta')) return 'bg-emerald-100 text-emerald-900 border-emerald-300';
+    if (m.includes('crm') || m.includes('pedido') || m.includes('tarea') || m.includes('gestión')) return 'bg-amber-100 text-amber-900 border-amber-300';
+    if (m.includes('usuario') || m.includes('perfil') || m.includes('panel') || m.includes('control') || m.includes('ayuda')) return 'bg-indigo-100 text-indigo-900 border-indigo-300';
+    if (m.includes('rrhh') || m.includes('legajo') || m.includes('asistencia')) return 'bg-purple-100 text-purple-900 border-purple-300';
+    if (m.includes('catálogo') || m.includes('producto')) return 'bg-teal-100 text-teal-900 border-teal-300';
+    if (m.includes('precio') || m.includes('costo') || m.includes('cotiz') || m.includes('caja')) return 'bg-cyan-100 text-cyan-900 border-cyan-300';
+    if (m.includes('contacto')) return 'bg-sky-100 text-sky-900 border-sky-300';
     return 'bg-neutral-100 text-neutral-800 border-neutral-300';
   };
 
@@ -162,16 +216,16 @@ export const AdminAuditLogsTab: React.FC = () => {
             <ShieldCheck className="w-6 h-6 text-emerald-400" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="font-bold text-base text-[#18231C] uppercase tracking-wider">
-                Registro de Auditoría (Audit Log)
+                Registro de Auditoría y Usuarios en Línea
               </h3>
               <span className="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-xs font-bold uppercase">
                 Exclusivo Administrador
               </span>
             </div>
             <p className="text-xs text-[#6F6860] mt-0.5 leading-relaxed">
-              Trazabilidad silenciosa y automática de todas las acciones importantes (crear, editar, eliminar, cambio de precios, pedidos y gestión) realizadas en la plataforma.
+              Trazabilidad automática en todos los módulos (Ventas, Costos, Gestión/CRM, Precios, RRHH, Contactos y Panel) junto al monitor en vivo de sesiones conectadas.
             </p>
           </div>
         </div>
@@ -186,6 +240,121 @@ export const AdminAuditLogsTab: React.FC = () => {
             <Download className="w-3.5 h-3.5 text-[#18231C]" />
             <span>Exportar CSV</span>
           </button>
+        </div>
+      </div>
+
+      {/* Live Online Users Panel */}
+      <div
+        className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden"
+        data-testid="audit-online-users-panel"
+      >
+        <div className="px-4 py-3 bg-[#18231C] text-[#F5F2EC] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+            </span>
+            <Radio className="w-4 h-4 text-[#FDB813] shrink-0" />
+            <h4 className="font-display font-bold text-xs sm:text-sm uppercase tracking-wider">
+              Usuarios Conectados en Línea
+            </h4>
+            <span className="px-2 py-0.5 rounded-xs bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-black">
+              {presenceCounts.total} {presenceCounts.total === 1 ? 'activo' : 'activos'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(
+              [
+                { id: 'all' as const, label: 'Todos', count: presenceCounts.total },
+                { id: 'admin' as const, label: 'Admins', count: presenceCounts.admin },
+                { id: 'encargado' as const, label: 'Encargados', count: presenceCounts.encargado },
+                { id: 'sucursal' as const, label: 'Sucursales', count: presenceCounts.sucursal },
+                { id: 'colaborador' as const, label: 'Colaboradores', count: presenceCounts.colaborador },
+              ]
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPresenceCategoryFilter(tab.id)}
+                className={`px-2.5 py-1 rounded-xs text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  presenceCategoryFilter === tab.id
+                    ? 'bg-[#FDB813] text-[#18231C]'
+                    : 'bg-white/10 text-[#F5F2EC]/80 hover:bg-white/20'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1 rounded-xs text-[9px] font-black ${
+                    presenceCategoryFilter === tab.id
+                      ? 'bg-[#18231C]/15 text-[#18231C]'
+                      : 'bg-black/25 text-white'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-4 bg-[#FAF8F5]">
+          {filteredOnlineUsers.length === 0 ? (
+            <div className="py-5 text-center text-xs text-[#6F6860] flex flex-col items-center gap-1.5">
+              <Users className="w-5 h-5 text-[#A59D92]" />
+              <span>No hay usuarios conectados en esta categoría en este momento.</span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredOnlineUsers.map((u) => (
+                <div
+                  key={u.sessionId}
+                  className="bg-white border border-[#DCD4C9] rounded-xs p-3 flex flex-col justify-between gap-2 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                        <p className="text-xs font-bold text-[#18231C] truncate">
+                          {u.userName}
+                        </p>
+                      </div>
+                      <p className="text-[10px] text-[#6F6860] truncate mt-0.5">
+                        {u.userEmail || 'Sesión interna'}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-xs border text-[9px] font-black uppercase tracking-wider shrink-0 ${getPresenceBadgeStyle(u.category)}`}
+                    >
+                      {u.roleLabel}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECE5DC] text-[10px]">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs font-bold text-[#18231C] truncate max-w-[150px]">
+                        {u.activeViewLabel}
+                      </span>
+                      {u.branch && (
+                        <span className="inline-flex items-center gap-0.5 text-[#6F6860] truncate max-w-[120px]">
+                          <Building2 className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{u.branch}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 text-emerald-700 font-bold shrink-0">
+                      {u.deviceType === 'mobile' ? (
+                        <Smartphone className="w-3 h-3 text-[#8C827A]" />
+                      ) : (
+                        <Monitor className="w-3 h-3 text-[#8C827A]" />
+                      )}
+                      <span>{formatPresenceRelativeTime(u.lastSeenMs, nowTick)}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -204,10 +373,10 @@ export const AdminAuditLogsTab: React.FC = () => {
           <div className="text-2xl font-bold font-display text-indigo-700 mt-1">{uniqueModules.length || 1}</div>
         </div>
         <div className="bg-white p-4 rounded-xs border border-[#DCD4C9] shadow-2xs">
-          <span className="text-[10px] uppercase font-bold text-[#6F6860]">Sincronización</span>
+          <span className="text-[10px] uppercase font-bold text-[#6F6860]">Conectados Ahora</span>
           <div className="flex items-center gap-1.5 text-sm font-bold text-emerald-700 mt-2">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>En Tiempo Real</span>
+            <span>{presenceCounts.total} en línea</span>
           </div>
         </div>
       </div>
