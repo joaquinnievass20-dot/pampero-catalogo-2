@@ -6,6 +6,8 @@ export interface SystemReleaseItem {
 
 export interface SystemReleaseNote {
   id?: string;
+  draftId?: string;
+  dismissed?: boolean;
   version: string;
   date: string;
   title: string;
@@ -16,133 +18,60 @@ export interface SystemReleaseNote {
   createdBy?: string;
 }
 
-// Convención de versiones Pampero:
-// Primer número = cantidad de módulos principales (6 → 7 cuando se suma un módulo nuevo)
-// Dos dígitos después del punto = número de actualización (ej: 6.10 → 6.11 → 6.16)
-export const CURRENT_APP_VERSION = '6.16';
-export const CURRENT_RELEASE_DATE = '19/12/2026';
+export interface SystemReleaseDraft {
+  draftId: string;
+  date: string;
+  title: string;
+  summary: string;
+  highlights: SystemReleaseItem[];
+}
 
-export const SYSTEM_CHANGELOG: SystemReleaseNote[] = [
+// Última versión base publicada en código (las mejoras nuevas quedan como borrador para que Joaquín les ponga su número y las publique)
+export const CURRENT_APP_VERSION = '6.10';
+export const CURRENT_RELEASE_DATE = '10/12/2026';
+
+/**
+ * Novedades y mejoras listas para publicar.
+ * Solo le aparecen al administrador principal (Joaquín Nievas) para que les ponga
+ * su número de versión exacto y las publique en vivo para todo el equipo.
+ */
+export const PENDING_SYSTEM_RELEASE_DRAFTS: SystemReleaseDraft[] = [
   {
-    version: '6.16',
+    draftId: 'draft-2026-12-19-paquete-mejoras',
     date: '19/12/2026',
-    title: 'Actualizaciones en Vivo (Carga Manual) & Buscador con Lupita en Panel de Control',
+    title: 'Buscador en Panel de Control, Permisos Sincronizados, Chat con Imágenes & Retiros Automáticos',
     summary:
-      'El sistema de actualizaciones ahora se sincroniza en tiempo real con Firestore permitiendo cargar, editar o borrar notas de versión manualmente, y el Panel de Control incorpora un buscador minimalista por palabras clave en la barra lateral.',
+      'Nuevo paquete de mejoras operativas: retiros automáticos según fondo fijo por caja, guías rápidas (?) por módulo, auditoría completa con usuarios en línea, alta rápida de proveedores (+), permisos sincronizados, No Ventas normalizado a Ciudad, chat con imágenes y visto, y lupita buscadora en el Panel de Control.',
     highlights: [
-      {
-        area: 'Actualizaciones & Novedades',
-        title: 'Carga manual de actualizaciones en tiempo real para Administradores',
-        detail:
-          'Desde "Ver qué trae esta actualización" en el Hub (o buscando "actualizaciones" en el Panel de Control), los administradores pueden publicar nuevas versiones manualmente con puntos detallados; todas las sucursales reciben al instante el aviso "NUEVO".',
-      },
       {
         area: 'Panel de Control',
-        title: 'Lupita buscadora simple por palabras clave en la barra lateral',
+        title: 'Lupita buscadora por palabras clave en la barra lateral (Ctrl+K)',
         detail:
-          'Tocando la lupita en el encabezado de la barra lateral (o presionando Ctrl+K) podés buscar cualquier sección por nombre o palabra clave (ej. "retiros", "caja chica", "herradura", "2FA", "base general", "actualizaciones") y saltar directo con Enter.',
+          'Tocando la lupita al lado de la X podés buscar cualquier sección por nombre o palabra clave (ej. "retiros", "caja chica", "herradura", "2FA", "base general", "en línea", "actualizaciones") y saltar directo con Enter.',
       },
-    ],
-  },
-  {
-    version: '6.15',
-    date: '19/12/2026',
-    title: 'Permisos Sincronizados, No Ventas → Ciudad & Chat con Imágenes y Visto',
-    summary:
-      'Auditoría y sincronización completa de permisos desde Panel de Control (sumando Centro de Tableros, Contactos y control libre de Base General), normalización de No Ventas sin local hacia Ciudad y mejoras en el Chat Interno.',
-    highlights: [
       {
         area: 'Permisos & Roles',
-        title: 'Control total de Centro de Tableros, Contactos y Base General desde Panel de Control',
+        title: 'Sincronización total: Centro de Tableros, Contactos y Base General',
         detail:
-          'Se agregaron columnas dedicadas para Centro de Tableros (con selección sección por sección) y Contactos, se habilitó prender o apagar Base General por sucursal manteniendo el modo solo lectura, y se sincronizaron todos los permisos al iniciar sesión.',
-      },
-      {
-        area: 'Base No Ventas',
-        title: 'Eliminación definitiva de "Sin local" (asignado a Pampero Ciudad)',
-        detail:
-          'Todos los registros existentes, nuevos o importados sin sucursal se asignan automáticamente a Pampero Ciudad de Mendoza en tablas, filtros y tableros.',
+          'Se sumaron controles en Panel de Control para Centro de Tableros (sección por sección) y Contactos, se habilitó activar o desactivar Base General en modo solo lectura por local y se eliminó "Sin local" en No Ventas (asignado a Ciudad).',
       },
       {
         area: 'Chat Interno',
-        title: 'Sin cuentas fantasma, envío de imágenes y confirmación real de "Visto"',
+        title: 'Envío de imágenes (Ctrl+V o archivo), confirmación de "Visto" y sin cuentas fantasma',
         detail:
-          'Se ocultaron las cuentas genéricas de sucursal (Ventas Ciudad, Ventas Maipú, etc.), se sumó adjuntar o pegar imágenes (Ctrl+V) con vista ampliada y doble tilde celeste de "Visto" real.',
+          'Se ocultaron las cuentas genéricas de sucursal (Ventas Ciudad / Ventas Maipú), se agregó carga de fotos con vista ampliada y doble tilde celeste cuando el mensaje fue leído.',
+      },
+      {
+        area: 'Costos, Auditoría & Retiros',
+        title: 'Alta rápida de proveedores (+), usuarios en línea y retiro automático por fondo fijo',
+        detail:
+          'Se agregó el botón "+" para crear proveedores desde facturas y costos, el monitor de cuentas conectadas en vivo en Auditoría, las guías rápidas (?) en cada módulo y el cálculo automático del retiro según el fondo fijo definido por sucursal.',
       },
     ],
   },
-  {
-    version: '6.14',
-    date: '18/12/2026',
-    title: 'Alta Rápida de Proveedores (+) en Facturas y Registro de Costos',
-    summary:
-      'Se agregó el botón "+" para crear proveedores sobre la marcha tanto al cargar facturas de proveedores como al registrar nuevos costos directos o gastos.',
-    highlights: [
-      {
-        area: 'Costos & Finanzas',
-        title: 'Botón "+" con guía rápida para dar de alta proveedores sin salir del formulario',
-        detail:
-          'Al cargar una factura o imputar un costo a proveedor podés crear un proveedor nuevo con el botón "+", guardándolo automáticamente en Contactos y seleccionándolo al instante.',
-      },
-    ],
-  },
-  {
-    version: '6.13',
-    date: '17/12/2026',
-    title: 'Auditoría Completa en Todos los Módulos & Usuarios En Línea',
-    summary:
-      'El Registro de Auditoría ahora centraliza modificaciones de todos los módulos y muestra en tiempo real qué administradores, encargados, sucursales y colaboradores están conectados.',
-    highlights: [
-      {
-        area: 'Auditoría & Control',
-        title: 'Monitor de usuarios conectados en vivo y cobertura total de cambios',
-        detail:
-          'Desde Panel de Control → Registro de Auditoría podés ver quién está en línea en este momento (y en qué pantalla) junto con el historial unificado de acciones de Ventas, Costos, Precios, Gestión, RRHH y Contactos.',
-      },
-    ],
-  },
-  {
-    version: '6.12',
-    date: '16/12/2026',
-    title: 'Guías Rápidas (?) por Módulo, Tarea Rápida Mejorada & Barra Lateral Unificada',
-    summary:
-      'Cada módulo sumó su botón de ayuda interactiva "?" explicando funciones y botones, se corrigió el encuadre y autoasignación de Tarea Rápida y se unificó el cierre con "X" en todas las barras laterales.',
-    highlights: [
-      {
-        area: 'Ayuda Contextual (?)',
-        title: 'Tutorial rápido paso a paso disponible en cada módulo del sistema',
-        detail:
-          'Tocando el signo "?" en la barra superior de cualquier área se abre una guía visual que resalta cada sección, explica para qué sirve cada botón y a qué módulos conecta.',
-      },
-      {
-        area: 'Interfaz & Tareas',
-        title: 'Botones de Tarea Rápida reencuadrados, autoasignación y "X" unificada',
-        detail:
-          'Ahora podés asignarte tareas a vos mismo desde Tarea Rápida sin desbordes en los botones de prioridad, y todas las barras laterales se ocultan con el mismo ícono "X".',
-      },
-    ],
-  },
-  {
-    version: '6.11',
-    date: '14/12/2026',
-    title: 'Retiros Automáticos por Fondo Fijo de Caja & Cobros de Cuenta Corriente',
-    summary:
-      'Se automatizó el cálculo del retiro de efectivo según el fondo fijo configurado por sucursal en Panel de Control y se perfeccionó la liquidación de cobros hacia Base General y la detección real de duplicados.',
-    highlights: [
-      {
-        area: 'Retiros & Caja Chica',
-        title: 'Cálculo automático del retiro según el saldo fijo definido por local',
-        detail:
-          'Desde Panel de Control → Caja Chica & Costos configurás cuánta plata debe quedar siempre en cada caja; al cerrar, el sistema calcula el retiro automáticamente manteniendo el tilde de entrega al Admin o Encargado.',
-      },
-      {
-        area: 'Módulo Venta',
-        title: 'Liquidación de cobros a Base General y detección precisa de cierres duplicados',
-        detail:
-          'Se corrigió el traspaso de facturas liquidadas a Base General y se ajustó el detector de duplicados para marcar únicamente cargas realmente repetidas.',
-      },
-    ],
-  },
+];
+
+export const SYSTEM_CHANGELOG: SystemReleaseNote[] = [
   {
     version: '6.10',
     date: '10/12/2026',
@@ -354,41 +283,86 @@ export function compareReleaseVersions(a?: string, b?: string): number {
 }
 
 /**
- * Combina las actualizaciones cargadas manualmente (Firestore) con las incluidas en el código,
- * priorizando la versión manual si comparten número de versión y ordenando de la más reciente a la más antigua.
+ * Devuelve los borradores de novedades que todavía NO fueron publicados ni descartados por Joaquín.
+ */
+export function getPendingReleaseDrafts(
+  drafts: SystemReleaseDraft[] = PENDING_SYSTEM_RELEASE_DRAFTS,
+  customReleases: SystemReleaseNote[] = []
+): SystemReleaseDraft[] {
+  const handledDraftIds = new Set(
+    (customReleases || [])
+      .map((r) => String(r.draftId || '').trim())
+      .filter(Boolean)
+  );
+  return (drafts || []).filter((d) => !handledDraftIds.has(d.draftId));
+}
+
+/**
+ * Combina las actualizaciones publicadas manualmente (Firestore) con el historial base.
+ * - Excluye borradores descartados (`dismissed: true`).
+ * - Prioriza las actualizaciones publicadas por Joaquín arriba de todo según fecha de publicación (`createdAt`),
+ *   de modo que aunque elija cualquier numeración propia (ej. 3.5, 7.1, 10.2), siempre queda como Versión Actual.
  */
 export function mergeSystemReleases(
   customReleases: SystemReleaseNote[] = [],
   staticReleases: SystemReleaseNote[] = SYSTEM_CHANGELOG
 ): SystemReleaseNote[] {
-  const byVersion = new Map<string, SystemReleaseNote>();
+  const publishedCustom = (customReleases || []).filter(
+    (rel) => !rel.dismissed && Boolean(String(rel.version || '').trim())
+  );
 
-  (staticReleases || []).forEach((rel) => {
+  const customVersionKeys = new Set(
+    publishedCustom.map((rel) => String(rel.version || '').trim().toLowerCase())
+  );
+
+  const sortedCustom = [...publishedCustom]
+    .map((rel) => ({ ...rel, isCustom: true }))
+    .sort((a, b) => {
+      const ca = String(a.createdAt || '');
+      const cb = String(b.createdAt || '');
+      if (ca && cb && ca !== cb) return cb.localeCompare(ca);
+      if (ca && !cb) return -1;
+      if (!ca && cb) return 1;
+      return compareReleaseVersions(b.version, a.version);
+    });
+
+  const dedupedCustom: SystemReleaseNote[] = [];
+  const seenCustom = new Set<string>();
+  for (const rel of sortedCustom) {
     const key = String(rel.version || '').trim().toLowerCase();
-    if (!key) return;
-    byVersion.set(key, rel);
-  });
+    if (!key || seenCustom.has(key)) continue;
+    seenCustom.add(key);
+    dedupedCustom.push(rel);
+  }
 
-  (customReleases || []).forEach((rel) => {
-    const key = String(rel.version || '').trim().toLowerCase();
-    if (!key) return;
-    byVersion.set(key, { ...rel, isCustom: true });
-  });
+  const remainingStatic = (staticReleases || [])
+    .filter((rel) => {
+      const key = String(rel.version || '').trim().toLowerCase();
+      return Boolean(key) && !customVersionKeys.has(key);
+    })
+    .sort((a, b) => compareReleaseVersions(b.version, a.version));
 
-  return Array.from(byVersion.values()).sort((a, b) => {
-    const cmp = compareReleaseVersions(b.version, a.version);
-    if (cmp !== 0) return cmp;
-    return (b.createdAt || '').localeCompare(a.createdAt || '');
-  });
+  return [...dedupedCustom, ...remainingStatic];
 }
 
 /**
- * Sugiere la siguiente versión correlativa respetando la convención de 2 dígitos (ej: 6.16 -> 6.17).
+ * Sugiere la siguiente versión correlativa a partir de la versión activa más reciente,
+ * respetando si usaba 1 o 2 dígitos después del punto (ej: 6.10 -> 6.11, 3.5 -> 3.6, 7.09 -> 7.10).
  */
 export function suggestNextReleaseVersion(releases: SystemReleaseNote[] = SYSTEM_CHANGELOG): string {
-  const merged = releases.length > 0 ? releases : SYSTEM_CHANGELOG;
-  const top = [...merged].sort((a, b) => compareReleaseVersions(b.version, a.version))[0];
-  const parts = parseVersionParts(top?.version || CURRENT_APP_VERSION);
+  const list = releases.length > 0 ? releases : SYSTEM_CHANGELOG;
+  const top = list[0];
+  const raw = String(top?.version || CURRENT_APP_VERSION).trim();
+  const match = raw.match(/^(v?)(\d+)\.(\d+)$/i);
+  if (match) {
+    const prefix = match[1] || '';
+    const major = match[2];
+    const minorStr = match[3];
+    const nextMinor = (Number.parseInt(minorStr, 10) || 0) + 1;
+    const padLen = minorStr.length >= 2 ? minorStr.length : 1;
+    return `${prefix}${major}.${String(nextMinor).padStart(padLen, '0')}`;
+  }
+  const parts = parseVersionParts(raw);
   const major = parts[0] || 6;
   const minor = (parts[1] ?? 0) + 1;
   return `${major}.${String(minor).padStart(2, '0')}`;

@@ -25,6 +25,7 @@ import {
   subscribeToSalesBatches,
   subscribeToSalesCashWithdrawals,
   subscribeToCustomSystemUpdates,
+  isMasterAdminSession,
 } from '../services/firebase';
 import { subscribeToPriceQuotes } from '../services/pricingFirebase';
 import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, hasContactsAccess, canApprovePriceQuotes, isEncargadoUser } from '../utils/permissions';
@@ -53,8 +54,10 @@ import { PWAInstallButton } from './PWAInstallButton';
 import {
   CURRENT_APP_VERSION,
   CURRENT_RELEASE_DATE,
+  PENDING_SYSTEM_RELEASE_DRAFTS,
   SYSTEM_CHANGELOG,
   SystemReleaseNote,
+  getPendingReleaseDrafts,
   hasUnseenSystemUpdate,
   markSystemUpdateAsSeen,
   mergeSystemReleases,
@@ -165,9 +168,17 @@ export const HubView: React.FC<HubViewProps> = ({
   const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
   const [customSystemReleases, setCustomSystemReleases] = useState<SystemReleaseNote[]>([]);
+  const isJoaquinMaster = isMasterAdminSession(userSession);
   const allSystemReleases = useMemo(
     () => mergeSystemReleases(customSystemReleases, SYSTEM_CHANGELOG),
     [customSystemReleases]
+  );
+  const pendingSystemDrafts = useMemo(
+    () =>
+      isJoaquinMaster
+        ? getPendingReleaseDrafts(PENDING_SYSTEM_RELEASE_DRAFTS, customSystemReleases)
+        : [],
+    [isJoaquinMaster, customSystemReleases]
   );
   const latestSystemRelease = allSystemReleases[0];
   const latestSystemVersion = latestSystemRelease?.version || CURRENT_APP_VERSION;
@@ -817,11 +828,15 @@ export const HubView: React.FC<HubViewProps> = ({
                         <History className="w-3.5 h-3.5 text-[#D97706]" />
                         <span>Novedades ({latestSystemVersion})</span>
                       </span>
-                      {hasUnseenUpdate && (
+                      {pendingSystemDrafts.length > 0 ? (
+                        <span className="px-1.5 py-0.5 bg-[#FDB813] text-[#18231C] text-[9px] font-black rounded-xs">
+                          POR NUMERAR
+                        </span>
+                      ) : hasUnseenUpdate ? (
                         <span className="px-1.5 py-0.5 bg-[#FDB813] text-[#18231C] text-[9px] font-black rounded-xs">
                           NUEVO
                         </span>
-                      )}
+                      ) : null}
                     </button>
 
                     {onOpenProfile && (
@@ -1281,24 +1296,38 @@ export const HubView: React.FC<HubViewProps> = ({
               <History className="w-3 h-3" />
               <span>Actualización {latestSystemVersion}</span>
             </span>
-            {hasUnseenUpdate && (
+            {pendingSystemDrafts.length > 0 ? (
+              <span className="px-1.5 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C] text-[10px] font-black uppercase tracking-wider shrink-0">
+                Novedades listas para numerar
+              </span>
+            ) : hasUnseenUpdate ? (
               <span className="px-1.5 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C] text-[10px] font-black uppercase tracking-wider shrink-0">
                 NUEVO
               </span>
-            )}
+            ) : null}
             <span className={`font-semibold ${isHubPageDark ? 'text-neutral-200' : 'text-[#18231C]'}`}>
-              {latestSystemRelease?.title}
+              {pendingSystemDrafts.length > 0
+                ? pendingSystemDrafts[0].title
+                : latestSystemRelease?.title}
             </span>
             <span className={`text-[11px] font-mono tabular-nums ${isHubPageDark ? 'text-neutral-400' : 'text-[#6F6860]'}`}>
-              ({latestSystemDate})
+              ({pendingSystemDrafts.length > 0 ? pendingSystemDrafts[0].date : latestSystemDate})
             </span>
           </div>
           <button
             type="button"
             onClick={() => setShowUpdatesModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider cursor-pointer transition-colors shrink-0"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider cursor-pointer transition-colors shrink-0 ${
+              pendingSystemDrafts.length > 0
+                ? 'bg-[#FDB813] hover:bg-[#e5a610] text-[#18231C]'
+                : 'bg-[#18231C] hover:bg-black text-[#FDB813]'
+            }`}
           >
-            <span>Ver qué trae esta actualización</span>
+            <span>
+              {pendingSystemDrafts.length > 0
+                ? 'Poner número y publicar'
+                : 'Ver qué trae esta actualización'}
+            </span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

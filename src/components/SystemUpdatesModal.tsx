@@ -2,16 +2,21 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CURRENT_APP_VERSION,
   CURRENT_RELEASE_DATE,
+  PENDING_SYSTEM_RELEASE_DRAFTS,
   SYSTEM_CHANGELOG,
+  SystemReleaseDraft,
   SystemReleaseItem,
   SystemReleaseNote,
   formatTodayReleaseDate,
+  getPendingReleaseDrafts,
   markSystemUpdateAsSeen,
   mergeSystemReleases,
   suggestNextReleaseVersion,
 } from '../utils/systemChangelog';
 import {
   deleteCustomSystemUpdate,
+  dismissSystemReleaseDraft,
+  isMasterAdminSession,
   saveCustomSystemUpdate,
   subscribeToCustomSystemUpdates,
 } from '../services/firebase';
@@ -24,6 +29,8 @@ import {
   Loader2,
   Plus,
   Save,
+  Send,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -50,6 +57,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
   const [internalCustomReleases, setInternalCustomReleases] = useState<SystemReleaseNote[]>([]);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
   const [versionInput, setVersionInput] = useState('');
   const [dateInput, setDateInput] = useState('');
   const [titleInput, setTitleInput] = useState('');
@@ -61,12 +69,14 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  const isAdmin = Boolean(
-    userSession &&
-      (userSession.role === 'admin' ||
-        (userSession as { type?: string }).type === 'admin' ||
-        userSession.sellerRole === 'admin')
-  );
+  // Pending draft state (exclusivo Joaquín Nievas)
+  const [draftVersions, setDraftVersions] = useState<Record<string, string>>({});
+  const [draftErrors, setDraftErrors] = useState<Record<string, string>>({});
+  const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
+  const [dismissingDraftId, setDismissingDraftId] = useState<string | null>(null);
+  const [confirmDismissDraftId, setConfirmDismissDraftId] = useState<string | null>(null);
+
+  const isJoaquinMaster = isMasterAdminSession(userSession);
 
   useEffect(() => {
     if (!open || externalCustomReleases !== undefined) return;
@@ -83,6 +93,14 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
     [effectiveCustomReleases]
   );
 
+  const pendingDrafts = useMemo(
+    () =>
+      isJoaquinMaster
+        ? getPendingReleaseDrafts(PENDING_SYSTEM_RELEASE_DRAFTS, effectiveCustomReleases)
+        : [],
+    [isJoaquinMaster, effectiveCustomReleases]
+  );
+
   const latestRelease = allReleases[0];
   const activeVersion = latestRelease?.version || CURRENT_APP_VERSION;
   const activeDate = latestRelease?.date || CURRENT_RELEASE_DATE;
@@ -97,13 +115,16 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
     if (!open) {
       setShowForm(false);
       setEditingId(null);
+      setEditingDraftId(null);
       setFormError('');
       setConfirmDeleteId(null);
+      setConfirmDismissDraftId(null);
     }
   }, [open]);
 
   const openCreateForm = () => {
     setEditingId(null);
+    setEditingDraftId(null);
     setVersionInput(suggestNextReleaseVersion(allReleases));
     setDateInput(formatTodayReleaseDate());
     setTitleInput('');
@@ -113,8 +134,25 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
     setShowForm(true);
   };
 
+  const openDraftInEditor = (draft: SystemReleaseDraft) => {
+    setEditingId(null);
+    setEditingDraftId(draft.draftId);
+    setVersionInput((draftVersions[draft.draftId] || '').trim());
+    setDateInput(draft.date || formatTodayReleaseDate());
+    setTitleInput(draft.title);
+    setSummaryInput(draft.summary || '');
+    setHighlightsInput(
+      draft.highlights && draft.highlights.length > 0
+        ? draft.highlights.map((h) => ({ ...h }))
+        : [EMPTY_HIGHLIGHT()]
+    );
+    setFormError('');
+    setShowForm(true);
+  };
+
   const openEditForm = (release: SystemReleaseNote) => {
     setEditingId(release.id || null);
+    setEditingDraftId(release.draftId || null);
     setVersionInput(release.version);
     setDateInput(release.date || formatTodayReleaseDate());
     setTitleInput(release.title);
@@ -139,7 +177,70 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
   };
 
   const handleRemoveHighlight = (idx: number) => {
-    setHighlightsInput((prev) => (prev.length <= 1 ? [EMPTY_HIGHLIGHT()] : prev.filter((_, i) => i !== idx)));
+    setHighlightsInput((prev) =>
+      prev.length <= 1 ? [EMPTY_HIGHLIGHT()] : prev.filter((_, i) => i !== idx)
+    );
+  };
+
+  const handleQuickPublishDraft = async (draft: SystemReleaseDraft) => {
+    const chosenVersion = (draftVersions[draft.draftId] || '').trim();
+    if (!chosenVersion) {
+      setDraftErrors((prev) => ({
+        ...prev,
+        [draft.draftId]: 'Escribí el número de versión que querés usar antes de publicar.',
+      }));
+      return;
+    }
+
+    setDraftErrors((prev) => ({ ...prev, [draft.draftId]: '' }));
+    setPublishingDraftId(draft.draftId);
+    try {
+      const res = await saveCustomSystemUpdate({
+        draftId: draft.draftId,
+        version: chosenVersion,
+        date: draft.date || formatTodayReleaseDate(),
+        title: draft.title,
+        summary: draft.summary,
+        highlights: draft.highlights,
+        createdBy: userSession?.name || 'Joaquín Nievas',
+      });
+
+      if (!res.success) {
+        setDraftErrors((prev) => ({
+          ...prev,
+          [draft.draftId]: res.error || 'No se pudo publicar la actualización. Intentá de nuevo.',
+        }));
+        return;
+      }
+
+      markSystemUpdateAsSeen(chosenVersion);
+      setDraftVersions((prev) => {
+        const next = { ...prev };
+        delete next[draft.draftId];
+        return next;
+      });
+      setFeedbackNotice(`Actualización ${chosenVersion} publicada para todas las sucursales.`);
+      window.setTimeout(() => setFeedbackNotice(''), 4500);
+    } finally {
+      setPublishingDraftId(null);
+    }
+  };
+
+  const handleDismissDraft = async (draftId: string) => {
+    setDismissingDraftId(draftId);
+    try {
+      const res = await dismissSystemReleaseDraft(
+        draftId,
+        userSession?.name || 'Joaquín Nievas'
+      );
+      if (res.success) {
+        setConfirmDismissDraftId(null);
+        setFeedbackNotice('Borrador descartado.');
+        window.setTimeout(() => setFeedbackNotice(''), 3500);
+      }
+    } finally {
+      setDismissingDraftId(null);
+    }
   };
 
   const handleSaveManualRelease = async (e: React.FormEvent) => {
@@ -159,7 +260,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
       .filter((h) => h.title || h.detail);
 
     if (!cleanVersion) {
-      setFormError('Ingresá un número de versión (ej: 6.17).');
+      setFormError('Ingresá el número de versión que querés publicar.');
       return;
     }
     if (!cleanTitle) {
@@ -175,12 +276,13 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
     try {
       const res = await saveCustomSystemUpdate({
         id: editingId || undefined,
+        draftId: editingDraftId || undefined,
         version: cleanVersion,
         date: cleanDate,
         title: cleanTitle,
         summary: cleanSummary || validHighlights[0]?.detail || cleanTitle,
         highlights: validHighlights,
-        createdBy: userSession?.name || userSession?.email || 'Administrador',
+        createdBy: userSession?.name || userSession?.email || 'Joaquín Nievas',
       });
 
       if (!res.success) {
@@ -191,6 +293,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
       markSystemUpdateAsSeen(cleanVersion);
       setShowForm(false);
       setEditingId(null);
+      setEditingDraftId(null);
       setFeedbackNotice(
         editingId
           ? `Actualización ${cleanVersion} actualizada correctamente.`
@@ -208,7 +311,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
       const res = await deleteCustomSystemUpdate(id);
       if (res.success) {
         setConfirmDeleteId(null);
-        setFeedbackNotice('Actualización manual eliminada.');
+        setFeedbackNotice('Actualización eliminada.');
         window.setTimeout(() => setFeedbackNotice(''), 3500);
       }
     } finally {
@@ -249,7 +352,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isAdmin && (
+            {isJoaquinMaster && (
               <button
                 type="button"
                 onClick={() => (showForm ? setShowForm(false) : openCreateForm())}
@@ -260,7 +363,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
                 }`}
               >
                 {showForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                <span>{showForm ? 'Cancelar' : 'Cargar Actualización'}</span>
+                <span>{showForm ? 'Cancelar' : 'Cargar Manual'}</span>
               </button>
             )}
             <button
@@ -284,15 +387,189 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
             </div>
           )}
 
-          {/* Inline Admin Manual Release Editor */}
-          {isAdmin && showForm && (
+          {/* Pending Drafts Ready for Joaquín Nievas to Number & Publish */}
+          {isJoaquinMaster && !showForm && pendingDrafts.length > 0 && (
+            <div className="space-y-4">
+              {pendingDrafts.map((draft) => {
+                const isPublishing = publishingDraftId === draft.draftId;
+                const isDismissing = dismissingDraftId === draft.draftId;
+                const isConfirmingDismiss = confirmDismissDraftId === draft.draftId;
+                const draftErr = draftErrors[draft.draftId];
+                const inputId = `pending-draft-version-${draft.draftId}`;
+
+                return (
+                  <section
+                    key={draft.draftId}
+                    aria-label="Novedades listas para numerar y publicar"
+                    className="rounded-xs border-2 border-[#FDB813] bg-white shadow-md overflow-hidden"
+                  >
+                    <div className="px-4 py-3 bg-[#18231C] text-white flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-[#FDB813] shrink-0" />
+                        <span className="text-xs font-black uppercase tracking-wider text-[#FDB813]">
+                          Novedades listas para publicar
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded-xs bg-white/10 text-[10px] font-bold text-neutral-200">
+                          Solo visible para Joaquín Nievas
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-neutral-300 tabular-nums">
+                        {draft.date}
+                      </span>
+                    </div>
+
+                    {/* Numbering & Publish Action Bar */}
+                    <div className="px-4 py-3 bg-[#FFFBEB] border-b border-[#FDE68A] space-y-2.5">
+                      <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                        <div className="flex-1 min-w-0">
+                          <label
+                            htmlFor={inputId}
+                            className="block text-[10px] font-black uppercase tracking-wider text-[#78350F] mb-1"
+                          >
+                            Poné el número de versión para que coincida *
+                          </label>
+                          <input
+                            id={inputId}
+                            type="text"
+                            value={draftVersions[draft.draftId] || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraftVersions((prev) => ({ ...prev, [draft.draftId]: val }));
+                              if (draftErr) {
+                                setDraftErrors((prev) => ({ ...prev, [draft.draftId]: '' }));
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleQuickPublishDraft(draft);
+                              }
+                            }}
+                            placeholder="Ej: 7.01, 6.18, 2.5..."
+                            className="w-full px-3 py-2 text-xs font-mono font-bold bg-white border border-[#D97706] rounded-xs text-[#18231C] focus:outline-none focus:ring-2 focus:ring-[#FDB813]/60"
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                          <button
+                            type="button"
+                            disabled={isPublishing}
+                            onClick={() => handleQuickPublishDraft(draft)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xs bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-black uppercase tracking-wider cursor-pointer transition-colors"
+                          >
+                            {isPublishing ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
+                            <span>Publicar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDraftInEditor(draft)}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xs bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-xs font-bold cursor-pointer transition-colors"
+                            title="Editar título, fecha o puntos antes de publicar"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Editar</span>
+                          </button>
+                          {isConfirmingDismiss ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isDismissing}
+                                onClick={() => handleDismissDraft(draft.draftId)}
+                                className="px-2 py-2 rounded-xs bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-black uppercase cursor-pointer"
+                              >
+                                {isDismissing ? '...' : 'Descartar'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDismissDraftId(null)}
+                                className="px-2 py-2 rounded-xs bg-[#ECE5DC] text-[#18231C] text-[11px] font-bold cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDismissDraftId(draft.draftId)}
+                              aria-label="Descartar borrador de novedades"
+                              title="Descartar borrador sin publicar"
+                              className="p-2 rounded-xs bg-white hover:bg-rose-50 border border-[#DCD4C9] text-[#6F6860] hover:text-rose-700 cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {draftErr && (
+                        <div className="px-2.5 py-1.5 rounded-xs bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold">
+                          {draftErr}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Preview of prepared novedades */}
+                    <div className="p-4 space-y-3">
+                      <div>
+                        <h3 className="text-sm font-black uppercase tracking-wide text-[#18231C]">
+                          {draft.title}
+                        </h3>
+                        {draft.summary && (
+                          <p className="text-xs text-[#4A453F] mt-1 leading-relaxed">
+                            {draft.summary}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2">
+                        {draft.highlights.map((item, i) => (
+                          <div
+                            key={`${draft.draftId}_${i}`}
+                            className="p-2.5 rounded-xs bg-[#FAF8F5] border border-[#ECE5DC] flex items-start gap-2.5"
+                          >
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="px-1.5 py-0.5 rounded-xs bg-white border border-[#DCD4C9] text-[10px] font-black uppercase tracking-wider text-[#B9522F]">
+                                  {item.area}
+                                </span>
+                                <span className="text-xs font-bold text-[#18231C]">
+                                  {item.title}
+                                </span>
+                              </div>
+                              {item.detail && (
+                                <p className="text-xs text-[#6F6860] mt-1 leading-relaxed">
+                                  {item.detail}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Inline Joaquín Manual Release Editor */}
+          {isJoaquinMaster && showForm && (
             <form
               onSubmit={handleSaveManualRelease}
               className="rounded-xs border-2 border-[#18231C] bg-white shadow-md overflow-hidden"
             >
               <div className="px-4 py-3 bg-[#18231C] text-white flex items-center justify-between gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-[#FDB813]">
-                  {editingId ? 'Editar Actualización Manual' : 'Publicar Nueva Actualización Manual'}
+                  {editingId
+                    ? 'Editar Actualización Publicada'
+                    : editingDraftId
+                      ? 'Editar y Numerar Novedades antes de Publicar'
+                      : 'Publicar Nueva Actualización Manual'}
                 </span>
                 <span className="text-[10px] text-neutral-300">
                   Se muestra en vivo en el Hub de todas las sucursales
@@ -312,14 +589,14 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
                       htmlFor="sys-upd-version"
                       className="block text-[10px] font-black uppercase tracking-wider text-[#6F6860] mb-1"
                     >
-                      Versión *
+                      Tu número de versión *
                     </label>
                     <input
                       id="sys-upd-version"
                       type="text"
                       value={versionInput}
                       onChange={(e) => setVersionInput(e.target.value)}
-                      placeholder="Ej: 6.17"
+                      placeholder="Ej: 7.01, 6.18..."
                       className="w-full px-3 py-2 text-xs font-mono font-bold bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#18231C] focus:outline-none focus:border-[#18231C]"
                     />
                   </div>
@@ -442,6 +719,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
                     onClick={() => {
                       setShowForm(false);
                       setEditingId(null);
+                      setEditingDraftId(null);
                       setFormError('');
                     }}
                     className="px-3 py-1.5 rounded-xs border border-[#DCD4C9] bg-white hover:bg-[#FAF8F5] text-xs font-bold text-[#4A453F] cursor-pointer"
@@ -461,7 +739,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
             </form>
           )}
 
-          {/* Release Timeline */}
+          {/* Published Release Timeline */}
           {allReleases.map((release, idx) => {
             const isLatest = idx === 0;
             const releaseKey = release.id || release.version;
@@ -495,11 +773,6 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
                         Versión Actual
                       </span>
                     )}
-                    {release.isCustom && (
-                      <span className="px-2 py-0.5 rounded-xs bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black uppercase tracking-wider">
-                        Manual
-                      </span>
-                    )}
                     <h3 className="text-sm font-black uppercase tracking-wide text-[#18231C]">
                       {release.title}
                     </h3>
@@ -510,7 +783,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
                       {release.date}
                     </span>
 
-                    {isAdmin && release.isCustom && release.id && (
+                    {isJoaquinMaster && release.isCustom && release.id && (
                       <div className="flex items-center gap-1 pl-2 border-l border-[#DCD4C9]">
                         {isConfirmingDelete ? (
                           <>
@@ -536,7 +809,7 @@ export const SystemUpdatesModal: React.FC<SystemUpdatesModalProps> = ({
                               type="button"
                               onClick={() => openEditForm(release)}
                               aria-label={`Editar actualización ${release.version}`}
-                              title="Editar actualización"
+                              title="Editar número o texto"
                               className="p-1 rounded-xs text-[#6F6860] hover:text-[#18231C] hover:bg-[#ECE5DC] cursor-pointer"
                             >
                               <Edit3 className="w-3.5 h-3.5" />

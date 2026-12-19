@@ -9887,6 +9887,8 @@ const SYSTEM_UPDATES_LS_KEY = 'pampero_custom_system_updates_v1';
 
 export interface CustomSystemReleaseDoc {
   id: string;
+  draftId?: string;
+  dismissed?: boolean;
   version: string;
   date: string;
   title: string;
@@ -9919,6 +9921,8 @@ export function subscribeToCustomSystemUpdates(
           const data = d.data() as any;
           return sanitizeObjectEncoding({
             id: d.id,
+            draftId: data.draftId ? String(data.draftId).trim() : undefined,
+            dismissed: Boolean(data.dismissed),
             version: String(data.version || '').trim(),
             date: String(data.date || '').trim(),
             title: String(data.title || '').trim(),
@@ -9955,6 +9959,8 @@ export async function saveCustomSystemUpdate(
     `upd-${String(release.version || 'v').replace(/[^a-z0-9._-]/gi, '_')}-${Date.now()}`;
   const payload: CustomSystemReleaseDoc = sanitizeObjectEncoding({
     id: docId,
+    draftId: release.draftId ? String(release.draftId).trim() : undefined,
+    dismissed: Boolean(release.dismissed),
     version: String(release.version || '').trim(),
     date: String(release.date || '').trim(),
     title: String(release.title || '').trim(),
@@ -9968,7 +9974,7 @@ export async function saveCustomSystemUpdate(
       })),
     isCustom: true,
     createdAt: release.createdAt || new Date().toISOString(),
-    createdBy: release.createdBy || 'Administrador',
+    createdBy: release.createdBy || 'Joaquín Nievas',
   });
 
   try {
@@ -9990,6 +9996,25 @@ export async function saveCustomSystemUpdate(
     console.warn('[SYSTEM UPDATES] Error guardando actualización:', err?.message || err);
     return { success: false, error: err?.message || String(err) };
   }
+}
+
+export async function dismissSystemReleaseDraft(
+  draftId: string,
+  dismissedBy = 'Joaquín Nievas'
+): Promise<{ success: boolean; error?: string }> {
+  if (!draftId) return { success: false, error: 'draftId vacío' };
+  const docId = `dismiss-${draftId.replace(/[^a-z0-9._-]/gi, '_')}`;
+  return saveCustomSystemUpdate({
+    id: docId,
+    draftId,
+    dismissed: true,
+    version: '',
+    date: '',
+    title: '',
+    summary: '',
+    highlights: [],
+    createdBy: dismissedBy,
+  });
 }
 
 export async function deleteCustomSystemUpdate(
