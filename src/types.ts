@@ -59,6 +59,9 @@ export interface UserSession {
   panelTabsConfigured?: boolean;
   rrhhConfigured?: boolean;
   canManageRRHH?: boolean;
+  dashboardSections?: DashboardHubSectionKey[];
+  dashboardsConfigured?: boolean;
+  contactsConfigured?: boolean;
 }
 
 export interface Seller {
@@ -89,18 +92,30 @@ export type PricingTabPermissionKey =
   | 'reglas'
   | 'editar_precios';
 
+export type DashboardHubSectionKey =
+  | 'resumen'
+  | 'ventas'
+  | 'cotizaciones'
+  | 'costos'
+  | 'crm'
+  | 'rrhh'
+  | 'catalogo';
+
 export interface EmployeeAccount {
   id: string;
   name: string;
   email: string;
   password?: string;
   role: 'employee';
-  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin', 'sales', 'pricing']
+  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin', 'sales', 'pricing', 'contacts', 'dashboards']
   crmTabs?: CRMTabKey[]; // CRM specific tab permissions
   salesTabs?: SalesTabPermissionKey[]; // Venta module granular tab permissions
   salesTabsConfigured?: boolean;
   pricingTabs?: PricingTabPermissionKey[]; // Precios & Cotizaciones granular tab permissions
   pricingTabsConfigured?: boolean;
+  dashboardSections?: DashboardHubSectionKey[]; // Centro de Tableros granular section permissions
+  dashboardsConfigured?: boolean;
+  contactsConfigured?: boolean;
   crmTasksConfigured?: boolean;
   crmCalendarConfigured?: boolean;
   panelTabsConfigured?: boolean;
@@ -1680,6 +1695,7 @@ export interface InternalChatThread {
   lastSenderId?: string;
   lastSenderName?: string;
   unreadCounts: Record<string, number>;
+  lastReadAt?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 }
@@ -1692,6 +1708,8 @@ export interface InternalChatMessage {
   senderEmail?: string;
   senderRole: ChatParticipantRole;
   text: string;
+  imageUrl?: string;
+  imageName?: string;
   createdAt: string;
 }
 

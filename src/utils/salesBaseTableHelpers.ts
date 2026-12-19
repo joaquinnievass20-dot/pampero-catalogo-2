@@ -9,6 +9,7 @@ import {
   formatSalesDia,
   formatSalesMesAnio,
   formatSalesMesAnioPago,
+  normalizeNoVentaLocal,
   normalizeSalesLocal,
   parseArgentineNumber,
   parseFlexDateToIso,
@@ -352,7 +353,7 @@ export const applyBaseNoVentaCellEdit = (
       return next;
     }
     case 'local': {
-      next.local = normalizeSalesLocal(trimmed || record.local);
+      next.local = normalizeNoVentaLocal(trimmed || record.local);
       return next;
     }
     case 'vendedor': {

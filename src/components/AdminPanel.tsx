@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Product, 
   Promotion, 
@@ -39,6 +39,8 @@ import { AdminRRHHTab } from './admin/AdminRRHHTab';
 import { AdminSalesStudioTab } from './admin/AdminSalesStudioTab';
 import { AdminDataResetTab } from './admin/AdminDataResetTab';
 import { ProductImageBgModal } from './admin/ProductImageBgModal';
+import { SystemUpdatesModal } from './SystemUpdatesModal';
+import { filterAdminSidebarCategories } from '../utils/adminSidebarSearch';
 import { getEmployeePanelTabs } from '../utils/permissions';
 import { resolveHeadquartersBranch, setHeadquartersBranch } from '../utils/headquartersHelpers';
 import { compressImage } from '../utils/imageCompressor';
@@ -121,6 +123,7 @@ import {
   Type,
   Loader2,
   Calendar,
+  History,
   PanelLeftClose,
   PanelLeftOpen
 } from 'lucide-react';
@@ -250,6 +253,29 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const [activeTab, setActiveTab] = useState<AdminTabKey>(resolvedStartTab);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [isSidebarSearchOpen, setIsSidebarSearchOpen] = useState(false);
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
+  const [isUpdatesModalOpen, setIsUpdatesModalOpen] = useState(false);
+  const sidebarSearchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isSidebarSearchOpen) {
+      window.setTimeout(() => sidebarSearchInputRef.current?.focus(), 40);
+    }
+  }, [isSidebarSearchOpen]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsDesktopSidebarCollapsed(false);
+        setIsSidebarSearchOpen(true);
+        window.setTimeout(() => sidebarSearchInputRef.current?.focus(), 40);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   useEffect(() => {
     if (requestedInitialTab && isTabVisible(requestedInitialTab)) {
@@ -1008,6 +1034,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     theme.adminGroupOrder
   );
 
+  const filteredSidebarCategories = useMemo(() => {
+    const trimmed = sidebarSearchQuery.trim();
+    if (!trimmed) return [];
+
+    const searchableCategories = TAB_CATEGORIES.map((cat) => ({
+      id: cat.id,
+      title: cat.title,
+      tabs: cat.tabs
+        .filter((t) => isTabVisible(t.key as AdminTabKey))
+        .map((t) => ({
+          key: t.key as string,
+          label: t.label,
+          icon: t.icon,
+        })),
+    })).filter((cat) => cat.tabs.length > 0);
+
+    if (!isEmployee) {
+      searchableCategories.push({
+        id: 'system_updates_group',
+        title: 'Sistema & Novedades',
+        tabs: [
+          {
+            key: 'system_updates',
+            label: 'Actualizaciones & Novedades',
+            icon: History,
+          },
+        ],
+      });
+    }
+
+    return filterAdminSidebarCategories(searchableCategories, trimmed);
+  }, [TAB_CATEGORIES, sidebarSearchQuery, isTabVisible, isEmployee]);
+
+  const handleSelectSearchResult = (tabKey: string) => {
+    if (tabKey === 'system_updates') {
+      setIsUpdatesModalOpen(true);
+      setIsMobileSidebarOpen(false);
+      return;
+    }
+    setActiveTab(tabKey as AdminTabKey);
+    setIsMobileSidebarOpen(false);
+  };
+
   const getActiveTabInfo = () => {
     for (const cat of TAB_CATEGORIES) {
       const found = cat.tabs.find((t) => t.key === activeTab);
@@ -1060,7 +1129,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         } ${
           isDesktopSidebarCollapsed
             ? 'md:w-0 md:overflow-hidden md:border-r-0'
-            : 'md:w-60 border-r border-black/30'
+            : 'md:w-64 border-r border-black/30'
         } ${isEditMode ? 'ring-1 ring-[#FDB813]/60' : ''}`}
       >
         {/* Sidebar Brand Header */}
@@ -1074,14 +1143,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               });
             }
           }}
-          className={`p-3 border-b ${sidebarBorderClass} flex items-center justify-between gap-2 ${
+          className={`px-2.5 py-2.5 border-b ${sidebarBorderClass} flex items-center justify-between gap-1.5 ${
             isEditMode ? 'cursor-pointer hover:bg-white/5' : ''
           }`}
         >
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <PamperoLogo 
               customUrl={theme.customLogoUrl || theme.logoUrl}
-              height={theme.logoHeight ? Math.min(theme.logoHeight, 30) : 26}
+              height={theme.logoHeight ? Math.min(theme.logoHeight, 24) : 22}
               size="sm"
               onDarkBackground={isSidebarDark}
               variant={isSidebarDark ? 'light' : 'dark'}
@@ -1090,67 +1159,219 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="min-w-0 flex-1">
               <h2
                 style={{ color: sidebarAccent }}
-                className="font-display font-bold text-[12px] uppercase tracking-wide whitespace-normal leading-tight"
+                className="font-display font-bold text-[11px] uppercase tracking-wide truncate leading-tight"
               >
                 {adminSidebarOv?.label || st?.adminPanelTitle || 'Panel de Control'}
               </h2>
               <span
                 style={{ color: adminSidebarOv?.textColor || sidebarText }}
-                className="text-[10px] opacity-80 block font-mono leading-tight mt-0.5"
+                className="text-[10px] opacity-80 block font-mono truncate leading-tight mt-0.5"
               >
-                {adminSidebarOv?.subtitle || st?.adminPanelSubtitle || 'Gran Mendoza · v2.5.0'}
+                {adminSidebarOv?.subtitle || st?.adminPanelSubtitle || 'Gran Mendoza'}
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsDesktopSidebarCollapsed(true)}
-            style={{ color: adminSidebarOv?.textColor || sidebarText }}
-            className="hidden md:inline-flex p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
-            title="Ocultar barra lateral"
-          >
-            <X className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsMobileSidebarOpen(false)}
-            style={{ color: adminSidebarOv?.textColor || sidebarText }}
-            className="md:hidden p-1.5 hover:bg-black/15 rounded-xs cursor-pointer shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isSidebarSearchOpen) {
+                  setIsSidebarSearchOpen(false);
+                  setSidebarSearchQuery('');
+                } else {
+                  setIsSidebarSearchOpen(true);
+                }
+              }}
+              style={{
+                color: isSidebarSearchOpen
+                  ? sidebarAccent
+                  : (adminSidebarOv?.textColor || sidebarText),
+              }}
+              className={`p-1 rounded-xs cursor-pointer shrink-0 transition-colors ${
+                isSidebarSearchOpen ? 'bg-white/15' : 'hover:bg-black/15'
+              }`}
+              aria-label="Buscar en Panel de Control"
+              aria-expanded={isSidebarSearchOpen}
+              title="Buscar sección por palabra clave (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsDesktopSidebarCollapsed(true)}
+              style={{ color: adminSidebarOv?.textColor || sidebarText }}
+              className="hidden md:inline-flex p-1 hover:bg-black/15 rounded-xs cursor-pointer shrink-0 transition-colors"
+              title="Ocultar barra lateral"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMobileSidebarOpen(false)}
+              style={{ color: adminSidebarOv?.textColor || sidebarText }}
+              className="md:hidden p-1 hover:bg-black/15 rounded-xs cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Sidebar Grouped Nav Categories (Live Visual Editor) */}
-        <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-3.5 scrollbar-thin">
-          {TAB_CATEGORIES.map((cat, catIdx) => {
-            const visibleTabs = cat.tabs.filter((t) => isTabVisible(t.key as AdminTabKey));
-            if (visibleTabs.length === 0) return null;
-
-            return (
-              <EditableSidebarNavGroup
-                key={catIdx}
-                groupId={`admin.${catIdx}`}
-                title={cat.title}
-                compact
-                items={visibleTabs.map((t): SidebarNavItemConfig => ({
-                  key: t.key,
-                  label: t.label,
-                  icon: t.icon,
-                  buttonId: `admin-tab-${t.key}`,
-                  active: activeTab === t.key,
-                  onClick: () => {
-                    setActiveTab(t.key as AdminTabKey);
-                    setIsMobileSidebarOpen(false);
-                  },
-                }))}
-                sidebarText={sidebarText}
-                sidebarMutedText={sidebarMutedText}
-                sidebarAccent={sidebarAccent}
-                sidebarActiveBg={sidebarActiveBg}
+        {/* Minimal Expandable Keyword Search Bar */}
+        {isSidebarSearchOpen && (
+          <div className={`px-2.5 py-2 border-b ${sidebarBorderClass} bg-black/15`}>
+            <div
+              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xs border ${
+                isSidebarDark
+                  ? 'bg-black/25 border-white/15 focus-within:border-[#FDB813]'
+                  : 'bg-white border-black/15 focus-within:border-[#18231C]'
+              }`}
+            >
+              <Search
+                style={{ color: sidebarMutedText }}
+                className="w-3.5 h-3.5 shrink-0"
               />
-            );
-          })}
+              <input
+                ref={sidebarSearchInputRef}
+                type="text"
+                value={sidebarSearchQuery}
+                onChange={(e) => setSidebarSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSidebarSearchQuery('');
+                    setIsSidebarSearchOpen(false);
+                  } else if (e.key === 'Enter') {
+                    const firstMatch = filteredSidebarCategories[0]?.tabs[0];
+                    if (firstMatch) {
+                      e.preventDefault();
+                      handleSelectSearchResult(firstMatch.key);
+                    }
+                  }
+                }}
+                placeholder="Buscar sección o palabra clave..."
+                aria-label="Buscar sección del Panel de Control"
+                style={{ color: isSidebarDark ? '#FAF8F5' : '#18231C' }}
+                className="w-full min-w-0 bg-transparent text-[11px] font-medium placeholder:opacity-60 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (sidebarSearchQuery) {
+                    setSidebarSearchQuery('');
+                    sidebarSearchInputRef.current?.focus();
+                  } else {
+                    setIsSidebarSearchOpen(false);
+                  }
+                }}
+                style={{ color: sidebarMutedText }}
+                className="p-0.5 hover:opacity-100 opacity-75 cursor-pointer shrink-0"
+                aria-label={sidebarSearchQuery ? 'Limpiar búsqueda' : 'Cerrar buscador'}
+                title={sidebarSearchQuery ? 'Limpiar' : 'Cerrar'}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sidebar Grouped Nav Categories (Live Visual Editor / Keyword Search Results) */}
+        <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-3.5 scrollbar-thin">
+          {sidebarSearchQuery.trim() ? (
+            filteredSidebarCategories.length > 0 ? (
+              filteredSidebarCategories.map((cat) => (
+                <div key={cat.id} className="space-y-1">
+                  <div
+                    style={{ color: sidebarMutedText }}
+                    className="px-2 text-[9px] font-black uppercase tracking-[0.14em]"
+                  >
+                    {cat.title}
+                  </div>
+                  <div className="space-y-0.5">
+                    {cat.tabs.map((t) => {
+                      const TabIcon = t.icon;
+                      const isActive = t.key !== 'system_updates' && activeTab === t.key;
+                      return (
+                        <button
+                          key={t.key}
+                          type="button"
+                          onClick={() => handleSelectSearchResult(t.key)}
+                          style={{
+                            backgroundColor: isActive ? sidebarActiveBg : undefined,
+                            color: isActive ? sidebarAccent : sidebarText,
+                          }}
+                          className={`w-full px-2 py-1.5 rounded-xs text-left flex items-start gap-2 transition-colors cursor-pointer ${
+                            isActive ? 'font-bold' : 'hover:bg-white/8 font-medium'
+                          }`}
+                        >
+                          <TabIcon
+                            style={{ color: isActive ? sidebarAccent : sidebarMutedText }}
+                            className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                          />
+                          <span className="min-w-0 flex-1 leading-tight">
+                            <span className="block text-[11px] truncate">{t.label}</span>
+                            {t.matchedKeyword && (
+                              <span
+                                style={{ color: sidebarMutedText }}
+                                className="block text-[9px] font-normal truncate mt-0.5"
+                              >
+                                Coincide: {t.matchedKeyword}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div className="px-2 py-6 text-center space-y-2">
+                <p style={{ color: sidebarMutedText }} className="text-[11px] leading-snug">
+                  Sin coincidencias para <strong style={{ color: sidebarText }}>"{sidebarSearchQuery.trim()}"</strong>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidebarSearchQuery('');
+                    sidebarSearchInputRef.current?.focus();
+                  }}
+                  style={{ color: sidebarAccent }}
+                  className="text-[10px] font-bold uppercase tracking-wider hover:underline cursor-pointer"
+                >
+                  Limpiar búsqueda
+                </button>
+              </div>
+            )
+          ) : (
+            TAB_CATEGORIES.map((cat, catIdx) => {
+              const visibleTabs = cat.tabs.filter((t) => isTabVisible(t.key as AdminTabKey));
+              if (visibleTabs.length === 0) return null;
+
+              return (
+                <EditableSidebarNavGroup
+                  key={catIdx}
+                  groupId={`admin.${catIdx}`}
+                  title={cat.title}
+                  compact
+                  items={visibleTabs.map((t): SidebarNavItemConfig => ({
+                    key: t.key,
+                    label: t.label,
+                    icon: t.icon,
+                    buttonId: `admin-tab-${t.key}`,
+                    active: activeTab === t.key,
+                    onClick: () => {
+                      setActiveTab(t.key as AdminTabKey);
+                      setIsMobileSidebarOpen(false);
+                    },
+                  }))}
+                  sidebarText={sidebarText}
+                  sidebarMutedText={sidebarMutedText}
+                  sidebarAccent={sidebarAccent}
+                  sidebarActiveBg={sidebarActiveBg}
+                />
+              );
+            })
+          )}
         </div>
 
         {/* Sidebar Bottom Footer Actions */}
@@ -3122,6 +3343,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             handleUploadPhotos(approvedFiles, current?.scope || 'auto');
           }
         }}
+      />
+      <SystemUpdatesModal
+        open={isUpdatesModalOpen}
+        onClose={() => setIsUpdatesModalOpen(false)}
+        userSession={userSession}
       />
     </div>
   );

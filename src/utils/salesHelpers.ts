@@ -399,6 +399,48 @@ export const normalizeSalesLocal = (raw?: string): string => {
   return clean.replace(/^PAMPERO\s+/, '').trim() || clean;
 };
 
+const MISSING_NO_VENTA_LOCAL_TOKENS = new Set([
+  '',
+  'SIN LOCAL',
+  'SIN ASIGNAR',
+  'SIN SUCURSAL',
+  'GENERAL',
+  'NINGUNO',
+  'NINGUNA',
+  'TODAS',
+  'TODOS',
+  'N/A',
+  'NA',
+  'S/L',
+  'SL',
+  '-',
+  '--',
+  'NULL',
+  'UNDEFINED',
+]);
+
+export const isMissingNoVentaLocal = (raw?: string): boolean => {
+  const clean = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+  return MISSING_NO_VENTA_LOCAL_TOKENS.has(clean);
+};
+
+/**
+ * Normaliza el campo `local` de los registros de No Ventas:
+ * cualquier registro vacío o marcado como "Sin local" / "GENERAL" / "Sin asignar"
+ * se asigna automáticamente a Ciudad ('CIUDAD' -> Pampero Ciudad de Mendoza).
+ */
+export const normalizeNoVentaLocal = (raw?: string): string => {
+  if (isMissingNoVentaLocal(raw)) return 'CIUDAD';
+  const normalized = normalizeSalesLocal(raw);
+  if (isMissingNoVentaLocal(normalized)) return 'CIUDAD';
+  return normalized;
+};
+
 const DEFAULT_CANONICAL_SALES_BRANCHES = [
   'Pampero Ciudad de Mendoza',
   'Pampero Luján de Cuyo',

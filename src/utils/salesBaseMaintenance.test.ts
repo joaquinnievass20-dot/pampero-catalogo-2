@@ -623,3 +623,40 @@ test('planReplaceHistoricalPreserveLiveClosings replaces ONLY historical batches
   assert.notEqual(plan.newHistoricalBatches[0].id, oldCorruptedHistBatch.id);
 });
 
+test('normalizeNoVentaLocal and parseNoVentasMatrix map missing or Sin local entries to CIUDAD while preserving Maipú and Luján', async () => {
+  const { normalizeNoVentaLocal, isMissingNoVentaLocal } = await import('./salesHelpers');
+  const { parseNoVentasMatrix } = await import('./noVentasImport');
+
+  assert.equal(isMissingNoVentaLocal(''), true);
+  assert.equal(isMissingNoVentaLocal('Sin local'), true);
+  assert.equal(isMissingNoVentaLocal('SIN LOCAL'), true);
+  assert.equal(isMissingNoVentaLocal('GENERAL'), true);
+  assert.equal(isMissingNoVentaLocal('Sin asignar'), true);
+  assert.equal(isMissingNoVentaLocal('Maipú'), false);
+
+  assert.equal(normalizeNoVentaLocal(''), 'CIUDAD');
+  assert.equal(normalizeNoVentaLocal(undefined), 'CIUDAD');
+  assert.equal(normalizeNoVentaLocal('Sin local'), 'CIUDAD');
+  assert.equal(normalizeNoVentaLocal('SIN LOCAL'), 'CIUDAD');
+  assert.equal(normalizeNoVentaLocal('GENERAL'), 'CIUDAD');
+  assert.equal(normalizeNoVentaLocal('-'), 'CIUDAD');
+  assert.equal(normalizeNoVentaLocal('Pampero Maipú'), 'MAIPU');
+  assert.equal(normalizeNoVentaLocal('Luján de Cuyo'), 'LUJAN DE CUYO');
+
+  const parsed = parseNoVentasMatrix(
+    [
+      ['FECHA', 'HORA', 'HORA GRAF', 'LOCAL', 'VENDEDOR', 'CODIGO', 'ARTICULO', 'SECTOR', 'RAZON'],
+      ['18/12/2026', '10:30', 10, '', 'Romina', '101', 'Camisa', 'INDUSTRIA', 'NO HAY TALLE'],
+      ['18/12/2026', '11:00', 11, 'Sin local', 'Lucas', '102', 'Botin', 'CALZADOS', 'MUY CARO'],
+      ['18/12/2026', '11:30', 11, 'Maipú', 'Luz', '103', 'Pantalon', 'RURAL', 'FALTA DE STOCK'],
+    ],
+    { createdBy: 'test' }
+  );
+
+  assert.equal(parsed.records.length, 3);
+  assert.equal(parsed.records[0].local, 'CIUDAD');
+  assert.equal(parsed.records[1].local, 'CIUDAD');
+  assert.equal(parsed.records[2].local, 'MAIPU');
+});
+
+

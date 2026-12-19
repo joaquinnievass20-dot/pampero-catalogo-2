@@ -23,6 +23,7 @@ import {
   formatARS,
   formatSalesLocalDisplay,
   getTodayIsoLocal,
+  normalizeNoVentaLocal,
   normalizeSalesLocal,
   SALES_NO_VENTA_REASONS,
   SALES_SECTORS,
@@ -197,8 +198,9 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       if (r.local) set.add(normalizeSalesLocal(r.local));
     });
     noVentas.forEach((nv) => {
-      if (nv.local) set.add(normalizeSalesLocal(nv.local));
+      set.add(normalizeNoVentaLocal(nv.local));
     });
+    set.delete('SIN LOCAL');
     return Array.from(set).sort();
   }, [allRows, noVentas, branchDisplayNames]);
 
@@ -312,7 +314,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
       fecha: (nv) => nv.fecha || '',
       hora: (nv) => nv.hora || '',
       horaGraf: (nv) => String(nv.horaGraf).padStart(2, '0'),
-      local: (nv) => formatSalesLocalDisplay(nv.local, branchDisplayNames),
+      local: (nv) => formatSalesLocalDisplay(normalizeNoVentaLocal(nv.local), branchDisplayNames),
       vendedor: (nv) => nv.vendedor || '',
       codigo: (nv) => nv.codigo || '',
       articulo: (nv) => nv.articulo || '',
@@ -339,7 +341,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
   const noVentasPreColumnFilter = useMemo(() => {
     const q = search.toLowerCase().trim();
     return noVentas.filter((nv) => {
-      if (branchFilter !== 'TODOS' && normalizeSalesLocal(nv.local) !== branchFilter) return false;
+      if (branchFilter !== 'TODOS' && normalizeNoVentaLocal(nv.local) !== branchFilter) return false;
       if (
         q &&
         !(nv.articulo || '').toLowerCase().includes(q) &&
@@ -1786,8 +1788,8 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
                         />
                         <InlineEditableCell
                           isAdmin={isAdmin}
-                          value={normalizeSalesLocal(nv.local)}
-                          displayValue={displayLocal(nv.local)}
+                          value={normalizeNoVentaLocal(nv.local)}
+                          displayValue={displayLocal(normalizeNoVentaLocal(nv.local))}
                           inputType="select"
                           selectOptions={localSelectOptions}
                           tdClassName="py-1.5 px-3 font-bold whitespace-nowrap"

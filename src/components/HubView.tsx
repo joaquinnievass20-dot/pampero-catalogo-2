@@ -24,9 +24,10 @@ import {
   subscribeToReadNotifications,
   subscribeToSalesBatches,
   subscribeToSalesCashWithdrawals,
+  subscribeToCustomSystemUpdates,
 } from '../services/firebase';
 import { subscribeToPriceQuotes } from '../services/pricingFirebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, canApprovePriceQuotes, isEncargadoUser } from '../utils/permissions';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, hasContactsAccess, canApprovePriceQuotes, isEncargadoUser } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
 import {
@@ -53,7 +54,10 @@ import {
   CURRENT_APP_VERSION,
   CURRENT_RELEASE_DATE,
   SYSTEM_CHANGELOG,
+  SystemReleaseNote,
   hasUnseenSystemUpdate,
+  markSystemUpdateAsSeen,
+  mergeSystemReleases,
 } from '../utils/systemChangelog';
 import { HUB_CARD_DEFAULTS_MAP } from '../utils/hubDefaults';
 import { CustomActionButtonsBar } from './CustomActionButtonsBar';
@@ -160,10 +164,29 @@ export const HubView: React.FC<HubViewProps> = ({
   });
   const [showWithdrawalConfirmModal, setShowWithdrawalConfirmModal] = useState(false);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
-  const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() => hasUnseenSystemUpdate());
+  const [customSystemReleases, setCustomSystemReleases] = useState<SystemReleaseNote[]>([]);
+  const allSystemReleases = useMemo(
+    () => mergeSystemReleases(customSystemReleases, SYSTEM_CHANGELOG),
+    [customSystemReleases]
+  );
+  const latestSystemRelease = allSystemReleases[0];
+  const latestSystemVersion = latestSystemRelease?.version || CURRENT_APP_VERSION;
+  const latestSystemDate = latestSystemRelease?.date || CURRENT_RELEASE_DATE;
+  const [hasUnseenUpdate, setHasUnseenUpdate] = useState<boolean>(() =>
+    hasUnseenSystemUpdate(CURRENT_APP_VERSION)
+  );
   const { collaborators, employees, registeredUsers, activeOperator, remainingSeconds, lockOperatorNow } = useIndividualCollaborators({ trackCountdown: true });
   const { branches: configuredBranches } = useConfiguredBranches();
   const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
+
+  useEffect(() => {
+    const unsubUpdates = subscribeToCustomSystemUpdates(setCustomSystemReleases);
+    return () => unsubUpdates();
+  }, []);
+
+  useEffect(() => {
+    setHasUnseenUpdate(hasUnseenSystemUpdate(latestSystemVersion));
+  }, [latestSystemVersion]);
 
   useEffect(() => {
     const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
@@ -186,7 +209,7 @@ export const HubView: React.FC<HubViewProps> = ({
   const canSeePricing = hasPricingAccess(userSession) && Boolean(onOpenPricing);
   const canSeeDashboards = hasDashboardsAccess(userSession) && Boolean(onOpenDashboards);
   const canSeeAdminPanel = hasAdminPanelAccess(userSession);
-  const canSeeContacts = Boolean(onOpenContacts);
+  const canSeeContacts = hasContactsAccess(userSession) && Boolean(onOpenContacts);
   const isAdminSession =
     userSession.role === 'admin' ||
     (userSession as { type?: string }).type === 'admin' ||
@@ -792,7 +815,7 @@ export const HubView: React.FC<HubViewProps> = ({
                     >
                       <span className="flex items-center gap-2">
                         <History className="w-3.5 h-3.5 text-[#D97706]" />
-                        <span>Novedades ({CURRENT_APP_VERSION})</span>
+                        <span>Novedades ({latestSystemVersion})</span>
                       </span>
                       {hasUnseenUpdate && (
                         <span className="px-1.5 py-0.5 bg-[#FDB813] text-[#18231C] text-[9px] font-black rounded-xs">
@@ -1256,13 +1279,18 @@ export const HubView: React.FC<HubViewProps> = ({
           <div className="flex items-center gap-2.5 text-center sm:text-left flex-wrap justify-center sm:justify-start">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] font-mono text-[11px] font-black uppercase tracking-wider shrink-0">
               <History className="w-3 h-3" />
-              <span>Actualización {CURRENT_APP_VERSION}</span>
+              <span>Actualización {latestSystemVersion}</span>
             </span>
+            {hasUnseenUpdate && (
+              <span className="px-1.5 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C] text-[10px] font-black uppercase tracking-wider shrink-0">
+                NUEVO
+              </span>
+            )}
             <span className={`font-semibold ${isHubPageDark ? 'text-neutral-200' : 'text-[#18231C]'}`}>
-              {SYSTEM_CHANGELOG[0]?.title}
+              {latestSystemRelease?.title}
             </span>
             <span className={`text-[11px] font-mono tabular-nums ${isHubPageDark ? 'text-neutral-400' : 'text-[#6F6860]'}`}>
-              ({CURRENT_RELEASE_DATE})
+              ({latestSystemDate})
             </span>
           </div>
           <button
@@ -1287,8 +1315,11 @@ export const HubView: React.FC<HubViewProps> = ({
 
       <SystemUpdatesModal
         open={showUpdatesModal}
+        userSession={userSession}
+        customReleases={customSystemReleases}
         onClose={() => {
           setShowUpdatesModal(false);
+          markSystemUpdateAsSeen(latestSystemVersion);
           setHasUnseenUpdate(false);
         }}
       />

@@ -20,6 +20,7 @@ import {
   UserSession,
 } from '../../types';
 import {
+  migrateNoVentasMissingLocalToCiudad,
   subscribeToBranchCashFloorConfig,
   subscribeToCRMExpenses,
   subscribeToFirestoreBranches,
@@ -197,6 +198,9 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
   useEffect(() => {
     const unsubBatches = subscribeToSalesBatches(setBatches);
     const unsubNoVentas = subscribeToSalesNoVentas(setNoVentas);
+    if (userSession?.role === 'admin') {
+      migrateNoVentasMissingLocalToCiudad().catch(() => {});
+    }
     const unsubCC = subscribeToSalesCuentaCorriente(setCuentaCorriente);
     const unsubHist = subscribeToSalesHistorialCobros(setHistorialCobros);
     const unsubPriceItems = subscribeToPriceListItems(setPriceListItems);

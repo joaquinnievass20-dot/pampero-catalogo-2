@@ -10,7 +10,7 @@ import {
 import {
   formatSalesLocalDisplay,
   getTodayIsoLocal,
-  normalizeSalesLocal,
+  normalizeNoVentaLocal,
   SALES_NO_VENTA_REASONS,
   SALES_SECTORS,
   toSalesDisplayDate,
@@ -56,7 +56,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
 
   const localOptions = useMemo(() => {
     const set = new Set<string>(['CIUDAD', 'LUJAN DE CUYO', 'MAIPU']);
-    branchNames.forEach((b) => set.add(normalizeSalesLocal(b)));
+    branchNames.forEach((b) => set.add(normalizeNoVentaLocal(b)));
     return Array.from(set);
   }, [branchNames]);
 
@@ -115,7 +115,7 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
       fecha: toSalesDisplayDate(dateIso),
       hora,
       horaGraf,
-      local: normalizeSalesLocal(local),
+      local: normalizeNoVentaLocal(local),
       vendedor: vendedor.trim(),
       codigo: codigo.trim(),
       articulo: articulo.trim() || (codigo.trim() ? 'No encontrado' : ''),

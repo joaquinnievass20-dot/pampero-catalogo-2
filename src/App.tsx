@@ -11,7 +11,8 @@ import {
   LookbookItem,
   CategoryHierarchyItem,
   VolumeDiscountRule,
-  InternalChatThread
+  InternalChatThread,
+  EmployeeAccount
 } from './types';
 import { 
   INITIAL_PRODUCTS, 
@@ -62,8 +63,11 @@ import {
   hasSalesAccess,
   hasPricingAccess,
   hasDashboardsAccess,
+  hasContactsAccess,
+  hasCRMAccess,
   DashboardHubSectionKey,
 } from './utils/permissions';
+import { filterVisibleChatThreads } from './utils/chatHelpers';
 import { trackAddToCart } from './utils/analytics';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -538,12 +542,32 @@ export default function App() {
     return () => unsubChat();
   }, [userSession]);
 
+  const [liveEmployeesForChat, setLiveEmployeesForChat] = useState<EmployeeAccount[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('pampero_employees') || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (!userSession) return;
+    const unsubEmps = subscribeToFirestoreEmployees((list) => {
+      setLiveEmployeesForChat(Array.isArray(list) ? list : []);
+    });
+    return () => unsubEmps();
+  }, [userSession]);
+
   const myChatKey = userSession ? getChatParticipantKey(userSession) : '';
+  const visibleChatThreads = myChatKey
+    ? filterVisibleChatThreads(chatThreads, myChatKey, liveEmployeesForChat)
+    : [];
   const unreadChatThreads = myChatKey
-    ? chatThreads.filter((t) => ((t.unreadCounts?.[myChatKey] ?? (t as any).unreadBy?.[myChatKey]) || 0) > 0)
+    ? visibleChatThreads.filter((t) => ((t.unreadCounts?.[myChatKey] ?? (t as any).unreadBy?.[myChatKey]) || 0) > 0)
     : [];
   const unreadChatCount = myChatKey
-    ? chatThreads.reduce((sum, t) => sum + ((t.unreadCounts?.[myChatKey] ?? (t as any).unreadBy?.[myChatKey]) || 0), 0)
+    ? visibleChatThreads.reduce((sum, t) => sum + ((t.unreadCounts?.[myChatKey] ?? (t as any).unreadBy?.[myChatKey]) || 0), 0)
     : 0;
 
   // Lookbook State - initializes empty to avoid ghost images, rendered exclusively from Firestore
@@ -900,11 +924,11 @@ export default function App() {
         setViewMode('sales');
       } else if (target === 'costs' && hasCostsAccess(userSession)) {
         openCostsModule('costs');
-      } else if (target === 'crm') {
+      } else if (target === 'crm' && hasCRMAccess(userSession)) {
         openCRMModule('overview');
       } else if (target === 'pricing' && hasPricingAccess(userSession)) {
         setViewMode('pricing');
-      } else if (target === 'contacts' && (userSession?.role === 'admin' || userSession?.role === 'employee')) {
+      } else if (target === 'contacts' && hasContactsAccess(userSession)) {
         setViewMode('contacts');
       } else if (target === 'rrhh' && hasRRHHAccess(userSession)) {
         setViewMode('rrhh');
@@ -1157,6 +1181,9 @@ export default function App() {
             Boolean(prev.salesTabsConfigured) !== Boolean(match.salesTabsConfigured) ||
             JSON.stringify(prev.pricingTabs || []) !== JSON.stringify(match.pricingTabs || []) ||
             Boolean(prev.pricingTabsConfigured) !== Boolean(match.pricingTabsConfigured) ||
+            JSON.stringify(prev.dashboardSections || []) !== JSON.stringify(match.dashboardSections || []) ||
+            Boolean(prev.dashboardsConfigured) !== Boolean(match.dashboardsConfigured) ||
+            Boolean(prev.contactsConfigured) !== Boolean(match.contactsConfigured) ||
             Boolean(prev.panelTabsConfigured) !== Boolean(match.panelTabsConfigured) ||
             Boolean(prev.rrhhConfigured) !== Boolean(match.rrhhConfigured) ||
             Boolean(prev.canManageRRHH) !== Boolean(match.canManageRRHH) ||
@@ -1174,6 +1201,9 @@ export default function App() {
             salesTabsConfigured: match.salesTabsConfigured,
             pricingTabs: match.pricingTabs,
             pricingTabsConfigured: match.pricingTabsConfigured,
+            dashboardSections: match.dashboardSections,
+            dashboardsConfigured: match.dashboardsConfigured,
+            contactsConfigured: match.contactsConfigured,
             panelTabsConfigured: match.panelTabsConfigured,
             rrhhConfigured: match.rrhhConfigured,
             canManageRRHH: match.canManageRRHH,
@@ -1243,6 +1273,12 @@ export default function App() {
         replaceNextHistoryRef.current = true;
         setViewMode('hub');
       } else if (viewMode === 'rrhh' && !hasRRHHAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
+        setViewMode('hub');
+      } else if (viewMode === 'crm' && !hasCRMAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
+        setViewMode('hub');
+      } else if (viewMode === 'contacts' && !hasContactsAccess(userSession)) {
         replaceNextHistoryRef.current = true;
         setViewMode('hub');
       } else if (viewMode === 'dashboards' && !hasDashboardsAccess(userSession)) {
@@ -1504,12 +1540,12 @@ export default function App() {
 
   const helpNavPermissions = {
     canSeeSales: Boolean(userSession && hasSalesAccess(userSession)),
-    canSeeCRM: isInternalStaff,
+    canSeeCRM: Boolean(userSession && hasCRMAccess(userSession)),
     canSeeCosts: Boolean(userSession && hasCostsAccess(userSession)),
     canSeePricing: Boolean(userSession && hasPricingAccess(userSession)),
     canSeeRRHH: Boolean(userSession && hasRRHHAccess(userSession)),
     canSeeDashboards: Boolean(userSession && hasDashboardsAccess(userSession)),
-    canSeeContacts: isInternalStaff,
+    canSeeContacts: Boolean(userSession && hasContactsAccess(userSession)),
     canSeeAdmin: Boolean(userSession && hasAdminPanelAccess(userSession)),
     canSeeChat: isInternalStaff,
   };
@@ -1871,7 +1907,7 @@ export default function App() {
           )}
 
           {/* VIEW 10D: CONTACTOS (Base Unificada: Colaboradores, Clientes, Proveedores, Cuentas Importantes) */}
-          {viewMode === 'contacts' && userSession && (userSession.role === 'admin' || userSession.role === 'employee') && (
+          {viewMode === 'contacts' && userSession && hasContactsAccess(userSession) && (
             <ContactsHubView
               userSession={userSession}
               theme={theme}
@@ -2033,7 +2069,7 @@ export default function App() {
             isOpen={isChatOpen}
             onClose={() => setIsChatOpen(false)}
             userSession={userSession}
-            threads={chatThreads}
+            threads={visibleChatThreads}
             initialThreadId={chatInitialThreadId}
             theme={theme}
           />

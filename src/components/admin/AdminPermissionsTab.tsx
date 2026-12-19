@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { EmployeeAccount, PricingTabPermissionKey, SalesTabPermissionKey } from '../../types';
+import {
+  DashboardHubSectionKey,
+  EmployeeAccount,
+  PricingTabPermissionKey,
+  SalesTabPermissionKey,
+} from '../../types';
 import {
   saveFirestoreEmployee,
   subscribeToFirestoreEmployees,
@@ -7,14 +12,18 @@ import {
 import {
   ADMIN_PANEL_TAB_DEFINITIONS,
   ADMIN_PANEL_TAB_KEYS,
+  ALL_DASHBOARD_SECTION_KEYS,
   ALL_PRICING_TAB_KEYS,
   ALL_SALES_TAB_KEYS,
+  DASHBOARD_SECTION_DEFINITIONS,
   PRICING_SELLER_DEFAULT_TABS,
   PRICING_TAB_DEFINITIONS,
   PRICING_TAB_KEY_SET,
   SALES_OPERATOR_DEFAULT_TABS,
   SALES_TAB_DEFINITIONS,
-  SALES_TAB_KEY_SET,
+  resolveEmployeeContactsAccess,
+  resolveEmployeeDashboardSections,
+  resolveEmployeeRRHHAccess,
   resolveEmployeeSalesTabs,
 } from '../../utils/permissions';
 import {
@@ -34,6 +43,8 @@ import {
   Search,
   Filter,
   RotateCcw,
+  BarChart3,
+  BookUser,
 } from 'lucide-react';
 import { BranchIdleTimeoutCard } from './BranchIdleTimeoutCard';
 import { useBranchOperatorIdleTimeoutSeconds } from '../../utils/staffHelpers';
@@ -95,6 +106,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   const [expandedPanelEmpId, setExpandedPanelEmpId] = useState<string | null>(null);
   const [expandedSalesEmpId, setExpandedSalesEmpId] = useState<string | null>(null);
   const [expandedPricingEmpId, setExpandedPricingEmpId] = useState<string | null>(null);
+  const [expandedDashboardsEmpId, setExpandedDashboardsEmpId] = useState<string | null>(null);
   const idleTimeoutSeconds = useBranchOperatorIdleTimeoutSeconds();
   const idleTimeoutShort = formatOperatorIdleTimeoutShort(idleTimeoutSeconds);
 
@@ -177,7 +189,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     4 +
     (showCrmCols ? CRM_TAB_DEFINITIONS.length + 1 : 0) +
     (showRrhhCols ? 2 : 0) +
-    (showFinanzasCols ? 3 : 0) +
+    (showFinanzasCols ? 5 : 0) +
     (showPanelCols ? 1 : 0);
 
   const hasActiveFilters =
@@ -203,18 +215,18 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     return (target.allowedTabs || []).filter((t) => ADMIN_PANEL_TAB_KEYS.has(t));
   };
 
-  const getResolvedRRHHAccess = (target: EmployeeAccount): boolean => {
-    const tabs = target.allowedTabs || [];
-    return Boolean(
-      tabs.includes('rrhh') ||
-        target.canManageRRHH ||
-        (target.panelTabsConfigured && tabs.includes('rrhh_admin'))
-    );
-  };
+  const getResolvedRRHHAccess = (target: EmployeeAccount): boolean =>
+    resolveEmployeeRRHHAccess(target);
 
   const getResolvedCostsAccess = (target: EmployeeAccount): boolean => {
     return Boolean((target.allowedTabs || []).includes('costs'));
   };
+
+  const getResolvedContactsAccess = (target: EmployeeAccount): boolean =>
+    resolveEmployeeContactsAccess(target);
+
+  const getResolvedDashboardSections = (target: EmployeeAccount): DashboardHubSectionKey[] =>
+    resolveEmployeeDashboardSections(target);
 
   const getResolvedSalesTabs = (target: EmployeeAccount): SalesTabPermissionKey[] =>
     resolveEmployeeSalesTabs(target);
@@ -373,6 +385,84 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
       nextHas
         ? `Acceso al Módulo Costos & Finanzas habilitado para ${updatedEmp.name}`
         : `Acceso al Módulo Costos & Finanzas removido para ${updatedEmp.name}`
+    );
+  };
+
+  const handleToggleContacts = async (empId: string) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const currentlyHas = getResolvedContactsAccess(target);
+    const nextHas = !currentlyHas;
+    const baseAllowed = target.allowedTabs || [];
+    const nextAllowed = nextHas
+      ? Array.from(new Set([...baseAllowed, 'contacts']))
+      : baseAllowed.filter((t) => t !== 'contacts');
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      contactsConfigured: true,
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      nextHas
+        ? `Acceso al Módulo Contactos habilitado para ${updatedEmp.name}`
+        : `Acceso al Módulo Contactos removido para ${updatedEmp.name}`
+    );
+  };
+
+  const handleToggleDashboardSection = async (empId: string, sectionKey: DashboardHubSectionKey) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const currentSections = getResolvedDashboardSections(target);
+    const exists = currentSections.includes(sectionKey);
+    const nextSections = exists
+      ? currentSections.filter((s) => s !== sectionKey)
+      : [...currentSections, sectionKey];
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'dashboards');
+    const nextAllowed = nextSections.length > 0 ? [...baseAllowed, 'dashboards'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      dashboardsConfigured: true,
+      dashboardSections: nextSections,
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `Permisos de Centro de Tableros actualizados para ${updatedEmp.name}`
+    );
+  };
+
+  const handleSetDashboardPreset = async (
+    empId: string,
+    nextSections: DashboardHubSectionKey[],
+    presetLabel: string
+  ) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'dashboards');
+    const nextAllowed = nextSections.length > 0 ? [...baseAllowed, 'dashboards'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      dashboardsConfigured: true,
+      dashboardSections: [...nextSections],
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `${presetLabel} aplicado a ${updatedEmp.name}`
     );
   };
 
@@ -618,6 +708,9 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
       salesTabsConfigured: true,
       pricingTabs: [],
       pricingTabsConfigured: true,
+      dashboardSections: [],
+      dashboardsConfigured: true,
+      contactsConfigured: true,
       crmTasksConfigured: true,
       crmCalendarConfigured: true,
       panelTabsConfigured: true,
@@ -742,7 +835,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
               { id: 'all', label: 'Todas las columnas' },
               { id: 'crm', label: 'Gestión & Tareas' },
               { id: 'rrhh', label: 'RRHH' },
-              { id: 'finanzas', label: 'Costos, Ventas & Precios' },
+              { id: 'finanzas', label: 'Ventas, Costos, Precios, Tableros & Contactos' },
               { id: 'panel', label: 'Panel de Control' },
             ] as const
           ).map((grp) => (
@@ -833,7 +926,19 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
                       <div className="text-teal-800">Precios & Cotiz.</div>
                       <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                        listas/proveed.
+                        listas/cotizador
+                      </span>
+                    </th>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-indigo-900">Centro Tableros</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        dashboards
+                      </span>
+                    </th>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-[#18231C]">Contactos</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        prov/cuentas
                       </span>
                     </th>
                   </>
@@ -864,12 +969,15 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                 const resolvedPanelTabs = getResolvedPanelTabs(emp);
                 const resolvedSalesTabs = getResolvedSalesTabs(emp);
                 const resolvedPricingTabs = getResolvedPricingTabs(emp);
+                const resolvedDashboardSections = getResolvedDashboardSections(emp);
                 const hasRRHH = getResolvedRRHHAccess(emp);
                 const hasCosts = getResolvedCostsAccess(emp);
+                const hasContacts = getResolvedContactsAccess(emp);
                 const managesRRHH = Boolean(emp.canManageRRHH || resolvedPanelTabs.includes('rrhh_admin'));
                 const isPanelExpanded = expandedPanelEmpId === emp.id;
                 const isSalesExpanded = expandedSalesEmpId === emp.id;
                 const isPricingExpanded = expandedPricingEmpId === emp.id;
+                const isDashboardsExpanded = expandedDashboardsEmpId === emp.id;
 
                 const resolvedSellerRole: 'vendedor' | 'local' | 'encargado' =
                   emp.sellerRole === 'encargado'
@@ -1116,6 +1224,53 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                               )}
                             </button>
                           </td>
+
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedDashboardsEmpId(isDashboardsExpanded ? null : emp.id)
+                              }
+                              className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                                resolvedDashboardSections.length > 0
+                                  ? 'bg-indigo-950 border-indigo-950 text-amber-300 hover:bg-indigo-900'
+                                  : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                              }`}
+                              title="Elegir tableros habilitados en Centro de Tableros"
+                            >
+                              <BarChart3 className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">
+                                {resolvedDashboardSections.length > 0
+                                  ? `Tableros (${resolvedDashboardSections.length}/${ALL_DASHBOARD_SECTION_KEYS.length})`
+                                  : 'Sin Tableros'}
+                              </span>
+                              {isDashboardsExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </td>
+
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => handleToggleContacts(emp.id)}
+                              className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
+                                hasContacts
+                                  ? 'bg-emerald-600 border-emerald-700 text-white hover:bg-emerald-700'
+                                  : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
+                              }`}
+                              title={
+                                hasContacts
+                                  ? 'Acceso autorizado al Directorio de Contactos (Clientes, Proveedores, Cuentas)'
+                                  : 'Sin acceso al Directorio de Contactos'
+                              }
+                            >
+                              <BookUser className="w-4 h-4" />
+                            </button>
+                          </td>
                         </>
                       )}
 
@@ -1176,7 +1331,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {isPanelExpanded && (
                       <tr className="bg-[#FAF8F5]">
                         <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
-                          <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
+                          <div className="sticky left-4 bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4 w-[min(1040px,calc(100vw-20rem))] max-w-full">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
                                 <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
@@ -1268,7 +1423,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {isSalesExpanded && (
                       <tr className="bg-[#FAF8F5]">
                         <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
-                          <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
+                          <div className="sticky left-4 bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4 w-[min(1040px,calc(100vw-20rem))] max-w-full">
                             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
                                 <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
@@ -1379,7 +1534,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     {isPricingExpanded && (
                       <tr className="bg-[#FAF8F5]">
                         <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
-                          <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4">
+                          <div className="sticky left-4 bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4 w-[min(1040px,calc(100vw-20rem))] max-w-full">
                             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
                               <div>
                                 <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
@@ -1399,13 +1554,13 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                                   onClick={() =>
                                     handleSetPricingPreset(
                                       emp.id,
-                                      PRICING_SELLER_DEFAULT_TABS,
-                                      'Perfil Vendedor (Cotizador + Listas sin Costos)'
+                                      ['listas'],
+                                      'Solo Consulta de Listas de Precios'
                                     )
                                   }
                                   className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
                                 >
-                                  Solo Vendedor
+                                  Solo Listas
                                 </button>
                                 <button
                                   type="button"
@@ -1413,27 +1568,13 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                                   onClick={() =>
                                     handleSetPricingPreset(
                                       emp.id,
-                                      ['cotizador', 'listas', 'editar_precios'],
-                                      'Perfil Encargado (+Editar Listas sin Costos)'
-                                    )
-                                  }
-                                  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                                >
-                                  Encargado (+Editar)
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isSaving}
-                                  onClick={() =>
-                                    handleSetPricingPreset(
-                                      emp.id,
-                                      ALL_PRICING_TAB_KEYS,
-                                      'Acceso completo a Precios & Costos'
+                                      PRICING_SELLER_DEFAULT_TABS,
+                                      'Perfil Vendedor (Listas + Cotizador)'
                                     )
                                   }
                                   className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
                                 >
-                                  Todas
+                                  Listas + Cotizador
                                 </button>
                                 <button
                                   type="button"
@@ -1489,6 +1630,117 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                                       </div>
                                       <span className="text-[10px] text-[#6F6860] block leading-tight mt-1">
                                         {tab.description}
+                                      </span>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* Expandable Checklist Dropdown for Centro de Tableros */}
+                    {isDashboardsExpanded && (
+                      <tr className="bg-[#FAF8F5]">
+                        <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
+                          <div className="sticky left-4 bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4 w-[min(1040px,calc(100vw-20rem))] max-w-full">
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
+                              <div>
+                                <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+                                  <BarChart3 className="w-4 h-4 text-indigo-800" />
+                                  <span>
+                                    Secciones de Centro de Tableros habilitadas para {emp.name}
+                                  </span>
+                                </h4>
+                                <p className="text-[11px] text-[#6F6860] mt-0.5">
+                                  Elegí exactamente qué dashboards puede ver. Si no hay ninguno tildado, &ldquo;Centro de Tableros&rdquo; queda completamente oculto en su Hub y accesos.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetDashboardPreset(
+                                      emp.id,
+                                      ['resumen', 'ventas'],
+                                      'Tablero Ventas + Resumen'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Solo Ventas
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetDashboardPreset(
+                                      emp.id,
+                                      ALL_DASHBOARD_SECTION_KEYS,
+                                      'Acceso completo a Centro de Tableros'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Todos
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetDashboardPreset(
+                                      emp.id,
+                                      [],
+                                      'Centro de Tableros deshabilitado'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Ninguno
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedDashboardsEmpId(null)}
+                                  className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Cerrar
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                              {DASHBOARD_SECTION_DEFINITIONS.map((sec) => {
+                                const checked = resolvedDashboardSections.includes(sec.key);
+                                return (
+                                  <label
+                                    key={sec.key}
+                                    className={`flex items-start gap-2.5 p-3 rounded-xs border cursor-pointer transition-colors ${
+                                      checked
+                                        ? 'bg-white border-indigo-900 shadow-2xs'
+                                        : 'bg-[#FAF8F5] border-[#DCD4C9] hover:bg-white'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={isSaving}
+                                      checked={checked}
+                                      onChange={() => handleToggleDashboardSection(emp.id, sec.key)}
+                                      className="mt-0.5 accent-indigo-900 cursor-pointer"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <span className="text-xs font-bold text-[#18231C] leading-tight">
+                                          {sec.label}
+                                        </span>
+                                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-indigo-50 border border-indigo-200 text-indigo-900 shrink-0">
+                                          {sec.badge}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] text-[#6F6860] block leading-tight mt-1">
+                                        {sec.description}
                                       </span>
                                     </div>
                                   </label>

@@ -14,6 +14,7 @@ import {
   formatARS,
   formatARSCompact,
   getTodayIsoLocal,
+  normalizeNoVentaLocal,
   normalizeSalesLocal,
 } from '../../utils/salesHelpers';
 import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
@@ -187,7 +188,7 @@ export const SalesPlantilla4Tab: React.FC<SalesPlantilla4TabProps> = ({
     let stockOrSizeNoVentas = 0;
 
     filteredNoVentas.forEach((nv) => {
-      const local = normalizeSalesLocal(nv.local || 'SIN LOCAL');
+      const local = normalizeNoVentaLocal(nv.local);
       const loc = byLocal.get(local) || { tickets: 0, amount: 0, units: 0, noVentas: 0 };
       loc.noVentas += 1;
       byLocal.set(local, loc);

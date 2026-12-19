@@ -17,6 +17,7 @@ import {
   formatARS,
   formatARSCompact,
   getTodayIsoLocal,
+  normalizeNoVentaLocal,
   normalizeSalesLocal,
 } from '../../utils/salesHelpers';
 import {
@@ -426,7 +427,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
       if (r.local) set.add(normalizeSalesLocal(r.local));
     });
     noVentas.forEach((nv) => {
-      if (nv.local) set.add(normalizeSalesLocal(nv.local));
+      set.add(normalizeNoVentaLocal(nv.local));
     });
     return Array.from(set);
   }, [branchNames, allRows, noVentas]);
@@ -505,7 +506,7 @@ export const SalesDashboardsTab: React.FC<SalesDashboardsTabProps> = ({
 
   const filteredNoVentas = useMemo(() => {
     return noVentas.filter((nv) => {
-      const nvLocal = normalizeSalesLocal(nv.local);
+      const nvLocal = normalizeNoVentaLocal(nv.local);
       if (branchFilter !== 'TODOS' && nvLocal !== branchFilter) return false;
       if (mesAnioFilter !== 'TODOS' && !nv.dateIso.startsWith(mesAnioFilter)) return false;
       if (dateRangeBounds.from && nv.dateIso < dateRangeBounds.from) return false;

@@ -109,6 +109,7 @@ import {
   scheduleSafeLocalStorageWrite,
   subscribeShared,
 } from '../utils/realtimeCache';
+import { isMissingNoVentaLocal, normalizeNoVentaLocal } from '../utils/salesHelpers';
 
 cleanupOversizedLocalStorageCaches();
 
@@ -3841,6 +3842,13 @@ export const saveFirestoreEmployee = async (employee: EmployeeAccount): Promise<
     const permPatch = {
       allowedTabs: cleaned.allowedTabs ?? null,
       crmTabs: cleaned.crmTabs ?? null,
+      salesTabs: cleaned.salesTabs ?? null,
+      salesTabsConfigured: Boolean(cleaned.salesTabsConfigured),
+      pricingTabs: cleaned.pricingTabs ?? null,
+      pricingTabsConfigured: Boolean(cleaned.pricingTabsConfigured),
+      dashboardSections: cleaned.dashboardSections ?? null,
+      dashboardsConfigured: Boolean(cleaned.dashboardsConfigured),
+      contactsConfigured: Boolean(cleaned.contactsConfigured),
       crmTasksConfigured: Boolean(cleaned.crmTasksConfigured),
       crmCalendarConfigured: Boolean(cleaned.crmCalendarConfigured),
       panelTabsConfigured: Boolean(cleaned.panelTabsConfigured),
@@ -5837,6 +5845,13 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
               crmTabs: Array.isArray(data.crmTabs) ? data.crmTabs : undefined,
+              salesTabs: Array.isArray(data.salesTabs) ? data.salesTabs : undefined,
+              salesTabsConfigured: Boolean(data.salesTabsConfigured),
+              pricingTabs: Array.isArray(data.pricingTabs) ? data.pricingTabs : undefined,
+              pricingTabsConfigured: Boolean(data.pricingTabsConfigured),
+              dashboardSections: Array.isArray(data.dashboardSections) ? data.dashboardSections : undefined,
+              dashboardsConfigured: Boolean(data.dashboardsConfigured),
+              contactsConfigured: Boolean(data.contactsConfigured),
               panelTabsConfigured: Boolean(data.panelTabsConfigured),
               rrhhConfigured: Boolean(data.rrhhConfigured),
               canManageRRHH: Boolean(data.canManageRRHH || role === 'admin'),
@@ -5898,6 +5913,13 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
               crmTabs: Array.isArray(data.crmTabs) ? data.crmTabs : undefined,
+              salesTabs: Array.isArray(data.salesTabs) ? data.salesTabs : undefined,
+              salesTabsConfigured: Boolean(data.salesTabsConfigured),
+              pricingTabs: Array.isArray(data.pricingTabs) ? data.pricingTabs : undefined,
+              pricingTabsConfigured: Boolean(data.pricingTabsConfigured),
+              dashboardSections: Array.isArray(data.dashboardSections) ? data.dashboardSections : undefined,
+              dashboardsConfigured: Boolean(data.dashboardsConfigured),
+              contactsConfigured: Boolean(data.contactsConfigured),
               panelTabsConfigured: Boolean(data.panelTabsConfigured),
               rrhhConfigured: Boolean(data.rrhhConfigured),
               canManageRRHH: Boolean(data.canManageRRHH || role === 'admin'),
@@ -5949,6 +5971,13 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
           canControlTasks: Boolean(match.canControlTasks || role === 'admin' || match.sellerRole === 'local' || match.sellerRole === 'encargado'),
           allowedTabs: Array.isArray(match.allowedTabs) ? match.allowedTabs : undefined,
           crmTabs: Array.isArray(match.crmTabs) ? match.crmTabs : undefined,
+          salesTabs: Array.isArray(match.salesTabs) ? match.salesTabs : undefined,
+          salesTabsConfigured: Boolean(match.salesTabsConfigured),
+          pricingTabs: Array.isArray(match.pricingTabs) ? match.pricingTabs : undefined,
+          pricingTabsConfigured: Boolean(match.pricingTabsConfigured),
+          dashboardSections: Array.isArray(match.dashboardSections) ? match.dashboardSections : undefined,
+          dashboardsConfigured: Boolean(match.dashboardsConfigured),
+          contactsConfigured: Boolean(match.contactsConfigured),
           panelTabsConfigured: Boolean(match.panelTabsConfigured),
           rrhhConfigured: Boolean(match.rrhhConfigured),
           canManageRRHH: Boolean(match.canManageRRHH || role === 'admin'),
@@ -7362,10 +7391,13 @@ export async function ensureDirectChatThread(
 export async function sendInternalChatMessage(
   thread: InternalChatThread,
   sender: ChatParticipantInfo,
-  text: string
+  text: string,
+  attachment?: { imageUrl?: string; imageName?: string }
 ): Promise<{ success: boolean; error?: string }> {
   const cleanText = String(text || '').trim();
-  if (!cleanText) return { success: false, error: 'Mensaje vacío' };
+  const cleanImageUrl = String(attachment?.imageUrl || '').trim() || undefined;
+  const cleanImageName = String(attachment?.imageName || '').trim() || undefined;
+  if (!cleanText && !cleanImageUrl) return { success: false, error: 'Mensaje vacío' };
 
   const senderKey = getChatParticipantKey(sender);
   const nowIso = new Date().toISOString();
@@ -7379,6 +7411,8 @@ export async function sendInternalChatMessage(
     senderEmail: sender.email,
     senderRole: sender.role,
     text: cleanText,
+    ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
+    ...(cleanImageName ? { imageName: cleanImageName } : {}),
     createdAt: nowIso,
   });
 
@@ -7398,6 +7432,17 @@ export async function sendInternalChatMessage(
     }
   });
 
+  const nextLastReadAt: Record<string, string> = {
+    ...(thread.lastReadAt || {}),
+    [senderKey]: nowIso,
+  };
+
+  const previewText = cleanImageUrl
+    ? cleanText
+      ? `📷 ${cleanText}`
+      : '📷 Imagen'
+    : cleanText;
+
   const firestoreDb = db || getFirebaseDb();
   if (!firestoreDb) return { success: true };
 
@@ -7409,11 +7454,12 @@ export async function sendInternalChatMessage(
       id: thread.id,
       participantIds: thread.participantIds,
       participants: thread.participants,
-      lastMessageText: cleanText,
+      lastMessageText: previewText,
       lastMessageAt: nowIso,
       lastSenderId: senderKey,
       lastSenderName: sender.name,
       unreadCounts: nextUnread,
+      lastReadAt: nextLastReadAt,
       updatedAt: nowIso,
     });
     const cleanedThread = JSON.parse(JSON.stringify(threadUpdate, (_k, v) => (v === undefined ? null : v)));
@@ -7428,13 +7474,18 @@ export async function sendInternalChatMessage(
 export async function markChatThreadRead(threadId: string, participantKey: string): Promise<void> {
   const cleanKey = getChatParticipantKey({ email: participantKey, id: participantKey });
   if (!threadId || !cleanKey) return;
+  const nowIso = new Date().toISOString();
 
   try {
     const lsKey = `${CHAT_THREADS_LS_PREFIX}${sanitizeDocToken(cleanKey)}`;
     const existing: InternalChatThread[] = JSON.parse(localStorage.getItem(lsKey) || '[]');
     const updated = existing.map((t) =>
       t.id === threadId
-        ? { ...t, unreadCounts: { ...(t.unreadCounts || {}), [cleanKey]: 0 } }
+        ? {
+            ...t,
+            unreadCounts: { ...(t.unreadCounts || {}), [cleanKey]: 0 },
+            lastReadAt: { ...(t.lastReadAt || {}), [cleanKey]: nowIso },
+          }
         : t
     );
     localStorage.setItem(lsKey, JSON.stringify(updated));
@@ -7449,13 +7500,25 @@ export async function markChatThreadRead(threadId: string, participantKey: strin
     if (snap.exists()) {
       const data = snap.data() as InternalChatThread;
       const currentUnread = Number(data?.unreadCounts?.[cleanKey] || 0);
-      if (currentUnread > 0) {
+      const existingReadAt = data?.lastReadAt?.[cleanKey];
+      const lastMsgAt = data?.lastMessageAt;
+      const needsReadReceiptUpdate =
+        currentUnread > 0 ||
+        (Boolean(lastMsgAt) &&
+          data?.lastSenderId !== cleanKey &&
+          (!existingReadAt || Date.parse(existingReadAt) < Date.parse(lastMsgAt)));
+
+      if (needsReadReceiptUpdate) {
         await setDoc(
           ref,
           {
             unreadCounts: {
               ...(data.unreadCounts || {}),
               [cleanKey]: 0,
+            },
+            lastReadAt: {
+              ...(data.lastReadAt || {}),
+              [cleanKey]: nowIso,
             },
           },
           { merge: true }
@@ -7904,7 +7967,14 @@ export function subscribeToSalesNoVentas(
     const raw = localStorage.getItem(SALES_NO_VENTAS_LS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) onUpdate(parsed);
+      if (Array.isArray(parsed)) {
+        onUpdate(
+          parsed.map((item: SalesNoVentaRecord) => ({
+            ...item,
+            local: normalizeNoVentaLocal(item.local),
+          }))
+        );
+      }
     }
   } catch {}
 
@@ -7916,10 +7986,14 @@ export function subscribeToSalesNoVentas(
       collection(firestoreDb, 'sales_no_ventas'),
       (snap) => {
         const list: SalesNoVentaRecord[] = snap.docs
-          .map((d) => ({
-            ...(d.data() as SalesNoVentaRecord),
-            id: d.id,
-          }))
+          .map((d) => {
+            const rawData = d.data() as SalesNoVentaRecord;
+            return {
+              ...rawData,
+              id: d.id,
+              local: normalizeNoVentaLocal(rawData.local),
+            };
+          })
           .sort((a, b) => (b.dateIso || '').localeCompare(a.dateIso || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
         try {
           localStorage.setItem(SALES_NO_VENTAS_LS_KEY, JSON.stringify(list));
@@ -7933,11 +8007,42 @@ export function subscribeToSalesNoVentas(
   }
 }
 
+/**
+ * Migra en Firestore cualquier registro histórico de `sales_no_ventas` que tenga el campo `local`
+ * vacío o como "Sin local" / "GENERAL" / "Sin asignar" asignándolo definitivamente a 'CIUDAD'.
+ */
+export async function migrateNoVentasMissingLocalToCiudad(): Promise<number> {
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return 0;
+  try {
+    const snap = await getDocs(collection(firestoreDb, 'sales_no_ventas'));
+    const toFix = snap.docs.filter((d) => {
+      const rawLocal = (d.data() as SalesNoVentaRecord)?.local;
+      return isMissingNoVentaLocal(rawLocal);
+    });
+    if (toFix.length === 0) return 0;
+
+    for (let i = 0; i < toFix.length; i += 250) {
+      const slice = toFix.slice(i, i + 250);
+      const wb = writeBatch(firestoreDb);
+      slice.forEach((docSnap) => {
+        wb.set(doc(firestoreDb, 'sales_no_ventas', docSnap.id), { local: 'CIUDAD' }, { merge: true });
+      });
+      await wb.commit();
+    }
+    return toFix.length;
+  } catch (err: any) {
+    console.warn('[FIREBASE VENTA] migrateNoVentasMissingLocalToCiudad aviso:', err?.message || err);
+    return 0;
+  }
+}
+
 export async function saveSalesNoVenta(item: SalesNoVentaRecord): Promise<{ success: boolean; error?: string }> {
   const docId = item.id || `nv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const payload: SalesNoVentaRecord = sanitizeObjectEncoding({
     ...item,
     id: docId,
+    local: normalizeNoVentaLocal(item.local),
     createdAt: item.createdAt || new Date().toISOString(),
   });
 
@@ -7966,6 +8071,7 @@ export async function saveSalesNoVentasBulk(items: SalesNoVentaRecord[]): Promis
     sanitizeObjectEncoding({
       ...x,
       id: x.id || `nv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      local: normalizeNoVentaLocal(x.local),
       createdAt: x.createdAt || now,
     })
   );
@@ -9771,5 +9877,144 @@ export function subscribeToOnlinePresence(
     );
   } catch {
     return () => {};
+  }
+}
+
+// ==========================================
+// ACTUALIZACIONES Y NOVEDADES DEL SISTEMA (MANUALES EN VIVO)
+// ==========================================
+const SYSTEM_UPDATES_LS_KEY = 'pampero_custom_system_updates_v1';
+
+export interface CustomSystemReleaseDoc {
+  id: string;
+  version: string;
+  date: string;
+  title: string;
+  summary: string;
+  highlights: Array<{ area: string; title: string; detail: string }>;
+  isCustom?: boolean;
+  createdAt?: string;
+  createdBy?: string;
+}
+
+export function subscribeToCustomSystemUpdates(
+  onUpdate: (items: CustomSystemReleaseDoc[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(SYSTEM_UPDATES_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'system_updates'),
+      (snap) => {
+        const list: CustomSystemReleaseDoc[] = snap.docs.map((d) => {
+          const data = d.data() as any;
+          return sanitizeObjectEncoding({
+            id: d.id,
+            version: String(data.version || '').trim(),
+            date: String(data.date || '').trim(),
+            title: String(data.title || '').trim(),
+            summary: String(data.summary || '').trim(),
+            highlights: Array.isArray(data.highlights)
+              ? data.highlights.map((h: any) => ({
+                  area: String(h?.area || 'General').trim(),
+                  title: String(h?.title || '').trim(),
+                  detail: String(h?.detail || '').trim(),
+                }))
+              : [],
+            isCustom: true,
+            createdAt: data.createdAt || '',
+            createdBy: data.createdBy || '',
+          });
+        });
+        try {
+          localStorage.setItem(SYSTEM_UPDATES_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[SYSTEM UPDATES] Listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveCustomSystemUpdate(
+  release: Omit<CustomSystemReleaseDoc, 'id'> & { id?: string }
+): Promise<{ success: boolean; id?: string; error?: string }> {
+  const docId =
+    release.id ||
+    `upd-${String(release.version || 'v').replace(/[^a-z0-9._-]/gi, '_')}-${Date.now()}`;
+  const payload: CustomSystemReleaseDoc = sanitizeObjectEncoding({
+    id: docId,
+    version: String(release.version || '').trim(),
+    date: String(release.date || '').trim(),
+    title: String(release.title || '').trim(),
+    summary: String(release.summary || '').trim(),
+    highlights: (release.highlights || [])
+      .filter((h) => h.title.trim() || h.detail.trim())
+      .map((h) => ({
+        area: h.area.trim() || 'Sistema',
+        title: h.title.trim(),
+        detail: h.detail.trim(),
+      })),
+    isCustom: true,
+    createdAt: release.createdAt || new Date().toISOString(),
+    createdBy: release.createdBy || 'Administrador',
+  });
+
+  try {
+    const existing: CustomSystemReleaseDoc[] = JSON.parse(
+      localStorage.getItem(SYSTEM_UPDATES_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...existing.filter((x) => x.id !== docId)];
+    localStorage.setItem(SYSTEM_UPDATES_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true, id: docId };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'system_updates', docId), cleaned, { merge: true });
+    return { success: true, id: docId };
+  } catch (err: any) {
+    console.warn('[SYSTEM UPDATES] Error guardando actualización:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteCustomSystemUpdate(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
+  if (!id) return { success: false, error: 'ID vacío' };
+
+  try {
+    const existing: CustomSystemReleaseDoc[] = JSON.parse(
+      localStorage.getItem(SYSTEM_UPDATES_LS_KEY) || '[]'
+    );
+    localStorage.setItem(
+      SYSTEM_UPDATES_LS_KEY,
+      JSON.stringify(existing.filter((x) => x.id !== id))
+    );
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await deleteDoc(doc(firestoreDb, 'system_updates', id));
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[SYSTEM UPDATES] Error eliminando actualización:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
   }
 }

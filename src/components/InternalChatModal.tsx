@@ -18,12 +18,23 @@ import {
   subscribeToChatMessages,
   subscribeToFirestoreEmployees,
   subscribeToFirestoreUsers,
+  uploadImageToStorage,
 } from '../services/firebase';
+import { compressImage } from '../utils/imageCompressor';
 import { fixUtf8Encoding } from '../utils/encodingUtils';
 import {
+  filterVisibleChatThreads,
+  getChatMessageSeenStatus,
+  isHiddenGhostChatAccount,
+} from '../utils/chatHelpers';
+import {
   Building2,
+  Check,
   CheckCheck,
   ChevronLeft,
+  ImagePlus,
+  Loader2,
+  Maximize2,
   MessageSquare,
   Plus,
   Search,
@@ -102,7 +113,14 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
   const [messageText, setMessageText] = useState('');
   const [isSending, setIsSending] = useState(false);
 
+  // Image attachment & lightbox states
+  const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
+  const [pendingImagePreview, setPendingImagePreview] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; name?: string } | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -118,22 +136,57 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
     };
   }, [isOpen]);
 
+  // Revoke object URL on cleanup / image change
+  useEffect(() => {
+    return () => {
+      if (pendingImagePreview && pendingImagePreview.startsWith('blob:')) {
+        URL.revokeObjectURL(pendingImagePreview);
+      }
+    };
+  }, [pendingImagePreview]);
+
+  // Close lightbox on Escape
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxImage]);
+
+  // Hide threads with ghost/branch accounts ("Ventas Ciudad", "Ventas Maipú", etc.)
+  const visibleThreads = useMemo(
+    () => filterVisibleChatThreads(threads, myKey, employees),
+    [threads, myKey, employees]
+  );
+
   useEffect(() => {
     if (isOpen && initialThreadId) {
-      setActiveThreadId(initialThreadId);
-      setLeftTab('chats');
-    } else if (isOpen && !activeThreadId && threads.length > 0) {
-      setActiveThreadId(threads[0].id);
+      const existsInVisible = visibleThreads.some((t) => t.id === initialThreadId);
+      if (existsInVisible || localThreadDraft?.id === initialThreadId) {
+        setActiveThreadId(initialThreadId);
+        setLeftTab('chats');
+      }
+    } else if (isOpen && !activeThreadId && visibleThreads.length > 0) {
+      setActiveThreadId(visibleThreads[0].id);
+    } else if (
+      isOpen &&
+      activeThreadId &&
+      !visibleThreads.some((t) => t.id === activeThreadId) &&
+      localThreadDraft?.id !== activeThreadId
+    ) {
+      setActiveThreadId(visibleThreads[0]?.id || null);
     }
-  }, [isOpen, initialThreadId, threads, activeThreadId]);
+  }, [isOpen, initialThreadId, visibleThreads, activeThreadId, localThreadDraft]);
 
   const activeThread = useMemo(() => {
     if (!activeThreadId) return null;
     return (
-      threads.find((t) => t.id === activeThreadId) ||
+      visibleThreads.find((t) => t.id === activeThreadId) ||
       (localThreadDraft?.id === activeThreadId ? localThreadDraft : null)
     );
-  }, [activeThreadId, threads, localThreadDraft]);
+  }, [activeThreadId, visibleThreads, localThreadDraft]);
 
   useEffect(() => {
     if (!isOpen || !activeThreadId) {
@@ -148,7 +201,16 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
   }, [isOpen, activeThreadId, myKey]);
 
   useEffect(() => {
-    if (isOpen && activeThread && Number(activeThread.unreadCounts?.[myKey] || 0) > 0) {
+    if (!isOpen || !activeThread) return;
+    const unreadCount = Number(activeThread.unreadCounts?.[myKey] || 0);
+    const lastMsgFromOther =
+      Boolean(activeThread.lastMessageAt) && activeThread.lastSenderId !== myKey;
+    const myLastRead = activeThread.lastReadAt?.[myKey];
+    const hasNewIncoming =
+      lastMsgFromOther &&
+      (!myLastRead || Date.parse(myLastRead) < Date.parse(activeThread.lastMessageAt || ''));
+
+    if (unreadCount > 0 || hasNewIncoming) {
       markChatThreadRead(activeThread.id, myKey);
     }
   }, [isOpen, activeThread, myKey, messages.length]);
@@ -159,13 +221,28 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
     }
   }, [isOpen, messages.length, activeThreadId]);
 
-  // Unified contacts directory grouped by Administradores, Empleados, Clientes
+  // Unified contacts directory grouped by Administradores, Colaboradores, Clientes
+  // Explicitly excludes branch/ghost accounts ("Ventas Ciudad", "Ventas Maipú", etc.)
   const directoryContacts: ChatParticipantInfo[] = useMemo(() => {
     const map = new Map<string, ChatParticipantInfo>();
 
-    const upsert = (item: ChatParticipantInfo) => {
+    const upsert = (item: ChatParticipantInfo, isBranchAccount?: boolean) => {
       const k = getChatParticipantKey(item);
       if (!k || k === myKey) return;
+      if (
+        isHiddenGhostChatAccount(
+          {
+            id: k,
+            name: item.name,
+            email: item.email,
+            role: item.role,
+            isBranchAccount,
+          },
+          employees
+        )
+      ) {
+        return;
+      }
       const existing = map.get(k);
       if (!existing || existing.role === 'client') {
         map.set(k, { ...item, id: k });
@@ -182,19 +259,25 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
     });
 
     employees.forEach((emp) => {
-      if (emp.active === false) return;
+      if (emp.active === false || emp.isBranchAccount) return;
       const isEmpAdmin = emp.sellerRole === 'admin';
-      upsert({
-        id: getChatParticipantKey(emp),
-        name: fixUtf8Encoding(emp.sellerName || emp.name || emp.email?.split('@')[0] || 'Colaborador'),
-        email: emp.email,
-        role: isEmpAdmin ? 'admin' : 'employee',
-        subLabel: `${emp.sellerRole === 'encargado' ? 'Encargado' : isEmpAdmin ? 'Administrador' : 'Colaborador'}${emp.branch ? ` · ${fixUtf8Encoding(emp.branch)}` : ''}`,
-      });
+      const displayName = fixUtf8Encoding(
+        emp.sellerName || emp.name || emp.email?.split('@')[0] || 'Colaborador'
+      );
+      upsert(
+        {
+          id: getChatParticipantKey(emp),
+          name: displayName,
+          email: emp.email,
+          role: isEmpAdmin ? 'admin' : 'employee',
+          subLabel: `${emp.sellerRole === 'encargado' ? 'Encargado' : isEmpAdmin ? 'Administrador' : 'Colaborador'}${emp.branch ? ` · ${fixUtf8Encoding(emp.branch)}` : ''}`,
+        },
+        Boolean(emp.isBranchAccount)
+      );
     });
 
     registeredUsers.forEach((u) => {
-      if (u.status === 'suspended') return;
+      if (u.status === 'suspended' || u.isBranchAccount) return;
       const uRole: ChatParticipantRole =
         u.role === 'admin' || u.type === 'admin'
           ? 'admin'
@@ -214,13 +297,16 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
           ? `Empresa${u.repName ? ` · ${fixUtf8Encoding(u.repName)}` : ''}`
           : 'Cliente Consumidor Final';
 
-      upsert({
-        id: getChatParticipantKey(u),
-        name: fixUtf8Encoding(displayName),
-        email: u.email,
-        role: uRole,
-        subLabel: sub,
-      });
+      upsert(
+        {
+          id: getChatParticipantKey(u),
+          name: fixUtf8Encoding(displayName),
+          email: u.email,
+          role: uRole,
+          subLabel: sub,
+        },
+        Boolean(u.isBranchAccount)
+      );
     });
 
     const roleOrder: Record<ChatParticipantRole, number> = { admin: 0, employee: 1, client: 2 };
@@ -249,7 +335,7 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return threads.filter((t) => {
+    return visibleThreads.filter((t) => {
       const other = t.participants.find((p) => p.id !== myKey) || t.participants[0];
       if (!other) return false;
       if (
@@ -262,12 +348,24 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
       }
       return true;
     });
-  }, [threads, myKey, searchQuery]);
+  }, [visibleThreads, myKey, searchQuery]);
 
   const totalUnread = useMemo(
-    () => threads.reduce((acc, t) => acc + (Number(t.unreadCounts?.[myKey]) || 0), 0),
-    [threads, myKey]
+    () => visibleThreads.reduce((acc, t) => acc + (Number(t.unreadCounts?.[myKey]) || 0), 0),
+    [visibleThreads, myKey]
   );
+
+  // Identify the latest outgoing message that has been seen so we display a clean "Visto" label on it
+  const latestSeenMyMessageId = useMemo(() => {
+    if (!activeThread || messages.length === 0) return null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.senderId === myKey && getChatMessageSeenStatus(m, activeThread, myKey).seen) {
+        return m.id;
+      }
+    }
+    return null;
+  }, [messages, activeThread, myKey]);
 
   if (!isOpen || !userSession) return null;
 
@@ -276,6 +374,56 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
       thread.participants.find((p) => p.id !== myKey) ||
       thread.participants[0] || { id: 'unknown', name: 'Conversación', role: 'employee' }
     );
+  };
+
+  const clearPendingImage = () => {
+    if (pendingImagePreview && pendingImagePreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingImagePreview);
+    }
+    setPendingImageFile(null);
+    setPendingImagePreview(null);
+    setUploadError(null);
+    if (imageInputRef.current) {
+      imageInputRef.current.value = '';
+    }
+  };
+
+  const attachImageFile = (file: File | null | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setUploadError('Seleccioná un archivo de imagen válido (JPG, PNG, WEBP).');
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setUploadError('La imagen supera el máximo de 15 MB.');
+      return;
+    }
+    setUploadError(null);
+    if (pendingImagePreview && pendingImagePreview.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingImagePreview);
+    }
+    setPendingImageFile(file);
+    setPendingImagePreview(URL.createObjectURL(file));
+  };
+
+  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    attachImageFile(file);
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile();
+        if (file) {
+          e.preventDefault();
+          attachImageFile(file);
+          break;
+        }
+      }
+    }
   };
 
   const handleStartConversation = async (contact: ChatParticipantInfo) => {
@@ -287,12 +435,48 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
 
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!activeThread || !messageText.trim() || isSending) return;
+    if (!activeThread || isSending) return;
     const textToSend = messageText.trim();
-    setMessageText('');
+    const imageFileToSend = pendingImageFile;
+    if (!textToSend && !imageFileToSend) return;
+
+    setUploadError(null);
     setIsSending(true);
     try {
-      await sendInternalChatMessage(activeThread, me, textToSend);
+      let uploadedImageUrl: string | undefined;
+      let uploadedImageName: string | undefined;
+
+      if (imageFileToSend) {
+        uploadedImageName = imageFileToSend.name || 'imagen.jpg';
+        try {
+          uploadedImageUrl = await uploadImageToStorage(imageFileToSend, 'chat_images');
+        } catch {
+          // Resilient compressed JPEG data-URL fallback so image sending never blocks
+          uploadedImageUrl = await compressImage(imageFileToSend, {
+            maxWidth: 1000,
+            maxHeight: 1000,
+            quality: 0.72,
+            format: 'image/jpeg',
+          });
+        }
+      }
+
+      const res = await sendInternalChatMessage(
+        activeThread,
+        me,
+        textToSend,
+        uploadedImageUrl
+          ? { imageUrl: uploadedImageUrl, imageName: uploadedImageName }
+          : undefined
+      );
+      if (res.success) {
+        setMessageText('');
+        clearPendingImage();
+      } else {
+        setUploadError(res.error || 'No se pudo enviar el mensaje. Intentá nuevamente.');
+      }
+    } catch (err: any) {
+      setUploadError(err?.message || 'Error al subir la imagen.');
     } finally {
       setIsSending(false);
     }
@@ -485,6 +669,15 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                     const meta = ROLE_META[other.role] || ROLE_META.employee;
                     const unread = Number(thread.unreadCounts?.[myKey] || 0);
                     const isSelected = activeThreadId === thread.id;
+                    const lastMsgWasMine = Boolean(thread.lastMessageAt && thread.lastSenderId === myKey);
+                    const lastMsgSeen = lastMsgWasMine
+                      ? getChatMessageSeenStatus(
+                          { senderId: myKey, createdAt: thread.lastMessageAt || '' },
+                          thread,
+                          myKey
+                        ).seen
+                      : false;
+
                     return (
                       <button
                         key={thread.id}
@@ -509,10 +702,24 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2 mt-0.5">
-                            <p className="text-[11px] text-[#6F6860] truncate">
-                              {thread.lastMessageText
-                                ? `${thread.lastSenderId === myKey ? 'Vos: ' : ''}${fixUtf8Encoding(thread.lastMessageText)}`
-                                : other.subLabel || meta.label}
+                            <p className="text-[11px] text-[#6F6860] truncate flex items-center gap-1 min-w-0">
+                              {lastMsgWasMine &&
+                                (lastMsgSeen ? (
+                                  <CheckCheck
+                                    className="w-3.5 h-3.5 text-sky-600 shrink-0"
+                                    aria-label="Visto"
+                                  />
+                                ) : (
+                                  <Check
+                                    className="w-3 h-3 text-[#8C827A] shrink-0"
+                                    aria-label="Enviado"
+                                  />
+                                ))}
+                              <span className="truncate">
+                                {thread.lastMessageText
+                                  ? `${thread.lastSenderId === myKey ? 'Vos: ' : ''}${fixUtf8Encoding(thread.lastMessageText)}`
+                                  : other.subLabel || meta.label}
+                              </span>
                             </p>
                             {unread > 0 && (
                               <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[9px] font-mono font-black shrink-0 tabular-nums">
@@ -626,12 +833,17 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                         Iniciá la conversación con {fixUtf8Encoding(activeOther.name)}
                       </p>
                       <p className="text-[11px]">
-                        Los mensajes se sincronizan al instante y generan notificación si la otra persona no está conectada.
+                        Podés escribir mensajes o adjuntar imágenes. Te avisamos con el visto cuando la otra persona los lea.
                       </p>
                     </div>
                   ) : (
                     messages.map((msg) => {
                       const isMine = msg.senderId === myKey;
+                      const seenStatus = isMine
+                        ? getChatMessageSeenStatus(msg, activeThread, myKey)
+                        : { seen: false };
+                      const showSeenText = isMine && seenStatus.seen && msg.id === latestSeenMyMessageId;
+
                       return (
                         <div
                           key={msg.id}
@@ -643,23 +855,72 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                                 ? { backgroundColor: chatMyBg, color: chatMyText, borderColor: chatMyBg }
                                 : { backgroundColor: chatOtherBg, color: '#18231C', borderColor: '#DCD4C9' }
                             }
-                            className="max-w-[82%] sm:max-w-[70%] rounded-xs px-3.5 py-2.5 shadow-2xs text-xs space-y-1 border"
+                            className="max-w-[82%] sm:max-w-[70%] rounded-xs px-3.5 py-2.5 shadow-2xs text-xs space-y-1.5 border"
                           >
                             {!isMine && (
                               <span className="text-[10px] font-bold text-[#B9522F] block">
                                 {fixUtf8Encoding(msg.senderName)}
                               </span>
                             )}
-                            <p className="whitespace-pre-wrap break-words leading-relaxed">
-                              {fixUtf8Encoding(msg.text)}
-                            </p>
+                            {msg.imageUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightboxImage({
+                                    url: msg.imageUrl!,
+                                    name: msg.imageName || 'Imagen adjunta',
+                                  })
+                                }
+                                className="group relative block rounded-xs overflow-hidden border border-black/15 cursor-pointer bg-black/5"
+                                aria-label="Ampliar imagen del mensaje"
+                              >
+                                <img
+                                  src={msg.imageUrl}
+                                  alt={msg.imageName || 'Imagen enviada'}
+                                  className="max-h-60 max-w-full object-contain rounded-xs"
+                                  loading="lazy"
+                                />
+                                <span className="absolute bottom-1.5 right-1.5 p-1 rounded-xs bg-black/65 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <Maximize2 className="w-3 h-3" />
+                                </span>
+                              </button>
+                            )}
+                            {msg.text && (
+                              <p className="whitespace-pre-wrap break-words leading-relaxed">
+                                {fixUtf8Encoding(msg.text)}
+                              </p>
+                            )}
                             <div
                               className={`flex items-center justify-end gap-1 text-[9px] font-mono ${
-                                isMine ? 'opacity-75' : 'text-[#8C827A]'
+                                isMine ? 'opacity-85' : 'text-[#8C827A]'
                               }`}
                             >
                               <span>{formatTimeShort(msg.createdAt)}</span>
-                              {isMine && <CheckCheck className="w-3 h-3" style={{ color: chatAccent }} />}
+                              {isMine &&
+                                (seenStatus.seen ? (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 text-sky-400 font-bold"
+                                    title={
+                                      seenStatus.seenAt
+                                        ? `Visto ${formatTimeShort(seenStatus.seenAt)}`
+                                        : 'Visto'
+                                    }
+                                  >
+                                    <CheckCheck className="w-3.5 h-3.5" />
+                                    {showSeenText && (
+                                      <span className="font-sans text-[9px] tracking-wide">
+                                        Visto{seenStatus.seenAt ? ` ${formatTimeShort(seenStatus.seenAt)}` : ''}
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="inline-flex items-center opacity-70"
+                                    title="Enviado (pendiente de lectura)"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </span>
+                                ))}
                             </div>
                           </div>
                         </div>
@@ -669,15 +930,72 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                   <div ref={messagesEndRef} />
                 </div>
 
+                {/* Image Preview & Upload Error Bar */}
+                {(pendingImagePreview || uploadError) && (
+                  <div className="px-3 pt-2 pb-1 bg-white border-t border-[#ECE5DC] space-y-1.5 shrink-0">
+                    {uploadError && (
+                      <p className="text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded-xs">
+                        {uploadError}
+                      </p>
+                    )}
+                    {pendingImagePreview && (
+                      <div className="flex items-center justify-between gap-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={pendingImagePreview}
+                            alt="Vista previa"
+                            className="w-12 h-12 object-cover rounded-xs border border-[#DCD4C9] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#18231C] truncate">
+                              {pendingImageFile?.name || 'Imagen adjunta'}
+                            </p>
+                            <p className="text-[10px] text-[#6F6860]">
+                              Lista para enviar · Podés agregar un comentario o presionar Enviar
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={clearPendingImage}
+                          disabled={isSending}
+                          aria-label="Quitar imagen adjunta"
+                          className="p-1.5 rounded-xs text-[#6F6860] hover:text-red-700 hover:bg-red-50 cursor-pointer shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Composer */}
                 <form
                   onSubmit={handleSend}
                   className="p-3 bg-white border-t border-[#DCD4C9] flex items-end gap-2 shrink-0"
                 >
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    disabled={isSending}
+                    title="Adjuntar imagen (o pegá una captura con Ctrl+V)"
+                    aria-label="Adjuntar imagen"
+                    className="p-2 rounded-xs border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] disabled:opacity-50 cursor-pointer transition-colors shrink-0"
+                  >
+                    <ImagePlus className="w-4 h-4" />
+                  </button>
                   <textarea
                     rows={1}
                     value={messageText}
                     onChange={(e) => setMessageText(e.target.value)}
+                    onPaste={handleComposerPaste}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
@@ -685,18 +1003,24 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
                       }
                     }}
                     placeholder={
-                      st?.chatInputPlaceholder || 'Escribí tu mensaje... (Enter para enviar)'
+                      pendingImageFile
+                        ? 'Agregá un texto a la imagen (opcional) y presioná Enter...'
+                        : st?.chatInputPlaceholder || 'Escribí tu mensaje o pegá una imagen... (Enter para enviar)'
                     }
                     className="flex-1 px-3 py-2 text-xs bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] resize-none max-h-28"
                   />
                   <button
                     type="submit"
-                    disabled={!messageText.trim() || isSending}
+                    disabled={(!messageText.trim() && !pendingImageFile) || isSending}
                     style={{ backgroundColor: chatSendBg, color: chatSendText }}
                     className="px-4 py-2 hover:brightness-110 disabled:opacity-50 text-xs font-bold uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
                   >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{st?.chatSendBtnText || 'Enviar'}</span>
+                    {isSending ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isSending ? 'Enviando...' : st?.chatSendBtnText || 'Enviar'}</span>
                   </button>
                 </form>
               </>
@@ -723,6 +1047,39 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Full-screen Image Lightbox */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/85 flex items-center justify-center p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setLightboxImage(null);
+          }}
+        >
+          <div
+            className="relative max-w-4xl max-h-[90vh] flex flex-col items-center gap-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              aria-label="Cerrar vista ampliada"
+              className="self-end p-2 rounded-xs bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.name || 'Imagen ampliada'}
+              className="max-h-[82vh] max-w-full object-contain rounded-xs shadow-2xl bg-black/20"
+            />
+            {lightboxImage.name && (
+              <p className="text-xs text-white/80 font-mono">{lightboxImage.name}</p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

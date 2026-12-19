@@ -1,4 +1,12 @@
-import { EmployeeAccount, PricingTabPermissionKey, SalesTabPermissionKey, UserSession } from '../types';
+import {
+  DashboardHubSectionKey,
+  EmployeeAccount,
+  PricingTabPermissionKey,
+  SalesTabPermissionKey,
+  UserSession,
+} from '../types';
+
+export type { DashboardHubSectionKey };
 
 export interface AdminPanelTabDefinition {
   key: string;
@@ -31,7 +39,7 @@ export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
 
   // Finanzas & Costos
   { key: 'prices', label: 'Precios & Descuentos', category: 'Finanzas & Costos', description: 'Listas de precios, Excel y descuentos por volumen' },
-  { key: 'cost_categories', label: 'Categorías de Costo', category: 'Finanzas & Costos', description: 'Rubros de costos fijos y variables' },
+  { key: 'cost_categories', label: 'Caja Chica & Costos', category: 'Finanzas & Costos', description: 'Mínimo de caja chica por local y rubros de costos fijos y variables' },
 
   // Configuración del Sitio
   { key: 'theme', label: 'Logo & Estilos Visuales', category: 'Configuración del Sitio', description: 'Colores, tipografía, logo y editor visual' },
@@ -111,10 +119,11 @@ export function hasCRMAccess(userSession: UserSession | null | undefined): boole
     }
     if (Array.isArray(emp.allowedTabs)) return emp.allowedTabs.includes('crm');
   }
+  if (Array.isArray(userSession.crmTabs) && userSession.crmTabs.length > 0) return true;
   if (Array.isArray(userSession.allowedTabs)) {
     return userSession.allowedTabs.includes('crm');
   }
-  return true;
+  return false;
 }
 
 export function isEncargadoUser(
@@ -170,6 +179,20 @@ export function canManageRRHHSchedules(
   return isEncargadoUser(userSession, activePcOperator, employees);
 }
 
+export function resolveEmployeeRRHHAccess(
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'canManageRRHH' | 'panelTabsConfigured' | 'rrhhConfigured' | 'sellerRole'>
+): boolean {
+  const tabs = target.allowedTabs || [];
+  const hasExplicit = Boolean(
+    tabs.includes('rrhh') ||
+      target.canManageRRHH ||
+      (target.panelTabsConfigured && tabs.includes('rrhh_admin'))
+  );
+  if (hasExplicit) return true;
+  if (target.rrhhConfigured) return false;
+  return target.sellerRole === 'encargado';
+}
+
 export function hasRRHHAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
   if (userSession.role === 'admin') return true;
@@ -177,14 +200,17 @@ export function hasRRHHAccess(userSession: UserSession | null | undefined): bool
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
   const panelTabs = getEmployeePanelTabs(userSession);
+  const isConfigured = Boolean(emp?.rrhhConfigured || userSession.rrhhConfigured);
   const sellerRole = emp?.sellerRole || userSession.sellerRole;
-  return Boolean(
+  const hasExplicit = Boolean(
     rawTabs.includes('rrhh') ||
       emp?.canManageRRHH ||
       userSession.canManageRRHH ||
-      panelTabs.includes('rrhh_admin') ||
-      sellerRole === 'encargado'
+      panelTabs.includes('rrhh_admin')
   );
+  if (hasExplicit) return true;
+  if (isConfigured) return false;
+  return sellerRole === 'encargado';
 }
 
 export function canManageRRHH(userSession: UserSession | null | undefined): boolean {
@@ -208,6 +234,26 @@ export function hasCostsAccess(userSession: UserSession | null | undefined): boo
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
   return Array.isArray(rawTabs) && rawTabs.includes('costs');
+}
+
+/**
+ * Acceso al Directorio Unificado de Contactos (Colaboradores, Clientes, Proveedores, Cuentas Importantes).
+ * Controlado explícitamente desde Panel de Control → Permisos & Roles.
+ */
+export function resolveEmployeeContactsAccess(
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'contactsConfigured'>
+): boolean {
+  const tabs = target.allowedTabs || [];
+  return Array.isArray(tabs) && tabs.includes('contacts');
+}
+
+export function hasContactsAccess(userSession: UserSession | null | undefined): boolean {
+  if (!userSession) return false;
+  if (userSession.role === 'admin') return true;
+  if (userSession.role !== 'employee') return false;
+  const emp = resolveEmployeeRecord(userSession);
+  const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
+  return Array.isArray(rawTabs) && rawTabs.includes('contacts');
 }
 
 export interface SalesModuleTabDefinition {
@@ -277,35 +323,21 @@ export const SALES_OPERATOR_DEFAULT_TABS: SalesTabPermissionKey[] = [
 ];
 export const SALES_TAB_KEY_SET = new Set<string>(ALL_SALES_TAB_KEYS);
 
-const isBranchSalesAccount = (account?: { isBranchAccount?: boolean; sellerRole?: string } | null): boolean =>
-  Boolean(account?.isBranchAccount || account?.sellerRole === 'local');
-
-const appendBranchReadOnlyBaseTab = (
-  tabs: SalesTabPermissionKey[],
-  isBranch: boolean
-): SalesTabPermissionKey[] => {
-  if (!isBranch || tabs.length === 0 || tabs.includes('bases')) return tabs;
-  return [...tabs, 'bases'];
-};
-
 export function resolveEmployeeSalesTabs(
-  target: Pick<EmployeeAccount, 'allowedTabs' | 'salesTabsConfigured' | 'salesTabs' | 'isBranchAccount' | 'sellerRole'>
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'salesTabsConfigured' | 'salesTabs'>
 ): SalesTabPermissionKey[] {
   const hasFlag = Boolean((target.allowedTabs || []).includes('sales'));
-  const isBranch = isBranchSalesAccount(target);
 
   if (target.salesTabsConfigured) {
-    const valid = (target.salesTabs || []).filter((t): t is SalesTabPermissionKey =>
+    return (target.salesTabs || []).filter((t): t is SalesTabPermissionKey =>
       SALES_TAB_KEY_SET.has(t)
     );
-    return appendBranchReadOnlyBaseTab(valid, isBranch);
   }
   if (!hasFlag) return [];
   if (Array.isArray(target.salesTabs) && target.salesTabs.length > 0) {
-    const valid = target.salesTabs.filter((t): t is SalesTabPermissionKey =>
+    return target.salesTabs.filter((t): t is SalesTabPermissionKey =>
       SALES_TAB_KEY_SET.has(t)
     );
-    return appendBranchReadOnlyBaseTab(valid, isBranch);
   }
   // Por seguridad, Liq_Colaborador es solo para Admin salvo habilitación explícita
   return ALL_SALES_TAB_KEYS.filter((k) => k !== 'liq_colaborador');
@@ -313,6 +345,7 @@ export function resolveEmployeeSalesTabs(
 
 /**
  * Devuelve las pestañas habilitadas del Módulo Venta para la sesión actual.
+ * Controlado 100% desde Panel de Control → Permisos & Roles (sin forzar pestañas ocultas).
  */
 export function getSalesAllowedTabs(userSession: UserSession | null | undefined): SalesTabPermissionKey[] {
   if (!userSession) return [];
@@ -324,18 +357,15 @@ export function getSalesAllowedTabs(userSession: UserSession | null | undefined)
   const hasModuleFlag = Array.isArray(rawAllowed) && rawAllowed.includes('sales');
   const isConfigured = Boolean(emp?.salesTabsConfigured || userSession.salesTabsConfigured);
   const explicitTabs = emp?.salesTabs || userSession.salesTabs;
-  const isBranch = isBranchSalesAccount(emp) || isBranchSalesAccount(userSession);
 
   if (isConfigured) {
     if (!Array.isArray(explicitTabs) || explicitTabs.length === 0) return [];
-    const valid = explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
-    return appendBranchReadOnlyBaseTab(valid, isBranch);
+    return explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
   }
 
   if (!hasModuleFlag) return [];
   if (Array.isArray(explicitTabs) && explicitTabs.length > 0) {
-    const valid = explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
-    return appendBranchReadOnlyBaseTab(valid, isBranch);
+    return explicitTabs.filter((t): t is SalesTabPermissionKey => SALES_TAB_KEY_SET.has(t));
   }
   // Por seguridad, Liq_Colaborador es solo para Admin salvo habilitación explícita
   return ALL_SALES_TAB_KEYS.filter((k) => k !== 'liq_colaborador');
@@ -466,37 +496,126 @@ export function canApprovePriceQuotes(
   return sellerRole === 'admin' || sellerRole === 'encargado' || sellerRole === 'local';
 }
 
-export type DashboardHubSectionKey =
-  | 'resumen'
-  | 'ventas'
-  | 'cotizaciones'
-  | 'costos'
-  | 'crm'
-  | 'rrhh'
-  | 'catalogo';
+export interface DashboardSectionDefinition {
+  key: DashboardHubSectionKey;
+  label: string;
+  badge: string;
+  description: string;
+}
+
+export const DASHBOARD_SECTION_DEFINITIONS: DashboardSectionDefinition[] = [
+  {
+    key: 'resumen',
+    label: 'Resumen General',
+    badge: 'Gerencial',
+    description: 'KPIs globales combinados de ventas, liquidez, gestión y equipo',
+  },
+  {
+    key: 'ventas',
+    label: 'Tablero Ventas',
+    badge: 'Comercial',
+    description: 'Facturación, tickets, rankings por local/vendedor y No Ventas',
+  },
+  {
+    key: 'cotizaciones',
+    label: 'Tablero Cotizaciones',
+    badge: 'Presupuestos',
+    description: 'Volumen cotizado, tasa de cierre y seguimiento de presupuestos',
+  },
+  {
+    key: 'costos',
+    label: 'Costos & Márgenes',
+    badge: 'Finanzas',
+    description: 'Rentabilidad neta, costos fijos/variables, cheques y liquidez',
+  },
+  {
+    key: 'crm',
+    label: 'Tablero Gestión (CRM)',
+    badge: 'Operativo',
+    description: 'Avance de visitas, empresas, pedidos y cumplimiento de tareas',
+  },
+  {
+    key: 'rrhh',
+    label: 'Tablero RRHH',
+    badge: 'Personal',
+    description: 'Presentismo, horas trabajadas, llegadas tarde y vacaciones',
+  },
+  {
+    key: 'catalogo',
+    label: 'Analíticas Web / Catálogo',
+    badge: 'Web',
+    description: 'Búsquedas de productos, clics y rendimiento del catálogo digital',
+  },
+];
+
+export const ALL_DASHBOARD_SECTION_KEYS: DashboardHubSectionKey[] =
+  DASHBOARD_SECTION_DEFINITIONS.map((d) => d.key);
+export const DASHBOARD_SECTION_KEY_SET = new Set<string>(ALL_DASHBOARD_SECTION_KEYS);
+
+export function resolveEmployeeDashboardSections(
+  target: Pick<
+    EmployeeAccount,
+    'allowedTabs' | 'dashboardsConfigured' | 'dashboardSections' | 'salesTabs' | 'salesTabsConfigured'
+  >
+): DashboardHubSectionKey[] {
+  if (target.dashboardsConfigured) {
+    return (target.dashboardSections || []).filter((s): s is DashboardHubSectionKey =>
+      DASHBOARD_SECTION_KEY_SET.has(s)
+    );
+  }
+  const tabs = target.allowedTabs || [];
+  if (Array.isArray(target.dashboardSections) && target.dashboardSections.length > 0) {
+    return target.dashboardSections.filter((s): s is DashboardHubSectionKey =>
+      DASHBOARD_SECTION_KEY_SET.has(s)
+    );
+  }
+  if (tabs.includes('dashboards')) {
+    return ['resumen', 'ventas', 'cotizaciones'];
+  }
+  const salesTabs = resolveEmployeeSalesTabs(target);
+  if (salesTabs.includes('tableros')) {
+    return ['resumen', 'ventas'];
+  }
+  return [];
+}
 
 export function getDashboardsAllowedSections(
   userSession: UserSession | null | undefined
 ): DashboardHubSectionKey[] {
   if (!userSession) return [];
   if (userSession.role === 'admin') {
-    return ['resumen', 'ventas', 'cotizaciones', 'costos', 'crm', 'rrhh', 'catalogo'];
+    return [...ALL_DASHBOARD_SECTION_KEYS];
   }
   if (userSession.role !== 'employee') return [];
 
-  const allowed: DashboardHubSectionKey[] = [];
-  const salesTabs = getSalesAllowedTabs(userSession);
-  if (salesTabs.includes('tableros')) allowed.push('ventas');
-  if (hasPricingAccess(userSession)) allowed.push('cotizaciones');
-  if (hasCostsAccess(userSession)) allowed.push('costos');
-  if (hasCRMAccess(userSession)) allowed.push('crm');
-  if (hasRRHHAccess(userSession) || canManageRRHH(userSession)) allowed.push('rrhh');
-  const panelTabs = getEmployeePanelTabs(userSession);
-  if (panelTabs.includes('analytics')) allowed.push('catalogo');
+  const emp = resolveEmployeeRecord(userSession);
+  const isConfigured = Boolean(emp?.dashboardsConfigured || userSession.dashboardsConfigured);
+  const explicitSections = emp?.dashboardSections || userSession.dashboardSections;
 
-  if (allowed.length > 0) {
-    return ['resumen', ...allowed];
+  if (isConfigured) {
+    if (!Array.isArray(explicitSections) || explicitSections.length === 0) return [];
+    return explicitSections.filter((s): s is DashboardHubSectionKey =>
+      DASHBOARD_SECTION_KEY_SET.has(s)
+    );
   }
+
+  if (Array.isArray(explicitSections) && explicitSections.length > 0) {
+    return explicitSections.filter((s): s is DashboardHubSectionKey =>
+      DASHBOARD_SECTION_KEY_SET.has(s)
+    );
+  }
+
+  const rawAllowed = emp?.allowedTabs || userSession.allowedTabs || [];
+  if (Array.isArray(rawAllowed) && rawAllowed.includes('dashboards')) {
+    return ['resumen', 'ventas', 'cotizaciones'];
+  }
+
+  // Solo si tiene explícitamente habilitada la pestaña "Tableros Data Studio" en Módulo Venta
+  const salesTabs = getSalesAllowedTabs(userSession);
+  if (salesTabs.includes('tableros')) {
+    return ['resumen', 'ventas'];
+  }
+
   return [];
 }
 

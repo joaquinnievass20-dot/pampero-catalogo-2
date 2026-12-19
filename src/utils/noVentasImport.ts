@@ -2,7 +2,7 @@ import { SalesBaseProductoItem, SalesNoVentaRecord } from '../types';
 import {
   excelTimeFractionToStr,
   extractHoraGraf,
-  normalizeSalesLocal,
+  normalizeNoVentaLocal,
   parseFlexDateToIso,
   toSalesDisplayDate,
 } from './salesHelpers';
@@ -147,7 +147,7 @@ export const parseNoVentasMatrix = (
       fecha: toSalesDisplayDate(dateIso),
       hora,
       horaGraf,
-      local: normalizeSalesLocal(rawLocal),
+      local: normalizeNoVentaLocal(rawLocal),
       vendedor: rawVendedor || 'General',
       codigo: rawCodigo,
       articulo: rawArticulo || dictHit?.name || '',
