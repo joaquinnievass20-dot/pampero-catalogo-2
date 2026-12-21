@@ -259,29 +259,36 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
     });
 
     employees.forEach((emp) => {
-      if (emp.active === false || emp.isBranchAccount) return;
-      const isEmpAdmin = emp.sellerRole === 'admin';
+      if (emp.active === false) return;
+      const isEmpAdmin = emp.sellerRole === 'admin' && !emp.isBranchAccount;
       const displayName = fixUtf8Encoding(
         emp.sellerName || emp.name || emp.email?.split('@')[0] || 'Colaborador'
       );
+      const roleTag = emp.isBranchAccount
+        ? 'Sucursal'
+        : emp.sellerRole === 'encargado'
+        ? 'Encargado'
+        : isEmpAdmin
+        ? 'Administrador'
+        : 'Colaborador';
       upsert(
         {
           id: getChatParticipantKey(emp),
           name: displayName,
           email: emp.email,
           role: isEmpAdmin ? 'admin' : 'employee',
-          subLabel: `${emp.sellerRole === 'encargado' ? 'Encargado' : isEmpAdmin ? 'Administrador' : 'Colaborador'}${emp.branch ? ` · ${fixUtf8Encoding(emp.branch)}` : ''}`,
+          subLabel: `${roleTag}${emp.branch ? ` · ${fixUtf8Encoding(emp.branch)}` : ''}`,
         },
         Boolean(emp.isBranchAccount)
       );
     });
 
     registeredUsers.forEach((u) => {
-      if (u.status === 'suspended' || u.isBranchAccount) return;
+      if (u.status === 'suspended') return;
       const uRole: ChatParticipantRole =
-        u.role === 'admin' || u.type === 'admin'
+        (u.role === 'admin' || u.type === 'admin') && !u.isBranchAccount
           ? 'admin'
-          : u.role === 'employee' || u.type === 'empleado' || u.type === 'vendedor'
+          : u.role === 'employee' || u.type === 'empleado' || u.type === 'vendedor' || u.isBranchAccount
           ? 'employee'
           : 'client';
       const displayName =
@@ -289,7 +296,9 @@ export const InternalChatModal: React.FC<InternalChatModalProps> = ({
           ? u.name
           : u.name || u.repName || u.email?.split('@')[0] || 'Usuario';
       const sub =
-        uRole === 'admin'
+        u.isBranchAccount
+          ? `Sucursal${u.branch ? ` · ${fixUtf8Encoding(u.branch)}` : ''}`
+          : uRole === 'admin'
           ? 'Administrador'
           : uRole === 'employee'
           ? `${u.sellerRole === 'encargado' ? 'Encargado' : 'Colaborador'}${u.branch ? ` · ${fixUtf8Encoding(u.branch)}` : ''}`

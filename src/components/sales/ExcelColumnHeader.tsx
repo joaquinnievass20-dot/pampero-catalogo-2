@@ -16,8 +16,9 @@ import {
 export interface ExcelColumnHeaderProps {
   columnKey: string;
   label: string;
-  align?: 'left' | 'right';
+  align?: 'left' | 'right' | 'center';
   isNumeric?: boolean;
+  variant?: 'light' | 'dark';
   thClassName?: string;
   activeSelectedValues?: Set<string>;
   sortState: ColumnSortState;
@@ -28,12 +29,14 @@ export interface ExcelColumnHeaderProps {
 
 const MAX_RENDERED_OPTIONS = 250;
 
-export const ExcelColumnHeader: React.FC<ExcelColumnHeaderProps> = ({
+export type ExcelColumnFilterButtonProps = Omit<ExcelColumnHeaderProps, 'thClassName'>;
+
+export const ExcelColumnFilterButton: React.FC<ExcelColumnFilterButtonProps> = ({
   columnKey,
   label,
   align = 'left',
   isNumeric = false,
-  thClassName = 'py-2 px-2',
+  variant = 'light',
   activeSelectedValues,
   sortState,
   getUniqueValues,
@@ -61,7 +64,6 @@ export const ExcelColumnHeader: React.FC<ExcelColumnHeaderProps> = ({
     [open, getUniqueValues]
   );
 
-  // Si Firestore hidrata filas justo después de abrir el menú, sincronizamos draftSelected automáticamente
   useEffect(() => {
     if (!open || hasUserEditedDraft) return;
     if (activeSelectedValues && activeSelectedValues.size > 0) {
@@ -193,43 +195,44 @@ export const ExcelColumnHeader: React.FC<ExcelColumnHeaderProps> = ({
   };
 
   return (
-    <th className={`${thClassName} ${align === 'right' ? 'text-right' : 'text-left'}`}>
-      <div
-        className={`inline-flex items-center gap-1 select-none ${
-          align === 'right' ? 'justify-end' : 'justify-start'
+    <>
+      {(isSortedAsc || isSortedDesc) && (
+        <span
+          className={`text-[9px] font-black ${
+            variant === 'dark' ? 'text-[#FDB813]' : 'text-[#B9522F]'
+          }`}
+          title={isSortedAsc ? 'Orden ascendente' : 'Orden descendente'}
+        >
+          {isSortedAsc ? '↑' : '↓'}
+        </span>
+      )}
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) setOpen(false);
+          else openDropdown();
+        }}
+        aria-label={`Filtrar columna ${label}`}
+        aria-expanded={open}
+        title={
+          isFiltered
+            ? `Filtro activo en ${label} (${activeSelectedValues?.size})`
+            : `Filtrar u ordenar ${label}`
+        }
+        className={`p-0.5 rounded-xs border transition-colors cursor-pointer shrink-0 ${
+          isFiltered
+            ? 'bg-[#FDB813] border-[#18231C] text-[#18231C]'
+            : open
+              ? 'bg-[#18231C] border-[#FDB813] text-[#FDB813]'
+              : variant === 'dark'
+                ? 'bg-white/10 border-white/25 text-white/80 hover:border-[#FDB813] hover:text-[#FDB813]'
+                : 'bg-white/70 border-[#D4CFC3] text-[#6F6860] hover:border-[#18231C] hover:text-[#18231C]'
         }`}
       >
-        <span className="truncate">{label}</span>
-        {(isSortedAsc || isSortedDesc) && (
-          <span
-            className="text-[9px] font-black text-[#B9522F]"
-            title={isSortedAsc ? 'Orden ascendente' : 'Orden descendente'}
-          >
-            {isSortedAsc ? '↑' : '↓'}
-          </span>
-        )}
-        <button
-          ref={triggerRef}
-          type="button"
-          onClick={() => (open ? setOpen(false) : openDropdown())}
-          aria-label={`Filtrar columna ${label}`}
-          aria-expanded={open}
-          title={
-            isFiltered
-              ? `Filtro activo en ${label} (${activeSelectedValues?.size})`
-              : `Filtrar u ordenar ${label}`
-          }
-          className={`p-0.5 rounded-xs border transition-colors cursor-pointer shrink-0 ${
-            isFiltered
-              ? 'bg-[#FDB813] border-[#18231C] text-[#18231C]'
-              : open
-                ? 'bg-[#18231C] border-[#18231C] text-[#FDB813]'
-                : 'bg-white/70 border-[#D4CFC3] text-[#6F6860] hover:border-[#18231C] hover:text-[#18231C]'
-          }`}
-        >
-          <Filter className="w-2.5 h-2.5" />
-        </button>
-      </div>
+        <Filter className="w-2.5 h-2.5" />
+      </button>
 
       {open &&
         typeof document !== 'undefined' &&
@@ -383,6 +386,31 @@ export const ExcelColumnHeader: React.FC<ExcelColumnHeaderProps> = ({
           </div>,
           document.body
         )}
+    </>
+  );
+};
+
+export const ExcelColumnHeader: React.FC<ExcelColumnHeaderProps> = ({
+  thClassName = 'py-2 px-2',
+  align = 'left',
+  label,
+  ...rest
+}) => {
+  return (
+    <th
+      className={`${thClassName} ${
+        align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left'
+      }`}
+    >
+      <div
+        className={`inline-flex items-center gap-1 select-none ${
+          align === 'right' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start'
+        }`}
+      >
+        <span className="truncate">{label}</span>
+        <ExcelColumnFilterButton label={label} align={align} {...rest} />
+      </div>
     </th>
   );
 };
+

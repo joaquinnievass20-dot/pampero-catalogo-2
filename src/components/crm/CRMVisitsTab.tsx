@@ -11,6 +11,7 @@ import {
   isValidStructuredTrackingCode,
   ensureVisitsHaveStructuredTrackingCodes,
   upsertObservationReminderCalendarEvent,
+  recordAuditLog,
 } from '../../services/firebase';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
@@ -51,15 +52,27 @@ import {
   AlertTriangle,
   Tag,
   SlidersHorizontal,
+  Ban,
 } from 'lucide-react';
 import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
 import { EditableZone } from '../shared/VisualEditorContext';
 import { exportVisitsToExcel, importVisitsFromExcel } from '../../utils/kanbanExcelUtils';
 import { normalizeLeadVisit } from '../../utils/crmNormalizers';
 import { CRMObservationsModal } from './CRMObservationsModal';
+import { CRMRejectReasonModal } from './CRMRejectReasonModal';
+import {
+  applyVisitRejectionState,
+  clearVisitRejectionState,
+  getVisitRejectionReason,
+  isVisitActiveOnBoard,
+  isVisitInHistory,
+  isVisitRejected,
+  matchesRejectionFilter,
+  RejectionFilterMode,
+} from '../../utils/crmRejection';
 import { CompactFilterBar, ActiveFilterChip } from './CompactFilterBar';
 import { HistoryFolderBrowser } from './HistoryFolderBrowser';
-import { buildDateBranchHistoryFolders } from '../../utils/historyFolders';
+import { buildDateBranchHistoryFolders, REJECTED_HISTORY_FOLDER_KEY } from '../../utils/historyFolders';
 import {
   matchesVisitFilters,
   VisitDelayFilter,
@@ -256,6 +269,12 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
   const [visitBlockFilter, setVisitBlockFilter] = useState<VisitBlockFilter>('all');
   const [visitStageFilter, setVisitStageFilter] = useState('todas');
   const [visitContactFilter, setVisitContactFilter] = useState<VisitContactFilter>('all');
+  const [visitRejectionFilter, setVisitRejectionFilter] = useState<RejectionFilterMode>('todos');
+  const [rejectingVisit, setRejectingVisit] = useState<LeadVisit | null>(null);
+  const [requestedVisitHistoryFolder, setRequestedVisitHistoryFolder] = useState<{
+    key: string;
+    nonce: number;
+  } | null>(null);
   const [compactView, setCompactView] = useState(false);
   const [visitSubTab, setVisitSubTabState] = useState<'active' | 'history'>(externalSubTab || 'active');
   useEffect(() => {
@@ -749,6 +768,10 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     const matchesBranch = branchFilter === 'todos' || branchMatches(v.branch, branchFilter);
     if (!matchesSeller || !matchesBranch) return false;
 
+    if (!matchesRejectionFilter(isVisitRejected(v), visitRejectionFilter)) {
+      return false;
+    }
+
     return matchesVisitFilters(
       v,
       {
@@ -762,6 +785,11 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       getVisitStep(v)
     );
   });
+
+  const rejectedVisitsCount = React.useMemo(
+    () => localVisits.filter((v) => isVisitRejected(v)).length,
+    [localVisits]
+  );
 
   const visitActiveChips: ActiveFilterChip[] = [];
   if (visitTagFilter !== 'todos') {
@@ -826,6 +854,13 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       onRemove: () => setBranchFilter('todos'),
     });
   }
+  if (visitRejectionFilter !== 'todos') {
+    visitActiveChips.push({
+      key: 'rejected',
+      label: visitRejectionFilter === 'rechazados' ? 'Solo Rechazadas' : 'Sin Rechazadas',
+      onRemove: () => setVisitRejectionFilter('todos'),
+    });
+  }
 
   const clearAllVisitFilters = () => {
     setSearchQuery('');
@@ -834,26 +869,32 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     setVisitBlockFilter('all');
     setVisitStageFilter('todas');
     setVisitContactFilter('all');
+    setVisitRejectionFilter('todos');
     setSellerFilter('todos');
     if (crmScope === 'all') {
       setBranchFilter('todos');
     }
   };
 
-  const activeFilteredVisits = filteredVisits.filter((v) => !v.archivedToHistory);
+  const activeFilteredVisits = filteredVisits.filter((v) => isVisitActiveOnBoard(v));
   const historyFilteredVisits = filteredVisits
-    .filter((v) => Boolean(v.archivedToHistory))
+    .filter((v) => isVisitInHistory(v))
     .sort((a, b) => {
-      const ta = new Date(a.archivedAt || a.updatedAt || a.date || 0).getTime() || 0;
-      const tb = new Date(b.archivedAt || b.updatedAt || b.date || 0).getTime() || 0;
+      const ta = new Date(a.rejectedAt || a.archivedAt || a.updatedAt || a.date || 0).getTime() || 0;
+      const tb = new Date(b.rejectedAt || b.archivedAt || b.updatedAt || b.date || 0).getTime() || 0;
       return tb - ta;
     });
 
   const historyVisitFolders = buildDateBranchHistoryFolders<LeadVisit>(historyFilteredVisits, {
     configuredBranchNames,
-    getDateIso: (v) => v.archivedAt || v.date || v.updatedAt,
+    getDateIso: (v) => v.rejectedAt || v.archivedAt || v.date || v.updatedAt,
     getBranch: (v) => v.branch,
     getUnits: (v) => Number(v.estimatedUnits) || 0,
+    isRejected: (v) => isVisitRejected(v),
+    rejectedFolderLabel: 'Rechazados',
+    alwaysShowRejectedFolder: true,
+    rejectedEmptyMessage:
+      'Todavía no hay visitas rechazadas. Para rechazar una, abrí su Ficha y tocá el botón Rechazado.',
   });
 
   const handleReactivateVisitFromHistory = async (visit: LeadVisit) => {
@@ -865,8 +906,9 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
     if (!auth.ok) return;
 
     const firstColId = (columns[0]?.id || 'primer_contacto') as VisitKanbanStep;
+    const baseClean = isVisitRejected(visit) ? clearVisitRejectionState(visit) : visit;
     const restored: LeadVisit = sanitizeObjectEncoding({
-      ...visit,
+      ...baseClean,
       archivedToHistory: false,
       restoredFromHistory: true,
       status: 'programada',
@@ -1057,6 +1099,26 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
               <AlertTriangle className="w-3 h-3" />
               <span>Bloqueadas</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setVisitRejectionFilter('todos');
+                setVisitSubTab('history');
+                setRequestedVisitHistoryFolder({
+                  key: REJECTED_HISTORY_FOLDER_KEY,
+                  nonce: Date.now(),
+                });
+              }}
+              className={`px-2 py-1.5 rounded-xs border text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                visitSubTab === 'history' && requestedVisitHistoryFolder?.key === REJECTED_HISTORY_FOLDER_KEY
+                  ? 'bg-red-700 text-white border-red-800'
+                  : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:bg-red-50 hover:text-red-700 hover:border-red-300'
+              }`}
+              title="Abrir carpeta de visitas rechazadas en el Historial"
+            >
+              <Ban className="w-3 h-3" />
+              <span>Rechazadas ({rejectedVisitsCount})</span>
+            </button>
           </>
         }
         rightActions={
@@ -1198,25 +1260,26 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
       {visitSubTab === 'history' ? (
         <HistoryFolderBrowser<LeadVisit>
           testId="visits-history-folders"
-          title="Historial de Visitas Comerciales"
-          subtitle="Explorá las visitas archivadas o convertidas primero por carpeta de fecha (mes y año) y luego por carpeta de local."
+          title="Historial de Visitas Comerciales (Archivadas y Rechazadas)"
+          subtitle="Explorá las visitas archivadas por fecha y local, o abrí la carpeta Rechazados para revisar las descartadas con su motivo."
           totalCount={historyFilteredVisits.length}
           itemLabelSingular="visita"
           itemLabelPlural="visitas"
           topLevelKind="date"
           subLevelKind="branch"
-          topLevelLabelPlural="períodos"
+          topLevelLabelPlural="carpetas"
           subLevelLabelPlural="locales"
           folders={historyVisitFolders}
           allItems={historyFilteredVisits}
-          emptyMessage="Todavía no hay visitas archivadas en el historial con los filtros actuales."
+          requestedTopFolder={requestedVisitHistoryFolder}
+          emptyMessage="Todavía no hay visitas archivadas o rechazadas en el historial con los filtros actuales."
           showUnitsSummary
           renderItems={(items) => (
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b border-[#DCD4C9] bg-[#FAF8F5] text-[10px] uppercase text-[#6F6860]">
-                    <th className="py-2.5 px-3 font-bold">Fecha Visita / Archivo</th>
+                    <th className="py-2.5 px-3 font-bold">Fecha Visita / Estado</th>
                     <th className="py-2.5 px-3 font-bold">Código / Empresa</th>
                     <th className="py-2.5 px-3 font-bold">Contacto / WhatsApp</th>
                     <th className="py-2.5 px-3 font-bold">Local / Asesor</th>
@@ -1227,14 +1290,22 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                 <tbody className="divide-y divide-[#ECE5DC]">
                   {items.map((v) => {
                     const cleanPhone = String(v.phone || '').replace(/\D/g, '');
+                    const vRejected = isVisitRejected(v);
+                    const vReason = getVisitRejectionReason(v);
                     return (
-                      <tr key={v.id} className="hover:bg-[#FAF8F5]">
+                      <tr key={v.id} className={vRejected ? 'bg-red-50/35 hover:bg-red-50/70' : 'hover:bg-[#FAF8F5]'}>
                         <td className="py-2.5 px-3 whitespace-nowrap text-[11px] text-[#4A453F] font-mono">
                           <div>{v.date ? String(v.date).slice(0, 10) : '-'}</div>
-                          {v.archivedAt && (
-                            <div className="text-[10px] text-emerald-700 font-semibold">
-                              Arch.: {String(v.archivedAt).slice(0, 10)}
+                          {vRejected ? (
+                            <div className="text-[10px] text-red-700 font-bold">
+                              Rech.: {v.rejectedAt ? String(v.rejectedAt).slice(0, 10) : '-'}
                             </div>
+                          ) : (
+                            v.archivedAt && (
+                              <div className="text-[10px] text-emerald-700 font-semibold">
+                                Arch.: {String(v.archivedAt).slice(0, 10)}
+                              </div>
+                            )
                           )}
                         </td>
                         <td className="py-2.5 px-3 min-w-[200px]">
@@ -1244,6 +1315,12 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                                 {v.trackingCode}
                               </span>
                             )}
+                            {vRejected && (
+                              <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-red-700 text-white inline-flex items-center gap-1">
+                                <Ban className="w-2.5 h-2.5" />
+                                <span>Rechazada</span>
+                              </span>
+                            )}
                             {v.promotedOrderId && (
                               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-xs bg-emerald-50 border border-emerald-200 text-emerald-800">
                                 {v.promotedOrderId}
@@ -1251,6 +1328,12 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                             )}
                           </div>
                           <div className="font-bold text-[#18231C] mt-0.5">{fixUtf8Encoding(v.companyName)}</div>
+                          {vRejected && vReason && (
+                            <div className="text-[10px] text-red-800 italic mt-0.5 max-w-[320px]">
+                              Motivo: &ldquo;{fixUtf8Encoding(vReason)}&rdquo;
+                              {v.rejectedBy ? ` · ${fixUtf8Encoding(v.rejectedBy)}` : ''}
+                            </div>
+                          )}
                           {v.companyLocation && (
                             <div className="text-[10px] text-[#6F6860] truncate max-w-[260px]">
                               {fixUtf8Encoding(v.companyLocation)}
@@ -1479,12 +1562,15 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                         );
                       }
 
+                      const visitRejected = isVisitRejected(visit);
+                      const visitRejectionDetail = getVisitRejectionReason(visit);
                       const hasQuietDetails = Boolean(
                         visit.companyLocation ||
                         visit.locationUrl ||
                         visit.objective ||
                         visit.nextStep ||
-                        visit.reminderDate
+                        visit.reminderDate ||
+                        visitRejected
                       );
 
                       return (
@@ -1492,7 +1578,11 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                           key={visit.id}
                           draggable
                           onDragStart={() => handleDragStart(visit.id)}
-                          className="bg-white rounded-sm p-3 border border-[#DCD4C9] hover:border-[#18231C] shadow-2xs hover:shadow-sm transition-all cursor-grab active:cursor-grabbing group space-y-2 overflow-hidden"
+                          className={`rounded-sm p-3 border shadow-2xs hover:shadow-sm transition-all cursor-grab active:cursor-grabbing group space-y-2 overflow-hidden ${
+                            visitRejected
+                              ? 'bg-red-50/30 border-red-500 hover:border-red-700'
+                              : 'bg-white border-[#DCD4C9] hover:border-[#18231C]'
+                          }`}
                         >
                           {/* Line 1: Tracking Code + Branch */}
                           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 min-w-0">
@@ -1552,6 +1642,19 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                           {/* Line 3: Quiet Single-Box Detail Block (all extra info without visual noise) */}
                           {hasQuietDetails && (
                             <div className="bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-2.5 py-2 space-y-1 text-[11px] text-[#4A453F]">
+                              {visitRejected && (
+                                <div className="text-red-800 text-[10px] space-y-0.5 bg-red-50 border border-red-200 rounded-xs px-2 py-1">
+                                  <div className="flex items-center gap-1.5 font-black uppercase tracking-wide">
+                                    <Ban className="w-3 h-3 shrink-0 text-red-600" />
+                                    <span>Rechazado</span>
+                                  </div>
+                                  {visitRejectionDetail && (
+                                    <p className="line-clamp-2 italic text-red-900 pl-4">
+                                      "{fixUtf8Encoding(visitRejectionDetail)}"
+                                    </p>
+                                  )}
+                                </div>
+                              )}
                               {(visit.companyLocation || visit.locationUrl) && (
                                 <div className="flex items-center justify-between gap-1.5">
                                   <span className="truncate flex items-center gap-1">
@@ -1603,14 +1706,14 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
 
                           {/* Line 4: Unified Action Controls */}
                           <div className="pt-1.5 border-t border-[#ECE5DC] flex flex-wrap items-center justify-between gap-1.5 min-w-0">
-                            <div className="flex items-center gap-1">
+                            <div className="flex flex-wrap items-center gap-1 min-w-0">
                               <button
                                 type="button"
                                 onClick={() => setViewingVisit(visit)}
-                                className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] rounded-xs text-[#18231C] border border-[#DCD4C9] cursor-pointer flex items-center gap-1 text-[10px] font-bold transition-colors"
+                                className="px-1.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] rounded-xs text-[#18231C] border border-[#DCD4C9] cursor-pointer flex items-center gap-1 text-[10px] font-bold transition-colors"
                                 title="Ver ficha completa"
                               >
-                                <Eye className="w-3 h-3" />
+                                <Eye className="w-3 h-3 shrink-0" />
                                 <span>Ficha</span>
                               </button>
                               {(currentStep === 'convertida' || Boolean(visit.promotedOrderId)) && (
@@ -1856,6 +1959,39 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                   )}
                 </div>
               )}
+
+              {isVisitRejected(viewingVisit) && (
+                <div className="p-2.5 bg-red-50 border border-red-300 rounded-xs text-red-950 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs font-black uppercase text-red-900">
+                      <Ban className="w-4 h-4 text-red-600 shrink-0" />
+                      <span>Visita Rechazada</span>
+                      {viewingVisit.rejectedAt && (
+                        <span className="text-[10px] font-normal normal-case text-red-700">
+                          ({viewingVisit.rejectedAt.slice(0, 10)})
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRejectingVisit(viewingVisit)}
+                      className="px-2 py-0.5 text-[10px] font-bold uppercase bg-white hover:bg-red-100 border border-red-300 text-red-800 rounded-xs cursor-pointer"
+                    >
+                      Editar / Quitar
+                    </button>
+                  </div>
+                  {getVisitRejectionReason(viewingVisit) && (
+                    <p className="text-[11px] italic bg-white/85 border border-red-200 rounded-xs p-2 text-red-950">
+                      "{fixUtf8Encoding(getVisitRejectionReason(viewingVisit))}"
+                    </p>
+                  )}
+                  {viewingVisit.rejectedBy && (
+                    <p className="text-[10px] text-red-700 font-semibold">
+                      Registrado por: {fixUtf8Encoding(viewingVisit.rejectedBy)}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="p-4 border-t border-[#DCD4C9] bg-[#FAF8F5] flex items-center justify-between gap-2 flex-wrap">
@@ -1869,6 +2005,19 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
                   <span className="tabular-nums">
                     Observaciones ({Array.isArray(viewingVisit.observationHistory) ? viewingVisit.observationHistory.length : viewingVisit.notes ? 1 : 0})
                   </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRejectingVisit(viewingVisit)}
+                  className={`px-3 py-2 border text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    isVisitRejected(viewingVisit)
+                      ? 'bg-red-700 hover:bg-red-800 border-red-800 text-white'
+                      : 'bg-white hover:bg-red-50 border-red-300 text-red-700'
+                  }`}
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>{isVisitRejected(viewingVisit) ? 'Rechazado ✓' : 'Rechazado'}</span>
                 </button>
 
                 <button
@@ -2375,6 +2524,84 @@ export const CRMVisitsTab: React.FC<CRMVisitsTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal: Marcar Visita como Rechazada con detalle obligatorio */}
+      <CRMRejectReasonModal
+        open={Boolean(rejectingVisit)}
+        entityLabel="Visita"
+        subjectName={
+          rejectingVisit
+            ? `${rejectingVisit.trackingCode ? `${rejectingVisit.trackingCode} · ` : ''}${fixUtf8Encoding(rejectingVisit.companyName)}`
+            : ''
+        }
+        isCurrentlyRejected={isVisitRejected(rejectingVisit)}
+        initialReason={getVisitRejectionReason(rejectingVisit)}
+        rejectedBy={rejectingVisit?.rejectedBy}
+        rejectedAt={rejectingVisit?.rejectedAt}
+        onClose={() => setRejectingVisit(null)}
+        onConfirmReject={async (reason) => {
+          if (!rejectingVisit) return;
+          const auth = await ensureBranchOperatorSession(
+            userSession,
+            employees,
+            'Validá tu contraseña de colaborador para marcar esta visita como rechazada.'
+          );
+          if (!auth.ok) return;
+          const actor =
+            (isBranchPC && auth.operatorName)
+              ? auth.operatorName
+              : (assignedSellerName || userSession?.name || userSession?.email || 'Equipo Pampero');
+          const updated = sanitizeObjectEncoding(
+            applyVisitRejectionState(rejectingVisit, reason, actor)
+          );
+          commitVisitsUpdate((prev) => [updated, ...prev.filter((v) => v.id !== updated.id)]);
+          if (viewingVisit?.id === updated.id) setViewingVisit(updated);
+          await saveLeadVisit(updated);
+          setExcelNotice(
+            `Visita de ${fixUtf8Encoding(updated.companyName)} marcada como rechazada y movida a Historial → Rechazados.`
+          );
+          setTimeout(() => setExcelNotice(null), 5000);
+          recordAuditLog({
+            userEmail: userSession?.email || 'operador@pampero.com.ar',
+            userName: actor,
+            userRole: userSession?.role || 'employee',
+            module: 'CRM / Visitas',
+            action: 'Marcar Rechazado',
+            details: `Marcó como rechazada la visita ${updated.trackingCode || updated.id} (${updated.companyName}). Motivo: "${reason}"`,
+            metadata: { visitId: updated.id, rejectionReason: reason },
+          });
+        }}
+        onClearRejection={async () => {
+          if (!rejectingVisit) return;
+          const auth = await ensureBranchOperatorSession(
+            userSession,
+            employees,
+            'Validá tu contraseña de colaborador para quitar el estado rechazado de esta visita.'
+          );
+          if (!auth.ok) return;
+          const actor =
+            (isBranchPC && auth.operatorName)
+              ? auth.operatorName
+              : (assignedSellerName || userSession?.name || userSession?.email || 'Equipo Pampero');
+          const updated = sanitizeObjectEncoding(clearVisitRejectionState(rejectingVisit));
+          commitVisitsUpdate((prev) => [updated, ...prev.filter((v) => v.id !== updated.id)]);
+          if (viewingVisit?.id === updated.id) setViewingVisit(updated);
+          await saveLeadVisit(updated);
+          setExcelNotice(
+            `Se quitó el rechazo de ${fixUtf8Encoding(updated.companyName)} y volvió al Tablero Activo.`
+          );
+          setTimeout(() => setExcelNotice(null), 4500);
+          recordAuditLog({
+            userEmail: userSession?.email || 'operador@pampero.com.ar',
+            userName: actor,
+            userRole: userSession?.role || 'employee',
+            module: 'CRM / Visitas',
+            action: 'Quitar Rechazo',
+            details: `Quitó el estado rechazado de la visita ${updated.trackingCode || updated.id} (${updated.companyName})`,
+            metadata: { visitId: updated.id },
+          });
+        }}
+      />
     </div>
   );
 };

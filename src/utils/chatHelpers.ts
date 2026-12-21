@@ -1,7 +1,6 @@
 import { EmployeeAccount, InternalChatMessage, InternalChatThread } from '../types';
 import { MASTER_ADMIN_EMAIL } from './authInit';
 import { fixUtf8Encoding } from './encodingUtils';
-import { isBranchOrGenericAccountName } from './teamAccountsRules';
 
 function normalizeToken(raw?: string): string {
   return fixUtf8Encoding(String(raw || ''))
@@ -12,17 +11,17 @@ function normalizeToken(raw?: string): string {
     .trim();
 }
 
-const GHOST_EMAIL_LOCAL_PATTERNS: RegExp[] = [
-  /^ventas[._\-\s]*(ciudad|maipu|lujan|centro|pampero|local|suc|sucursal)/,
-  /^(ciudad|maipu|lujan)[._\-\s]*(ventas|sucursal|suc|local|operador|caja)/,
-  /^operador[._\-\s]*(ciudad|maipu|lujan|centro|pampero|local|suc)/,
-  /^suc(ursal)?[._\-\s]*(ciudad|maipu|lujan|centro|pampero)?$/,
-  /^suc[._\-\s]+/,
-  /^sucursal[._\-\s]+/,
-  /^caja[._\-\s]*(ciudad|maipu|lujan|centro|pampero|local)/,
-  /^local[._\-\s]*(ciudad|maipu|lujan|centro|pampero)/,
-  /^pampero[._\-\s]*(ciudad|maipu|lujan|centro)$/,
-  /^ventas(ciudad|maipu|lujan)$/,
+/**
+ * Patrones exclusivos de cuentas viejas / fantasma que no pertenecen a ninguna persona ni
+ * a las cuentas operativas actuales de sucursal (`Suc. Ciudad`, `Suc. Maipú`, `Suc. Luján`).
+ * Solo oculta cuentas legacy del tipo "Ventas Ciudad", "Ventas Maipú", "Ventas Luján" u "Operador ...".
+ */
+const GHOST_LEGACY_PATTERNS: RegExp[] = [
+  /^ventas[._\-\s]+(ciudad|maipu|lujan|centro|pampero|local|suc|sucursal)/,
+  /^ventas(ciudad|maipu|lujan|centro)$/,
+  /^(ciudad|maipu|lujan)[._\-\s]+(ventas|operador)$/,
+  /^operador[._\-\s]+(ciudad|maipu|lujan|centro|pampero|local|suc|sucursal|general)$/,
+  /^operador(ciudad|maipu|lujan)$/,
 ];
 
 export interface ChatAccountCandidate {
@@ -34,13 +33,14 @@ export interface ChatAccountCandidate {
 }
 
 /**
- * Devuelve true si una cuenta/participante del chat es una cuenta genérica o de sucursal
- * (ej. "Ventas Ciudad", "Ventas Maipú", "Ventas Luján", "Operador Ciudad", `isBranchAccount: true`)
- * que no corresponde a una persona real y debe ocultarse del directorio y de los hilos del chat.
+ * Devuelve true únicamente si una cuenta/participante del chat es una cuenta fantasma legacy
+ * ("Ventas Ciudad", "Ventas Maipú", "Ventas Luján", "Operador Ciudad", etc.) que no pertenece a nadie.
+ * IMPORTANTE: Las cuentas activas de sucursal (`Suc. Ciudad`, `Suc. Maipú`, `Suc. Luján`,
+ * `isBranchAccount: true`) SIEMPRE permanecen visibles para enviar/recibir mensajes y conservar su historial.
  */
 export function isHiddenGhostChatAccount(
   candidate: ChatAccountCandidate | null | undefined,
-  employees?: EmployeeAccount[]
+  _employees?: EmployeeAccount[]
 ): boolean {
   if (!candidate) return true;
 
@@ -52,38 +52,19 @@ export function isHiddenGhostChatAccount(
     return false;
   }
 
-  if (candidate.isBranchAccount) return true;
-
-  // Check against live employee records (if marked as branch account or inactive)
-  if (Array.isArray(employees) && employees.length > 0) {
-    const matchedEmp = employees.find((emp) => {
-      const empEmail = normalizeToken(emp.email);
-      const empId = normalizeToken(emp.id);
-      const empName = normalizeToken(emp.sellerName || emp.name);
-      return (
-        (cleanEmail && empEmail && empEmail === cleanEmail) ||
-        (cleanId && empEmail && empEmail === cleanId) ||
-        (cleanId && empId && empId === cleanId) ||
-        (cleanName && empName && empName === cleanName)
-      );
-    });
-    if (matchedEmp?.isBranchAccount) return true;
+  // Verificar únicamente patrones legacy de "Ventas Ciudad / Maipú / Luján" y "Operador ..."
+  if (cleanName) {
+    const compactName = cleanName.replace(/[^a-z0-9._\-\s]/g, '').trim();
+    if (GHOST_LEGACY_PATTERNS.some((rx) => rx.test(compactName))) {
+      return true;
+    }
   }
 
-  // Check display name against shared branch/generic rules (catches "Ventas Ciudad", "Ventas Maipú", etc.)
-  if (cleanName && isBranchOrGenericAccountName(cleanName, employees)) {
-    return true;
-  }
-
-  // Check email / id local-part patterns (catches accounts whose name was customized or missing)
   const identifiersToInspect = [cleanEmail, cleanId].filter(Boolean);
   for (const ident of identifiersToInspect) {
     const localPart = ident.includes('@') ? ident.split('@')[0] : ident;
-    const compact = localPart.replace(/[^a-z0-9._\-\s]/g, '');
-    if (
-      GHOST_EMAIL_LOCAL_PATTERNS.some((rx) => rx.test(compact)) ||
-      isBranchOrGenericAccountName(compact.replace(/[._-]+/g, ' '), employees)
-    ) {
+    const compact = localPart.replace(/[^a-z0-9._\-\s]/g, '').trim();
+    if (GHOST_LEGACY_PATTERNS.some((rx) => rx.test(compact))) {
       return true;
     }
   }

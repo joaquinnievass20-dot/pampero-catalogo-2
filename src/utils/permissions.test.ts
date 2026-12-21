@@ -163,7 +163,7 @@ test('Panel de Control has full authority over Base_General (bases) for branches
   assert.deepEqual(getSalesAllowedTabs(branchWithBases), ['carga_publico', 'bases']);
   assert.equal(isSalesBaseAdmin(branchWithBases), false);
 
-  // Only admin can edit/import/delete in Base_General
+  // Only Joaquín Nievas (master admin) can edit/import/delete/reconcile in Ventas & Cuenta Corriente
   assert.equal(
     isSalesBaseAdmin({
       id: 'emp-enc-1',
@@ -177,6 +177,14 @@ test('Panel de Control has full authority over Base_General (bases) for branches
     isSalesBaseAdmin({
       id: 'admin-1',
       email: 'admin@pampero.com',
+      role: 'admin',
+    }),
+    false
+  );
+  assert.equal(
+    isSalesBaseAdmin({
+      id: 'admin-master',
+      email: 'joaquinnievass20@gmail.com',
       role: 'admin',
     }),
     true

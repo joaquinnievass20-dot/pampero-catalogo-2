@@ -40,6 +40,13 @@ import {
   resolveConfiguredBranchName,
   syncLegajoScheduleWithBranchHours,
 } from '../../utils/rrhhBranches';
+import {
+  DEFAULT_HALF_DAY_FRANCO_HOURS,
+  deduplicateRRHHRoster,
+  formatCalendarShortName,
+  formatFrancoBadgeLabel,
+  resolveEffectiveFrancoHours,
+} from '../../utils/rrhhScheduleHelpers';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   Users,
@@ -210,12 +217,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
 
   const colorBranches = useMemo(() => [...branchChoices, 'Franco'], [branchChoices]);
 
-  // Fusiona los empleados del sistema con los legajos RRHH guardados
+  // Fusiona los empleados del sistema con los legajos RRHH guardados y deduplica por persona
   const mergedRoster: RRHHEmployeeRecord[] = useMemo(() => {
     const result: RRHHEmployeeRecord[] = [];
     const matchedLegajoIds = new Set<string>();
 
     employees.forEach((emp) => {
+      if (emp.active === false || emp.isBranchAccount) return;
       const cleanEmail = (emp.email || '').toLowerCase().trim();
       const existing = legajos.find(
         (l) =>
@@ -246,6 +254,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
             existing.scheduledSecondEnd ??
             (!existing.scheduledEnd ? builtDefault?.scheduledSecondEnd : undefined),
           dailyHours: existing.dailyHours,
+          francoHours: existing.francoHours ?? DEFAULT_HALF_DAY_FRANCO_HOURS,
           workDays:
             Array.isArray(existing.workDays) && existing.workDays.length > 0
               ? existing.workDays
@@ -267,6 +276,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
           scheduledSecondStart: builtDefault?.scheduledSecondStart,
           scheduledSecondEnd: builtDefault?.scheduledSecondEnd,
           dailyHours: builtDefault?.dailyHours,
+          francoHours: DEFAULT_HALF_DAY_FRANCO_HOURS,
           workDays: parsedBranch?.openDays || DEFAULT_WORK_DAYS,
           position:
             emp.sellerRole === 'encargado'
@@ -282,8 +292,28 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       }
     });
 
+    // Excluir cuentas de sucursal (Suc. Maipú / Ventas Ciudad) que pudieron quedar en legajos históricos
+    const branchAccountKeys = new Set<string>();
+    employees.forEach((emp) => {
+      if (emp.isBranchAccount) {
+        if (emp.id) branchAccountKeys.add(emp.id);
+        if (emp.email) branchAccountKeys.add(emp.email.toLowerCase().trim());
+        if (emp.name) branchAccountKeys.add(emp.name.toLowerCase().trim());
+      }
+    });
+
     legajos.forEach((l) => {
       if (!matchedLegajoIds.has(l.id)) {
+        const lEmail = (l.email || '').toLowerCase().trim();
+        const lName = (l.fullName || '').toLowerCase().trim();
+        if (
+          (l.employeeId && branchAccountKeys.has(l.employeeId)) ||
+          (lEmail && branchAccountKeys.has(lEmail)) ||
+          (lName && branchAccountKeys.has(lName)) ||
+          /^(suc\.|sucursal|ventas\s+(ciudad|maip|luj)|operador\s+(ciudad|maip|luj))/i.test(lName)
+        ) {
+          return;
+        }
         const resolvedBranch = resolveConfiguredBranchName(
           l.assignedBranch,
           configuredBranches,
@@ -292,6 +322,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
         result.push({
           ...l,
           assignedBranch: resolvedBranch,
+          francoHours: l.francoHours ?? DEFAULT_HALF_DAY_FRANCO_HOURS,
           vacations: Array.isArray(l.vacations) ? l.vacations : [],
           customFieldValues: l.customFieldValues || {},
           weeklySchedule: l.weeklySchedule || {},
@@ -302,7 +333,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       }
     });
 
-    return result.sort((a, b) => a.fullName.localeCompare(b.fullName));
+    return deduplicateRRHHRoster(result, employees);
   }, [employees, legajos, configuredBranches, branchChoices]);
 
   useEffect(() => {
@@ -1471,6 +1502,8 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                           <div className="space-y-0.5 w-full overflow-hidden">
                             {dayAssignments.slice(0, 3).map(({ rec, res }) => {
                               const isVac = res.source === 'vacation';
+                              const francoBadge = !isVac ? formatFrancoBadgeLabel(res.entry, rec) : null;
+                              const shortName = formatCalendarShortName(rec, mergedRoster);
                               const col = isVac
                                 ? '#059669'
                                 : getBranchColor(
@@ -1487,15 +1520,19 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                     borderColor: `${col}45`,
                                     color: '#18231C',
                                   }}
-                                  title={`${rec.fullName} · ${isVac ? 'Vacaciones' : `${res.entry.branch} (${res.entry.startTime}-${res.entry.endTime})`}`}
+                                  title={`${rec.fullName} · ${isVac ? 'Vacaciones' : `${res.entry.branch} (${res.entry.startTime}-${res.entry.endTime})${francoBadge ? ` · ${francoBadge}` : ''}`}`}
                                 >
                                   <span
                                     className="w-1.5 h-1.5 rounded-full shrink-0"
                                     style={{ backgroundColor: col }}
                                   />
                                   <span className="truncate">
-                                    {rec.fullName.split(' ')[0]}{' '}
-                                    {isVac ? '(Vac)' : res.entry.startTime || ''}
+                                    {shortName}{' '}
+                                    {isVac
+                                      ? '(Vac)'
+                                      : res.entry.isHalfDayOff
+                                        ? `(${francoBadge || '½F'})`
+                                        : res.entry.startTime || ''}
                                   </span>
                                 </div>
                               );
@@ -1605,8 +1642,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                       className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-[#FAF8F5]"
                                     >
                                       <div className="min-w-0">
-                                        <div className="font-bold text-[#18231C] truncate">
-                                          {rec.fullName}
+                                        <div className="font-bold text-[#18231C] truncate flex items-center gap-1.5">
+                                          <span className="truncate">{rec.fullName}</span>
+                                          {res.entry.isHalfDayOff && (
+                                            <span className="px-1.5 py-0.5 rounded-xs text-[9px] font-bold bg-amber-50 border border-amber-300 text-amber-800 shrink-0">
+                                              {formatFrancoBadgeLabel(res.entry, rec)}
+                                            </span>
+                                          )}
                                         </div>
                                         <div className="font-mono text-[10px] text-[#B9522F] font-semibold tabular-nums">
                                           {rangeStr || `${res.entry.startTime} - ${res.entry.endTime}`} ·{' '}
@@ -1632,14 +1674,19 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                         );
                       })}
 
-                    {/* Francos y Vacaciones del día */}
+                    {/* Francos (medios días y completos) y Vacaciones del día */}
                     {(() => {
                       const offOrVac = mergedRoster
                         .map((rec) => ({
                           rec,
                           res: resolveDayScheduleEntry(rec, teamRosterDate, configuredBranches),
                         }))
-                        .filter(({ res }) => res.source === 'vacation' || res.entry.isOffDay);
+                        .filter(
+                          ({ res }) =>
+                            res.source === 'vacation' ||
+                            res.entry.isOffDay ||
+                            res.entry.isHalfDayOff
+                        );
 
                       if (offOrVac.length === 0) return null;
                       return (
@@ -1648,37 +1695,46 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             Francos y Vacaciones ({offOrVac.length})
                           </div>
                           <div className="divide-y divide-[#ECE5DC]">
-                            {offOrVac.map(({ rec, res }) => (
-                              <div
-                                key={rec.id}
-                                className="px-3 py-2 flex items-center justify-between gap-2"
-                              >
-                                <span className="font-semibold text-[#18231C] truncate">
-                                  {rec.fullName}
-                                </span>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <span
-                                    className={`px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
-                                      res.source === 'vacation'
-                                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                        : 'bg-neutral-100 border-neutral-300 text-neutral-600'
-                                    }`}
-                                  >
-                                    {res.source === 'vacation' ? 'Vacaciones' : 'Franco'}
+                            {offOrVac.map(({ rec, res }) => {
+                              const badgeText =
+                                res.source === 'vacation'
+                                  ? 'Vacaciones'
+                                  : formatFrancoBadgeLabel(res.entry, rec) ||
+                                    `Franco (${resolveEffectiveFrancoHours(res.entry, rec)}h)`;
+                              return (
+                                <div
+                                  key={rec.id}
+                                  className="px-3 py-2 flex items-center justify-between gap-2"
+                                >
+                                  <span className="font-semibold text-[#18231C] truncate">
+                                    {rec.fullName}
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setCalendarEmployeeId(rec.id);
-                                      setCalendarViewMode('employee');
-                                    }}
-                                    className="px-2 py-0.5 bg-white hover:bg-[#18231C] hover:text-[#FDB813] border border-[#DCD4C9] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                                  >
-                                    Editar
-                                  </button>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
+                                        res.source === 'vacation'
+                                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                          : res.entry.isHalfDayOff
+                                            ? 'bg-amber-50 border-amber-300 text-amber-800'
+                                            : 'bg-neutral-100 border-neutral-300 text-neutral-600'
+                                      }`}
+                                    >
+                                      {badgeText}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCalendarEmployeeId(rec.id);
+                                        setCalendarViewMode('employee');
+                                      }}
+                                      className="px-2 py-0.5 bg-white hover:bg-[#18231C] hover:text-[#FDB813] border border-[#DCD4C9] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                    >
+                                      Editar
+                                    </button>
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         </div>
                       );
@@ -2657,9 +2713,9 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             </select>
                           </div>
 
-                          <div className="sm:col-span-2">
+                          <div>
                             <label className="block font-semibold text-[#4A453F] mb-1">
-                              Horas diarias que trabaja (hs/día)
+                              Horas diarias (hs/día)
                             </label>
                             <input
                               type="number"
@@ -2681,6 +2737,29 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                   : 'Ej: 8'
                               }
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono font-bold tabular-nums"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block font-semibold text-amber-800 mb-1">
+                              Horas de franco (½ día)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0.5"
+                              max="12"
+                              value={editingLegajo.francoHours ?? ''}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                const num = Number(v);
+                                setEditingLegajo({
+                                  ...editingLegajo,
+                                  francoHours: v === '' || !Number.isFinite(num) || num <= 0 ? undefined : num,
+                                });
+                              }}
+                              placeholder="4 hs (medio día)"
+                              className="w-full px-3 py-2 bg-amber-50/40 border border-amber-300 rounded-xs outline-none font-mono font-bold tabular-nums text-amber-950"
                             />
                           </div>
 

@@ -59,6 +59,10 @@ function cleanEntry(entry: RRHHScheduleEntry): RRHHScheduleEntry {
       branch: 'Franco',
       isOffDay: true,
     };
+    if (typeof entry.francoHours === 'number' && Number.isFinite(entry.francoHours) && entry.francoHours > 0) {
+      off.francoHours = entry.francoHours;
+    }
+    if (entry.francoPeriod) off.francoPeriod = entry.francoPeriod;
     if (entry.isCustom) off.isCustom = true;
     if (entry.note && entry.note.trim()) off.note = entry.note.trim();
     return off;
@@ -76,6 +80,15 @@ function cleanEntry(entry: RRHHScheduleEntry): RRHHScheduleEntry {
   }
   if (typeof entry.dailyHours === 'number' && Number.isFinite(entry.dailyHours) && entry.dailyHours > 0) {
     next.dailyHours = entry.dailyHours;
+  }
+  if (entry.isHalfDayOff) {
+    next.isHalfDayOff = true;
+    if (typeof entry.francoHours === 'number' && Number.isFinite(entry.francoHours) && entry.francoHours > 0) {
+      next.francoHours = entry.francoHours;
+    }
+    if (entry.francoPeriod) {
+      next.francoPeriod = entry.francoPeriod;
+    }
   }
   if (entry.isCustom) {
     next.isCustom = true;
@@ -178,6 +191,10 @@ export function deriveWorkDaysFromWeeklySchedule(
 
 export interface DaySchedulePatch {
   isOffDay?: boolean;
+  isHalfDayOff?: boolean;
+  francoHours?: number;
+  francoPeriod?: 'manana' | 'tarde' | 'completo' | 'custom';
+  dailyHours?: number;
   branch?: string;
   startTime?: string;
   endTime?: string;
@@ -209,6 +226,8 @@ export function updateLegajoDaySchedule(
     nextEntry = cleanEntry({
       branch: 'Franco',
       isOffDay: true,
+      francoHours: patch.francoHours ?? prev.francoHours ?? legajo.francoHours,
+      francoPeriod: patch.francoPeriod ?? 'completo',
       isCustom: true,
       note: patch.note !== undefined ? patch.note : prev.note,
     });
@@ -260,13 +279,20 @@ export function updateLegajoDaySchedule(
       if (patch.secondEndTime !== undefined) nextSecondEnd = patch.secondEndTime || undefined;
     }
 
+    const nextIsHalf =
+      patch.isHalfDayOff !== undefined ? patch.isHalfDayOff : Boolean(prev.isHalfDayOff);
+
     nextEntry = cleanEntry({
       branch: chosenBranch,
       startTime: nextStart,
       endTime: nextEnd,
       secondStartTime: nextSecondStart,
       secondEndTime: nextSecondEnd,
+      dailyHours: patch.dailyHours !== undefined ? patch.dailyHours : prev.dailyHours,
       isOffDay: false,
+      isHalfDayOff: nextIsHalf,
+      francoHours: nextIsHalf ? (patch.francoHours ?? prev.francoHours ?? legajo.francoHours ?? 4) : undefined,
+      francoPeriod: nextIsHalf ? (patch.francoPeriod ?? prev.francoPeriod ?? 'tarde') : undefined,
       isCustom: true,
       note: patch.note !== undefined ? patch.note : prev.note,
     });

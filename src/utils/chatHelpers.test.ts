@@ -46,7 +46,7 @@ const employeesFixture: EmployeeAccount[] = [
   },
 ];
 
-test('isHiddenGhostChatAccount hides Ventas Ciudad, Ventas Maipú, and branch accounts while keeping real people visible', () => {
+test('isHiddenGhostChatAccount hides legacy Ventas Ciudad / Ventas Maipú ghosts while keeping Suc. branch accounts and real people visible', () => {
   assert.equal(
     isHiddenGhostChatAccount(
       { id: 'ventas.ciudad@pampero.com', name: 'Ventas Ciudad', email: 'ventas.ciudad@pampero.com' },
@@ -68,12 +68,28 @@ test('isHiddenGhostChatAccount hides Ventas Ciudad, Ventas Maipú, and branch ac
     ),
     true
   );
+
+  // Real Sucursal accounts (Suc. Ciudad, Suc. Maipú, Suc. Luján) MUST stay visible!
   assert.equal(
     isHiddenGhostChatAccount(
-      { id: 'custom-pc@pampero.com', name: 'PC Mostrador', email: 'custom-pc@pampero.com', isBranchAccount: true },
+      { id: 'suc.ciudad@pampero.local', name: 'Suc. Ciudad', email: 'suc.ciudad@pampero.local', isBranchAccount: true },
       employeesFixture
     ),
-    true
+    false
+  );
+  assert.equal(
+    isHiddenGhostChatAccount(
+      { id: 'suc.maipu@pampero.local', name: 'Suc. Maipú', email: 'suc.maipu@pampero.local', isBranchAccount: true },
+      employeesFixture
+    ),
+    false
+  );
+  assert.equal(
+    isHiddenGhostChatAccount(
+      { id: 'suc.lujan@pampero.local', name: 'Suc. Luján', email: 'suc.lujan@pampero.local', isBranchAccount: true },
+      employeesFixture
+    ),
+    false
   );
 
   // Real collaborator, real client, and Master Admin stay visible
@@ -100,7 +116,7 @@ test('isHiddenGhostChatAccount hides Ventas Ciudad, Ventas Maipú, and branch ac
   );
 });
 
-test('filterVisibleChatThreads removes ghost threads from thread lists and unread counters', () => {
+test('filterVisibleChatThreads removes legacy ghost threads while keeping Suc. branch and real collaborator threads', () => {
   const myKey = 'joaquinnievass20@gmail.com';
   const threads: InternalChatThread[] = [
     {
@@ -113,6 +129,17 @@ test('filterVisibleChatThreads removes ghost threads from thread lists and unrea
       unreadCounts: { [myKey]: 3 },
       createdAt: '2026-12-19T10:00:00Z',
       updatedAt: '2026-12-19T10:00:00Z',
+    },
+    {
+      id: 't-suc-maipu',
+      participantIds: [myKey, 'suc.maipu@pampero.local'],
+      participants: [
+        { id: myKey, name: 'Joaquín Nievas', role: 'admin' },
+        { id: 'suc.maipu@pampero.local', name: 'Suc. Maipú', email: 'suc.maipu@pampero.local', role: 'employee' },
+      ],
+      unreadCounts: { [myKey]: 2 },
+      createdAt: '2026-12-19T10:30:00Z',
+      updatedAt: '2026-12-19T10:30:00Z',
     },
     {
       id: 't-real-1',
@@ -128,8 +155,11 @@ test('filterVisibleChatThreads removes ghost threads from thread lists and unrea
   ];
 
   const visible = filterVisibleChatThreads(threads, myKey, employeesFixture);
-  assert.equal(visible.length, 1);
-  assert.equal(visible[0].id, 't-real-1');
+  assert.equal(visible.length, 2);
+  assert.deepEqual(
+    visible.map((t) => t.id),
+    ['t-suc-maipu', 't-real-1']
+  );
 });
 
 test('getChatMessageSeenStatus accurately distinguishes unseen vs seen messages using lastReadAt and legacy fallback', () => {

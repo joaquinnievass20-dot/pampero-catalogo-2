@@ -55,6 +55,9 @@ import {
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
+import { ExcelColumnHeader } from '../sales/ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { ExcelColumnDef, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 import {
   formatCompactBranchLabel,
   resolveBranchSessionLocation,
@@ -1780,6 +1783,50 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     });
   }, [quotes, historySearch, historyStatusFilter, historyIvaFilter]);
 
+  const quoteHistoryColumns = useMemo<ExcelColumnDef<PriceQuoteRecord>[]>(
+    () => [
+      { key: 'quoteNumber', label: 'N° Presup.', getValue: (q) => `#${q.quoteNumber || ''}` },
+      { key: 'dateIso', label: 'Fecha', getValue: (q) => q.dateIso || '', isDate: true },
+      { key: 'companyName', label: 'Empresa / Cliente', getValue: (q) => q.companyName || 'Sin empresa' },
+      {
+        key: 'seller',
+        label: 'Sucursal / Cotizado por',
+        getValue: (q) => `${q.branch ? `${formatQuoteBranchBadge(q.branch)} · ` : ''}${q.createdBySeller || ''}`.trim(),
+      },
+      {
+        key: 'totalUnits',
+        label: 'Unidades',
+        getValue: (q) => String(Number(q.totalUnits) || 0),
+        isNumeric: true,
+        align: 'right',
+      },
+      {
+        key: 'iva',
+        label: 'IVA',
+        getValue: (q) => resolveQuoteIvaSummary(q).shortLabel,
+        align: 'center',
+      },
+      {
+        key: 'total',
+        label: 'Total Final',
+        getValue: (q) => String(Number(q.grandTotal) || 0),
+        isNumeric: true,
+        align: 'right',
+      },
+      {
+        key: 'status',
+        label: 'Estado',
+        getValue: (q) => (STATUS_LABEL_MAP[q.status] || STATUS_LABEL_MAP.borrador).label,
+      },
+    ],
+    []
+  );
+
+  const quoteHistoryTable = useExcelTableFilters(filteredHistory, quoteHistoryColumns, {
+    variant: 'dark',
+    defaultThClassName: 'py-3 px-3',
+  });
+
   return (
     <div className="space-y-4">
       {toastMsg && (
@@ -2611,23 +2658,25 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#18231C] text-[#F5F2EC] uppercase tracking-wider text-[10px]">
-                  <tr>
-                    <th className="py-3 px-3">N° Presup.</th>
-                    <th className="py-3 px-3">Fecha</th>
-                    <th className="py-3 px-3">Empresa / Cliente</th>
-                    <th className="py-3 px-3">Sucursal / Cotizado por</th>
-                    <th className="py-3 px-3 text-right">Unidades</th>
-                    <th className="py-3 px-3 text-center">IVA</th>
-                    <th className="py-3 px-3 text-right">Total Final</th>
-                    <th className="py-3 px-3">Estado</th>
-                    <th className="py-3 px-3 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#DCD4C9]">
-                  {filteredHistory.map((item) => {
+            <>
+              <ExcelTableFilterBar table={quoteHistoryTable} totalCount={filteredHistory.length} />
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#18231C] text-[#F5F2EC] uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('quoteNumber')} />
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('dateIso')} />
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('companyName')} />
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('seller')} />
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('totalUnits')} />
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('iva')} />
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('total')} />
+                      <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('status')} />
+                      <th className="py-3 px-3 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#DCD4C9]">
+                    {quoteHistoryTable.rows.map((item) => {
                     const stMeta = STATUS_LABEL_MAP[item.status] || STATUS_LABEL_MAP.borrador;
                     const ivaMeta = resolveQuoteIvaSummary(item);
                     const itemRevCount = Array.isArray(item.revisionHistory) ? item.revisionHistory.length : 0;
@@ -2813,6 +2862,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       ) : (

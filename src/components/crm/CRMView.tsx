@@ -59,7 +59,7 @@ import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUti
 import { formatDateTime } from '../../utils/dateUtils';
 import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import { HistoryFolderBrowser } from './HistoryFolderBrowser';
-import { buildDateBranchHistoryFolders } from '../../utils/historyFolders';
+import { buildDateBranchHistoryFolders, REJECTED_HISTORY_FOLDER_KEY } from '../../utils/historyFolders';
 import {
   EditableZone,
   QuickTaskSidebarButton,
@@ -117,6 +117,7 @@ import {
   BarChart3,
   CreditCard,
   SlidersHorizontal,
+  Ban,
 } from 'lucide-react';
 import { exportOrdersToExcel, importOrdersFromExcel } from '../../utils/kanbanExcelUtils';
 import {
@@ -133,6 +134,17 @@ import { CRMTasksTab } from './CRMTasksTab';
 import { CRMCalendarTab } from './CRMCalendarTab';
 import { CRMSupplierOrdersTab } from './CRMSupplierOrdersTab';
 import { CRMObservationsModal } from './CRMObservationsModal';
+import { CRMRejectReasonModal } from './CRMRejectReasonModal';
+import {
+  applyOrderRejectionState,
+  clearOrderRejectionState,
+  getOrderRejectionReason,
+  isOrderActiveOnBoard,
+  isOrderInHistory,
+  isOrderRejected,
+  matchesRejectionFilter,
+  RejectionFilterMode,
+} from '../../utils/crmRejection';
 import { CRMOrderShortagesModal } from './CRMOrderShortagesModal';
 import { CompanyQuoteRevisionCard } from './CompanyQuoteRevisionCard';
 import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
@@ -682,6 +694,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const [orderStageFilter, setOrderStageFilter] = useState('todas');
   const [orderQuoteFilter, setOrderQuoteFilter] = useState<OrderQuoteFilter>('all');
   const [orderClientTypeFilter, setOrderClientTypeFilter] = useState('todos');
+  const [orderRejectionFilter, setOrderRejectionFilter] = useState<RejectionFilterMode>('todos');
+  const [rejectingOrder, setRejectingOrder] = useState<CRMOrder | null>(null);
+  const [requestedOrderHistoryFolder, setRequestedOrderHistoryFolder] = useState<{
+    key: string;
+    nonce: number;
+  } | null>(null);
   const [compactView, setCompactView] = useState(false);
   const [boardSubTab, setBoardSubTab] = useState<'active' | 'history'>('active');
 
@@ -1099,9 +1117,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
     );
     if (!auth.ok) return;
 
-    const targetCol = companyColumns[Math.max(0, companyColumns.length - 2)]?.id || 'listo';
+    const currentColId = resolveOrderColumnId(ord);
+    const keepCol = !isDeliveredArchiveCol(currentColId) && currentColId ? currentColId : null;
+    const targetCol = keepCol || companyColumns[Math.max(0, companyColumns.length - 2)]?.id || 'listo';
+    const baseClean = isOrderRejected(ord) ? clearOrderRejectionState(ord) : ord;
     const restored: CRMOrder = sanitizeObjectEncoding({
-      ...ord,
+      ...baseClean,
       archivedToHistory: false,
       status: targetCol as CRMOrderStatus,
       columnId: targetCol,
@@ -1584,17 +1605,26 @@ export const CRMView: React.FC<CRMViewProps> = ({
       return false;
     }
 
+    if (!matchesRejectionFilter(isOrderRejected(o), orderRejectionFilter)) {
+      return false;
+    }
+
     return true;
   });
 
-  const activeKanbanOrders = filteredOrders.filter(
-    (o) => !o.archivedToHistory && !isDeliveredArchiveCol(resolveOrderColumnId(o))
+  const rejectedOrdersCount = React.useMemo(
+    () => orders.filter((o) => isOrderRejected(o)).length,
+    [orders]
+  );
+
+  const activeKanbanOrders = filteredOrders.filter((o) =>
+    isOrderActiveOnBoard(o, isDeliveredArchiveCol(resolveOrderColumnId(o)))
   );
   const historyOrders = filteredOrders
-    .filter((o) => Boolean(o.archivedToHistory) || isDeliveredArchiveCol(resolveOrderColumnId(o)))
+    .filter((o) => isOrderInHistory(o, isDeliveredArchiveCol(resolveOrderColumnId(o))))
     .sort((a, b) => {
-      const ta = new Date(a.retiredAt || a.archivedAt || a.updatedAt || a.date || 0).getTime() || 0;
-      const tb = new Date(b.retiredAt || b.archivedAt || b.updatedAt || b.date || 0).getTime() || 0;
+      const ta = new Date(a.rejectedAt || a.retiredAt || a.archivedAt || a.updatedAt || a.date || 0).getTime() || 0;
+      const tb = new Date(b.rejectedAt || b.retiredAt || b.archivedAt || b.updatedAt || b.date || 0).getTime() || 0;
       return tb - ta;
     });
 
@@ -1868,10 +1898,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
   const historyOrderFolders = buildDateBranchHistoryFolders<CRMOrder>(historyOrders, {
     configuredBranchNames,
-    getDateIso: (ord) => ord.retiredAt || ord.archivedAt || ord.date || ord.updatedAt,
+    getDateIso: (ord) => ord.rejectedAt || ord.retiredAt || ord.archivedAt || ord.date || ord.updatedAt,
     getBranch: (ord) => ord.branch,
     getUnits: (ord) => Number(ord.totalUnits) || 0,
     getAmount: (ord) => getOrderMoneyInfo(ord).displayAmount,
+    isRejected: (ord) => isOrderRejected(ord),
+    rejectedFolderLabel: 'Rechazados',
+    alwaysShowRejectedFolder: true,
+    rejectedEmptyMessage:
+      'Todavía no hay seguimientos rechazados. Para rechazar uno, abrí su Ficha y tocá el botón Rechazado.',
   });
 
   const getOrderPaymentInfo = (ord: CRMOrder) => {
@@ -2446,6 +2481,13 @@ export const CRMView: React.FC<CRMViewProps> = ({
                   onRemove: () => setOrderClientTypeFilter('todos'),
                 });
               }
+              if (orderRejectionFilter !== 'todos') {
+                orderFilterChips.push({
+                  key: 'rejected',
+                  label: orderRejectionFilter === 'rechazados' ? 'Solo Rechazados' : 'Sin Rechazados',
+                  onRemove: () => setOrderRejectionFilter('todos'),
+                });
+              }
 
               const clearAllOrderFilters = () => {
                 setSearchQuery('');
@@ -2458,6 +2500,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                 setOrderStageFilter('todas');
                 setOrderQuoteFilter('all');
                 setOrderClientTypeFilter('todos');
+                setOrderRejectionFilter('todos');
               };
 
               return (
@@ -2532,6 +2575,26 @@ export const CRMView: React.FC<CRMViewProps> = ({
                         <Lock className="w-3 h-3 text-amber-700" />
                         <span>Bloqueados ({blockedOrdersCount})</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOrderRejectionFilter('todos');
+                          setBoardSubTab('history');
+                          setRequestedOrderHistoryFolder({
+                            key: REJECTED_HISTORY_FOLDER_KEY,
+                            nonce: Date.now(),
+                          });
+                        }}
+                        className={`px-2 py-1.5 text-xs font-bold rounded-xs border transition-colors cursor-pointer flex items-center gap-1 ${
+                          boardSubTab === 'history' && requestedOrderHistoryFolder?.key === REJECTED_HISTORY_FOLDER_KEY
+                            ? 'bg-red-700 border-red-800 text-white'
+                            : 'bg-white border-[#DCD4C9] text-[#6F6860] hover:text-red-700 hover:border-red-300'
+                        }`}
+                        title="Abrir carpeta de seguimientos rechazados en el Historial"
+                      >
+                        <Ban className="w-3 h-3" />
+                        <span>Rechazados ({rejectedOrdersCount})</span>
+                      </button>
                     </>
                   }
                   rightActions={
@@ -2603,6 +2666,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
                       <option value="all">Todos</option>
                       <option value="blocked">Solo bloqueados / trabados</option>
                       <option value="unblocked">Solo sin bloqueo</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Estado Rechazo</label>
+                    <select
+                      value={orderRejectionFilter}
+                      onChange={(e) => setOrderRejectionFilter(e.target.value as RejectionFilterMode)}
+                      className="w-full text-xs border border-[#DCD4C9] rounded-xs px-2 py-1.5 bg-white text-[#18231C] font-medium"
+                    >
+                      <option value="todos">Todos</option>
+                      <option value="activos">Solo no rechazados</option>
+                      <option value="rechazados">Solo rechazados</option>
                     </select>
                   </div>
 
@@ -2711,18 +2787,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
             {boardSubTab === 'history' ? (
               <HistoryFolderBrowser<CRMOrder>
                 testId="orders-history-folders"
-                title="Historial de Pedidos Retirados / Cerrados"
-                subtitle="Explorá los seguimientos cerrados primero por carpeta de fecha (mes y año) y luego por carpeta de local."
+                title="Historial de Seguimientos (Cerrados y Rechazados)"
+                subtitle="Explorá los seguimientos cerrados por fecha y local, o abrí la carpeta Rechazados para revisar los descartados con su motivo."
                 totalCount={historyOrders.length}
                 itemLabelSingular="pedido"
                 itemLabelPlural="pedidos"
                 topLevelKind="date"
                 subLevelKind="branch"
-                topLevelLabelPlural="períodos"
+                topLevelLabelPlural="carpetas"
                 subLevelLabelPlural="locales"
                 folders={historyOrderFolders}
                 allItems={historyOrders}
-                emptyMessage="No hay pedidos cerrados o retirados en el historial con los filtros actuales."
+                requestedTopFolder={requestedOrderHistoryFolder}
+                emptyMessage="No hay pedidos cerrados o rechazados en el historial con los filtros actuales."
                 showUnitsSummary
                 showMoneySummary
                 renderItems={(items) => (
@@ -2730,7 +2807,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                     <table className="w-full text-xs text-left">
                       <thead>
                         <tr className="border-b border-[#DCD4C9] bg-[#FAF8F5] text-[10px] uppercase text-[#6F6860]">
-                          <th className="py-2.5 px-3 font-bold">Emisión / Retiro</th>
+                          <th className="py-2.5 px-3 font-bold">Emisión / Estado</th>
                           <th className="py-2.5 px-3 font-bold">Código / Empresa</th>
                           <th className="py-2.5 px-3 font-bold">Sucursal / Asesor</th>
                           <th className="py-2.5 px-3 font-bold text-right">Unid.</th>
@@ -2741,19 +2818,28 @@ export const CRMView: React.FC<CRMViewProps> = ({
                       <tbody className="divide-y divide-[#ECE5DC]">
                         {items.map((ord) => {
                           const moneyInfo = getOrderMoneyInfo(ord);
+                          const ordRejected = isOrderRejected(ord);
+                          const ordRejectionReason = getOrderRejectionReason(ord);
                           const retiredIso = ord.retiredAt || ord.archivedAt || ord.updatedAt;
+                          const rejectedIso = ord.rejectedAt || ord.clientRejectionDate || ord.updatedAt;
                           const cleanPhone = String(ord.clientPhone || '').replace(/\D/g, '');
                           const waHref = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(
                             `Hola ${ord.clientName}, te escribimos de Pampero Gran Mendoza por tu pedido anterior ${ord.trackingCode || ord.orderNumber || `#${ord.id.slice(-6)}`}. ¿Cómo viene el stock de indumentaria? ¿Necesitás cotizar reposición?`
                           )}`;
                           return (
-                            <tr key={ord.id} className="hover:bg-[#FAF8F5]">
+                            <tr key={ord.id} className={ordRejected ? 'bg-red-50/35 hover:bg-red-50/70' : 'hover:bg-[#FAF8F5]'}>
                               <td className="py-2.5 px-3 whitespace-nowrap font-mono text-[11px] text-[#4A453F]">
                                 <div>{ord.date ? String(ord.date).slice(0, 10) : '-'}</div>
-                                {retiredIso && (
-                                  <div className="text-[10px] text-emerald-700 font-semibold">
-                                    Ret.: {String(retiredIso).slice(0, 10)}
+                                {ordRejected ? (
+                                  <div className="text-[10px] text-red-700 font-bold">
+                                    Rech.: {rejectedIso ? String(rejectedIso).slice(0, 10) : '-'}
                                   </div>
+                                ) : (
+                                  retiredIso && (
+                                    <div className="text-[10px] text-emerald-700 font-semibold">
+                                      Ret.: {String(retiredIso).slice(0, 10)}
+                                    </div>
+                                  )
                                 )}
                               </td>
                               <td className="py-2.5 px-3 min-w-[200px]">
@@ -2761,6 +2847,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                   <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813]">
                                     {ord.trackingCode || ord.orderNumber || `#${ord.id.slice(-6)}`}
                                   </span>
+                                  {ordRejected && (
+                                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-red-700 text-white inline-flex items-center gap-1">
+                                      <Ban className="w-2.5 h-2.5" />
+                                      <span>Rechazado</span>
+                                    </span>
+                                  )}
                                   {ord.quotePdfUrl && (
                                     <span className="text-[9px] font-bold px-1 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] text-[#4A453F]">
                                       PDF
@@ -2773,6 +2865,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                   )}
                                 </div>
                                 <div className="font-bold text-[#18231C] mt-0.5">{fixUtf8Encoding(ord.clientName)}</div>
+                                {ordRejected && ordRejectionReason && (
+                                  <div className="text-[10px] text-red-800 italic mt-0.5 max-w-[320px]">
+                                    Motivo: &ldquo;{fixUtf8Encoding(ordRejectionReason)}&rdquo;
+                                    {ord.rejectedBy ? ` · ${fixUtf8Encoding(ord.rejectedBy)}` : ''}
+                                  </div>
+                                )}
                                 {ord.companyLocation && (
                                   <div className="text-[10px] text-[#6F6860] truncate max-w-[240px]">
                                     {fixUtf8Encoding(ord.companyLocation)}
@@ -3078,6 +3176,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
                           const moneyInfo = getOrderMoneyInfo(order);
 
                           const normalizedApproval = normalizeClientApprovalStatus(order.clientApprovalStatus);
+                          const orderRejected = isOrderRejected(order);
+                          const orderRejectionDetail = getOrderRejectionReason(order);
 
                           const hasCalmDetails = Boolean(
                             order.companyLocation ||
@@ -3088,7 +3188,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
                             orderShortages.length > 0 ||
                             moneyInfo.billingLabel ||
                             normalizedApproval === 'aprobada' ||
-                            normalizedApproval === 'rechazada'
+                            orderRejected
                           );
 
                           return (
@@ -3098,8 +3198,8 @@ export const CRMView: React.FC<CRMViewProps> = ({
                               onDragStart={(e) => handleDragStart(e, order.id)}
                               onClick={() => setViewingOrder(order)}
                               className={`relative overflow-hidden p-3 rounded-sm border bg-white shadow-2xs cursor-grab active:cursor-grabbing hover:shadow-sm transition-all select-none ${
-                                normalizedApproval === 'rechazada'
-                                  ? 'border-rose-400 hover:border-rose-600'
+                                orderRejected
+                                  ? 'border-red-500 hover:border-red-700 bg-red-50/25'
                                   : isDelayed
                                   ? 'border-rose-300 hover:border-rose-500'
                                   : paymentInfo.paidPct >= 100
@@ -3275,15 +3375,15 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                     </div>
                                   )}
 
-                                  {normalizedApproval === 'rechazada' && (
-                                    <div className="text-rose-800 text-[10px] space-y-0.5">
-                                      <div className="flex items-center gap-1.5 font-bold">
-                                        <AlertTriangle className="w-3 h-3 shrink-0 text-rose-600" />
-                                        <span>Cotización rechazada por el cliente</span>
+                                  {orderRejected && (
+                                    <div className="text-red-800 text-[10px] space-y-0.5 bg-red-50/90 border border-red-200 rounded-xs px-2 py-1">
+                                      <div className="flex items-center gap-1.5 font-black uppercase tracking-wide">
+                                        <Ban className="w-3 h-3 shrink-0 text-red-600" />
+                                        <span>Rechazado</span>
                                       </div>
-                                      {order.clientRejectionReason && (
-                                        <p className="line-clamp-2 italic text-rose-700 pl-4">
-                                          "{fixUtf8Encoding(order.clientRejectionReason)}"
+                                      {orderRejectionDetail && (
+                                        <p className="line-clamp-2 italic text-red-900 pl-4">
+                                          "{fixUtf8Encoding(orderRejectionDetail)}"
                                         </p>
                                       )}
                                     </div>
@@ -3372,17 +3472,17 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
                               {/* Line 4: Unified Calm Button Bar */}
                               <div className="pt-2 border-t border-[#ECE5DC] flex flex-wrap items-center justify-between gap-1.5 min-w-0">
-                                <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex flex-wrap items-center gap-1 min-w-0">
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       setViewingOrder(order);
                                     }}
-                                    className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer flex items-center gap-1 text-[10px] font-bold transition-colors shrink-0"
+                                    className="px-1.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer flex items-center gap-1 text-[10px] font-bold transition-colors"
                                     title="Ver ficha completa"
                                   >
-                                    <Eye className="w-3 h-3" />
+                                    <Eye className="w-3 h-3 shrink-0" />
                                     <span>Ficha</span>
                                   </button>
                                   <a
@@ -3390,10 +3490,10 @@ export const CRMView: React.FC<CRMViewProps> = ({
                                     target="_blank"
                                     rel="noreferrer"
                                     onClick={(e) => e.stopPropagation()}
-                                    className="px-2 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold flex items-center gap-1 transition-colors shrink-0"
+                                    className="px-1.5 py-1 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold flex items-center gap-1 transition-colors"
                                     title="Avisar al cliente por WhatsApp"
                                   >
-                                    <MessageCircle className="w-3 h-3 text-[#18231C]" />
+                                    <MessageCircle className="w-3 h-3 text-[#18231C] shrink-0" />
                                     <span>WhatsApp</span>
                                   </a>
                                 </div>
@@ -3964,21 +4064,37 @@ export const CRMView: React.FC<CRMViewProps> = ({
                     </div>
                   );
                 }
-                if (viewApproval === 'rechazada') {
+                const viewRejected = isOrderRejected(viewingOrder);
+                const viewRejectDetail = getOrderRejectionReason(viewingOrder);
+                if (viewRejected) {
                   return (
-                    <div className="p-2.5 bg-rose-50 border border-rose-300 rounded-xs text-rose-950 space-y-1.5">
-                      <div className="flex items-center gap-2 text-xs font-bold text-rose-900">
-                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span>✕ Cotización Rechazada por el Cliente</span>
-                        {viewingOrder.clientRejectionDate && (
-                          <span className="text-[10px] font-normal text-rose-700">
-                            ({formatDateTime(viewingOrder.clientRejectionDate)})
-                          </span>
-                        )}
+                    <div className="p-2.5 bg-red-50 border border-red-300 rounded-xs text-red-950 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 text-xs font-black uppercase text-red-900">
+                          <Ban className="w-4 h-4 text-red-600 shrink-0" />
+                          <span>Seguimiento Rechazado</span>
+                          {(viewingOrder.rejectedAt || viewingOrder.clientRejectionDate) && (
+                            <span className="text-[10px] font-normal normal-case text-red-700">
+                              ({formatDateTime(viewingOrder.rejectedAt || viewingOrder.clientRejectionDate || '')})
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setRejectingOrder(viewingOrder)}
+                          className="px-2 py-0.5 text-[10px] font-bold uppercase bg-white hover:bg-red-100 border border-red-300 text-red-800 rounded-xs cursor-pointer"
+                        >
+                          Editar / Quitar
+                        </button>
                       </div>
-                      {viewingOrder.clientRejectionReason && (
-                        <p className="text-[11px] italic bg-white/80 border border-rose-200 rounded-xs p-2 text-rose-900">
-                          "{fixUtf8Encoding(viewingOrder.clientRejectionReason)}"
+                      {viewRejectDetail && (
+                        <p className="text-[11px] italic bg-white/85 border border-red-200 rounded-xs p-2 text-red-950">
+                          "{fixUtf8Encoding(viewRejectDetail)}"
+                        </p>
+                      )}
+                      {viewingOrder.rejectedBy && (
+                        <p className="text-[10px] text-red-700 font-semibold">
+                          Registrado por: {fixUtf8Encoding(viewingOrder.rejectedBy)}
                         </p>
                       )}
                     </div>
@@ -4139,6 +4255,19 @@ export const CRMView: React.FC<CRMViewProps> = ({
                   <MessageCircle className="w-3.5 h-3.5 text-[#18231C]" />
                   <span>WhatsApp</span>
                 </a>
+
+                <button
+                  type="button"
+                  onClick={() => setRejectingOrder(viewingOrder)}
+                  className={`px-3 py-2 border text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    isOrderRejected(viewingOrder)
+                      ? 'bg-red-700 hover:bg-red-800 border-red-800 text-white'
+                      : 'bg-white hover:bg-red-50 border-red-300 text-red-700'
+                  }`}
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>{isOrderRejected(viewingOrder) ? 'Rechazado ✓' : 'Rechazado'}</span>
+                </button>
 
                 <button
                   type="button"
@@ -4363,6 +4492,78 @@ export const CRMView: React.FC<CRMViewProps> = ({
           }}
         />
       )}
+
+      {/* Modal: Marcar Seguimiento como Rechazado con detalle obligatorio */}
+      <CRMRejectReasonModal
+        open={Boolean(rejectingOrder)}
+        entityLabel="Seguimiento"
+        subjectName={
+          rejectingOrder
+            ? `${rejectingOrder.trackingCode || rejectingOrder.orderNumber || ''} · ${fixUtf8Encoding(rejectingOrder.clientName)}`
+            : ''
+        }
+        isCurrentlyRejected={isOrderRejected(rejectingOrder)}
+        initialReason={getOrderRejectionReason(rejectingOrder)}
+        rejectedBy={rejectingOrder?.rejectedBy}
+        rejectedAt={rejectingOrder?.rejectedAt || rejectingOrder?.clientRejectionDate}
+        onClose={() => setRejectingOrder(null)}
+        onConfirmReject={async (reason) => {
+          if (!rejectingOrder) return;
+          const auth = await ensureBranchOperatorSession(
+            userSession,
+            allStaffEmployees,
+            'Validá tu contraseña de colaborador para marcar este seguimiento como rechazado.'
+          );
+          if (!auth.ok) return;
+          const actor = (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser;
+          const updated = sanitizeObjectEncoding(
+            applyOrderRejectionState(rejectingOrder, reason, actor)
+          );
+          setOrders((prev) => [updated, ...prev.filter((o) => o.id !== updated.id)]);
+          if (viewingOrder?.id === updated.id) setViewingOrder(updated);
+          await saveCRMOrder(updated);
+          setExcelNotice(
+            `Seguimiento ${updated.trackingCode || updated.orderNumber || ''} marcado como rechazado y movido a Historial → Rechazados.`
+          );
+          setTimeout(() => setExcelNotice(null), 5000);
+          recordAuditLog({
+            userEmail: userSession?.email || 'operador@pampero.com.ar',
+            userName: actor,
+            userRole: userSession?.role || 'employee',
+            module: 'CRM / Seguimiento',
+            action: 'Marcar Rechazado',
+            details: `Marcó como rechazado el seguimiento ${updated.trackingCode || updated.orderNumber || updated.id} (${updated.clientName}). Motivo: "${reason}"`,
+            metadata: { orderId: updated.id, rejectionReason: reason },
+          });
+        }}
+        onClearRejection={async () => {
+          if (!rejectingOrder) return;
+          const auth = await ensureBranchOperatorSession(
+            userSession,
+            allStaffEmployees,
+            'Validá tu contraseña de colaborador para quitar el estado de rechazado.'
+          );
+          if (!auth.ok) return;
+          const actor = (isCurrentBranchAccount && auth.operatorName) ? auth.operatorName : activeStaffUser;
+          const updated = sanitizeObjectEncoding(clearOrderRejectionState(rejectingOrder));
+          setOrders((prev) => [updated, ...prev.filter((o) => o.id !== updated.id)]);
+          if (viewingOrder?.id === updated.id) setViewingOrder(updated);
+          await saveCRMOrder(updated);
+          setExcelNotice(
+            `Se quitó el rechazo de ${updated.trackingCode || updated.orderNumber || updated.clientName} y volvió al Tablero Activo.`
+          );
+          setTimeout(() => setExcelNotice(null), 4500);
+          recordAuditLog({
+            userEmail: userSession?.email || 'operador@pampero.com.ar',
+            userName: actor,
+            userRole: userSession?.role || 'employee',
+            module: 'CRM / Seguimiento',
+            action: 'Quitar Rechazo',
+            details: `Quitó el estado rechazado del seguimiento ${updated.trackingCode || updated.orderNumber || updated.id} (${updated.clientName})`,
+            metadata: { orderId: updated.id },
+          });
+        }}
+      />
 
       {/* Modal: New Manual Order */}
       {showNewOrderModal && (

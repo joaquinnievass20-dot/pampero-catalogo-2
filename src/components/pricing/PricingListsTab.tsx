@@ -43,6 +43,9 @@ import {
   resolvePriceColumnLabel,
 } from '../../utils/priceListInlineHelpers';
 import { QuickPriceLookupPanel } from './QuickPriceLookupPanel';
+import { ExcelColumnFilterButton } from '../sales/ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { buildExcelColumnRegistry, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 import {
   ArrowDown,
   ArrowRight,
@@ -321,7 +324,61 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     searchQuery,
   ]);
 
-  const displayedRows = useMemo(() => filteredItems.slice(0, 300), [filteredItems]);
+  const priceListExcelColumns = useMemo(
+    () =>
+      buildExcelColumnRegistry<PriceListItem>([
+        { key: 'code', label: 'Código', getValue: (it) => it.code || '' },
+        { key: 'name', label: 'Artículo', getValue: (it) => it.name || '' },
+        {
+          key: 'sector',
+          label: 'Rubro',
+          getValue: (it) =>
+            config.sectorRules?.[it.sector]?.shortLabel ||
+            DEFAULT_SECTOR_RULES[it.sector]?.shortLabel ||
+            it.sector ||
+            '',
+        },
+        { key: 'supplier', label: 'Proveedor', getValue: (it) => it.supplierName || '' },
+        {
+          key: 'costo',
+          label: 'Costo',
+          isNumeric: true,
+          getValue: (it) => Number(it.usdCost || it.costo || 0),
+        },
+        { key: 'maipu_mts', label: 'Mts', isNumeric: true, getValue: (it) => Number(it.fabricMeters || 0) },
+        { key: 'maipu_costura', label: 'Costura', isNumeric: true, getValue: (it) => Number(it.sewingCost || 0) },
+        { key: 'transnet_lt250', label: 'U$S <250', isNumeric: true, getValue: (it) => Number(it.usdLt250 || 0) },
+        { key: 'transnet_gt250', label: 'U$S >250', isNumeric: true, getValue: (it) => Number(it.usdGt250 || 0) },
+        { key: 'publico', label: 'Público', isNumeric: true, getValue: (it) => Number(it.publico || 0) },
+        { key: 'lista', label: 'Lista', isNumeric: true, getValue: (it) => Number(it.lista || 0) },
+        { key: 'lista1', label: 'Lista 1 (+8%)', isNumeric: true, getValue: (it) => Number(it.lista1 || 0) },
+        { key: 'empresa', label: 'Empresa', isNumeric: true, getValue: (it) => Number(it.empresa || 0) },
+        { key: 'empSinIva', label: 'Emp s/IVA', isNumeric: true, getValue: (it) => Number(it.empSinIva || 0) },
+        { key: 'mayorSinIva', label: 'Mayor s/IVA', isNumeric: true, getValue: (it) => Number(it.mayorSinIva || 0) },
+        {
+          key: 'promo',
+          label: 'Promo / Stock',
+          isNumeric: true,
+          getValue: (it) => Number(it.promoLista || it.lista || 0),
+        },
+        {
+          key: 'catalog',
+          label: 'Catálogo Web',
+          getValue: (it) => {
+            const catProd = catalogByCode.get((it.code || '').trim().toUpperCase());
+            if (!catProd) return 'Sin publicar';
+            return catProd.inStock === false ? 'Pausado' : 'Activo';
+          },
+        },
+      ]),
+    [config.sectorRules, catalogByCode]
+  );
+
+  const priceListTable = useExcelTableFilters(filteredItems, priceListExcelColumns, {
+    variant: 'dark',
+  });
+
+  const displayedRows = useMemo(() => priceListTable.rows.slice(0, 300), [priceListTable.rows]);
 
   // Clear invalid selections when items change
   useEffect(() => {
@@ -378,7 +435,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
 
   const handleSelectAllFiltered = () => {
     const next = new Set<string>();
-    filteredItems.forEach((r) => next.add(r.id));
+    priceListTable.rows.forEach((r) => next.add(r.id));
     setSelectedIds(next);
   };
 
@@ -1225,6 +1282,17 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   <EyeOff className="w-3 h-3" />
                 </button>
               )}
+              <ExcelColumnFilterButton
+                {...priceListTable.getHeaderProps(colKey, {
+                  label: displayLabel,
+                  variant: isSyncedCol ? 'light' : 'dark',
+                  align: extraClass.includes('text-right')
+                    ? 'right'
+                    : extraClass.includes('text-center')
+                      ? 'center'
+                      : 'left',
+                })}
+              />
             </div>
           )}
           {isSyncedCol && !isEditingThis && (
@@ -1272,7 +1340,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => exportPriceListToExcel(filteredItems)}
+              onClick={() => exportPriceListToExcel(priceListTable.rows)}
               className="px-3 py-2 bg-[#FAF8F5] hover:bg-neutral-200 border border-[#DCD4C9] text-[#18231C] rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
@@ -1587,13 +1655,13 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
               <span className="px-2 py-0.5 bg-[#FDB813] text-[#18231C] font-black rounded-xs font-mono tabular-nums">
                 {selectedIds.size} seleccionados
               </span>
-              {filteredItems.length > displayedRows.length && selectedIds.size < filteredItems.length && (
+              {priceListTable.rows.length > displayedRows.length && selectedIds.size < priceListTable.rows.length && (
                 <button
                   type="button"
                   onClick={handleSelectAllFiltered}
                   className="text-[11px] font-bold text-[#FDB813] underline cursor-pointer"
                 >
-                  Seleccionar todos los {filteredItems.length} filtrados
+                  Seleccionar todos los {priceListTable.rows.length} filtrados
                 </button>
               )}
               <span className="text-[11px] text-[#DCD4C9] hidden sm:inline">
@@ -1801,8 +1869,10 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <>
+            <ExcelTableFilterBar table={priceListTable} totalCount={filteredItems.length} />
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
               <thead className="bg-[#18231C] text-[#F5F2EC] uppercase tracking-wider text-[10px]">
                 <tr>
                   {canEditPrices && (
@@ -2118,14 +2188,22 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                     </tr>
                   );
                 })}
+                {displayedRows.length === 0 && (
+                  <tr>
+                    <td colSpan={20} className="py-10 text-center text-xs text-[#6F6860]">
+                      Ningún artículo coincide con los filtros de columna activos.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
-            {filteredItems.length > 300 && (
+            {priceListTable.rows.length > 300 && (
               <div className="p-3 bg-[#FAF8F5] border-t border-[#DCD4C9] text-center text-[11px] text-[#6F6860]">
-                Mostrando los primeros 300 de {filteredItems.length} artículos filtrados. Usá el buscador superior para localizar ítems exactos.
+                Mostrando los primeros 300 de {priceListTable.rows.length} artículos filtrados. Usá el buscador superior o los filtros de columna para localizar ítems exactos.
               </div>
             )}
           </div>
+          </>
         )}
       </div>
       )}

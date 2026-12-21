@@ -1070,6 +1070,10 @@ export interface CRMOrder {
   clientApprovalDate?: string;
   clientRejectionReason?: string;
   clientRejectionDate?: string;
+  rejected?: boolean;
+  rejectionReason?: string;
+  rejectedAt?: string;
+  rejectedBy?: string;
   deletedFromCRM?: boolean;
   deletedAt?: string;
   deletedReason?: string;
@@ -1139,6 +1143,10 @@ export interface LeadVisit {
   observationHistory?: ObservationHistoryEntry[];
   blockReason?: string;
   tags?: string[];
+  rejected?: boolean;
+  rejectionReason?: string;
+  rejectedAt?: string;
+  rejectedBy?: string;
   archivedToHistory?: boolean;
   archivedAt?: string;
   promotedOrderId?: string;
@@ -1560,6 +1568,9 @@ export interface RRHHScheduleEntry {
   secondEndTime?: string; // HH:mm
   dailyHours?: number; // Override opcional de horas efectivas para ese día
   isOffDay?: boolean;
+  isHalfDayOff?: boolean; // True cuando el día tiene medio franco / franco parcial por horas
+  francoHours?: number; // Horas de franco asignadas ese día (ej: 4, 4.5, 3)
+  francoPeriod?: 'manana' | 'tarde' | 'completo' | 'custom'; // Franja de franco
   isCustom?: boolean; // True cuando se personalizó ese día desde el legajo/calendario (protegido frente a auto-sync de sucursales)
   note?: string;
 }
@@ -1598,6 +1609,7 @@ export interface RRHHEmployeeRecord {
   scheduledSecondStart?: string; // HH:mm ej '16:30' (horario cortado)
   scheduledSecondEnd?: string; // HH:mm ej '20:30' (horario cortado)
   dailyHours?: number; // Horas diarias que trabaja el colaborador (ej: 8, 8.5, 6, 4)
+  francoHours?: number; // Horas de franco configuradas para este colaborador (default 4 hs = medio día)
   workDays?: string[]; // ej ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
   weeklySchedule?: Record<string, RRHHScheduleEntry>; // Clave: 'Lun'..'Dom'
   dateSchedules?: Record<string, RRHHScheduleEntry>; // Clave: 'YYYY-MM-DD'

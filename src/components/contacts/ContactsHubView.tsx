@@ -31,6 +31,9 @@ import { resolveUnifiedSidebarPalette } from '../../utils/sidebarTheme';
 import { PamperoLogo } from '../PamperoLogo';
 import { applyOrderedFilter } from '../../utils/customOrderHelpers';
 import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
+import { ExcelColumnHeader } from '../sales/ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { ExcelColumnDef, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 import {
   ArrowLeft,
   BarChart3,
@@ -336,6 +339,27 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
       return true;
     });
   }, [unifiedList, categoryFilter, branchFilter, searchQuery]);
+
+  const contactsColumns = useMemo<ExcelColumnDef<UnifiedDirectoryEntry>[]>(
+    () => [
+      { key: 'name', label: 'Nombre / Organismo', getValue: (r) => r.name || '' },
+      {
+        key: 'category',
+        label: 'Categoría',
+        getValue: (r) =>
+          CATEGORY_META[r.category]?.label + (r.subCategory ? ` · ${r.subCategory}` : ''),
+      },
+      { key: 'phone', label: 'Teléfono / WhatsApp', getValue: (r) => r.whatsapp || r.phone || '' },
+      { key: 'email', label: 'Email', getValue: (r) => r.email || '' },
+      { key: 'cuit', label: 'CUIT / DNI', getValue: (r) => r.cuitOrDni || '' },
+      { key: 'branch', label: 'Local', getValue: (r) => r.branch || 'Todas' },
+    ],
+    []
+  );
+
+  const contactsTable = useExcelTableFilters(filteredList, contactsColumns, {
+    defaultThClassName: 'p-3 font-bold',
+  });
 
   const openNewModal = (defaultCat: ContactCategory = 'cuenta_importante') => {
     setEditingRecord(null);
@@ -869,21 +893,23 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] uppercase tracking-wider text-[#6F6860]">
-                      <tr>
-                        <th className="p-3 font-bold">Nombre / Organismo</th>
-                        <th className="p-3 font-bold">Categoría</th>
-                        <th className="p-3 font-bold">Teléfono / WhatsApp</th>
-                        <th className="p-3 font-bold">Email</th>
-                        <th className="p-3 font-bold">CUIT / DNI</th>
-                        <th className="p-3 font-bold">Local</th>
-                        <th className="p-3 font-bold text-right">Acciones</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#ECE5DC]">
-                      {filteredList.map((row) => {
+                <>
+                  <ExcelTableFilterBar table={contactsTable} totalCount={filteredList.length} />
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] uppercase tracking-wider text-[#6F6860]">
+                        <tr>
+                          <ExcelColumnHeader {...contactsTable.getHeaderProps('name')} />
+                          <ExcelColumnHeader {...contactsTable.getHeaderProps('category')} />
+                          <ExcelColumnHeader {...contactsTable.getHeaderProps('phone')} />
+                          <ExcelColumnHeader {...contactsTable.getHeaderProps('email')} />
+                          <ExcelColumnHeader {...contactsTable.getHeaderProps('cuit')} />
+                          <ExcelColumnHeader {...contactsTable.getHeaderProps('branch')} />
+                          <th className="p-3 font-bold text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#ECE5DC]">
+                        {contactsTable.rows.map((row) => {
                         const meta = CATEGORY_META[row.category];
                         const cleanPhone = (row.whatsapp || row.phone || '').replace(/\D/g, '');
                         return (
@@ -1075,6 +1101,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </div>
           </div>

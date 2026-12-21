@@ -37,6 +37,39 @@ export const CURRENT_RELEASE_DATE = '10/12/2026';
  */
 export const PENDING_SYSTEM_RELEASE_DRAFTS: SystemReleaseDraft[] = [
   {
+    draftId: 'draft-2026-12-21-chat-rrhh-filtros-rechazados',
+    date: '21/12/2026',
+    title: 'Chat Suc. Reparado, RRHH Francos ½ Día & Semanas, Filtros Excel A-Z y Rechazados en CRM',
+    summary:
+      'Se restauraron las cuentas Suc. y conversaciones en el Chat Interno, se actualizaron los francos por horas (medio día) y carga agrupada por semana en RRHH sin duplicados en el calendario, se restringieron las herramientas avanzadas de Ventas y Cuenta Corriente únicamente a Joaquín Nievas, se sumaron filtros y orden A→Z / Z→A estilo Excel en todas las tablas del sistema, y se agregó el botón Rechazado con motivo obligatorio en Seguimiento y Visitas.',
+    highlights: [
+      {
+        area: 'Chat Interno',
+        title: 'Cuentas Suc. restauradas junto con sus historiales de conversación',
+        detail:
+          'Volvieron a estar operativas las cuentas de sucursal (Suc. Maipú, Suc. Ciudad, Suc. Luján) para enviar y recibir mensajes con todo su historial intacto, manteniendo ocultas solo las cuentas fantasma viejas.',
+      },
+      {
+        area: 'RRHH & Calendario',
+        title: 'Francos de medio día con horas configurables, carga semanal y sin nombres duplicados',
+        detail:
+          'Cada colaborador ahora tiene sus horas de franco configurables (ej. 4 hs / medio día), podés seleccionar múltiples días o semanas completas (Sem 1 a 5) para asignar turnos más rápido, y se corrigió la grilla mensual para que no repita nombres ni confunda homónimos.',
+      },
+      {
+        area: 'Ventas & Tablas Excel',
+        title: 'Herramientas avanzadas solo para Joaquín Nievas + filtros y orden A→Z / Z→A en todas las tablas',
+        detail:
+          'Planilla Pagos, importaciones masivas, reconciliaciones y anulaciones quedaron visibles exclusivamente para Joaquín Nievas. Todas las tablas tipo Excel (Listas de Precios, Cuenta Corriente, Control de Cierres, Costos, Contactos, Presupuestos y No Ventas) ahora permiten filtrar por columna y ordenar A→Z / Z→A.',
+      },
+      {
+        area: 'Seguimiento & Visitas',
+        title: 'Botón "Rechazado" con detalle obligatorio y filtro rápido',
+        detail:
+          'En cada tarjeta y ficha de Seguimiento Empresas y Visitas Comerciales ahora tenés el botón "Rechazado" que solicita el motivo del rechazo, lo muestra destacado en rojo y permite filtrar rápidamente los casos rechazados.',
+      },
+    ],
+  },
+  {
     draftId: 'draft-2026-12-19-paquete-mejoras',
     date: '19/12/2026',
     title: 'Buscador en Panel de Control, Permisos Sincronizados, Chat con Imágenes & Retiros Automáticos',

@@ -575,6 +575,20 @@ export function calcScheduleEntryMinutes(
     calcHHMMDurationMinutes(normalized.startTime, normalized.endTime) +
     calcHHMMDurationMinutes(normalized.secondStartTime, normalized.secondEndTime);
 
+  // Si es medio franco / franco parcial por horas, respetar las horas efectivamente trabajadas
+  if (entry.isHalfDayOff) {
+    if (actualMinutes > 0) return actualMinutes;
+    const baseHours =
+      typeof legajoDailyHours === 'number' && Number.isFinite(legajoDailyHours) && legajoDailyHours > 0
+        ? legajoDailyHours
+        : 8;
+    const fHours =
+      typeof entry.francoHours === 'number' && Number.isFinite(entry.francoHours) && entry.francoHours > 0
+        ? entry.francoHours
+        : 4;
+    return Math.max(0, Math.round((baseHours - fHours) * 60));
+  }
+
   // Cuando el día tiene un horario personalizado en el legajo, usar las horas reales de ese turno
   if (entry.isCustom && actualMinutes > 0) {
     return actualMinutes;

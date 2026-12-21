@@ -13,11 +13,17 @@ import {
   planRepairBaseGeneralPaymentsFromExcel,
 } from './salesBaseMaintenance';
 
-test('isSalesBaseAdmin allows only admins and blocks sellers, encargados, and branch accounts', () => {
+test('isSalesBaseAdmin allows ONLY Joaquín Nievas (master admin) and blocks other admins, sellers, encargados, and branch accounts', () => {
   const master: UserSession = {
     id: 'master',
     name: 'Joaquín Nievas',
     email: 'joaquinnievass20@gmail.com',
+    role: 'admin',
+  };
+  const anotherAdmin: UserSession = {
+    id: 'a2',
+    name: 'Otro Admin',
+    email: 'otro.admin@pampero.com',
     role: 'admin',
   };
   const seller: UserSession = {
@@ -44,6 +50,7 @@ test('isSalesBaseAdmin allows only admins and blocks sellers, encargados, and br
   };
 
   assert.equal(isSalesBaseAdmin(master), true);
+  assert.equal(isSalesBaseAdmin(anotherAdmin), false);
   assert.equal(isSalesBaseAdmin(seller), false);
   assert.equal(isSalesBaseAdmin(encargado), false);
   assert.equal(isSalesBaseAdmin(branchAcc), false);

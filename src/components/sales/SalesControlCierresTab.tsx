@@ -40,6 +40,9 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { ExcelColumnHeader } from './ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { ExcelColumnDef, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 
 interface SalesControlCierresTabProps {
   rows: SalesGeneralRow[];
@@ -212,6 +215,74 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
     );
   }, [filteredRows]);
 
+  const dailySummaryColumns = useMemo<ExcelColumnDef<(typeof dailySummaryRows)[number]>[]>(
+    () => [
+      { key: 'fecha', label: 'Fecha', getValue: (r) => r.fecha, isDate: true },
+      { key: 'local', label: 'Local', getValue: (r) => displayLocal(r.local) },
+      { key: 'ef', label: 'Efectivo', getValue: (r) => String(r.ef), isNumeric: true, align: 'right' },
+      { key: 'db', label: 'Débito', getValue: (r) => String(r.db), isNumeric: true, align: 'right' },
+      { key: 'cr', label: 'Crédito', getValue: (r) => String(r.cr), isNumeric: true, align: 'right' },
+      { key: 'mp', label: 'MercadoPago', getValue: (r) => String(r.mp), isNumeric: true, align: 'right' },
+      { key: 'md', label: 'Modo', getValue: (r) => String(r.md), isNumeric: true, align: 'right' },
+      { key: 'cc', label: 'Cta Cte', getValue: (r) => String(r.cc), isNumeric: true, align: 'right' },
+      { key: 'ch', label: 'Cheques', getValue: (r) => String(r.ch), isNumeric: true, align: 'right' },
+      { key: 'total', label: 'TOTAL DEL DÍA', getValue: (r) => String(r.total), isNumeric: true, align: 'right' },
+      {
+        key: 'retiros',
+        label: 'Retiros (Planilla)',
+        getValue: (r) => {
+          const dayW = withdrawalsByDayBranch.get(r.key);
+          if (!dayW || !dayW.total) return '';
+          const who = Array.from(new Set(dayW.items.map((w) => w.responsible).filter(Boolean))).join(', ');
+          return `${formatARS(dayW.total)} · ${who || 'Registrado'}`;
+        },
+      },
+    ],
+    [branchDisplayNames, withdrawalsByDayBranch]
+  );
+
+  const dailySummaryTable = useExcelTableFilters(dailySummaryRows, dailySummaryColumns, {
+    defaultThClassName: 'py-2 px-2',
+  });
+
+  const withdrawalsColumns = useMemo<ExcelColumnDef<SalesCashWithdrawalRecord>[]>(
+    () => [
+      { key: 'fecha', label: 'Fecha Retiro', getValue: (w) => w.fecha || '', isDate: true },
+      { key: 'local', label: 'Local', getValue: (w) => displayLocal(w.local) },
+      {
+        key: 'deliveredTo',
+        label: 'Entregado a',
+        getValue: (w) => {
+          const st = getWithdrawalStatus(w);
+          return w.deliveredTo || (st === 'confirmado' ? w.responsible : 'Pendiente en local');
+        },
+      },
+      { key: 'concept', label: 'Motivo', getValue: (w) => w.concept || '' },
+      {
+        key: 'amount',
+        label: 'Monto',
+        getValue: (w) => String(Number(w.amount) || 0),
+        isNumeric: true,
+        align: 'right',
+      },
+      {
+        key: 'status',
+        label: 'Confirmación',
+        getValue: (w) => {
+          const st = getWithdrawalStatus(w);
+          if (st === 'confirmado') return `Confirmado (${w.confirmedBy || w.deliveredTo || w.responsible})`;
+          if (st === 'entregado') return 'Entregado (Falta confirmar)';
+          return 'En local';
+        },
+      },
+    ],
+    [branchDisplayNames]
+  );
+
+  const withdrawalsTable = useExcelTableFilters(filteredWithdrawals, withdrawalsColumns, {
+    defaultThClassName: 'py-2 px-3',
+  });
+
   // Set rápido de Fecha+Local con carga
   const loadedDayLocalSet = useMemo(() => {
     const set = new Set<string>();
@@ -300,25 +371,26 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Tabla Izquierda: Detalle por Fecha + Local */}
         <div className="xl:col-span-8 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden flex flex-col">
+          <ExcelTableFilterBar table={dailySummaryTable} totalCount={dailySummaryRows.length} />
           <div className="overflow-x-auto max-h-[600px]">
             <table className="w-full text-left text-[11px]">
-              <thead className="bg-[#FDB813] border-b border-[#18231C] text-[#18231C] font-black uppercase text-[10px] sticky top-0">
+              <thead className="bg-[#FDB813] border-b border-[#18231C] text-[#18231C] font-black uppercase text-[10px] sticky top-0 z-10">
                 <tr>
-                  <th className="py-2 px-2.5">Fecha</th>
-                  <th className="py-2 px-2.5">Local</th>
-                  <th className="py-2 px-2 text-right">Efectivo</th>
-                  <th className="py-2 px-2 text-right">Débito</th>
-                  <th className="py-2 px-2 text-right">Crédito</th>
-                  <th className="py-2 px-2 text-right">MercadoPago</th>
-                  <th className="py-2 px-2 text-right">Modo</th>
-                  <th className="py-2 px-2 text-right">Cta Cte</th>
-                  <th className="py-2 px-2 text-right">Cheques</th>
-                  <th className="py-2 px-2.5 text-right bg-amber-300">TOTAL DEL DÍA</th>
-                  <th className="py-2 px-2.5">Retiros (Planilla)</th>
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('fecha', { thClassName: 'py-2 px-2.5' })} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('local', { thClassName: 'py-2 px-2.5' })} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('ef')} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('db')} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('cr')} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('mp')} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('md')} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('cc')} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('ch')} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('total', { thClassName: 'py-2 px-2.5 bg-amber-300' })} />
+                  <ExcelColumnHeader {...dailySummaryTable.getHeaderProps('retiros', { thClassName: 'py-2 px-2.5' })} />
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE5DC]">
-                {dailySummaryRows.map((row) => {
+                {dailySummaryTable.rows.map((row) => {
                   const dayW = withdrawalsByDayBranch.get(row.key);
                   const retTotal = dayW?.total || 0;
                   const whoList = dayW
@@ -352,7 +424,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                     </tr>
                   );
                 })}
-                {dailySummaryRows.length === 0 && (
+                {dailySummaryTable.rows.length === 0 && (
                   <tr>
                     <td colSpan={11} className="py-12 text-center text-xs text-[#6F6860]">
                       No hay cierres cargados para los filtros seleccionados.
@@ -436,27 +508,28 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
           )}
         </div>
 
+        <ExcelTableFilterBar table={withdrawalsTable} totalCount={filteredWithdrawals.length} />
         <div className="overflow-x-auto max-h-80">
           <table className="w-full text-left text-[11px]">
-            <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] font-black uppercase text-[10px] text-[#18231C] sticky top-0">
+            <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] font-black uppercase text-[10px] text-[#18231C] sticky top-0 z-10">
               <tr>
-                <th className="py-2 px-3">Fecha Retiro</th>
-                <th className="py-2 px-3">Local</th>
-                <th className="py-2 px-3">Entregado a</th>
-                <th className="py-2 px-3">Motivo</th>
-                <th className="py-2 px-3 text-right">Monto</th>
-                <th className="py-2 px-3">Confirmación</th>
+                <ExcelColumnHeader {...withdrawalsTable.getHeaderProps('fecha')} />
+                <ExcelColumnHeader {...withdrawalsTable.getHeaderProps('local')} />
+                <ExcelColumnHeader {...withdrawalsTable.getHeaderProps('deliveredTo')} />
+                <ExcelColumnHeader {...withdrawalsTable.getHeaderProps('concept')} />
+                <ExcelColumnHeader {...withdrawalsTable.getHeaderProps('amount')} />
+                <ExcelColumnHeader {...withdrawalsTable.getHeaderProps('status')} />
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECE5DC]">
-              {filteredWithdrawals.length === 0 ? (
+              {withdrawalsTable.rows.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-xs text-[#6F6860]">
                     Sin retiros de efectivo registrados para este mes/local.
                   </td>
                 </tr>
               ) : (
-                filteredWithdrawals.map((w) => {
+                withdrawalsTable.rows.map((w) => {
                   const st = getWithdrawalStatus(w);
                   const canConfirm = Boolean(
                     userSession && canUserConfirmWithdrawal(w, userSession, activeOperator, employees)

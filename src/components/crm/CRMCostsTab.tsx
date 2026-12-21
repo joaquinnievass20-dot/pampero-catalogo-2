@@ -49,6 +49,9 @@ import {
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
+import { ExcelColumnHeader } from '../sales/ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { buildExcelColumnRegistry, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 import { 
   DollarSign, 
   Building2, 
@@ -350,6 +353,45 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
       return matchBranch && matchMonth && matchSearch;
     });
   }, [expenses, selectedBranch, selectedMonthYear, searchDetail, isAdmin]);
+
+  const expenseExcelColumns = useMemo(
+    () =>
+      buildExcelColumnRegistry<CRMExpense>([
+        { key: 'date', label: 'Fecha', getValue: (exp) => exp.date || '' },
+        {
+          key: 'branch',
+          label: 'Sucursal',
+          getValue: (exp) => fixUtf8Encoding(resolveBranch(exp.branch, false)),
+        },
+        {
+          key: 'type',
+          label: 'Tipo',
+          getValue: (exp) =>
+            `${exp.type || ''} · ${resolveExpenseCostNature(exp) === 'directo' ? 'Directo' : 'Indirecto'}`,
+        },
+        {
+          key: 'category',
+          label: 'Categoría',
+          getValue: (exp) => fixUtf8Encoding(exp.category || ''),
+        },
+        {
+          key: 'detail',
+          label: 'Detalle / Concepto',
+          getValue: (exp) => fixUtf8Encoding(exp.detail || ''),
+        },
+        {
+          key: 'amount',
+          label: 'Monto',
+          isNumeric: true,
+          getValue: (exp) => Number(exp.amount || 0),
+        },
+      ]),
+    [resolveBranch]
+  );
+
+  const expensesTable = useExcelTableFilters(filteredExpenses, expenseExcelColumns, {
+    variant: 'light',
+  });
 
   // Filtered Sales (Módulo Venta + crm_sales) for Admin KPI and El Cruce Financiero
   const filteredSales = useMemo(() => {
@@ -1504,28 +1546,29 @@ export const CRMCostsTab: React.FC<CRMCostsTabProps> = ({
           </div>
 
           {/* Table Content */}
+          <ExcelTableFilterBar table={expensesTable} totalCount={filteredExpenses.length} />
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] font-bold uppercase text-[10px] text-[#6F6860]">
                 <tr>
-                  <th className="py-2.5 px-3">Fecha</th>
-                  <th className="py-2.5 px-3">Sucursal</th>
-                  <th className="py-2.5 px-3">Tipo</th>
-                  <th className="py-2.5 px-3">Categoría</th>
-                  <th className="py-2.5 px-3">Detalle / Concepto</th>
-                  <th className="py-2.5 px-3 text-right">Monto</th>
+                  <ExcelColumnHeader {...expensesTable.getHeaderProps('date')} thClassName="py-2.5 px-3" />
+                  <ExcelColumnHeader {...expensesTable.getHeaderProps('branch')} thClassName="py-2.5 px-3" />
+                  <ExcelColumnHeader {...expensesTable.getHeaderProps('type')} thClassName="py-2.5 px-3" />
+                  <ExcelColumnHeader {...expensesTable.getHeaderProps('category')} thClassName="py-2.5 px-3" />
+                  <ExcelColumnHeader {...expensesTable.getHeaderProps('detail')} thClassName="py-2.5 px-3" />
+                  <ExcelColumnHeader {...expensesTable.getHeaderProps('amount', { align: 'right' })} thClassName="py-2.5 px-3" />
                   <th className="py-2.5 px-3 text-center">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#ECE5DC]">
-                {filteredExpenses.length === 0 ? (
+                {expensesTable.rows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-neutral-400">
                       No se encontraron registros de gastos para los filtros aplicados.
                     </td>
                   </tr>
                 ) : (
-                  filteredExpenses.map((exp) => (
+                  expensesTable.rows.map((exp) => (
                     <tr key={exp.id} className="hover:bg-[#FAF8F5]/80 transition-colors">
                       <td className="py-2 px-3 font-mono font-medium text-neutral-600 whitespace-nowrap">
                         {exp.date}

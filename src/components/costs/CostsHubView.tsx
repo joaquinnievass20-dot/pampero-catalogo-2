@@ -58,6 +58,9 @@ import {
 } from '../../utils/autoWithdrawalHelpers';
 import { BranchCashFloorConfigCard } from '../admin/BranchCashFloorConfigCard';
 import { mergeSalesWithVentaBatches } from '../../utils/salesCostsSync';
+import { ExcelColumnHeader } from '../sales/ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { ExcelColumnDef, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 import {
   subscribeToPriceListItems,
   subscribeToPricingModuleConfig,
@@ -1482,6 +1485,70 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     });
   }, [pettyCash, pcBranchFilter, pcTypeFilter, pcSearch]);
 
+  const invoicesColumns = useMemo<ExcelColumnDef<ExpenseInvoiceRecord>[]>(
+    () => [
+      { key: 'comprobante', label: 'Comprobante', getValue: (inv) => `${fixUtf8Encoding(inv.invoiceType)} N° ${inv.invoiceNumber || ''}` },
+      { key: 'supplier', label: 'Proveedor / Ente', getValue: (inv) => fixUtf8Encoding(inv.supplierOrEntity || '') },
+      {
+        key: 'category',
+        label: 'Rubro y Tipo',
+        getValue: (inv) =>
+          `${fixUtf8Encoding(inv.category || '')} · ${inv.costType || ''} · ${resolveExpenseCostNature(inv) === 'directo' ? 'Directo' : 'Indirecto'}`,
+      },
+      { key: 'branch', label: 'Sucursal', getValue: (inv) => fixUtf8Encoding(inv.branch || '') },
+      { key: 'dueDate', label: 'Emisión / Vto.', getValue: (inv) => inv.dueDate || inv.issueDate || '', isDate: true },
+      { key: 'amount', label: 'Monto', getValue: (inv) => String(Number(inv.amount) || 0), isNumeric: true, align: 'right' },
+      {
+        key: 'status',
+        label: 'Estado',
+        getValue: (inv) =>
+          inv.status === 'pagada' ? 'Pagada' : inv.status === 'anulada' ? 'Anulada' : 'Pendiente',
+      },
+    ],
+    []
+  );
+  const invoicesTable = useExcelTableFilters(filteredInvoices, invoicesColumns, {
+    defaultThClassName: 'py-3 px-3',
+  });
+
+  const checksColumns = useMemo<ExcelColumnDef<FinancialCheckRecord>[]>(
+    () => [
+      {
+        key: 'direction',
+        label: 'Dirección / Mod.',
+        getValue: (c) => `${c.direction === 'recibido' ? 'Recibido' : 'Emitido'} · ${CHECK_MODE_LABELS[c.checkMode] || c.checkMode}`,
+      },
+      { key: 'checkNumber', label: 'N° Cheque', getValue: (c) => c.checkNumber || '' },
+      { key: 'bank', label: 'Banco', getValue: (c) => fixUtf8Encoding(c.bank || '') },
+      { key: 'dueDate', label: 'Emisión / Vto.', getValue: (c) => c.dueDate || c.issueDate || '', isDate: true },
+      { key: 'partyName', label: 'Librador / Beneficiario', getValue: (c) => fixUtf8Encoding(c.partyName || '') },
+      { key: 'branch', label: 'Sucursal', getValue: (c) => fixUtf8Encoding(c.branch || '') },
+      { key: 'amount', label: 'Monto', getValue: (c) => String(Number(c.amount) || 0), isNumeric: true, align: 'right' },
+      { key: 'status', label: 'Estado', getValue: (c) => CHECK_STATUS_LABELS[c.status] || c.status },
+    ],
+    []
+  );
+  const checksTable = useExcelTableFilters(filteredChecks, checksColumns, {
+    defaultThClassName: 'py-3 px-3',
+  });
+
+  const pettyCashColumns = useMemo<ExcelColumnDef<PettyCashMovement>[]>(
+    () => [
+      { key: 'date', label: 'Fecha', getValue: (m) => m.date || '', isDate: true },
+      { key: 'branch', label: 'Local', getValue: (m) => fixUtf8Encoding(m.branch || '') },
+      { key: 'type', label: 'Tipo', getValue: (m) => (m.movementType === 'ingreso' ? 'Ingreso / Reposición' : 'Egreso / Gasto') },
+      { key: 'category', label: 'Rubro', getValue: (m) => fixUtf8Encoding(m.category || '') },
+      { key: 'concept', label: 'Concepto', getValue: (m) => fixUtf8Encoding(m.concept || '') },
+      { key: 'receipt', label: 'Comprobante', getValue: (m) => m.receiptNumber || '' },
+      { key: 'responsible', label: 'Responsable', getValue: (m) => fixUtf8Encoding(m.responsible || '') },
+      { key: 'amount', label: 'Monto', getValue: (m) => String(Number(m.amount) || 0), isNumeric: true, align: 'right' },
+    ],
+    []
+  );
+  const pettyCashTable = useExcelTableFilters(filteredPettyCash, pettyCashColumns, {
+    defaultThClassName: 'py-3 px-3',
+  });
+
   const defaultBranch = userSession.branch && userSession.branch !== 'Todas'
     ? userSession.branch
     : branchOptions[0] || 'Maipú';
@@ -2549,29 +2616,30 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
             {/* Invoices Table */}
             <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
+              <ExcelTableFilterBar table={invoicesTable} totalCount={filteredInvoices.length} />
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-bold uppercase tracking-wider text-[#18231C]">
                     <tr>
-                      <th className="py-3 px-3">Comprobante</th>
-                      <th className="py-3 px-3">Proveedor / Ente</th>
-                      <th className="py-3 px-3">Rubro y Tipo</th>
-                      <th className="py-3 px-3">Sucursal</th>
-                      <th className="py-3 px-3">Emisión / Vto.</th>
-                      <th className="py-3 px-3 text-right">Monto</th>
-                      <th className="py-3 px-3">Estado</th>
+                      <ExcelColumnHeader {...invoicesTable.getHeaderProps('comprobante')} />
+                      <ExcelColumnHeader {...invoicesTable.getHeaderProps('supplier')} />
+                      <ExcelColumnHeader {...invoicesTable.getHeaderProps('category')} />
+                      <ExcelColumnHeader {...invoicesTable.getHeaderProps('branch')} />
+                      <ExcelColumnHeader {...invoicesTable.getHeaderProps('dueDate')} />
+                      <ExcelColumnHeader {...invoicesTable.getHeaderProps('amount')} />
+                      <ExcelColumnHeader {...invoicesTable.getHeaderProps('status')} />
                       <th className="py-3 px-3 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ECE5DC]">
-                    {filteredInvoices.length === 0 ? (
+                    {invoicesTable.rows.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="py-10 text-center text-[#6F6860]">
                           No hay facturas de costos o gastos registradas con este filtro.
                         </td>
                       </tr>
                     ) : (
-                      filteredInvoices.map((inv) => {
+                      invoicesTable.rows.map((inv) => {
                         const days = getDaysDiffFromToday(inv.dueDate, todayIso);
                         const isOverdue = inv.status === 'pendiente' && days < 0;
                         const warnWindow = typeof inv.notifyDaysBefore === 'number' ? inv.notifyDaysBefore : 5;
@@ -2847,30 +2915,31 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
             {/* Checks Ledger Table */}
             <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
+              <ExcelTableFilterBar table={checksTable} totalCount={filteredChecks.length} />
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-bold uppercase tracking-wider text-[#18231C]">
                     <tr>
-                      <th className="py-3 px-3">Dirección / Mod.</th>
-                      <th className="py-3 px-3">N° Cheque</th>
-                      <th className="py-3 px-3">Banco</th>
-                      <th className="py-3 px-3">Emisión / Vto.</th>
-                      <th className="py-3 px-3">Librador / Beneficiario</th>
-                      <th className="py-3 px-3">Sucursal</th>
-                      <th className="py-3 px-3 text-right">Monto</th>
-                      <th className="py-3 px-3">Estado</th>
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('direction')} />
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('checkNumber')} />
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('bank')} />
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('dueDate')} />
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('partyName')} />
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('branch')} />
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('amount')} />
+                      <ExcelColumnHeader {...checksTable.getHeaderProps('status')} />
                       <th className="py-3 px-3 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ECE5DC]">
-                    {filteredChecks.length === 0 ? (
+                    {checksTable.rows.length === 0 ? (
                       <tr>
                         <td colSpan={9} className="py-10 text-center text-[#6F6860]">
                           No hay cheques registrados que coincidan con el filtro actual.
                         </td>
                       </tr>
                     ) : (
-                      filteredChecks.map((c) => (
+                      checksTable.rows.map((c) => (
                         <tr key={c.id} className="hover:bg-[#FAF8F5]/70">
                           <td className="py-2.5 px-3 whitespace-nowrap">
                             <span className={`font-bold ${c.direction === 'recibido' ? 'text-emerald-700' : 'text-rose-700'}`}>
@@ -3129,30 +3198,31 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
             {/* Petty Cash Movements Table */}
             <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
+              <ExcelTableFilterBar table={pettyCashTable} totalCount={filteredPettyCash.length} />
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-bold uppercase tracking-wider text-[#18231C]">
                     <tr>
-                      <th className="py-3 px-3">Fecha</th>
-                      <th className="py-3 px-3">Local</th>
-                      <th className="py-3 px-3">Tipo</th>
-                      <th className="py-3 px-3">Rubro</th>
-                      <th className="py-3 px-3">Concepto</th>
-                      <th className="py-3 px-3">Comprobante</th>
-                      <th className="py-3 px-3">Responsable</th>
-                      <th className="py-3 px-3 text-right">Monto</th>
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('date')} />
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('branch')} />
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('type')} />
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('category')} />
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('concept')} />
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('receipt')} />
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('responsible')} />
+                      <ExcelColumnHeader {...pettyCashTable.getHeaderProps('amount')} />
                       <th className="py-3 px-3 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ECE5DC]">
-                    {filteredPettyCash.length === 0 ? (
+                    {pettyCashTable.rows.length === 0 ? (
                       <tr>
                         <td colSpan={9} className="py-10 text-center text-[#6F6860]">
                           No hay movimientos de caja chica cargados para este filtro.
                         </td>
                       </tr>
                     ) : (
-                      filteredPettyCash.map((m) => (
+                      pettyCashTable.rows.map((m) => (
                         <tr key={m.id} className="hover:bg-[#FAF8F5]/70">
                           <td className="py-2.5 px-3 font-mono tabular-nums text-[#18231C] whitespace-nowrap">
                             {m.date}

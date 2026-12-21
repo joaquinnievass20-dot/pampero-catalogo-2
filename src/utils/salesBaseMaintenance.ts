@@ -21,16 +21,13 @@ import {
 export type SalesBaseKind = 'base_general' | 'base_no_ventas' | 'base_producto';
 
 /**
- * Únicamente administradores (nunca cuentas de local ni vendedores/encargados)
- * pueden borrar en lote o reemplazar bases completas.
+ * Únicamente Joaquín Nievas (Master Admin) puede acceder a las herramientas avanzadas
+ * de mantenimiento, importación, auditoría, reconciliación, edición y borrado en Ventas y Cuenta Corriente.
  */
 export const isSalesBaseAdmin = (session?: UserSession | null): boolean => {
   if (!session) return false;
   const email = String(session.email || '').toLowerCase().trim();
-  if (email === MASTER_ADMIN_EMAIL.toLowerCase()) return true;
-  if (session.role === 'admin' || (session as { type?: string }).type === 'admin') return true;
-  if (session.sellerRole === 'admin' && !session.isBranchAccount) return true;
-  return false;
+  return email === MASTER_ADMIN_EMAIL.toLowerCase();
 };
 
 export interface LatestNoVentasImportInfo {

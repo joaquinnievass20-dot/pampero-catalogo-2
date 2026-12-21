@@ -169,38 +169,116 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
               }`}
             >
               <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
-                {/* Day Name + Active/Franco Toggle */}
-                <div className="flex items-center justify-between lg:justify-start gap-2 lg:w-[168px] shrink-0">
+                {/* Day Name + Active / ½ Franco / Franco Toggle */}
+                <div className="flex items-center justify-between lg:justify-start gap-1.5 lg:w-[220px] shrink-0">
                   <span
-                    className={`font-bold text-xs w-[74px] ${
+                    className={`font-bold text-xs w-[72px] ${
                       isOff ? 'text-[#8C827A]' : 'text-[#18231C]'
                     }`}
                   >
                     {WEEK_DAY_FULL_LABELS[dayKey]}
                   </span>
-                  <button
-                    type="button"
-                    aria-label={`${WEEK_DAY_FULL_LABELS[dayKey]}: ${isOff ? 'Activar día laboral' : 'Marcar como Franco'}`}
-                    onClick={() => handleDayChange(dayKey, { isOffDay: !isOff })}
-                    className={`px-2 py-1 rounded-xs text-[10px] font-black uppercase tracking-wider border cursor-pointer transition-colors ${
-                      isOff
-                        ? 'bg-white border-[#DCD4C9] text-[#6F6860] hover:border-[#18231C] hover:text-[#18231C]'
-                        : 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
-                    }`}
-                  >
-                    {isOff ? 'Franco' : 'Trabaja'}
-                  </button>
+                  <div className="inline-flex rounded-xs border border-[#DCD4C9] overflow-hidden">
+                    <button
+                      type="button"
+                      aria-label={`${WEEK_DAY_FULL_LABELS[dayKey]}: Trabaja`}
+                      onClick={() =>
+                        handleDayChange(dayKey, { isOffDay: false, isHalfDayOff: false })
+                      }
+                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider cursor-pointer transition-colors ${
+                        !isOff && !entry.isHalfDayOff
+                          ? 'bg-[#18231C] text-[#FDB813]'
+                          : 'bg-white text-[#6F6860] hover:text-[#18231C]'
+                      }`}
+                    >
+                      Trabaja
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`${WEEK_DAY_FULL_LABELS[dayKey]}: Medio Franco`}
+                      onClick={() => {
+                        const fHrs = legajo.francoHours && legajo.francoHours > 0 ? legajo.francoHours : 4;
+                        handleDayChange(dayKey, {
+                          isOffDay: false,
+                          isHalfDayOff: true,
+                          francoPeriod: entry.francoPeriod === 'manana' ? 'manana' : 'tarde',
+                          francoHours: entry.francoHours || fHrs,
+                          isSplitShift: false,
+                        });
+                      }}
+                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider border-x border-[#DCD4C9] cursor-pointer transition-colors ${
+                        !isOff && entry.isHalfDayOff
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-white text-[#6F6860] hover:text-amber-700'
+                      }`}
+                    >
+                      ½ Franco
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`${WEEK_DAY_FULL_LABELS[dayKey]}: Franco completo`}
+                      onClick={() =>
+                        handleDayChange(dayKey, {
+                          isOffDay: true,
+                          isHalfDayOff: false,
+                          francoPeriod: 'completo',
+                        })
+                      }
+                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider cursor-pointer transition-colors ${
+                        isOff
+                          ? 'bg-[#57534E] text-white'
+                          : 'bg-white text-[#6F6860] hover:text-[#18231C]'
+                      }`}
+                    >
+                      Franco
+                    </button>
+                  </div>
                 </div>
 
                 {isOff ? (
                   <div className="flex-1 flex items-center justify-between gap-2 text-[11px] text-[#8C827A]">
-                    <span>Día no laborable (Franco semanal)</span>
+                    <span>Día no laborable (Franco completo)</span>
                     <span className="font-mono font-bold text-[10px] uppercase px-2 py-0.5 rounded-xs bg-[#ECE5DC]/60 text-[#6F6860]">
                       0 hs
                     </span>
                   </div>
                 ) : (
                   <div className="flex-1 flex flex-wrap items-center gap-2">
+                    {entry.isHalfDayOff && (
+                      <div className="flex items-center gap-1 px-2 py-1 bg-amber-50 border border-amber-300 rounded-xs text-[10px] font-bold text-amber-900">
+                        <select
+                          aria-label={`Franja medio franco ${WEEK_DAY_FULL_LABELS[dayKey]}`}
+                          value={entry.francoPeriod || 'tarde'}
+                          onChange={(e) =>
+                            handleDayChange(dayKey, {
+                              isHalfDayOff: true,
+                              francoPeriod: e.target.value as 'manana' | 'tarde' | 'custom',
+                            })
+                          }
+                          className="bg-white border border-amber-300 rounded-xs px-1 py-0.5 text-[10px] font-bold text-amber-900 outline-none cursor-pointer"
+                        >
+                          <option value="manana">Franco Mañana</option>
+                          <option value="tarde">Franco Tarde</option>
+                          <option value="custom">Por horas</option>
+                        </select>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0.5"
+                          max="10"
+                          aria-label={`Horas de franco ${WEEK_DAY_FULL_LABELS[dayKey]}`}
+                          value={entry.francoHours ?? legajo.francoHours ?? 4}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (Number.isFinite(val) && val > 0) {
+                              handleDayChange(dayKey, { isHalfDayOff: true, francoHours: val });
+                            }
+                          }}
+                          className="w-11 px-1 py-0.5 bg-white border border-amber-300 rounded-xs font-mono text-center text-[10px]"
+                        />
+                        <span>hs franco</span>
+                      </div>
+                    )}
                     {/* Branch per Day */}
                     <select
                       aria-label={`Sucursal ${WEEK_DAY_FULL_LABELS[dayKey]}`}

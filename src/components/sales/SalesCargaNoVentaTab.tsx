@@ -24,6 +24,9 @@ import {
   resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
+import { ExcelColumnHeader } from './ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { buildExcelColumnRegistry, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 import { AlertTriangle, CheckCircle2, ClipboardList, Trash2, Upload } from 'lucide-react';
 
 interface SalesCargaNoVentaTabProps {
@@ -45,6 +48,23 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
 }) => {
   const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
+  const noVentasExcelColumns = useMemo(
+    () =>
+      buildExcelColumnRegistry<SalesNoVentaRecord>([
+        { key: 'fecha', label: 'Fecha / Hora', getValue: (nv) => `${nv.fecha || ''} ${nv.hora || ''}`.trim() },
+        { key: 'local', label: 'Local', getValue: (nv) => formatSalesLocalDisplay(nv.local, branchDisplayNames) },
+        { key: 'vendedor', label: 'Vendedor', getValue: (nv) => nv.vendedor || '' },
+        {
+          key: 'articulo',
+          label: 'Artículo',
+          getValue: (nv) => (nv.codigo ? `[${nv.codigo}] ${nv.articulo || ''}` : nv.articulo || ''),
+        },
+        { key: 'sector', label: 'Sector', getValue: (nv) => nv.sector || '' },
+        { key: 'razon', label: 'Razón', getValue: (nv) => nv.razon || '' },
+      ]),
+    [branchDisplayNames]
+  );
+  const noVentasTable = useExcelTableFilters(noVentas, noVentasExcelColumns, { variant: 'light' });
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [pendingImport, setPendingImport] = useState<{
@@ -369,41 +389,44 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
             <ClipboardList className="w-4 h-4 text-[#B9522F]" />
             <span>Últimos Registros de No Venta ({noVentas.length})</span>
           </h4>
-          <div className="flex items-center gap-2">
-            <input
-              ref={importFileRef}
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              onChange={handleImportNoVentasExcel}
-              className="hidden"
-            />
-            <button
-              type="button"
-              disabled={isImporting}
-              onClick={() => importFileRef.current?.click()}
-              className="px-3 py-1.5 bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>{isImporting ? 'Importando...' : 'Importar Excel'}</span>
-            </button>
-          </div>
+          {isAdmin && (
+            <div className="flex items-center gap-2">
+              <input
+                ref={importFileRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={handleImportNoVentasExcel}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={isImporting}
+                onClick={() => importFileRef.current?.click()}
+                className="px-3 py-1.5 bg-[#18231C] hover:bg-black disabled:opacity-50 text-[#FDB813] text-[11px] font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isImporting ? 'Importando...' : 'Importar Excel'}</span>
+              </button>
+            </div>
+          )}
         </div>
 
+        <ExcelTableFilterBar table={noVentasTable} totalCount={noVentas.length} />
         <div className="overflow-x-auto flex-1 max-h-[460px]">
           <table className="w-full text-left text-[11px]">
             <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase text-[#18231C] sticky top-0">
               <tr>
-                <th className="py-2 px-3">Fecha / Hora</th>
-                <th className="py-2 px-3">Local</th>
-                <th className="py-2 px-3">Vendedor</th>
-                <th className="py-2 px-3">Artículo</th>
-                <th className="py-2 px-3">Sector</th>
-                <th className="py-2 px-3">Razón</th>
+                <ExcelColumnHeader {...noVentasTable.getHeaderProps('fecha')} thClassName="py-2 px-3" />
+                <ExcelColumnHeader {...noVentasTable.getHeaderProps('local')} thClassName="py-2 px-3" />
+                <ExcelColumnHeader {...noVentasTable.getHeaderProps('vendedor')} thClassName="py-2 px-3" />
+                <ExcelColumnHeader {...noVentasTable.getHeaderProps('articulo')} thClassName="py-2 px-3" />
+                <ExcelColumnHeader {...noVentasTable.getHeaderProps('sector')} thClassName="py-2 px-3" />
+                <ExcelColumnHeader {...noVentasTable.getHeaderProps('razon')} thClassName="py-2 px-3" />
                 {isAdmin && <th className="py-2 px-2"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECE5DC]">
-              {noVentas.slice(0, 35).map((nv) => (
+              {noVentasTable.rows.slice(0, 60).map((nv) => (
                 <tr key={nv.id} className="hover:bg-amber-50/30">
                   <td className="py-2 px-3 whitespace-nowrap font-mono">
                     {nv.fecha} <span className="text-[#6F6860]">{nv.hora}</span>
@@ -456,10 +479,12 @@ export const SalesCargaNoVentaTab: React.FC<SalesCargaNoVentaTabProps> = ({
                   )}
                 </tr>
               ))}
-              {noVentas.length === 0 && (
+              {noVentasTable.rows.length === 0 && (
                 <tr>
                   <td colSpan={isAdmin ? 7 : 6} className="py-10 text-center text-xs text-[#6F6860]">
-                    Todavía no hay registros de No Venta cargados.
+                    {noVentas.length === 0
+                      ? 'Todavía no hay registros de No Venta cargados.'
+                      : 'Ningún registro coincide con los filtros de columna activos.'}
                   </td>
                 </tr>
               )}

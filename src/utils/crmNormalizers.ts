@@ -211,6 +211,10 @@ export function normalizeLeadVisit(raw: any, indexFallback?: number): LeadVisit 
     promotedOrderId: safeCellString(sanitized.promotedOrderId) || undefined,
     promotedAt: safeCellString(sanitized.promotedAt) || undefined,
     restoredFromHistory: typeof sanitized.restoredFromHistory === 'boolean' ? sanitized.restoredFromHistory : undefined,
+    rejected: typeof sanitized.rejected === 'boolean' ? sanitized.rejected : undefined,
+    rejectionReason: safeCellString(sanitized.rejectionReason) || undefined,
+    rejectedAt: safeCellString(sanitized.rejectedAt) || undefined,
+    rejectedBy: safeCellString(sanitized.rejectedBy) || undefined,
     createdAt: safeCellString(sanitized.createdAt) || new Date().toISOString(),
     updatedAt: safeCellString(sanitized.updatedAt) || new Date().toISOString(),
   } as LeadVisit;
@@ -283,6 +287,21 @@ export function normalizeCRMOrder(raw: any, indexFallback?: number): CRMOrder {
     clientApprovalDate: safeCellString(sanitized.clientApprovalDate) || undefined,
     clientRejectionReason: safeCellString(sanitized.clientRejectionReason) || undefined,
     clientRejectionDate: safeCellString(sanitized.clientRejectionDate) || undefined,
+    rejected:
+      typeof sanitized.rejected === 'boolean'
+        ? sanitized.rejected
+        : normalizeClientApprovalStatus(sanitized.clientApprovalStatus) === 'rechazada'
+          ? true
+          : undefined,
+    rejectionReason:
+      safeCellString(sanitized.rejectionReason) ||
+      safeCellString(sanitized.clientRejectionReason) ||
+      undefined,
+    rejectedAt:
+      safeCellString(sanitized.rejectedAt) ||
+      safeCellString(sanitized.clientRejectionDate) ||
+      undefined,
+    rejectedBy: safeCellString(sanitized.rejectedBy) || undefined,
     observations: safeCellString(sanitized.observations),
     observationDate: normalizeCRMDateValue(sanitized.observationDate, '') || undefined,
     reminderDate: normalizeCRMDateValue(sanitized.reminderDate, '') || undefined,

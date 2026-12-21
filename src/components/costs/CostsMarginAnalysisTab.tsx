@@ -40,6 +40,9 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import { ExcelColumnHeader } from '../sales/ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { ExcelColumnDef, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 
 interface CostsMarginAnalysisTabProps {
   cardBg?: string;
@@ -239,6 +242,36 @@ export const CostsMarginAnalysisTab: React.FC<CostsMarginAnalysisTabProps> = ({
     onlyLowMargin,
     searchQuery,
   ]);
+
+  const productTableColumns = useMemo<ExcelColumnDef<(typeof filteredProductRows)[number]>[]>(
+    () => [
+      { key: 'article', label: 'Código / Artículo', getValue: (r) => `${r.item.code} ${r.item.name}`.trim() },
+      {
+        key: 'sectorSupplier',
+        label: 'Rubro · Proveedor',
+        getValue: (r) => {
+          const sec =
+            config.sectorRules?.[r.item.sector]?.shortLabel ||
+            DEFAULT_SECTOR_RULES[r.item.sector]?.shortLabel ||
+            r.item.sector;
+          return `${sec} · ${r.item.supplierName || 'Sin proveedor'}`;
+        },
+      },
+      { key: 'baseCost', label: 'Costo Base', getValue: (r) => String(r.baseUnitCost), isNumeric: true, align: 'right' },
+      { key: 'directCost', label: '+ Directo / u.', getValue: (r) => String(r.directUnitCost), isNumeric: true, align: 'right' },
+      { key: 'realCost', label: 'Costo Real / u.', getValue: (r) => String(r.realUnitCost), isNumeric: true, align: 'right' },
+      { key: 'price', label: 'Precio Ref.', getValue: (r) => String(r.referencePrice), isNumeric: true, align: 'right' },
+      { key: 'margin', label: 'Mg. Base → Real', getValue: (r) => String(r.realGrossMarginPct), isNumeric: true, align: 'right' },
+      { key: 'profit', label: 'Ganancia / u.', getValue: (r) => String(r.unitNetProfit), isNumeric: true, align: 'right' },
+      { key: 'sales', label: 'Ventas Período', getValue: (r) => String(r.soldRevenue), isNumeric: true, align: 'right' },
+    ],
+    [config.sectorRules]
+  );
+
+  const productTable = useExcelTableFilters(filteredProductRows, productTableColumns, {
+    variant: 'dark',
+    defaultThClassName: 'p-2.5 text-[10px] font-black uppercase',
+  });
 
   const hasActiveProductFilters =
     sectorFilter !== 'TODOS' ||
@@ -670,30 +703,32 @@ export const CostsMarginAnalysisTab: React.FC<CostsMarginAnalysisTabProps> = ({
         </div>
 
         {/* Product Matrix Table */}
-        <div className="overflow-x-auto border border-[#DCD4C9] rounded-xs max-h-[520px] overflow-y-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead className="bg-[#18231C] text-[#F5F2EC] sticky top-0 z-10">
-              <tr>
-                <th className="text-left p-2.5 text-[10px] font-black uppercase">Código / Artículo</th>
-                <th className="text-left p-2.5 text-[10px] font-black uppercase">Rubro · Proveedor</th>
-                <th className="text-right p-2.5 text-[10px] font-black uppercase">Costo Base</th>
-                <th className="text-right p-2.5 text-[10px] font-black uppercase">+ Directo / u.</th>
-                <th className="text-right p-2.5 text-[10px] font-black uppercase">Costo Real / u.</th>
-                <th className="text-right p-2.5 text-[10px] font-black uppercase">Precio {priceColLabel}</th>
-                <th className="text-right p-2.5 text-[10px] font-black uppercase">Mg. Base → Real</th>
-                <th className="text-right p-2.5 text-[10px] font-black uppercase">Ganancia / u.</th>
-                <th className="text-right p-2.5 text-[10px] font-black uppercase">Ventas Período</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#DCD4C9]/60">
-              {filteredProductRows.length === 0 ? (
+        <div className="border border-[#DCD4C9] rounded-xs overflow-hidden">
+          <ExcelTableFilterBar table={productTable} totalCount={filteredProductRows.length} />
+          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead className="bg-[#18231C] text-[#F5F2EC] sticky top-0 z-10">
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-xs text-[#6F6860]">
-                    No hay artículos para los filtros seleccionados.
-                  </td>
+                  <ExcelColumnHeader {...productTable.getHeaderProps('article')} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('sectorSupplier')} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('baseCost')} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('directCost')} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('realCost')} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('price', { label: `Precio ${priceColLabel}` })} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('margin')} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('profit')} />
+                  <ExcelColumnHeader {...productTable.getHeaderProps('sales')} />
                 </tr>
-              ) : (
-                filteredProductRows.slice(0, 300).map((row) => {
+              </thead>
+              <tbody className="divide-y divide-[#DCD4C9]/60">
+                {productTable.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="p-8 text-center text-xs text-[#6F6860]">
+                      No hay artículos para los filtros seleccionados.
+                    </td>
+                  </tr>
+                ) : (
+                  productTable.rows.slice(0, 300).map((row) => {
                   const isExpanded = expandedProductId === row.item.id;
                   const isLow = row.realGrossMarginPct < 20;
                   const secLabel =
@@ -918,6 +953,7 @@ export const CostsMarginAnalysisTab: React.FC<CostsMarginAnalysisTabProps> = ({
               )}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
 

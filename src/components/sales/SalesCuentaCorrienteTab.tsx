@@ -63,6 +63,10 @@ import {
 import * as XLSX from 'xlsx';
 import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
 import { EditableZone } from '../shared/VisualEditorContext';
+import { isSalesBaseAdmin } from '../../utils/salesBaseMaintenance';
+import { ExcelColumnHeader } from './ExcelColumnHeader';
+import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
+import { ExcelColumnDef, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 
 interface SalesCuentaCorrienteTabProps {
   cuentaCorriente: SalesCuentaCorrienteRecord[];
@@ -92,6 +96,7 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
   externalSubView,
   onExternalSubViewChange,
 }) => {
+  const isJoaquinMaster = useMemo(() => isSalesBaseAdmin(userSession), [userSession]);
   const { employees, activeOperator } = useIndividualCollaborators();
   const [subView, setSubViewState] = useState<'activas' | 'historial'>(externalSubView || 'activas');
   useEffect(() => {
@@ -188,6 +193,85 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       );
     });
   }, [historialCobros, search, historyFilter]);
+
+  const activeColumns = useMemo<ExcelColumnDef<SalesCuentaCorrienteRecord>[]>(
+    () => [
+      { key: 'cuit', label: 'CUIT', getValue: (r) => r.cuit || '' },
+      { key: 'cliente', label: 'Cliente', getValue: (r) => r.cliente || '' },
+      { key: 'fechaFactura', label: 'Fecha de Fact', getValue: (r) => r.fechaFactura || '', isDate: true },
+      { key: 'comprobante', label: 'Comprobante', getValue: (r) => r.comprobante || '' },
+      { key: 'origen', label: 'Origen', getValue: (r) => r.origen || '' },
+      {
+        key: 'montoDeuda',
+        label: 'Monto Deuda',
+        getValue: (r) => String(Number(r.montoDeuda) || 0),
+        isNumeric: true,
+        align: 'right',
+      },
+      {
+        key: 'fechaPago',
+        label: 'Fecha de Pago',
+        getValue: (r) => (r.fechaPagoIso ? toSalesDisplayDate(r.fechaPagoIso) : ''),
+        isDate: true,
+      },
+      { key: 'medioPago', label: 'Medio de Pago', getValue: (r) => r.medioPago || '' },
+      { key: 'observaciones', label: 'Observaciones', getValue: (r) => r.observaciones || '' },
+      {
+        key: 'estado',
+        label: 'Estado',
+        getValue: (r) => {
+          const map: Record<string, string> = {
+            none: 'Normal',
+            yellow: 'Seña 50% / OP',
+            orange: 'Revisar',
+            red: 'Reclamar',
+            green: 'Listo',
+            cyan: 'Nota',
+          };
+          return map[r.highlightColor || 'none'] || 'Normal';
+        },
+        align: 'center',
+      },
+    ],
+    []
+  );
+
+  const historyColumns = useMemo<ExcelColumnDef<SalesHistorialCobroRecord>[]>(
+    () => [
+      {
+        key: 'estado',
+        label: 'Estado',
+        getValue: (h) => (isVoidedHistoryRecord(h) ? 'Anulada' : 'Cobrada'),
+      },
+      { key: 'cuit', label: 'CUIT', getValue: (h) => h.cuit || '' },
+      { key: 'cliente', label: 'Cliente', getValue: (h) => h.cliente || '' },
+      { key: 'fechaFactura', label: 'Fecha Factura', getValue: (h) => h.fechaFactura || '', isDate: true },
+      { key: 'comprobante', label: 'Comprobante', getValue: (h) => h.comprobante || '' },
+      { key: 'origen', label: 'Origen', getValue: (h) => h.origen || '' },
+      {
+        key: 'monto',
+        label: 'Monto',
+        getValue: (h) => String(Number(h.monto) || 0),
+        isNumeric: true,
+        align: 'right',
+      },
+      { key: 'fechaPago', label: 'Fecha Mov.', getValue: (h) => h.fechaPago || '', isDate: true },
+      {
+        key: 'medioPago',
+        label: 'Medio / Motivo',
+        getValue: (h) => (isVoidedHistoryRecord(h) ? 'ANULADA' : h.medioPago || ''),
+      },
+      { key: 'observaciones', label: 'Observaciones', getValue: (h) => h.observaciones || '' },
+    ],
+    []
+  );
+
+  const activeTable = useExcelTableFilters(filteredActive, activeColumns, {
+    defaultThClassName: 'py-2.5 px-2.5',
+  });
+  const historyTable = useExcelTableFilters(filteredHistory, historyColumns, {
+    defaultThClassName: 'py-2.5 px-3',
+  });
 
   const totalDebt = useMemo(
     () => effectiveCuentaCorriente.reduce((s, c) => s + (Number(c.montoDeuda) || 0), 0),
@@ -842,45 +926,58 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
               </button>
             )}
 
-            <button
-              type="button"
-              disabled={isWorking}
-              onClick={() => setShowMasterSyncModal(true)}
-              className="px-3 py-1.5 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] border border-[#18231C] text-[11px] font-black uppercase tracking-wide rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              title="Sincronizar Base_General e Historial_Cobros exactamente con la Planilla Oficial de Pagos"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>
-                Planilla Pagos
-                {masterPendingChangesCount > 0 ? ` (${masterPendingChangesCount})` : ''}
-              </span>
-            </button>
+            {isJoaquinMaster && (
+              <button
+                type="button"
+                disabled={isWorking}
+                onClick={() => setShowMasterSyncModal(true)}
+                className="px-3 py-1.5 bg-[#18231C] hover:bg-[#24362B] text-[#FDB813] border border-[#18231C] text-[11px] font-black uppercase tracking-wide rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Sincronizar Base_General e Historial_Cobros exactamente con la Planilla Oficial de Pagos"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>
+                  Planilla Pagos
+                  {masterPendingChangesCount > 0 ? ` (${masterPendingChangesCount})` : ''}
+                </span>
+              </button>
+            )}
 
-            <ActionDropdownMenu
-              label="Herramientas"
-              icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
-              items={[
-                ...(subView === 'activas'
-                  ? [
-                      {
-                        id: 'import-cc-history',
-                        label: 'Importar Historial CC desde Base',
-                        icon: <RefreshCw className={`w-3.5 h-3.5 ${isWorking ? 'animate-spin' : ''}`} />,
-                        disabled: isWorking,
-                        onClick: handleImportarHistorialCC,
-                        title: 'Escanear Base_General por comprobantes con saldo en Cta Cte que falten acá',
-                      },
-                    ]
-                  : []),
-                {
-                  id: 'export-cc-excel',
-                  label: subView === 'activas' ? 'Exportar Deudas a Excel' : 'Exportar Historial a Excel',
-                  icon: <Download className="w-3.5 h-3.5" />,
-                  dividerBefore: subView === 'activas',
-                  onClick: handleExportExcel,
-                },
-              ]}
-            />
+            {isJoaquinMaster ? (
+              <ActionDropdownMenu
+                label="Herramientas"
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                items={[
+                  ...(subView === 'activas'
+                    ? [
+                        {
+                          id: 'import-cc-history',
+                          label: 'Importar Historial CC desde Base',
+                          icon: <RefreshCw className={`w-3.5 h-3.5 ${isWorking ? 'animate-spin' : ''}`} />,
+                          disabled: isWorking,
+                          onClick: handleImportarHistorialCC,
+                          title: 'Escanear Base_General por comprobantes con saldo en Cta Cte que falten acá',
+                        },
+                      ]
+                    : []),
+                  {
+                    id: 'export-cc-excel',
+                    label: subView === 'activas' ? 'Exportar Deudas a Excel' : 'Exportar Historial a Excel',
+                    icon: <Download className="w-3.5 h-3.5" />,
+                    dividerBefore: subView === 'activas',
+                    onClick: handleExportExcel,
+                  },
+                ]}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Exportar Excel</span>
+              </button>
+            )}
           </div>
         </div>
       </EditableZone>
@@ -907,8 +1004,8 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
         </div>
       )}
 
-      {/* Reconciliación quirúrgica: Historial_Cobros -> Base_General (corrige cobros que volvieron al medio equivocado) */}
-      {reconcilePlan.mismatchedInvoicesCount > 0 && (
+      {/* Reconciliación quirúrgica: Historial_Cobros -> Base_General (solo Joaquín Nievas) */}
+      {isJoaquinMaster && reconcilePlan.mismatchedInvoicesCount > 0 && (
         <div className="p-3.5 bg-amber-50 border-2 border-amber-400 rounded-xs text-xs text-amber-950 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-start gap-2 min-w-0">
@@ -1018,8 +1115,9 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
         </div>
       )}
 
-      {/* Diagnóstico de Sincronización Cuenta_Corriente vs Base_General */}
-      {subView === 'activas' &&
+      {/* Diagnóstico de Sincronización Cuenta_Corriente vs Base_General (solo Joaquín Nievas) */}
+      {isJoaquinMaster &&
+        subView === 'activas' &&
         (syncDiagnostics.toAdd.length > 0 ||
           syncDiagnostics.alreadySettledStillInBase.length > 0 ||
           Math.abs(syncDiagnostics.baseGeneralCcTotal - syncDiagnostics.activeCcTotal) > 10) && (
@@ -1064,25 +1162,27 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
       {/* Tabla */}
       <div className="bg-white rounded-xs border border-[#DCD4C9] shadow-2xs overflow-hidden">
         {subView === 'activas' ? (
-          <div className="overflow-x-auto max-h-[600px]">
-            <table className="w-full text-left text-[11px]">
-              <thead className="bg-[#FAF8F5] border-b-2 border-[#18231C] text-[10px] font-black uppercase text-[#18231C] sticky top-0 z-10">
-                <tr>
-                  <th className="py-2.5 px-2.5">CUIT</th>
-                  <th className="py-2.5 px-2.5">CLIENTE</th>
-                  <th className="py-2.5 px-2.5">FECHA DE FACT</th>
-                  <th className="py-2.5 px-2.5">COMPROBANTE</th>
-                  <th className="py-2.5 px-2.5">ORIGEN</th>
-                  <th className="py-2.5 px-2.5 text-right">MONTO DEUDA</th>
-                  <th className="py-2.5 px-2.5">FECHA DE PAGO</th>
-                  <th className="py-2.5 px-2.5">MEDIO DE PAGO</th>
-                  <th className="py-2.5 px-2.5">OBSERVACIONES</th>
-                  <th className="py-2.5 px-2 text-center">ESTADO</th>
-                  <th className="py-2.5 px-2 text-center">ACCIONES</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#DCD4C9]">
-                {filteredActive.map((item) => {
+          <>
+            <ExcelTableFilterBar table={activeTable} totalCount={filteredActive.length} />
+            <div className="overflow-x-auto max-h-[600px]">
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-[#FAF8F5] border-b-2 border-[#18231C] text-[10px] font-black uppercase text-[#18231C] sticky top-0 z-10">
+                  <tr>
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('cuit')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('cliente')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('fechaFactura')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('comprobante')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('origen')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('montoDeuda')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('fechaPago')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('medioPago')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('observaciones')} />
+                    <ExcelColumnHeader {...activeTable.getHeaderProps('estado', { thClassName: 'py-2.5 px-2' })} />
+                    <th className="py-2.5 px-2 text-center">ACCIONES</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DCD4C9]">
+                  {activeTable.rows.map((item) => {
                   const rowBg = HIGHLIGHT_CLASSES[item.highlightColor || 'none'] || 'bg-white';
                   const hasValidPaymentMethod = Boolean(
                     classifySalesPaymentBucket(item.medioPago) &&
@@ -1172,26 +1272,28 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
                             <Play className="w-2.5 h-2.5 fill-current" />
                             <span>Pagar</span>
                           </button>
-                          <button
-                            type="button"
-                            disabled={isWorking}
-                            onClick={() => {
-                              setVoidTarget(item);
-                              setVoidReason('');
-                            }}
-                            aria-label={`Anular factura ${item.comprobante}`}
-                            title="Anular factura rechazada (la quita de Cuenta Corriente y Base_General)"
-                            className="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 rounded-xs text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50"
-                          >
-                            <Ban className="w-3 h-3" />
-                            <span>Anular</span>
-                          </button>
+                          {isJoaquinMaster && (
+                            <button
+                              type="button"
+                              disabled={isWorking}
+                              onClick={() => {
+                                setVoidTarget(item);
+                                setVoidReason('');
+                              }}
+                              aria-label={`Anular factura ${item.comprobante}`}
+                              title="Anular factura rechazada (la quita de Cuenta Corriente y Base_General)"
+                              className="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 rounded-xs text-[10px] font-bold uppercase cursor-pointer disabled:opacity-50"
+                            >
+                              <Ban className="w-3 h-3" />
+                              <span>Anular</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
                   );
                 })}
-                {filteredActive.length === 0 && (
+                {activeTable.rows.length === 0 && (
                   <tr>
                     <td colSpan={11} className="py-12 text-center text-xs text-[#6F6860]">
                       No hay cuentas corrientes pendientes.
@@ -1201,25 +1303,28 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
               </tbody>
             </table>
           </div>
+          </>
         ) : (
-          <div className="overflow-x-auto max-h-[600px]">
-            <table className="w-full text-left text-[11px]">
-              <thead className="bg-emerald-50 border-b-2 border-emerald-700 text-[10px] font-black uppercase text-emerald-950 sticky top-0">
-                <tr>
-                  <th className="py-2.5 px-3">Estado</th>
-                  <th className="py-2.5 px-3">CUIT</th>
-                  <th className="py-2.5 px-3">Cliente</th>
-                  <th className="py-2.5 px-3">Fecha Factura</th>
-                  <th className="py-2.5 px-3">Comprobante</th>
-                  <th className="py-2.5 px-3">Origen</th>
-                  <th className="py-2.5 px-3 text-right">Monto</th>
-                  <th className="py-2.5 px-3">Fecha Mov.</th>
-                  <th className="py-2.5 px-3">Medio / Motivo</th>
-                  <th className="py-2.5 px-3">Observaciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ECE5DC]">
-                {filteredHistory.map((h) => {
+          <>
+            <ExcelTableFilterBar table={historyTable} totalCount={filteredHistory.length} />
+            <div className="overflow-x-auto max-h-[600px]">
+              <table className="w-full text-left text-[11px]">
+                <thead className="bg-emerald-50 border-b-2 border-emerald-700 text-[10px] font-black uppercase text-emerald-950 sticky top-0 z-10">
+                  <tr>
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('estado')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('cuit')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('cliente')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('fechaFactura')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('comprobante')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('origen')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('monto')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('fechaPago')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('medioPago')} />
+                    <ExcelColumnHeader {...historyTable.getHeaderProps('observaciones')} />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECE5DC]">
+                  {historyTable.rows.map((h) => {
                   const voided = isVoidedHistoryRecord(h);
                   return (
                     <tr
@@ -1259,7 +1364,7 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
                     </tr>
                   );
                 })}
-                {filteredHistory.length === 0 && (
+                {historyTable.rows.length === 0 && (
                   <tr>
                     <td colSpan={10} className="py-12 text-center text-xs text-[#6F6860]">
                       Todavía no hay registros en esta vista del historial.
@@ -1269,11 +1374,12 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
 
-      {/* Modal de Confirmación: Anular Factura de Cuenta Corriente */}
-      {voidTarget && (
+      {/* Modal de Confirmación: Anular Factura de Cuenta Corriente (solo Joaquín Nievas) */}
+      {isJoaquinMaster && voidTarget && (
         <div
           className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
           onClick={() => !isWorking && setVoidTarget(null)}
@@ -1365,8 +1471,8 @@ export const SalesCuentaCorrienteTab: React.FC<SalesCuentaCorrienteTabProps> = (
         </div>
       )}
 
-      {/* Modal de Sincronización Exacta contra Planilla Oficial de Historial de Pagos */}
-      {showMasterSyncModal && (
+      {/* Modal de Sincronización Exacta contra Planilla Oficial de Historial de Pagos (solo Joaquín Nievas) */}
+      {isJoaquinMaster && showMasterSyncModal && (
         <div className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="bg-white border-2 border-[#18231C] rounded-xs shadow-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="bg-[#18231C] text-white px-4 py-3 flex items-center justify-between gap-2 shrink-0">

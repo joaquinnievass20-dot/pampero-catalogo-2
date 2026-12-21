@@ -22,6 +22,8 @@ export const MULTI_BRANCH_LABEL = 'Todas / Multi-sucursal';
 export const UNTAGGED_LABEL = 'Sin etiqueta';
 export const NO_DATE_KEY = 'sin-fecha';
 export const NO_DATE_LABEL = 'Sin fecha registrada';
+export const REJECTED_HISTORY_FOLDER_KEY = '__rechazados__';
+export const REJECTED_HISTORY_FOLDER_LABEL = 'Rechazados';
 
 export interface HistoryMonthBucket {
   key: string; // 'YYYY-MM' or 'sin-fecha'
@@ -43,6 +45,8 @@ export interface HistorySubFolder<T> {
 export interface HistoryTopFolder<T> {
   key: string;
   label: string;
+  tone?: 'default' | 'rejected';
+  emptySubMessage?: string;
   count: number; // Exact unique count of items in this top-level folder
   totalUnits?: number;
   totalAmount?: number;
@@ -333,15 +337,40 @@ export function buildDateBranchHistoryFolders<T>(
     getBranch: (item: T) => string | undefined | null;
     getUnits?: (item: T) => number;
     getAmount?: (item: T) => number;
+    isRejected?: (item: T) => boolean;
+    rejectedFolderLabel?: string;
+    alwaysShowRejectedFolder?: boolean;
+    rejectedEmptyMessage?: string;
   }
 ): HistoryTopFolder<T>[] {
-  const { configuredBranchNames, getDateIso, getBranch, getUnits, getAmount } = options;
+  const {
+    configuredBranchNames,
+    getDateIso,
+    getBranch,
+    getUnits,
+    getAmount,
+    isRejected,
+    rejectedFolderLabel = REJECTED_HISTORY_FOLDER_LABEL,
+    alwaysShowRejectedFolder = false,
+    rejectedEmptyMessage,
+  } = options;
 
   const sortedInput = [...items].sort((a, b) => {
     const ta = getTimestamp(getDateIso(a) || undefined);
     const tb = getTimestamp(getDateIso(b) || undefined);
     return tb - ta;
   });
+
+  const rejectedItems: T[] = [];
+  const regularItems: T[] = [];
+
+  for (const item of sortedInput) {
+    if (isRejected && isRejected(item)) {
+      rejectedItems.push(item);
+    } else {
+      regularItems.push(item);
+    }
+  }
 
   const dateGroups = new Map<
     string,
@@ -364,7 +393,7 @@ export function buildDateBranchHistoryFolders<T>(
     }
   >();
 
-  for (const item of sortedInput) {
+  for (const item of regularItems) {
     const rawDate = String(getDateIso(item) || '').trim();
     const monthBucket = resolveHistoryMonthBucket(rawDate);
     const branchLabel = resolveCanonicalHistoryBranch(getBranch(item), configuredBranchNames);
@@ -412,7 +441,7 @@ export function buildDateBranchHistoryFolders<T>(
     }
   }
 
-  return Array.from(dateGroups.values())
+  const regularFolders: HistoryTopFolder<T>[] = Array.from(dateGroups.values())
     .sort((a, b) => b.bucket.sortKey.localeCompare(a.bucket.sortKey))
     .map((dateGroup) => {
       const subFolders: HistorySubFolder<T>[] = Array.from(dateGroup.branchMap.entries())
@@ -436,6 +465,7 @@ export function buildDateBranchHistoryFolders<T>(
       return {
         key: dateGroup.bucket.key,
         label: dateGroup.bucket.label,
+        tone: 'default' as const,
         count: dateGroup.count,
         totalUnits: getUnits ? dateGroup.totalUnits : undefined,
         totalAmount: getAmount ? dateGroup.totalAmount : undefined,
@@ -443,4 +473,88 @@ export function buildDateBranchHistoryFolders<T>(
         subFolders,
       };
     });
+
+  if (isRejected && (alwaysShowRejectedFolder || rejectedItems.length > 0)) {
+    const rejectedBranchMap = new Map<
+      string,
+      {
+        label: string;
+        totalUnits: number;
+        totalAmount: number;
+        latestDateIso: string;
+        items: T[];
+      }
+    >();
+
+    let rejectedUnits = 0;
+    let rejectedAmount = 0;
+    let latestRejectedDate = '';
+
+    for (const item of rejectedItems) {
+      const rawDate = String(getDateIso(item) || '').trim();
+      const branchLabel = resolveCanonicalHistoryBranch(getBranch(item), configuredBranchNames);
+      const branchKey = branchLabel.toLowerCase();
+      const units = getUnits ? Number(getUnits(item)) || 0 : 0;
+      const amount = getAmount ? Number(getAmount(item)) || 0 : 0;
+
+      rejectedUnits += units;
+      rejectedAmount += amount;
+      if (getTimestamp(rawDate) > getTimestamp(latestRejectedDate)) {
+        latestRejectedDate = rawDate;
+      }
+
+      let branchBucket = rejectedBranchMap.get(branchKey);
+      if (!branchBucket) {
+        branchBucket = {
+          label: branchLabel,
+          totalUnits: 0,
+          totalAmount: 0,
+          latestDateIso: rawDate,
+          items: [],
+        };
+        rejectedBranchMap.set(branchKey, branchBucket);
+      }
+
+      branchBucket.items.push(item);
+      branchBucket.totalUnits += units;
+      branchBucket.totalAmount += amount;
+      if (getTimestamp(rawDate) > getTimestamp(branchBucket.latestDateIso)) {
+        branchBucket.latestDateIso = rawDate;
+      }
+    }
+
+    const rejectedSubFolders: HistorySubFolder<T>[] = Array.from(rejectedBranchMap.entries())
+      .map(([branchKey, br]) => ({
+        key: branchKey,
+        label: br.label,
+        count: br.items.length,
+        totalUnits: getUnits ? br.totalUnits : undefined,
+        totalAmount: getAmount ? br.totalAmount : undefined,
+        latestDateIso: br.latestDateIso || undefined,
+        items: br.items,
+      }))
+      .sort((a, b) => {
+        const rankDiff =
+          getBranchSortRank(a.label, configuredBranchNames) -
+          getBranchSortRank(b.label, configuredBranchNames);
+        if (rankDiff !== 0) return rankDiff;
+        return a.label.localeCompare(b.label, 'es');
+      });
+
+    const rejectedFolder: HistoryTopFolder<T> = {
+      key: REJECTED_HISTORY_FOLDER_KEY,
+      label: rejectedFolderLabel,
+      tone: 'rejected',
+      emptySubMessage: rejectedEmptyMessage,
+      count: rejectedItems.length,
+      totalUnits: getUnits ? rejectedUnits : undefined,
+      totalAmount: getAmount ? rejectedAmount : undefined,
+      latestDateIso: latestRejectedDate || undefined,
+      subFolders: rejectedSubFolders,
+    };
+
+    return [rejectedFolder, ...regularFolders];
+  }
+
+  return regularFolders;
 }
