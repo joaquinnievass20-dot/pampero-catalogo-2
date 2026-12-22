@@ -58,6 +58,11 @@ import { CustomActionButtonsBar } from '../CustomActionButtonsBar';
 import { fixUtf8Encoding, sanitizeObjectEncoding } from '../../utils/encodingUtils';
 import { formatDateTime } from '../../utils/dateUtils';
 import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
+import {
+  getCrmAllowedTabs,
+  hasCRMAccess,
+  isCustomRestrictedAdmin,
+} from '../../utils/permissions';
 import { HistoryFolderBrowser } from './HistoryFolderBrowser';
 import { buildDateBranchHistoryFolders, REJECTED_HISTORY_FOLDER_KEY } from '../../utils/historyFolders';
 import {
@@ -412,7 +417,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
   }, [userSession?.id, userSession?.email, userSession?.role, allStaffEmployees]);
 
   const isStaff = userSession?.role === 'admin' || userSession?.role === 'employee';
-  const hasCrmPermission = userSession?.role === 'admin' || (currentEmployee?.allowedTabs ? currentEmployee.allowedTabs.includes('crm') : true);
+  const hasCrmPermission = hasCRMAccess(userSession);
   const canAccess = Boolean(isStaff && hasCrmPermission);
 
   const {
@@ -510,10 +515,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
 
   // Allowed CRM tabs based on Admin or Employee Permissions
   const crmTabsStr = currentEmployee?.crmTabs?.join(',') || '';
+  const sessionCrmTabsStr = userSession?.crmTabs?.join(',') || '';
   const crmTasksConfigured = Boolean(currentEmployee?.crmTasksConfigured);
   const crmCalendarConfigured = Boolean(currentEmployee?.crmCalendarConfigured);
+  const isRestrictedAdmin = isCustomRestrictedAdmin(userSession);
   const allowedCrmTabs: CRMTabKey[] = React.useMemo(() => {
-    if (userSession?.role === 'admin') return ['overview', 'visits', 'board', 'tasks', 'calendar', 'suppliers'];
+    if (userSession?.role === 'admin') {
+      if (!isRestrictedAdmin) {
+        return ['overview', 'visits', 'board', 'tasks', 'calendar', 'suppliers'];
+      }
+      const adminTabs = getCrmAllowedTabs(userSession);
+      return (adminTabs.length > 0 ? ['overview', ...adminTabs] : ['overview']) as CRMTabKey[];
+    }
     if (currentEmployee?.crmTabs && Array.isArray(currentEmployee.crmTabs) && currentEmployee.crmTabs.length > 0) {
       const nextTabs: string[] = currentEmployee.crmTabs.filter((t) => t !== 'costs');
       if (!crmTasksConfigured && !nextTabs.includes('tasks')) {
@@ -526,13 +539,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
       return withOverview as CRMTabKey[];
     }
     return ['overview', 'visits', 'board', 'tasks', 'calendar', 'suppliers'];
-  }, [userSession?.role, crmTabsStr, crmTasksConfigured, crmCalendarConfigured]);
+  }, [userSession, isRestrictedAdmin, sessionCrmTabsStr, crmTabsStr, crmTasksConfigured, crmCalendarConfigured]);
 
   const canControlTasks = Boolean(
-    userSession?.role === 'admin' ||
-    isManager ||
-    userSession?.canControlTasks ||
-    currentEmployee?.canControlTasks
+    (userSession?.role === 'admin' && !isRestrictedAdmin) ||
+    (userSession?.role === 'admin' && isRestrictedAdmin && Boolean(userSession?.canControlTasks)) ||
+    (userSession?.role !== 'admin' && (isManager || userSession?.canControlTasks || currentEmployee?.canControlTasks))
   );
 
   const [internalActiveTab, setInternalActiveTab] = useState<CRMTabKey>(initialTab || 'overview');

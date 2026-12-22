@@ -1,14 +1,117 @@
 import {
   CostsTabPermissionKey,
+  CRMTabKey,
   DashboardHubSectionKey,
   EmployeeAccount,
   FinanceTabPermissionKey,
   PricingTabPermissionKey,
+  RegisteredUser,
   SalesTabPermissionKey,
   UserSession,
 } from '../types';
 
 export type { DashboardHubSectionKey, CostsTabPermissionKey, FinanceTabPermissionKey };
+
+export type CRMStandardTabKey = 'visits' | 'board' | 'tasks' | 'calendar' | 'suppliers';
+export const ALL_CRM_STANDARD_TAB_KEYS: CRMStandardTabKey[] = [
+  'visits',
+  'board',
+  'tasks',
+  'calendar',
+  'suppliers',
+];
+export const CRM_STANDARD_TAB_KEY_SET = new Set<string>(ALL_CRM_STANDARD_TAB_KEYS);
+
+const MASTER_ADMIN_EMAIL_LOWER = 'joaquinnievass20@gmail.com';
+
+export function isMasterAdminUserSession(userSession: UserSession | null | undefined): boolean {
+  if (!userSession) return false;
+  const email = String(userSession.email || '').toLowerCase().trim();
+  const id = String(userSession.id || '').toLowerCase().trim();
+  return email === MASTER_ADMIN_EMAIL_LOWER || id === 'admin-master';
+}
+
+export type PermissionBearingAccount = Partial<
+  Pick<
+    EmployeeAccount,
+    | 'id'
+    | 'email'
+    | 'allowedTabs'
+    | 'crmTabs'
+    | 'crmTasksConfigured'
+    | 'crmCalendarConfigured'
+    | 'costsTabs'
+    | 'costsTabsConfigured'
+    | 'financeTabs'
+    | 'financeTabsConfigured'
+    | 'salesTabs'
+    | 'salesTabsConfigured'
+    | 'pricingTabs'
+    | 'pricingTabsConfigured'
+    | 'dashboardSections'
+    | 'dashboardsConfigured'
+    | 'contactsConfigured'
+    | 'panelTabsConfigured'
+    | 'rrhhConfigured'
+    | 'canManageRRHH'
+    | 'canControlTasks'
+    | 'sellerRole'
+  >
+> & {
+  accountingConfigured?: boolean;
+  customPermissionsConfigured?: boolean;
+};
+
+export function resolveAdminRecord(userSession: UserSession | null | undefined): RegisteredUser | null {
+  if (!userSession || userSession.role !== 'admin') return null;
+  if (isMasterAdminUserSession(userSession)) return null;
+  try {
+    const cleanEmail = (userSession.email || '').toLowerCase().trim();
+    const saved = localStorage.getItem('pampero_registered_users');
+    if (saved) {
+      const list = JSON.parse(saved);
+      if (Array.isArray(list)) {
+        const found = list.find(
+          (u: any) =>
+            (cleanEmail && String(u?.email || '').toLowerCase().trim() === cleanEmail) ||
+            (userSession.id && u?.id === userSession.id)
+        );
+        if (found) return found as RegisteredUser;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export function isCustomRestrictedAdmin(
+  userSession: UserSession | null | undefined,
+  adminRecord?: RegisteredUser | null
+): boolean {
+  if (!userSession || userSession.role !== 'admin') return false;
+  if (isMasterAdminUserSession(userSession)) return false;
+  const rec = adminRecord !== undefined ? adminRecord : resolveAdminRecord(userSession);
+  return Boolean(rec?.customPermissionsConfigured || userSession.customPermissionsConfigured);
+}
+
+function getEffectiveAccountForSession(
+  userSession: UserSession
+): { isAdmin: boolean; isMaster: boolean; record: PermissionBearingAccount } {
+  const isMaster = isMasterAdminUserSession(userSession);
+  if (userSession.role === 'admin') {
+    const rec = isMaster ? null : resolveAdminRecord(userSession);
+    return {
+      isAdmin: true,
+      isMaster,
+      record: rec ? { ...userSession, ...rec } : userSession,
+    };
+  }
+  const emp = resolveEmployeeRecord(userSession);
+  return {
+    isAdmin: false,
+    isMaster: false,
+    record: emp ? { ...userSession, ...emp } : userSession,
+  };
+}
 
 export interface AdminPanelTabDefinition {
   key: string;
@@ -85,10 +188,144 @@ export function resolveEmployeeRecord(userSession: UserSession | null | undefine
   return null;
 }
 
+export const NON_MASTER_PANEL_TAB_KEYS: string[] = ADMIN_PANEL_TAB_DEFINITIONS.filter(
+  (t) => !t.masterOnly
+).map((t) => t.key);
+
+/**
+ * Construye una instantánea explícita con todos los permisos de Administrador (excepto masterOnly)
+ * para usar como base cuando se edita por primera vez a un Administrador no maestro.
+ */
+export function buildFullAdminPermissionsSnapshot(): Required<
+  Pick<
+    RegisteredUser,
+    | 'customPermissionsConfigured'
+    | 'allowedTabs'
+    | 'crmTabs'
+    | 'crmTasksConfigured'
+    | 'crmCalendarConfigured'
+    | 'costsTabs'
+    | 'costsTabsConfigured'
+    | 'financeTabs'
+    | 'financeTabsConfigured'
+    | 'salesTabs'
+    | 'salesTabsConfigured'
+    | 'pricingTabs'
+    | 'pricingTabsConfigured'
+    | 'dashboardSections'
+    | 'dashboardsConfigured'
+    | 'contactsConfigured'
+    | 'accountingConfigured'
+    | 'panelTabsConfigured'
+    | 'rrhhConfigured'
+    | 'canManageRRHH'
+    | 'canControlTasks'
+  >
+> {
+  return {
+    customPermissionsConfigured: true,
+    allowedTabs: [
+      'crm',
+      'rrhh',
+      'costs',
+      'finance',
+      'accounting',
+      'contacts',
+      'sales',
+      'pricing',
+      'dashboards',
+      ...NON_MASTER_PANEL_TAB_KEYS,
+    ],
+    crmTabs: [...ALL_CRM_STANDARD_TAB_KEYS],
+    crmTasksConfigured: true,
+    crmCalendarConfigured: true,
+    costsTabs: [...ALL_COSTS_TAB_KEYS],
+    costsTabsConfigured: true,
+    financeTabs: [...ALL_FINANCE_TAB_KEYS],
+    financeTabsConfigured: true,
+    salesTabs: [...ALL_SALES_TAB_KEYS],
+    salesTabsConfigured: true,
+    pricingTabs: [...ALL_PRICING_TAB_KEYS],
+    pricingTabsConfigured: true,
+    dashboardSections: [...ALL_DASHBOARD_SECTION_KEYS],
+    dashboardsConfigured: true,
+    contactsConfigured: true,
+    accountingConfigured: true,
+    panelTabsConfigured: true,
+    rrhhConfigured: true,
+    canManageRRHH: true,
+    canControlTasks: true,
+  };
+}
+
+export function resolveAccountCrmTabs(
+  target: PermissionBearingAccount,
+  isAdmin = false
+): CRMStandardTabKey[] {
+  if (isAdmin && !target.customPermissionsConfigured) {
+    return [...ALL_CRM_STANDARD_TAB_KEYS];
+  }
+  if (!target.crmTabs) {
+    if (isAdmin) return [];
+    return [...ALL_CRM_STANDARD_TAB_KEYS];
+  }
+  const list = target.crmTabs.filter((t): t is CRMStandardTabKey =>
+    CRM_STANDARD_TAB_KEY_SET.has(t)
+  );
+  if (!isAdmin && list.length > 0 && !target.crmTasksConfigured && !list.includes('tasks')) {
+    list.push('tasks');
+  }
+  if (!isAdmin && list.length > 0 && !target.crmCalendarConfigured && !list.includes('calendar')) {
+    list.push('calendar');
+  }
+  return list;
+}
+
+export function resolveAccountPanelTabs(
+  target: PermissionBearingAccount,
+  isAdmin = false,
+  isMaster = false
+): string[] {
+  if (isMaster) return ADMIN_PANEL_TAB_DEFINITIONS.map((t) => t.key);
+  if (isAdmin && !target.customPermissionsConfigured) {
+    return [...NON_MASTER_PANEL_TAB_KEYS];
+  }
+  if (!target.panelTabsConfigured) return [];
+  return (target.allowedTabs || []).filter(
+    (t) => ADMIN_PANEL_TAB_KEYS.has(t) && t !== 'security' && t !== 'data_reset'
+  );
+}
+
+export function resolveAccountAccountingAccess(
+  target: PermissionBearingAccount,
+  isAdmin = false
+): boolean {
+  if (isAdmin && !target.customPermissionsConfigured) return true;
+  return Boolean((target.allowedTabs || []).includes('accounting'));
+}
+
+export function resolveAccountCanControlTasks(
+  target: PermissionBearingAccount,
+  isAdmin = false
+): boolean {
+  if (isAdmin && !target.customPermissionsConfigured) return true;
+  if (isAdmin) return Boolean(target.canControlTasks);
+  return Boolean(
+    target.canControlTasks || target.sellerRole === 'local' || target.sellerRole === 'encargado'
+  );
+}
+
 export function getEmployeePanelTabs(userSession: UserSession | null | undefined): string[] {
   if (!userSession) return [];
   if (userSession.role === 'admin') {
-    return ADMIN_PANEL_TAB_DEFINITIONS.map((t) => t.key);
+    if (isMasterAdminUserSession(userSession)) {
+      return ADMIN_PANEL_TAB_DEFINITIONS.map((t) => t.key);
+    }
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) {
+      return [...NON_MASTER_PANEL_TAB_KEYS];
+    }
+    return resolveAccountPanelTabs(record, true, false);
   }
   if (userSession.role !== 'employee') return [];
 
@@ -108,14 +345,45 @@ export function getEmployeePanelTabs(userSession: UserSession | null | undefined
 
 export function hasAdminPanelAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    return getEmployeePanelTabs(userSession).length > 0;
+  }
   if (userSession.role !== 'employee') return false;
   return getEmployeePanelTabs(userSession).length > 0;
 }
 
+export function getCrmAllowedTabs(userSession: UserSession | null | undefined): CRMStandardTabKey[] {
+  if (!userSession) return [];
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return [...ALL_CRM_STANDARD_TAB_KEYS];
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return [...ALL_CRM_STANDARD_TAB_KEYS];
+    return resolveAccountCrmTabs(record, true);
+  }
+  if (userSession.role !== 'employee') return [];
+  const emp = resolveEmployeeRecord(userSession);
+  const target: PermissionBearingAccount = emp || userSession;
+  if (Array.isArray(target.crmTabs)) {
+    if (target.crmTabs.length === 0 && (target.crmTasksConfigured || target.crmCalendarConfigured)) {
+      return [];
+    }
+    return resolveAccountCrmTabs(target, false);
+  }
+  if (Array.isArray(target.allowedTabs) && !target.allowedTabs.includes('crm')) {
+    return [];
+  }
+  return [...ALL_CRM_STANDARD_TAB_KEYS];
+}
+
 export function hasCRMAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return true;
+    return resolveAccountCrmTabs(record, true).length > 0;
+  }
   if (userSession.role !== 'employee') return false;
   const emp = resolveEmployeeRecord(userSession);
   if (emp) {
@@ -186,8 +454,12 @@ export function canManageRRHHSchedules(
 }
 
 export function resolveEmployeeRRHHAccess(
-  target: Pick<EmployeeAccount, 'allowedTabs' | 'canManageRRHH' | 'panelTabsConfigured' | 'rrhhConfigured' | 'sellerRole'>
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'canManageRRHH' | 'panelTabsConfigured' | 'rrhhConfigured' | 'sellerRole'> & {
+    customPermissionsConfigured?: boolean;
+  },
+  isAdmin = false
 ): boolean {
+  if (isAdmin && !target.customPermissionsConfigured) return true;
   const tabs = target.allowedTabs || [];
   const hasExplicit = Boolean(
     tabs.includes('rrhh') ||
@@ -195,13 +467,28 @@ export function resolveEmployeeRRHHAccess(
       (target.panelTabsConfigured && tabs.includes('rrhh_admin'))
   );
   if (hasExplicit) return true;
-  if (target.rrhhConfigured) return false;
+  if (target.rrhhConfigured || isAdmin) return false;
   return target.sellerRole === 'encargado';
 }
 
 export function hasRRHHAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return true;
+    return resolveEmployeeRRHHAccess(
+      {
+        allowedTabs: record.allowedTabs || [],
+        canManageRRHH: record.canManageRRHH,
+        panelTabsConfigured: record.panelTabsConfigured,
+        rrhhConfigured: record.rrhhConfigured,
+        sellerRole: record.sellerRole,
+        customPermissionsConfigured: record.customPermissionsConfigured,
+      },
+      true
+    );
+  }
   if (userSession.role !== 'employee') return false;
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
@@ -221,7 +508,13 @@ export function hasRRHHAccess(userSession: UserSession | null | undefined): bool
 
 export function canManageRRHH(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return true;
+    if (record.canManageRRHH) return true;
+    return getEmployeePanelTabs(userSession).includes('rrhh_admin');
+  }
   if (userSession.role !== 'employee') return false;
   const emp = resolveEmployeeRecord(userSession);
   if (emp?.canManageRRHH || userSession.canManageRRHH) return true;
@@ -261,10 +554,16 @@ export const ALL_COSTS_TAB_KEYS: CostsTabPermissionKey[] = COSTS_TAB_DEFINITIONS
 export const COSTS_TAB_KEY_SET = new Set<string>(ALL_COSTS_TAB_KEYS);
 
 export function resolveEmployeeCostsTabs(
-  target: Pick<EmployeeAccount, 'allowedTabs' | 'costsTabsConfigured' | 'costsTabs'>
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'costsTabsConfigured' | 'costsTabs'> & {
+    customPermissionsConfigured?: boolean;
+  },
+  isAdmin = false
 ): CostsTabPermissionKey[] {
+  if (isAdmin && !target.customPermissionsConfigured) {
+    return [...ALL_COSTS_TAB_KEYS];
+  }
   const hasFlag = Boolean((target.allowedTabs || []).includes('costs'));
-  if (target.costsTabsConfigured) {
+  if (target.costsTabsConfigured || isAdmin) {
     return (target.costsTabs || []).filter((t): t is CostsTabPermissionKey =>
       COSTS_TAB_KEY_SET.has(t)
     );
@@ -280,7 +579,20 @@ export function getCostsAllowedTabs(
   userSession: UserSession | null | undefined
 ): CostsTabPermissionKey[] {
   if (!userSession) return [];
-  if (userSession.role === 'admin') return [...ALL_COSTS_TAB_KEYS];
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return [...ALL_COSTS_TAB_KEYS];
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return [...ALL_COSTS_TAB_KEYS];
+    return resolveEmployeeCostsTabs(
+      {
+        allowedTabs: record.allowedTabs || [],
+        costsTabsConfigured: record.costsTabsConfigured,
+        costsTabs: record.costsTabs,
+        customPermissionsConfigured: record.customPermissionsConfigured,
+      },
+      true
+    );
+  }
   if (userSession.role !== 'employee') return [];
 
   const emp = resolveEmployeeRecord(userSession);
@@ -306,7 +618,10 @@ export function getCostsAllowedTabs(
  */
 export function hasCostsAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    return getCostsAllowedTabs(userSession).length > 0;
+  }
   if (userSession.role !== 'employee') return false;
   return getCostsAllowedTabs(userSession).length > 0;
 }
@@ -357,10 +672,16 @@ export const ALL_FINANCE_TAB_KEYS: FinanceTabPermissionKey[] = FINANCE_TAB_DEFIN
 export const FINANCE_TAB_KEY_SET = new Set<string>(ALL_FINANCE_TAB_KEYS);
 
 export function resolveEmployeeFinanceTabs(
-  target: Pick<EmployeeAccount, 'allowedTabs' | 'financeTabsConfigured' | 'financeTabs'>
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'financeTabsConfigured' | 'financeTabs'> & {
+    customPermissionsConfigured?: boolean;
+  },
+  isAdmin = false
 ): FinanceTabPermissionKey[] {
+  if (isAdmin && !target.customPermissionsConfigured) {
+    return [...ALL_FINANCE_TAB_KEYS];
+  }
   const hasFlag = Boolean((target.allowedTabs || []).includes('finance'));
-  if (target.financeTabsConfigured) {
+  if (target.financeTabsConfigured || isAdmin) {
     return (target.financeTabs || []).filter((t): t is FinanceTabPermissionKey =>
       FINANCE_TAB_KEY_SET.has(t)
     );
@@ -378,7 +699,20 @@ export function getFinanceAllowedTabs(
   userSession: UserSession | null | undefined
 ): FinanceTabPermissionKey[] {
   if (!userSession) return [];
-  if (userSession.role === 'admin') return [...ALL_FINANCE_TAB_KEYS];
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return [...ALL_FINANCE_TAB_KEYS];
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return [...ALL_FINANCE_TAB_KEYS];
+    return resolveEmployeeFinanceTabs(
+      {
+        allowedTabs: record.allowedTabs || [],
+        financeTabsConfigured: record.financeTabsConfigured,
+        financeTabs: record.financeTabs,
+        customPermissionsConfigured: record.customPermissionsConfigured,
+      },
+      true
+    );
+  }
   if (userSession.role !== 'employee') return [];
 
   const emp = resolveEmployeeRecord(userSession);
@@ -404,7 +738,10 @@ export function getFinanceAllowedTabs(
  */
 export function hasFinanceAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    return getFinanceAllowedTabs(userSession).length > 0;
+  }
   if (userSession.role !== 'employee') return false;
   return getFinanceAllowedTabs(userSession).length > 0;
 }
@@ -415,7 +752,12 @@ export function hasFinanceAccess(userSession: UserSession | null | undefined): b
  */
 export function hasAccountingAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return true;
+    return resolveAccountAccountingAccess(record, true);
+  }
   if (userSession.role !== 'employee') return false;
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
@@ -427,15 +769,31 @@ export function hasAccountingAccess(userSession: UserSession | null | undefined)
  * Controlado explícitamente desde Panel de Control → Permisos & Roles.
  */
 export function resolveEmployeeContactsAccess(
-  target: Pick<EmployeeAccount, 'allowedTabs' | 'contactsConfigured'>
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'contactsConfigured'> & {
+    customPermissionsConfigured?: boolean;
+  },
+  isAdmin = false
 ): boolean {
+  if (isAdmin && !target.customPermissionsConfigured) return true;
   const tabs = target.allowedTabs || [];
   return Array.isArray(tabs) && tabs.includes('contacts');
 }
 
 export function hasContactsAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return true;
+    return resolveEmployeeContactsAccess(
+      {
+        allowedTabs: record.allowedTabs || [],
+        contactsConfigured: record.contactsConfigured,
+        customPermissionsConfigured: record.customPermissionsConfigured,
+      },
+      true
+    );
+  }
   if (userSession.role !== 'employee') return false;
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
@@ -510,11 +868,17 @@ export const SALES_OPERATOR_DEFAULT_TABS: SalesTabPermissionKey[] = [
 export const SALES_TAB_KEY_SET = new Set<string>(ALL_SALES_TAB_KEYS);
 
 export function resolveEmployeeSalesTabs(
-  target: Pick<EmployeeAccount, 'allowedTabs' | 'salesTabsConfigured' | 'salesTabs'>
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'salesTabsConfigured' | 'salesTabs'> & {
+    customPermissionsConfigured?: boolean;
+  },
+  isAdmin = false
 ): SalesTabPermissionKey[] {
+  if (isAdmin && !target.customPermissionsConfigured) {
+    return [...ALL_SALES_TAB_KEYS];
+  }
   const hasFlag = Boolean((target.allowedTabs || []).includes('sales'));
 
-  if (target.salesTabsConfigured) {
+  if (target.salesTabsConfigured || isAdmin) {
     return (target.salesTabs || []).filter((t): t is SalesTabPermissionKey =>
       SALES_TAB_KEY_SET.has(t)
     );
@@ -535,7 +899,20 @@ export function resolveEmployeeSalesTabs(
  */
 export function getSalesAllowedTabs(userSession: UserSession | null | undefined): SalesTabPermissionKey[] {
   if (!userSession) return [];
-  if (userSession.role === 'admin') return [...ALL_SALES_TAB_KEYS];
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return [...ALL_SALES_TAB_KEYS];
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return [...ALL_SALES_TAB_KEYS];
+    return resolveEmployeeSalesTabs(
+      {
+        allowedTabs: record.allowedTabs || [],
+        salesTabsConfigured: record.salesTabsConfigured,
+        salesTabs: record.salesTabs,
+        customPermissionsConfigured: record.customPermissionsConfigured,
+      },
+      true
+    );
+  }
   if (userSession.role !== 'employee') return [];
 
   const emp = resolveEmployeeRecord(userSession);
@@ -563,7 +940,10 @@ export function getSalesAllowedTabs(userSession: UserSession | null | undefined)
  */
 export function hasSalesAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    return getSalesAllowedTabs(userSession).length > 0;
+  }
   if (userSession.role !== 'employee') return false;
   return getSalesAllowedTabs(userSession).length > 0;
 }
@@ -594,9 +974,46 @@ export const ALL_PRICING_TAB_KEYS: PricingTabPermissionKey[] = PRICING_TAB_DEFIN
 export const PRICING_SELLER_DEFAULT_TABS: PricingTabPermissionKey[] = ['listas', 'cotizador'];
 export const PRICING_TAB_KEY_SET = new Set<string>(ALL_PRICING_TAB_KEYS);
 
+export function resolveEmployeePricingTabs(
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'pricingTabsConfigured' | 'pricingTabs'> & {
+    customPermissionsConfigured?: boolean;
+  },
+  isAdmin = false
+): PricingTabPermissionKey[] {
+  if (isAdmin && !target.customPermissionsConfigured) {
+    return [...ALL_PRICING_TAB_KEYS];
+  }
+  const hasFlag = Boolean((target.allowedTabs || []).includes('pricing'));
+  if (target.pricingTabsConfigured || isAdmin) {
+    return (target.pricingTabs || []).filter((t): t is PricingTabPermissionKey =>
+      PRICING_TAB_KEY_SET.has(t)
+    );
+  }
+  if (!hasFlag) return [];
+  if (Array.isArray(target.pricingTabs) && target.pricingTabs.length > 0) {
+    return target.pricingTabs.filter((t): t is PricingTabPermissionKey =>
+      PRICING_TAB_KEY_SET.has(t)
+    );
+  }
+  return [...PRICING_SELLER_DEFAULT_TABS];
+}
+
 export function getPricingAllowedTabs(userSession: UserSession | null | undefined): PricingTabPermissionKey[] {
   if (!userSession) return [];
-  if (userSession.role === 'admin') return [...ALL_PRICING_TAB_KEYS];
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return [...ALL_PRICING_TAB_KEYS];
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return [...ALL_PRICING_TAB_KEYS];
+    return resolveEmployeePricingTabs(
+      {
+        allowedTabs: record.allowedTabs || [],
+        pricingTabsConfigured: record.pricingTabsConfigured,
+        pricingTabs: record.pricingTabs,
+        customPermissionsConfigured: record.customPermissionsConfigured,
+      },
+      true
+    );
+  }
   if (userSession.role !== 'employee') return [];
 
   const emp = resolveEmployeeRecord(userSession);
@@ -619,7 +1036,10 @@ export function getPricingAllowedTabs(userSession: UserSession | null | undefine
 
 export function hasPricingAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
-  if (userSession.role === 'admin') return true;
+  if (userSession.role === 'admin') {
+    if (isMasterAdminUserSession(userSession)) return true;
+    return getPricingAllowedTabs(userSession).length > 0;
+  }
   if (userSession.role !== 'employee') return false;
   return getPricingAllowedTabs(userSession).length > 0;
 }
@@ -742,9 +1162,15 @@ export function resolveEmployeeDashboardSections(
   target: Pick<
     EmployeeAccount,
     'allowedTabs' | 'dashboardsConfigured' | 'dashboardSections' | 'salesTabs' | 'salesTabsConfigured'
-  >
+  > & {
+    customPermissionsConfigured?: boolean;
+  },
+  isAdmin = false
 ): DashboardHubSectionKey[] {
-  if (target.dashboardsConfigured) {
+  if (isAdmin && !target.customPermissionsConfigured) {
+    return [...ALL_DASHBOARD_SECTION_KEYS];
+  }
+  if (target.dashboardsConfigured || isAdmin) {
     return (target.dashboardSections || []).filter((s): s is DashboardHubSectionKey =>
       DASHBOARD_SECTION_KEY_SET.has(s)
     );
@@ -770,7 +1196,20 @@ export function getDashboardsAllowedSections(
 ): DashboardHubSectionKey[] {
   if (!userSession) return [];
   if (userSession.role === 'admin') {
-    return [...ALL_DASHBOARD_SECTION_KEYS];
+    if (isMasterAdminUserSession(userSession)) return [...ALL_DASHBOARD_SECTION_KEYS];
+    const { record } = getEffectiveAccountForSession(userSession);
+    if (!record.customPermissionsConfigured) return [...ALL_DASHBOARD_SECTION_KEYS];
+    return resolveEmployeeDashboardSections(
+      {
+        allowedTabs: record.allowedTabs || [],
+        dashboardsConfigured: record.dashboardsConfigured,
+        dashboardSections: record.dashboardSections,
+        salesTabs: record.salesTabs,
+        salesTabsConfigured: record.salesTabsConfigured,
+        customPermissionsConfigured: record.customPermissionsConfigured,
+      },
+      true
+    );
   }
   if (userSession.role !== 'employee') return [];
 

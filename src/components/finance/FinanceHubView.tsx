@@ -73,10 +73,13 @@ import {
 import { summarizePaymentSettlements } from '../../utils/paymentSettlementsEngine';
 import { buildCashflowProjection } from '../../utils/cashflowEngine';
 import {
+  buildRoundingSurplusAdjustmentMovement,
+  computeBranchRoundingSurplus,
   DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
   normalizeBranchCashFloorConfig,
   resolveBranchCashFloor,
 } from '../../utils/autoWithdrawalHelpers';
+import { RoundingSurplusEditModal } from '../shared/RoundingSurplusEditModal';
 import { getFinanceAllowedTabs } from '../../utils/permissions';
 import {
   ensureBranchOperatorSession,
@@ -194,6 +197,12 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
   const [pcBranchFilter, setPcBranchFilter] = useState('todas');
   const [confirmDeletePcId, setConfirmDeletePcId] = useState<string | null>(null);
   const [showWithdrawals, setShowWithdrawals] = useState(true);
+  const [editingSurplusBranch, setEditingSurplusBranch] = useState<{
+    branch: string;
+    balance: number;
+    floor: number;
+    surplus: number;
+  } | null>(null);
 
   // Cheques: creación / edición + filtros + inline delete confirm
   const [editingChk, setEditingChk] = useState<FinancialCheckRecord | null>(null);
@@ -282,10 +291,11 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
             acc + (m.movementType === 'ingreso' ? Number(m.amount) || 0 : -(Number(m.amount) || 0)),
           0
         );
-      const floor = resolveBranchCashFloor(bName, cashFloorConfig);
+      const floor = resolveBranchCashFloor(cashFloorConfig, bName);
+      const surplus = computeBranchRoundingSurplus(pettyCash, bName, floor);
       const status: 'ok' | 'low' | 'below' =
         floor <= 0 ? 'ok' : balance < floor ? 'below' : balance < floor * 1.15 ? 'low' : 'ok';
-      return { branch: bName, balance, floor, status };
+      return { branch: bName, balance, floor, surplus, status };
     });
   }, [branchNames, pettyCash, cashFloorConfig]);
 
@@ -1471,12 +1481,12 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
 
                 {treasurySubView === 'petty_cash' && (
                   <div className="space-y-4">
-                    {/* Tarjetas de saldo vs piso mínimo por sucursal */}
+                    {/* Tarjetas de saldo vs piso mínimo y sobrante de redondeo por sucursal */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       {pettyCashByBranch.map((b) => (
                         <div
                           key={b.branch}
-                          className={`bg-white border rounded-xl p-3.5 flex items-center justify-between gap-2 ${
+                          className={`bg-white border rounded-xl p-3.5 flex flex-col justify-between gap-2.5 ${
                             b.status === 'below'
                               ? 'border-rose-300 bg-rose-50/30'
                               : b.status === 'low'
@@ -1484,32 +1494,58 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                               : 'border-[#e6e2d8]'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <div className="text-[10px] font-black uppercase text-[#556158] truncate">
-                              {b.branch}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[10px] font-black uppercase text-[#556158] truncate">
+                                {b.branch}
+                              </div>
+                              <div className="text-lg font-black text-[#18231C] tabular-nums mt-0.5">
+                                {formatArs(b.balance)}
+                              </div>
+                              <div className="text-[10px] text-[#647067]">
+                                Piso mínimo: {b.floor > 0 ? formatArs(b.floor) : 'Sin configurar'}
+                              </div>
                             </div>
-                            <div className="text-lg font-black text-[#18231C] tabular-nums mt-0.5">
-                              {formatArs(b.balance)}
-                            </div>
-                            <div className="text-[10px] text-[#647067]">
-                              Piso mínimo: {b.floor > 0 ? formatArs(b.floor) : 'Sin configurar'}
-                            </div>
-                          </div>
-                          <span
-                            className={`px-2 py-1 rounded text-[10px] font-black uppercase shrink-0 ${
-                              b.status === 'below'
-                                ? 'bg-rose-100 text-rose-800'
+                            <span
+                              className={`px-2 py-1 rounded text-[10px] font-black uppercase shrink-0 ${
+                                b.status === 'below'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : b.status === 'low'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {b.status === 'below'
+                                ? 'Bajo Piso'
                                 : b.status === 'low'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                          >
-                            {b.status === 'below'
-                              ? 'Bajo Piso'
-                              : b.status === 'low'
-                              ? 'Cerca Piso'
-                              : 'OK'}
-                          </span>
+                                ? 'Cerca Piso'
+                                : 'OK'}
+                            </span>
+                          </div>
+                          <div className="pt-2 border-t border-[#ece7dc] flex items-center justify-between gap-2 text-[10px]">
+                            <span className="text-[#556158]">
+                              Sobrante redondeo:{' '}
+                              <strong
+                                className={`font-mono ${
+                                  b.surplus > 0
+                                    ? 'text-emerald-800'
+                                    : b.surplus < 0
+                                    ? 'text-rose-700'
+                                    : 'text-[#18231C]'
+                                }`}
+                              >
+                                {formatArs(b.surplus)}
+                              </strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setEditingSurplusBranch(b)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#dcd7cb] bg-[#FAF8F5] hover:bg-[#ece7dc] text-[#18231C] font-bold rounded cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3 text-[#B9522F]" />
+                              <span>Editar sobrante</span>
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -2280,6 +2316,41 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* MODAL EDITAR SOBRANTE DE REDONDEO */}
+      {editingSurplusBranch && (
+        <RoundingSurplusEditModal
+          isOpen={true}
+          branchDisplayName={editingSurplusBranch.branch}
+          floorAmount={editingSurplusBranch.floor}
+          currentPettyCashBalance={editingSurplusBranch.balance}
+          currentSurplus={editingSurplusBranch.surplus}
+          onClose={() => setEditingSurplusBranch(null)}
+          onSave={async (targetSurplus, reason) => {
+            const auth = await ensureBranchOperatorSession(
+              userSession,
+              staffEmployees.employees,
+              'Validá tu contraseña de colaborador para ajustar el sobrante de caja.'
+            );
+            if (!auth.ok) return { success: false, error: 'Validación cancelada.' };
+            const actor = auth.operatorName || operatorName;
+            const mov = buildRoundingSurplusAdjustmentMovement({
+              branchDisplayName: editingSurplusBranch.branch,
+              dateIso: todayIso,
+              currentSurplus: editingSurplusBranch.surplus,
+              targetSurplus,
+              reason,
+              actorName: actor,
+              floorAmount: editingSurplusBranch.floor,
+            });
+            if (!mov) return { success: false, error: 'No hubo diferencia para registrar.' };
+            const res = await savePettyCashMovement(mov);
+            if (res.success) {
+              showToast(`Sobrante de ${editingSurplusBranch.branch} actualizado a ${formatArs(targetSurplus)}.`);
+            }
+            return res;
+          }}
+        />
       )}
     </div>
   );

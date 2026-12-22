@@ -45,6 +45,8 @@ import {
   recordAuditLog,
   subscribeToAuthSession,
   subscribeToFirestoreEmployees,
+  subscribeToFirestoreUsers,
+  isMasterAdminSession,
   logoutFirebaseAuth,
   subscribeToUserChatThreads,
   getChatParticipantKey,
@@ -1252,6 +1254,79 @@ export default function App() {
             sellerRole: match.sellerRole,
             crmScope: match.crmScope,
             branch: match.branch,
+          };
+          try {
+            localStorage.setItem('pampero_user_session', JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+      }
+    });
+    return () => unsub();
+  }, [userSession?.role, userSession?.email, userSession?.id]);
+
+  // Sincronización en tiempo real de permisos personalizados para Administradores (no maestros)
+  useEffect(() => {
+    if (userSession?.role !== 'admin' || isMasterAdminSession(userSession)) return;
+    const unsub = subscribeToFirestoreUsers((list) => {
+      try {
+        localStorage.setItem('pampero_registered_users', JSON.stringify(list));
+      } catch {}
+      const cleanEmail = (userSession.email || '').toLowerCase().trim();
+      const match = list.find(
+        (u) =>
+          (cleanEmail && (u.email || '').toLowerCase().trim() === cleanEmail) ||
+          (userSession.id && u.id === userSession.id)
+      );
+      if (match) {
+        setUserSession((prev) => {
+          if (!prev) return prev;
+          const changed =
+            Boolean(prev.customPermissionsConfigured) !== Boolean(match.customPermissionsConfigured) ||
+            JSON.stringify(prev.allowedTabs || []) !== JSON.stringify(match.allowedTabs || []) ||
+            JSON.stringify(prev.crmTabs || []) !== JSON.stringify(match.crmTabs || []) ||
+            Boolean(prev.crmTasksConfigured) !== Boolean(match.crmTasksConfigured) ||
+            Boolean(prev.crmCalendarConfigured) !== Boolean(match.crmCalendarConfigured) ||
+            JSON.stringify(prev.costsTabs || []) !== JSON.stringify(match.costsTabs || []) ||
+            Boolean(prev.costsTabsConfigured) !== Boolean(match.costsTabsConfigured) ||
+            JSON.stringify(prev.financeTabs || []) !== JSON.stringify(match.financeTabs || []) ||
+            Boolean(prev.financeTabsConfigured) !== Boolean(match.financeTabsConfigured) ||
+            JSON.stringify(prev.salesTabs || []) !== JSON.stringify(match.salesTabs || []) ||
+            Boolean(prev.salesTabsConfigured) !== Boolean(match.salesTabsConfigured) ||
+            JSON.stringify(prev.pricingTabs || []) !== JSON.stringify(match.pricingTabs || []) ||
+            Boolean(prev.pricingTabsConfigured) !== Boolean(match.pricingTabsConfigured) ||
+            JSON.stringify(prev.dashboardSections || []) !== JSON.stringify(match.dashboardSections || []) ||
+            Boolean(prev.dashboardsConfigured) !== Boolean(match.dashboardsConfigured) ||
+            Boolean(prev.contactsConfigured) !== Boolean(match.contactsConfigured) ||
+            Boolean(prev.accountingConfigured) !== Boolean(match.accountingConfigured) ||
+            Boolean(prev.panelTabsConfigured) !== Boolean(match.panelTabsConfigured) ||
+            Boolean(prev.rrhhConfigured) !== Boolean(match.rrhhConfigured) ||
+            Boolean(prev.canManageRRHH) !== Boolean(match.canManageRRHH) ||
+            Boolean(prev.canControlTasks) !== Boolean(match.canControlTasks);
+          if (!changed) return prev;
+          const updated: UserSession = {
+            ...prev,
+            customPermissionsConfigured: Boolean(match.customPermissionsConfigured),
+            allowedTabs: match.allowedTabs,
+            crmTabs: match.crmTabs,
+            crmTasksConfigured: match.crmTasksConfigured,
+            crmCalendarConfigured: match.crmCalendarConfigured,
+            costsTabs: match.costsTabs,
+            costsTabsConfigured: match.costsTabsConfigured,
+            financeTabs: match.financeTabs,
+            financeTabsConfigured: match.financeTabsConfigured,
+            salesTabs: match.salesTabs,
+            salesTabsConfigured: match.salesTabsConfigured,
+            pricingTabs: match.pricingTabs,
+            pricingTabsConfigured: match.pricingTabsConfigured,
+            dashboardSections: match.dashboardSections,
+            dashboardsConfigured: match.dashboardsConfigured,
+            contactsConfigured: match.contactsConfigured,
+            accountingConfigured: match.accountingConfigured,
+            panelTabsConfigured: match.panelTabsConfigured,
+            rrhhConfigured: match.rrhhConfigured,
+            canManageRRHH: match.canManageRRHH,
+            canControlTasks: match.canControlTasks,
           };
           try {
             localStorage.setItem('pampero_user_session', JSON.stringify(updated));

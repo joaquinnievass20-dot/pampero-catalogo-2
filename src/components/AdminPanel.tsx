@@ -72,6 +72,7 @@ import {
   syncRRHHLegajosWithBranches,
   recordAuditLog,
   subscribeToFirestoreEmployees,
+  subscribeToFirestoreUsers,
   isMasterAdminSession,
 } from '../services/firebase';
 import { 
@@ -230,36 +231,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const adminSidebarOv = getElementOverride('admin.sidebar');
   const adminHeaderOv = getElementOverride('admin.header');
 
-  useEffect(() => {
-    if (!isEmployee) return;
-    const unsub = subscribeToFirestoreEmployees(() => {
-      setLiveEmployeesTick((t) => t + 1);
-    });
-    return () => unsub();
-  }, [isEmployee]);
-
-  const employeePermissions: string[] = React.useMemo(() => {
-    if (!isEmployee) return [];
-    void liveEmployeesTick;
-    return getEmployeePanelTabs(userSession);
-  }, [isEmployee, userSession, liveEmployeesTick]);
-
   const isMasterOwner = isMasterAdminSession(userSession);
 
-  const isTabVisible = React.useCallback((tabKey: AdminTabKey) => {
-    if (tabKey === 'data_reset' || tabKey === 'security') return isMasterOwner;
-    if (!isEmployee) return true;
-    return employeePermissions.includes(tabKey);
-  }, [isEmployee, employeePermissions, isMasterOwner]);
+  useEffect(() => {
+    if (isMasterOwner) return;
+    if (isEmployee) {
+      const unsub = subscribeToFirestoreEmployees(() => {
+        setLiveEmployeesTick((t) => t + 1);
+      });
+      return () => unsub();
+    }
+    if (userSession?.role === 'admin') {
+      const unsub = subscribeToFirestoreUsers(() => {
+        setLiveEmployeesTick((t) => t + 1);
+      });
+      return () => unsub();
+    }
+    return undefined;
+  }, [isEmployee, isMasterOwner, userSession?.role]);
 
-  const defaultTab: AdminTabKey = isEmployee
-    ? ((employeePermissions[0] as AdminTabKey) || 'products')
-    : 'promos';
+  const allowedPanelTabs: string[] = React.useMemo(() => {
+    void liveEmployeesTick;
+    return getEmployeePanelTabs(userSession);
+  }, [userSession, liveEmployeesTick]);
+
+  const isTabVisible = React.useCallback(
+    (tabKey: AdminTabKey) => {
+      if (tabKey === 'data_reset' || tabKey === 'security') return isMasterOwner;
+      if (isMasterOwner) return true;
+      return allowedPanelTabs.includes(tabKey);
+    },
+    [allowedPanelTabs, isMasterOwner]
+  );
+
+  const defaultTab: AdminTabKey = isMasterOwner
+    ? 'promos'
+    : ((allowedPanelTabs[0] as AdminTabKey) || 'products');
 
   const resolvedStartTab: AdminTabKey =
     requestedInitialTab &&
     ((requestedInitialTab !== 'data_reset' && requestedInitialTab !== 'security') || isMasterOwner) &&
-    (!isEmployee || employeePermissions.includes(requestedInitialTab))
+    (isMasterOwner || allowedPanelTabs.includes(requestedInitialTab))
       ? requestedInitialTab
       : defaultTab;
 
@@ -296,13 +308,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   }, [requestedInitialTab, isTabVisible]);
 
   useEffect(() => {
-    if (isEmployee && employeePermissions.length > 0 && !isTabVisible(activeTab)) {
-      const firstAllowed = employeePermissions[0] as AdminTabKey;
+    if (!isMasterOwner && allowedPanelTabs.length > 0 && !isTabVisible(activeTab)) {
+      const firstAllowed = allowedPanelTabs[0] as AdminTabKey;
       if (firstAllowed && firstAllowed !== activeTab) {
         setActiveTab(firstAllowed);
       }
     }
-  }, [isEmployee, employeePermissions, isTabVisible, activeTab]);
+  }, [isMasterOwner, allowedPanelTabs, isTabVisible, activeTab]);
 
   const currentHierarchy: CategoryHierarchyItem[] = (categories && categories.length > 0) ? categories : CATEGORY_HIERARCHY;
 

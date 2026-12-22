@@ -26,11 +26,15 @@ import {
 import {
   buildAutoFloorPettyCashMovement,
   buildAutoWithdrawalRecord,
+  buildRoundingSurplusAdjustmentMovement,
   calculateAutoWithdrawalForClosing,
   computeBranchPettyCashBalance,
+  computeBranchRoundingSurplus,
   DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
+  normalizeBranchCashFloorConfig,
   resolveBranchCashFloor,
 } from '../../utils/autoWithdrawalHelpers';
+import { RoundingSurplusEditModal } from '../shared/RoundingSurplusEditModal';
 import {
   DEFAULT_CLOSING_SUMMARY_RECEIVABLES_LINE,
   DEFAULT_CLOSING_SUMMARY_TEMPLATE,
@@ -199,6 +203,18 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
     mode: 'edit' | 'confirm';
   } | null>(null);
   const [confirmDeleteRetId, setConfirmDeleteRetId] = useState<string | null>(null);
+  const [editingSurplusBranch, setEditingSurplusBranch] = useState<{
+    branchKey: string;
+    displayName: string;
+    floorAmount: number;
+    currentBalance: number;
+    currentSurplus: number;
+  } | null>(null);
+
+  const effectiveCashFloorConfig = useMemo(
+    () => normalizeBranchCashFloorConfig(cashFloorConfig),
+    [cashFloorConfig]
+  );
 
   const canDeleteWithdrawals = useMemo(
     () => canUserDeleteWithdrawal(userSession, activeOperator, employees),
@@ -348,15 +364,23 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
         await saveSalesCuentaCorrienteBulk(parsed.newReceivables as SalesCuentaCorrienteRecord[]);
       }
 
-      // Cálculo y generación AUTOMÁTICA del retiro según fondo fijo configurado por local
-      const branchFloor = resolveBranchCashFloor(cashFloorConfig, localNorm);
+      // Cálculo y generación AUTOMÁTICA del retiro según fondo fijo y redondeo en miles por local
+      const branchFloor = resolveBranchCashFloor(effectiveCashFloorConfig, localNorm);
       const currentPcBalance = computeBranchPettyCashBalance(pettyCashMovements, localNorm);
+      const currentRoundingSurplus = computeBranchRoundingSurplus(
+        pettyCashMovements,
+        localNorm,
+        branchFloor
+      );
       const autoCalc = calculateAutoWithdrawalForClosing({
         branch: localNorm,
         closingEfectivo: parsed.totals.ef,
         currentPettyCashBalance: currentPcBalance,
         floorAmount: branchFloor,
-        autoWithdrawalEnabled: cashFloorConfig.autoWithdrawalEnabled,
+        autoWithdrawalEnabled: effectiveCashFloorConfig.autoWithdrawalEnabled,
+        roundWithdrawalsToThousands: effectiveCashFloorConfig.roundWithdrawalsToThousands,
+        roundingStep: effectiveCashFloorConfig.roundingStep,
+        currentRoundingSurplus,
       });
 
       let generatedAutoWithdrawal: SalesCashWithdrawalRecord | null = null;
@@ -369,6 +393,9 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           actorName,
           floorAmount: autoCalc.floorAmount,
           closingEfectivo: parsed.totals.ef,
+          rawCalculatedAmount: autoCalc.rawWithdrawalAmount,
+          roundingRemainderToCaja: autoCalc.roundingRemainder,
+          roundingStepApplied: autoCalc.roundedToStep ? autoCalc.roundingStep : undefined,
         });
         const autoRes = await saveSalesCashWithdrawal(autoRec);
         if (autoRes.success) {
@@ -384,6 +411,8 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           delta: autoCalc.pettyCashDelta,
           actorName,
           floorAmount: autoCalc.floorAmount,
+          roundingRemainder: autoCalc.roundingRemainder,
+          roundingStep: autoCalc.roundedToStep ? autoCalc.roundingStep : undefined,
         });
         if (floorPcMovement) {
           await savePettyCashMovement(floorPcMovement);
@@ -466,15 +495,31 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
       }
 
       if (generatedAutoWithdrawal) {
-        msg += `\n\n💸 Retiro automático generado: ${formatARS(generatedAutoWithdrawal.amount)} (Fondo fijo en caja: ${formatARS(autoCalc.floorAmount)} · Queda pendiente para tildar entrega a Admin/Encargado).`;
-      } else if (autoCalc.enabled && parsed.totals.ef > 0 && autoCalc.floorAmount > 0) {
-        msg += `\n\n🏦 Caja Chica: ${autoCalc.explanation}`;
+        const roundingLine =
+          autoCalc.roundedToStep && autoCalc.roundingRemainder > 0
+            ? `\n• Dejar en caja del local (sobrante de cambio): ${formatARS(autoCalc.roundingRemainder)} (no se toca, se suma al próximo cierre).`
+            : autoCalc.roundedToStep && autoCalc.pettyCashDelta < 0
+            ? `\n• Se aplicaron ${formatARS(Math.abs(autoCalc.pettyCashDelta))} de sobrante acumulado previo en caja.`
+            : '';
+        msg +=
+          `\n\n💸 INSTRUCCIÓN DE EFECTIVO (${displayLocal(localNorm)}):\n` +
+          `• Separar en sobre: ${formatARS(generatedAutoWithdrawal.amount)}${autoCalc.roundedToStep ? ` (redondo en ${formatARS(autoCalc.roundingStep)})` : ''}` +
+          roundingLine +
+          `\n• Saldo en caja del local: ${formatARS(autoCalc.projectedPettyCashBalance)} (Fondo fijo: ${formatARS(autoCalc.floorAmount)} · Queda pendiente para tildar entrega).`;
+      } else if (autoCalc.enabled && parsed.totals.ef > 0) {
+        msg += `\n\n🏦 INSTRUCCIÓN DE EFECTIVO (${displayLocal(localNorm)}): No separar retiro hoy ($0). ${autoCalc.explanation}`;
       }
 
       setSummaryModal(msg);
       if (generatedAutoWithdrawal) {
         showRetToast(
-          `Retiro automático de ${formatARS(generatedAutoWithdrawal.amount)} generado en pendientes (${displayLocal(localNorm)}). Tildalo abajo cuando se lo entreguen al Admin o Encargado.`
+          autoCalc.roundingRemainder > 0
+            ? `Separar ${formatARS(generatedAutoWithdrawal.amount)} (redondo) · ${formatARS(autoCalc.roundingRemainder)} quedan en la caja de ${displayLocal(localNorm)}.`
+            : `Retiro automático de ${formatARS(generatedAutoWithdrawal.amount)} generado en pendientes (${displayLocal(localNorm)}). Tildalo abajo cuando se lo entreguen al Admin o Encargado.`
+        );
+      } else if (autoCalc.enabled && parsed.totals.ef > 0 && autoCalc.pettyCashDelta > 0) {
+        showRetToast(
+          `Sin retiro a separar hoy en ${displayLocal(localNorm)}: ${formatARS(autoCalc.pettyCashDelta)} quedaron acumulados en la caja del local.`
         );
       }
       setRawPaste('');
@@ -583,16 +628,24 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
   const previewAutoWithdrawal = useMemo(() => {
     if (!previewResult) return null;
     const targetLocal = normalizeSalesLocal(selectedLocal || defaultLocal);
-    const floorAmount = resolveBranchCashFloor(cashFloorConfig, targetLocal);
+    const floorAmount = resolveBranchCashFloor(effectiveCashFloorConfig, targetLocal);
     const currentBalance = computeBranchPettyCashBalance(pettyCashMovements, targetLocal);
+    const currentRoundingSurplus = computeBranchRoundingSurplus(
+      pettyCashMovements,
+      targetLocal,
+      floorAmount
+    );
     return calculateAutoWithdrawalForClosing({
       branch: targetLocal,
       closingEfectivo: previewResult.totals.ef,
       currentPettyCashBalance: currentBalance,
       floorAmount,
-      autoWithdrawalEnabled: cashFloorConfig.autoWithdrawalEnabled,
+      autoWithdrawalEnabled: effectiveCashFloorConfig.autoWithdrawalEnabled,
+      roundWithdrawalsToThousands: effectiveCashFloorConfig.roundWithdrawalsToThousands,
+      roundingStep: effectiveCashFloorConfig.roundingStep,
+      currentRoundingSurplus,
     });
-  }, [previewResult, selectedLocal, defaultLocal, cashFloorConfig, pettyCashMovements]);
+  }, [previewResult, selectedLocal, defaultLocal, effectiveCashFloorConfig, pettyCashMovements]);
 
   const approverOptions = useMemo(
     () => getWithdrawalApprovers(employees, registeredUsers),
@@ -1141,26 +1194,67 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           </div>
 
           {previewAutoWithdrawal && (
-            <div className="text-[11px] bg-emerald-50/70 border border-emerald-200 rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <span className="font-bold text-[#18231C] block">
-                  💸 Retiro automático estimado al enviar ({displayLocal(previewAutoWithdrawal.branchNormalized)}):{' '}
-                  <strong className="font-mono text-emerald-900 text-xs">
-                    {formatARS(previewAutoWithdrawal.autoWithdrawalAmount)}
-                  </strong>
+            <div className="bg-emerald-50/75 border-2 border-emerald-300 rounded-xs p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-950">
+                  Instrucción de Efectivo al Enviar ({displayLocal(previewAutoWithdrawal.branchNormalized)})
                 </span>
-                <span className="text-[10px] text-[#4A453F] block">
-                  Fondo fijo en caja: <strong>{formatARS(previewAutoWithdrawal.floorAmount)}</strong> · Caja chica actual:{' '}
-                  <strong>{formatARS(previewAutoWithdrawal.currentPettyCashBalance)}</strong> · Efectivo del cierre:{' '}
-                  <strong>{formatARS(previewAutoWithdrawal.closingEfectivo)}</strong> · Saldo proyectado en caja:{' '}
-                  <strong>{formatARS(previewAutoWithdrawal.projectedPettyCashBalance)}</strong>
+                <span className="text-[10px] text-emerald-900 font-black uppercase">
+                  {previewAutoWithdrawal.shouldCreateWithdrawal
+                    ? previewAutoWithdrawal.roundedToStep
+                      ? `Redondo en ${formatARS(previewAutoWithdrawal.roundingStep)}`
+                      : 'Se generará en pendientes de entrega'
+                    : 'Sin retiro a separar hoy'}
                 </span>
               </div>
-              <span className="text-[10px] text-emerald-900 font-black uppercase">
-                {previewAutoWithdrawal.shouldCreateWithdrawal
-                  ? 'Se generará en pendientes de entrega'
-                  : 'Sin excedente a retirar'}
-              </span>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="bg-white border border-emerald-200 rounded-xs px-3 py-2">
+                  <span className="text-[10px] font-black uppercase tracking-wide text-[#6F6860] block">
+                    1) Separar en sobre (retiro)
+                  </span>
+                  <span className="text-lg font-black font-mono text-emerald-900 tabular-nums block leading-tight mt-0.5">
+                    {formatARS(previewAutoWithdrawal.autoWithdrawalAmount)}
+                  </span>
+                  {previewAutoWithdrawal.roundedToStep &&
+                    previewAutoWithdrawal.rawWithdrawalAmount !== previewAutoWithdrawal.autoWithdrawalAmount && (
+                      <span className="text-[10px] text-[#6F6860] block mt-0.5">
+                        Cálculo sin redondeo: <strong className="font-mono">{formatARS(previewAutoWithdrawal.rawWithdrawalAmount)}</strong>
+                      </span>
+                    )}
+                </div>
+
+                <div className="bg-white border border-amber-200 rounded-xs px-3 py-2">
+                  <span className="text-[10px] font-black uppercase tracking-wide text-[#6F6860] block">
+                    2) Queda en caja del local (no se toca)
+                  </span>
+                  <span className="text-lg font-black font-mono text-[#B9522F] tabular-nums block leading-tight mt-0.5">
+                    {formatARS(previewAutoWithdrawal.roundingRemainder)}
+                  </span>
+                  <span className="text-[10px] text-[#6F6860] block mt-0.5">
+                    {previewAutoWithdrawal.pettyCashDelta > 0
+                      ? `Suma +${formatARS(previewAutoWithdrawal.pettyCashDelta)} a la caja del local`
+                      : previewAutoWithdrawal.pettyCashDelta < 0
+                      ? `Usa ${formatARS(Math.abs(previewAutoWithdrawal.pettyCashDelta))} del sobrante previo en caja`
+                      : 'Sin variación en caja chica'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="text-[10px] text-[#4A453F] flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 border-t border-emerald-200/80">
+                <span>
+                  Fondo fijo: <strong className="font-mono">{formatARS(previewAutoWithdrawal.floorAmount)}</strong>
+                </span>
+                <span>
+                  Caja actual: <strong className="font-mono">{formatARS(previewAutoWithdrawal.currentPettyCashBalance)}</strong>
+                </span>
+                <span>
+                  Efectivo cierre: <strong className="font-mono">{formatARS(previewAutoWithdrawal.closingEfectivo)}</strong>
+                </span>
+                <span>
+                  Saldo proyectado caja: <strong className="font-mono text-[#18231C]">{formatARS(previewAutoWithdrawal.projectedPettyCashBalance)}</strong>
+                </span>
+              </div>
             </div>
           )}
 
@@ -1256,30 +1350,80 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
           </div>
         </div>
 
-        {/* Resumen de Fondo Fijo configurado por local (Panel de Control -> Caja Chica) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs px-3 py-2 text-[11px]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-black uppercase text-[10px] tracking-wider text-[#6F6860]">
-              Fondo fijo en caja por local:
+        {/* Caja Chica, Fondo Fijo y Sobrantes de Redondeo editables por local */}
+        <div className="bg-[#FAF8F5] border border-[#ECE5DC] rounded-xs p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-black uppercase text-[10px] tracking-wider text-[#18231C]">
+              Caja del Local · Fondo Fijo y Sobrantes por Redondeo
             </span>
+            <span className="text-[10px] font-bold text-[#6F6860]">
+              {effectiveCashFloorConfig.autoWithdrawalEnabled
+                ? effectiveCashFloorConfig.roundWithdrawalsToThousands
+                  ? `Retiro redondo en ${formatARS(effectiveCashFloorConfig.roundingStep || 1000)} · Vuelto automático a caja`
+                  : 'Retiro automático exacto (sin redondeo)'
+                : 'Retiro automático pausado en Panel de Control'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
             {localOptions.map((loc) => {
-              const floor = resolveBranchCashFloor(cashFloorConfig, loc);
+              const floor = resolveBranchCashFloor(effectiveCashFloorConfig, loc);
+              const balance = computeBranchPettyCashBalance(pettyCashMovements, loc);
+              const surplus = computeBranchRoundingSurplus(pettyCashMovements, loc, floor);
+              const branchLabel = displayLocal(loc);
               return (
-                <span
+                <div
                   key={loc}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-[#DCD4C9] rounded-xs text-[#18231C] font-semibold tabular-nums"
+                  className="bg-white border border-[#DCD4C9] rounded-xs px-3 py-2 flex items-center justify-between gap-2"
                 >
-                  <span>{displayLocal(loc)}:</span>
-                  <strong className="font-mono">{formatARS(floor)}</strong>
-                </span>
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-black text-[#18231C] block truncate">
+                      {branchLabel}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-[#6F6860] mt-0.5">
+                      <span>
+                        Fondo: <strong className="font-mono text-[#18231C]">{formatARS(floor)}</strong>
+                      </span>
+                      <span>
+                        Sobrante:{' '}
+                        <strong
+                          className={`font-mono ${
+                            surplus > 0
+                              ? 'text-emerald-800'
+                              : surplus < 0
+                              ? 'text-rose-700'
+                              : 'text-[#18231C]'
+                          }`}
+                        >
+                          {formatARS(surplus)}
+                        </strong>
+                      </span>
+                      <span>
+                        Caja: <strong className="font-mono text-[#18231C]">{formatARS(balance)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingSurplusBranch({
+                        branchKey: loc,
+                        displayName: branchLabel,
+                        floorAmount: floor,
+                        currentBalance: balance,
+                        currentSurplus: surplus,
+                      })
+                    }
+                    className="shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[10px] font-bold text-[#18231C] bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] rounded-xs cursor-pointer"
+                    title={`Editar sobrante de caja en ${branchLabel}`}
+                  >
+                    <Pencil className="w-3 h-3 text-[#B9522F]" />
+                    <span>Editar sobrante</span>
+                  </button>
+                </div>
               );
             })}
           </div>
-          <span className="text-[10px] font-bold text-[#6F6860]">
-            {cashFloorConfig.autoWithdrawalEnabled
-              ? 'Cálculo automático activo al enviar cierre'
-              : 'Retiro automático pausado en Panel de Control'}
-          </span>
         </div>
 
         {/* Filtros de estado estilo Pedidos a Proveedor */}
@@ -1587,6 +1731,11 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
                         <div>{formatARS(w.amount)}</div>
+                        {typeof w.roundingRemainderToCaja === 'number' && w.roundingRemainderToCaja > 0 && (
+                          <div className="text-[10px] font-semibold text-[#B9522F]">
+                            +{formatARS(w.roundingRemainderToCaja)} a caja
+                          </div>
+                        )}
                         <WithdrawalEditedBadge withdrawal={w} />
                       </td>
                       <td className="py-2 px-3">
@@ -2135,6 +2284,44 @@ export const SalesCargaPublicoTab: React.FC<SalesCargaPublicoTabProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Modal Editar Sobrante de Redondeo por Local */}
+      {editingSurplusBranch && (
+        <RoundingSurplusEditModal
+          isOpen={true}
+          branchDisplayName={editingSurplusBranch.displayName}
+          floorAmount={editingSurplusBranch.floorAmount}
+          currentPettyCashBalance={editingSurplusBranch.currentBalance}
+          currentSurplus={editingSurplusBranch.currentSurplus}
+          onClose={() => setEditingSurplusBranch(null)}
+          onSave={async (targetSurplus, reason) => {
+            const auth = await ensureBranchOperatorSession(
+              userSession,
+              employees,
+              'Validá tu contraseña de colaborador para ajustar el sobrante de redondeo en caja.'
+            );
+            if (!auth.ok) return { success: false, error: 'Validación cancelada.' };
+            const actorName =
+              auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
+            const mov = buildRoundingSurplusAdjustmentMovement({
+              branchDisplayName: editingSurplusBranch.displayName,
+              dateIso: getTodayIsoLocal(),
+              currentSurplus: editingSurplusBranch.currentSurplus,
+              targetSurplus,
+              reason,
+              actorName,
+              floorAmount: editingSurplusBranch.floorAmount,
+            });
+            if (!mov) return { success: false, error: 'No hubo diferencia para registrar.' };
+            const res = await savePettyCashMovement(mov);
+            if (res.success) {
+              showRetToast(
+                `Sobrante en caja de ${editingSurplusBranch.displayName} actualizado a ${formatARS(targetSurplus)} (ajuste guardado en Caja Chica).`
+              );
+            }
+            return res;
+          }}
+        />
       )}
     </div>
   );

@@ -1,7 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { SalesCashWithdrawalRecord, SalesGeneralRow, UserSession } from '../../types';
+import {
+  BranchCashFloorConfig,
+  PettyCashMovement,
+  SalesCashWithdrawalRecord,
+  SalesGeneralRow,
+  UserSession,
+} from '../../types';
 import { saveSalesCashWithdrawalsBulk } from '../../services/firebase';
+import {
+  ROUNDING_ADJUSTMENT_CATEGORY,
+  ROUNDING_SURPLUS_CATEGORY,
+} from '../../utils/autoWithdrawalHelpers';
 import {
   formatARS,
   formatSalesLocalDisplay,
@@ -49,6 +59,8 @@ interface SalesControlCierresTabProps {
   branchNames: string[];
   branchDisplayNames?: string[];
   cashWithdrawals?: SalesCashWithdrawalRecord[];
+  cashFloorConfig?: BranchCashFloorConfig;
+  pettyCashMovements?: PettyCashMovement[];
   userSession?: UserSession;
 }
 
@@ -57,6 +69,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
   branchNames,
   branchDisplayNames = [],
   cashWithdrawals = [],
+  pettyCashMovements = [],
   userSession,
 }) => {
   const displayLocal = (raw?: string) => formatSalesLocalDisplay(raw, branchDisplayNames);
@@ -135,6 +148,7 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
         Motivo: w.concept,
         'Monto Original': typeof w.originalAmount === 'number' ? w.originalAmount : Number(w.amount) || 0,
         Monto: Number(w.amount) || 0,
+        'Redondeo a Caja': typeof w.roundingRemainderToCaja === 'number' ? w.roundingRemainderToCaja : 0,
         Corregido: edited ? `Sí (${w.editHistory?.length || 1})` : 'No',
         'Última Corrección': lastEdit
           ? `${lastEdit.editedBy} (${lastEdit.editedByRole}) · ${lastEdit.editedFecha} ${lastEdit.editedHora} · ${lastEdit.reason}`
@@ -214,6 +228,43 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
       (a, b) => b.dateIso.localeCompare(a.dateIso) || a.local.localeCompare(b.local)
     );
   }, [filteredRows]);
+
+  // Sumatoria exacta del período: Efectivo Cierres === Retiros Redondos + Variación Automática en Caja (Redondeo / Reposición)
+  const cashReconciliation = useMemo(() => {
+    const totalEfectivoCierres = dailySummaryRows.reduce((acc, r) => acc + (Number(r.ef) || 0), 0);
+    const totalRetiros = totalWithdrawalsFiltered;
+
+    let autoCajaNet = 0;
+    let manualSurplusAdjustmentsNet = 0;
+
+    pettyCashMovements.forEach((m) => {
+      if (!m) return;
+      if (selectedMonth && !(m.date || '').startsWith(selectedMonth)) return;
+      if (branchFilter !== 'TODOS' && normalizeSalesLocal(m.branch) !== branchFilter) return;
+      const signed =
+        m.movementType === 'ingreso' ? Number(m.amount) || 0 : -(Number(m.amount) || 0);
+      const isAutoClosingMove =
+        String(m.id || '').startsWith('pc-auto-floor-') ||
+        String(m.category || '').trim().toLowerCase() === ROUNDING_SURPLUS_CATEGORY.toLowerCase();
+      const isManualAdj =
+        String(m.category || '').trim().toLowerCase() ===
+        ROUNDING_ADJUSTMENT_CATEGORY.toLowerCase();
+      if (isAutoClosingMove) autoCajaNet += signed;
+      else if (isManualAdj) manualSurplusAdjustmentsNet += signed;
+    });
+
+    const accountedTotal = Math.round((totalRetiros + autoCajaNet) * 100) / 100;
+    const difference = Math.round((totalEfectivoCierres - accountedTotal) * 100) / 100;
+
+    return {
+      totalEfectivoCierres: Math.round(totalEfectivoCierres * 100) / 100,
+      totalRetiros: Math.round(totalRetiros * 100) / 100,
+      autoCajaNet: Math.round(autoCajaNet * 100) / 100,
+      manualSurplusAdjustmentsNet: Math.round(manualSurplusAdjustmentsNet * 100) / 100,
+      difference,
+      isExact: Math.abs(difference) < 1,
+    };
+  }, [dailySummaryRows, totalWithdrawalsFiltered, pettyCashMovements, selectedMonth, branchFilter]);
 
   const dailySummaryColumns = useMemo<ExcelColumnDef<(typeof dailySummaryRows)[number]>[]>(
     () => [
@@ -367,6 +418,61 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
         </div>
       </div>
 
+      {/* Sumatoria de Efectivo, Retiros Redondos y Sobrantes en Caja */}
+      <div className="bg-white p-3.5 rounded-xs border border-[#DCD4C9] shadow-2xs grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div>
+          <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+            Efectivo Cierres
+          </span>
+          <span className="text-sm font-black font-mono text-[#18231C] tabular-nums">
+            {formatARS(cashReconciliation.totalEfectivoCierres)}
+          </span>
+        </div>
+        <div>
+          <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+            Retiros Separados
+          </span>
+          <span className="text-sm font-black font-mono text-emerald-900 tabular-nums">
+            {formatARS(cashReconciliation.totalRetiros)}
+          </span>
+        </div>
+        <div>
+          <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+            Redondeo / Caja Auto
+          </span>
+          <span className="text-sm font-black font-mono text-[#B9522F] tabular-nums">
+            {cashReconciliation.autoCajaNet >= 0 ? '+' : ''}
+            {formatARS(cashReconciliation.autoCajaNet)}
+          </span>
+        </div>
+        <div>
+          <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+            Ajustes Manuales Sobrante
+          </span>
+          <span className="text-sm font-black font-mono text-[#4A453F] tabular-nums">
+            {cashReconciliation.manualSurplusAdjustmentsNet >= 0 ? '+' : ''}
+            {formatARS(cashReconciliation.manualSurplusAdjustmentsNet)}
+          </span>
+        </div>
+        <div className="col-span-2 lg:col-span-1 flex items-center justify-between lg:justify-end gap-2 border-t lg:border-t-0 lg:border-l border-[#ECE5DC] pt-2 lg:pt-0 lg:pl-3">
+          <div>
+            <span className="text-[10px] font-black uppercase tracking-wider text-[#6F6860] block">
+              Cuadre Sumatoria
+            </span>
+            <span
+              className={`text-sm font-black font-mono tabular-nums ${
+                cashReconciliation.isExact ? 'text-emerald-800' : 'text-amber-800'
+              }`}
+            >
+              {cashReconciliation.isExact ? 'Exacto ($0)' : formatARS(cashReconciliation.difference)}
+            </span>
+          </div>
+          {cashReconciliation.isExact && (
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+          )}
+        </div>
+      </div>
+
       {/* Grilla lado a lado igual a Foto 4 */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
         {/* Tabla Izquierda: Detalle por Fecha + Local */}
@@ -414,9 +520,20 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                       </td>
                       <td className="py-1.5 px-2.5 whitespace-nowrap">
                         {retTotal > 0 ? (
-                          <span className="text-[10px] font-semibold text-[#18231C]">
+                          <div className="text-[10px] font-semibold text-[#18231C]">
                             <strong className="font-mono">{formatARS(retTotal)}</strong> · {whoList || 'Registrado'}
-                          </span>
+                            {(() => {
+                              const remSum = (dayW?.items || []).reduce(
+                                (s, w) => s + (Number(w.roundingRemainderToCaja) || 0),
+                                0
+                              );
+                              return remSum > 0 ? (
+                                <span className="ml-1.5 font-mono text-[#B9522F]">
+                                  (+{formatARS(remSum)} caja)
+                                </span>
+                              ) : null;
+                            })()}
+                          </div>
                         ) : (
                           <span className="text-[10px] text-[#8C827A]">-</span>
                         )}
@@ -557,6 +674,11 @@ export const SalesControlCierresTab: React.FC<SalesControlCierresTabProps> = ({
                       <td className="py-1.5 px-3 text-[#4A453F]">{w.concept}</td>
                       <td className="py-1.5 px-3 text-right font-mono font-black text-[#18231C] tabular-nums whitespace-nowrap">
                         <div>{formatARS(w.amount)}</div>
+                        {typeof w.roundingRemainderToCaja === 'number' && w.roundingRemainderToCaja > 0 && (
+                          <div className="text-[10px] font-semibold text-[#B9522F]">
+                            +{formatARS(w.roundingRemainderToCaja)} a caja
+                          </div>
+                        )}
                         <WithdrawalEditedBadge withdrawal={w} />
                       </td>
                       <td className="py-1.5 px-3">

@@ -767,6 +767,8 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 branchNames={configuredBranchNames}
                 branchDisplayNames={configuredBranchDisplayNames}
                 cashWithdrawals={cashWithdrawals}
+                cashFloorConfig={cashFloorConfig}
+                pettyCashMovements={pettyCashMovements}
                 userSession={userSession}
               />
             )}

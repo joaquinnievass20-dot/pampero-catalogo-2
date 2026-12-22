@@ -5859,9 +5859,14 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               sellerRole: data.sellerRole,
               isBranchAccount: role !== 'admin' && Boolean(data.isBranchAccount),
               crmScope: data.crmScope || (data.sellerRole === 'encargado' ? 'all' : undefined),
-              canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
+              canControlTasks:
+                role === 'admin' && data.customPermissionsConfigured
+                  ? Boolean(data.canControlTasks)
+                  : Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
               crmTabs: Array.isArray(data.crmTabs) ? data.crmTabs : undefined,
+              crmTasksConfigured: Boolean(data.crmTasksConfigured),
+              crmCalendarConfigured: Boolean(data.crmCalendarConfigured),
               costsTabs: Array.isArray(data.costsTabs) ? data.costsTabs : undefined,
               costsTabsConfigured: Boolean(data.costsTabsConfigured),
               financeTabs: Array.isArray(data.financeTabs) ? data.financeTabs : undefined,
@@ -5873,9 +5878,14 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               dashboardSections: Array.isArray(data.dashboardSections) ? data.dashboardSections : undefined,
               dashboardsConfigured: Boolean(data.dashboardsConfigured),
               contactsConfigured: Boolean(data.contactsConfigured),
+              accountingConfigured: Boolean(data.accountingConfigured),
               panelTabsConfigured: Boolean(data.panelTabsConfigured),
               rrhhConfigured: Boolean(data.rrhhConfigured),
-              canManageRRHH: Boolean(data.canManageRRHH || role === 'admin'),
+              customPermissionsConfigured: Boolean(data.customPermissionsConfigured),
+              canManageRRHH:
+                role === 'admin' && data.customPermissionsConfigured
+                  ? Boolean(data.canManageRRHH)
+                  : Boolean(data.canManageRRHH || role === 'admin'),
               clientData: {
                 fullName: data.name || data.fullName || data.repName || cleanEmail.split('@')[0],
                 companyName: data.companyName || (data.type === 'empresa' ? data.name : undefined),
@@ -5931,9 +5941,14 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               sellerRole: data.sellerRole,
               isBranchAccount: role !== 'admin' && Boolean(data.isBranchAccount),
               crmScope: data.crmScope || (data.sellerRole === 'encargado' ? 'all' : undefined),
-              canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
+              canControlTasks:
+                role === 'admin' && data.customPermissionsConfigured
+                  ? Boolean(data.canControlTasks)
+                  : Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
               crmTabs: Array.isArray(data.crmTabs) ? data.crmTabs : undefined,
+              crmTasksConfigured: Boolean(data.crmTasksConfigured),
+              crmCalendarConfigured: Boolean(data.crmCalendarConfigured),
               costsTabs: Array.isArray(data.costsTabs) ? data.costsTabs : undefined,
               costsTabsConfigured: Boolean(data.costsTabsConfigured),
               financeTabs: Array.isArray(data.financeTabs) ? data.financeTabs : undefined,
@@ -5945,9 +5960,14 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               dashboardSections: Array.isArray(data.dashboardSections) ? data.dashboardSections : undefined,
               dashboardsConfigured: Boolean(data.dashboardsConfigured),
               contactsConfigured: Boolean(data.contactsConfigured),
+              accountingConfigured: Boolean(data.accountingConfigured),
               panelTabsConfigured: Boolean(data.panelTabsConfigured),
               rrhhConfigured: Boolean(data.rrhhConfigured),
-              canManageRRHH: Boolean(data.canManageRRHH || role === 'admin'),
+              customPermissionsConfigured: Boolean(data.customPermissionsConfigured),
+              canManageRRHH:
+                role === 'admin' && data.customPermissionsConfigured
+                  ? Boolean(data.canManageRRHH)
+                  : Boolean(data.canManageRRHH || role === 'admin'),
               clientData: {
                 fullName: data.name || data.fullName || data.repName || cleanEmail.split('@')[0],
                 companyName: data.companyName || (data.type === 'empresa' ? data.name : undefined),
@@ -5993,9 +6013,14 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
           sellerRole: match.sellerRole,
           isBranchAccount: role !== 'admin' && Boolean(match.isBranchAccount),
           crmScope: match.crmScope || (match.sellerRole === 'encargado' ? 'all' : undefined),
-          canControlTasks: Boolean(match.canControlTasks || role === 'admin' || match.sellerRole === 'local' || match.sellerRole === 'encargado'),
+          canControlTasks:
+            role === 'admin' && match.customPermissionsConfigured
+              ? Boolean(match.canControlTasks)
+              : Boolean(match.canControlTasks || role === 'admin' || match.sellerRole === 'local' || match.sellerRole === 'encargado'),
           allowedTabs: Array.isArray(match.allowedTabs) ? match.allowedTabs : undefined,
           crmTabs: Array.isArray(match.crmTabs) ? match.crmTabs : undefined,
+          crmTasksConfigured: Boolean(match.crmTasksConfigured),
+          crmCalendarConfigured: Boolean(match.crmCalendarConfigured),
           costsTabs: Array.isArray(match.costsTabs) ? match.costsTabs : undefined,
           costsTabsConfigured: Boolean(match.costsTabsConfigured),
           financeTabs: Array.isArray(match.financeTabs) ? match.financeTabs : undefined,
@@ -6007,9 +6032,14 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
           dashboardSections: Array.isArray(match.dashboardSections) ? match.dashboardSections : undefined,
           dashboardsConfigured: Boolean(match.dashboardsConfigured),
           contactsConfigured: Boolean(match.contactsConfigured),
+          accountingConfigured: Boolean(match.accountingConfigured),
           panelTabsConfigured: Boolean(match.panelTabsConfigured),
           rrhhConfigured: Boolean(match.rrhhConfigured),
-          canManageRRHH: Boolean(match.canManageRRHH || role === 'admin'),
+          customPermissionsConfigured: Boolean(match.customPermissionsConfigured),
+          canManageRRHH:
+            role === 'admin' && match.customPermissionsConfigured
+              ? Boolean(match.canManageRRHH)
+              : Boolean(match.canManageRRHH || role === 'admin'),
           clientData: {
             fullName: match.name || match.fullName || match.repName || cleanEmail.split('@')[0],
             companyName: match.companyName || (match.type === 'empresa' ? match.name : undefined),

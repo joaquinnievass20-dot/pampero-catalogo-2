@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Banknote, CheckCircle2, AlertCircle, Save, Building2 } from 'lucide-react';
+import { Banknote, CheckCircle2, AlertCircle, Save, Building2, Coins } from 'lucide-react';
 import { BranchCashFloorConfig, BranchLocation } from '../../types';
 import {
   saveBranchCashFloorConfig,
@@ -7,8 +7,11 @@ import {
   subscribeToFirestoreBranches,
 } from '../../services/firebase';
 import {
+  ALLOWED_ROUNDING_STEPS,
   DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
+  DEFAULT_WITHDRAWAL_ROUNDING_STEP,
   normalizeBranchCashFloorConfig,
+  sanitizeRoundingStep,
 } from '../../utils/autoWithdrawalHelpers';
 import { formatARS, formatSalesLocalDisplay, normalizeSalesLocal } from '../../utils/salesHelpers';
 import { getConfiguredBranchNames } from '../../utils/rrhhBranches';
@@ -30,6 +33,8 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
   const [config, setConfig] = useState<BranchCashFloorConfig>(DEFAULT_BRANCH_CASH_FLOOR_CONFIG);
   const [draftFloors, setDraftFloors] = useState<Record<string, string>>({});
   const [autoEnabled, setAutoEnabled] = useState<boolean>(true);
+  const [roundToThousands, setRoundToThousands] = useState<boolean>(true);
+  const [roundingStep, setRoundingStep] = useState<number>(DEFAULT_WITHDRAWAL_ROUNDING_STEP);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -42,6 +47,8 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
         const norm = normalizeBranchCashFloorConfig(remote);
         setConfig(norm);
         setAutoEnabled(norm.autoWithdrawalEnabled);
+        setRoundToThousands(norm.roundWithdrawalsToThousands !== false);
+        setRoundingStep(sanitizeRoundingStep(norm.roundingStep));
       }
     });
     return () => {
@@ -82,6 +89,16 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
     setDraftFloors(nextDraft);
   }, [branchList, config.floorsByBranch]);
 
+  const sampleRaw = 50680;
+  const sampleRounded = roundToThousands
+    ? Math.floor(sampleRaw / roundingStep) * roundingStep
+    : sampleRaw;
+  const sampleRemainder = sampleRaw - sampleRemainderSafe(sampleRounded, sampleRaw);
+
+  function sampleRemainderSafe(rounded: number, raw: number): number {
+    return Math.min(raw, Math.max(0, rounded));
+  }
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -100,8 +117,11 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
       parsedFloors[normKey] = Math.round(num * 100) / 100;
     }
 
+    const cleanStep = sanitizeRoundingStep(roundingStep);
     const nextCfg: BranchCashFloorConfig = {
       autoWithdrawalEnabled: autoEnabled,
+      roundWithdrawalsToThousands: roundToThousands,
+      roundingStep: cleanStep,
       floorsByBranch: parsedFloors,
       updatedAt: new Date().toISOString(),
       updatedBy: updatedBy || 'Administrador',
@@ -120,10 +140,12 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
       setConfig(nextCfg);
       setFeedback({
         type: 'success',
-        message: 'Fondo fijo de caja chica guardado. Los retiros de cierre se calcularán automáticamente con estos montos.',
+        message: roundToThousands
+          ? `Configuración guardada. Los retiros saldrán redondos en múltiplos de ${formatARS(cleanStep)} y el vuelto quedará acumulado en la caja del local.`
+          : 'Fondo fijo de caja chica guardado con retiros por monto exacto.',
       });
       if (triggerSaveNotice) triggerSaveNotice();
-      setTimeout(() => setFeedback(null), 4000);
+      setTimeout(() => setFeedback(null), 4500);
     } finally {
       setIsSaving(false);
     }
@@ -138,10 +160,10 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
         <div>
           <h3 className="text-sm font-black uppercase tracking-wider text-[#18231C] flex items-center gap-2">
             <Banknote className="w-4 h-4 text-[#B9522F]" />
-            <span>Caja Chica · Efectivo Fijo por Local (Retiro Automático)</span>
+            <span>Caja Chica · Efectivo Fijo y Redondeo de Cierres</span>
           </h3>
           <p className="text-xs text-[#6F6860] mt-1">
-            Definí cuánta plata debe quedar siempre en la caja de cada sucursal. Al cargar el cierre diario, el sistema calcula solo cuánto excede este monto y genera el retiro automáticamente para que el local únicamente tilde a quién se lo entrega.
+            Definí cuánta plata debe quedar siempre en la caja de cada sucursal y si los retiros de cierre deben redondearse a miles para evitar billetes chicos ($100/$200/$500).
           </p>
         </div>
 
@@ -173,6 +195,69 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
         </div>
       )}
 
+      {/* Bloque de Redondeo en Miles */}
+      <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-2.5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <label className="inline-flex items-start gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={roundToThousands}
+              onChange={(e) => setRoundToThousands(e.target.checked)}
+              className="w-4 h-4 mt-0.5 accent-[#18231C] cursor-pointer"
+            />
+            <div>
+              <span className="text-xs font-black text-[#18231C] flex items-center gap-1.5">
+                <Coins className="w-3.5 h-3.5 text-[#B9522F]" />
+                <span>Redondear retiros de cierre a miles (vuelto automático a caja del local)</span>
+              </span>
+              <span className="text-[11px] text-[#6F6860] block mt-0.5">
+                El retiro a separar siempre sale redondo para usar billetes grandes. El resto chico queda en la caja de cada local y se suma automáticamente al cierre siguiente para que la sumatoria cierre al centavo.
+              </span>
+            </div>
+          </label>
+
+          {roundToThousands && (
+            <div className="flex items-center gap-2 shrink-0">
+              <label
+                htmlFor="cash-rounding-step-select"
+                className="text-[10px] font-black uppercase tracking-wide text-[#6F6860]"
+              >
+                Múltiplo:
+              </label>
+              <select
+                id="cash-rounding-step-select"
+                value={roundingStep}
+                onChange={(e) => setRoundingStep(sanitizeRoundingStep(e.target.value))}
+                className="px-2.5 py-1.5 text-xs font-black font-mono text-[#18231C] bg-white border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C] cursor-pointer"
+              >
+                {ALLOWED_ROUNDING_STEPS.map((step) => (
+                  <option key={step} value={step}>
+                    {formatARS(step)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="px-3 py-2 bg-white border border-[#ECE5DC] rounded-xs text-[11px] text-[#4A453F] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Ejemplo con cierre de <strong className="font-mono text-[#18231C]">{formatARS(sampleRaw)}</strong>:{' '}
+            {roundToThousands ? (
+              <>
+                Separar en sobre{' '}
+                <strong className="font-mono text-emerald-900">{formatARS(sampleRounded)}</strong> y{' '}
+                <strong className="font-mono text-[#B9522F]">{formatARS(sampleRemainder)}</strong> van a la caja del local (editable por arqueo).
+              </>
+            ) : (
+              <>
+                Separar exacto <strong className="font-mono text-[#18231C]">{formatARS(sampleRaw)}</strong> sin redondeo.
+              </>
+            )}
+          </span>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {branchList.map(({ normKey, displayName }) => {
           const currentSaved = config.floorsByBranch[normKey] ?? 0;
@@ -201,7 +286,7 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
                     id={`cash-floor-${normKey}`}
                     type="number"
                     min={0}
-                    step="100"
+                    step="1000"
                     value={draftFloors[normKey] ?? '0'}
                     onChange={(e) =>
                       setDraftFloors((prev) => ({
@@ -215,7 +300,7 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
                 </div>
 
                 <p className="text-[10px] text-[#6F6860] leading-snug">
-                  Efectivo fijo que siempre debe quedar en caja en {displayName}. Lo que sobre al cerrar se retira solo.
+                  Efectivo fijo base que siempre queda en {displayName}. El excedente se separa redondo y el vuelto queda sumado en caja.
                 </p>
               </div>
             </div>
@@ -225,7 +310,14 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <p className="text-[11px] text-[#6F6860]">
-          Fórmula automática al cerrar caja: <strong className="text-[#18231C]">(Saldo Caja Chica + Efectivo del cierre) − Fondo Fijo</strong>. Si el resultado es mayor a $0, se crea el retiro en estado <em>Pendiente en local</em>.
+          Fórmula al cerrar caja: <strong className="text-[#18231C]">(Saldo Caja + Efectivo cierre) − Fondo Fijo</strong>
+          {roundToThousands ? (
+            <>
+              {' '}→ redondeado hacia abajo en <strong className="text-[#18231C]">{formatARS(roundingStep)}</strong>.
+            </>
+          ) : (
+            '.'
+          )}
         </p>
 
         <button
@@ -234,7 +326,7 @@ export const BranchCashFloorConfigCard: React.FC<BranchCashFloorConfigCardProps>
           className="px-4 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
         >
           <Save className="w-3.5 h-3.5" />
-          <span>{isSaving ? 'Guardando...' : 'Guardar Fondo Fijo por Local'}</span>
+          <span>{isSaving ? 'Guardando...' : 'Guardar Configuración de Caja'}</span>
         </button>
       </div>
     </form>
