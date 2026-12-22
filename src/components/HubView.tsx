@@ -5,11 +5,14 @@ import {
   UserSession,
   ThemeConfig,
   InternalChatThread,
+  NotificationRoutingConfig,
+  PriceListItem,
   PriceQuoteRecord,
+  PricingModuleConfig,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
 } from '../types';
-import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History, Pencil, ArrowUp, ArrowDown, GripVertical, ChevronDown } from 'lucide-react';
+import { LayoutDashboard, Settings, ShoppingBag, LogOut, ShieldCheck, ShieldAlert, User, ArrowRight, Users, Wallet, Receipt, BookOpen, MessageSquare, Phone, UserCheck, Lock, Clock, TrendingUp, Calculator, BarChart3, ExternalLink, Banknote, History, Pencil, ArrowUp, ArrowDown, GripVertical, ChevronDown } from 'lucide-react';
 import { EditableZone, useVisualEditor } from './shared/VisualEditorContext';
 import { ContextualHelpTriggerButton } from './shared/ContextualHelpContext';
 import {
@@ -21,14 +24,20 @@ import {
   subscribeToCRMTasks,
   subscribeToFirestoreEmployees,
   subscribeToKanbanColumns,
+  subscribeToNotificationRoutingConfig,
   subscribeToReadNotifications,
   subscribeToSalesBatches,
   subscribeToSalesCashWithdrawals,
   subscribeToCustomSystemUpdates,
   isMasterAdminSession,
 } from '../services/firebase';
-import { subscribeToPriceQuotes } from '../services/pricingFirebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, hasContactsAccess, canApprovePriceQuotes, isEncargadoUser } from '../utils/permissions';
+import { shouldSessionReceiveNotification } from '../utils/notificationRouting';
+import {
+  subscribeToPriceListItems,
+  subscribeToPriceQuotes,
+  subscribeToPricingModuleConfig,
+} from '../services/pricingFirebase';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasFinanceAccess, hasAccountingAccess, hasSalesAccess, hasPricingAccess, hasDashboardsAccess, hasContactsAccess, canApprovePriceQuotes, isEncargadoUser } from '../utils/permissions';
 import { PamperoLogo } from './PamperoLogo';
 import { isColorDark } from '../context/ThemeContext';
 import {
@@ -72,12 +81,15 @@ interface HubViewProps {
   onOpenCRM: () => void;
   onOpenRRHH?: () => void;
   onOpenCosts?: () => void;
+  onOpenFinance?: () => void;
+  onOpenAccounting?: () => void;
   onOpenSales?: () => void;
   onOpenPricing?: () => void;
   onOpenPricingApprovals?: () => void;
   onOpenContacts?: () => void;
   onOpenDashboards?: () => void;
   onOpenAdmin: () => void;
+  onOpenAdminPrices?: () => void;
   onOpenCatalog: () => void;
   onLogout: () => void;
   onOpenProfile?: () => void;
@@ -117,12 +129,15 @@ export const HubView: React.FC<HubViewProps> = ({
   onOpenCRM,
   onOpenRRHH,
   onOpenCosts,
+  onOpenFinance,
+  onOpenAccounting,
   onOpenSales,
   onOpenPricing,
   onOpenPricingApprovals,
   onOpenContacts,
   onOpenDashboards,
   onOpenAdmin,
+  onOpenAdminPrices,
   onOpenCatalog,
   onLogout,
   onOpenProfile,
@@ -151,6 +166,9 @@ export const HubView: React.FC<HubViewProps> = ({
 
   const [livePermTick, setLivePermTick] = useState(0);
   const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
+  const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
+  const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig | null>(null);
+  const [notificationRouting, setNotificationRouting] = useState<NotificationRoutingConfig | null>(null);
   const [cashWithdrawals, setCashWithdrawals] = useState<SalesCashWithdrawalRecord[]>([]);
   const [salesBatches, setSalesBatches] = useState<SalesBatchRecord[]>([]);
   const [crmOrders, setCrmOrders] = useState<CRMOrder[]>([]);
@@ -201,7 +219,11 @@ export const HubView: React.FC<HubViewProps> = ({
 
   useEffect(() => {
     const unsubWithdrawals = subscribeToSalesCashWithdrawals(setCashWithdrawals);
-    return () => unsubWithdrawals();
+    const unsubRouting = subscribeToNotificationRoutingConfig(setNotificationRouting);
+    return () => {
+      unsubWithdrawals();
+      unsubRouting();
+    };
   }, []);
 
   useEffect(() => {
@@ -216,6 +238,8 @@ export const HubView: React.FC<HubViewProps> = ({
   const canSeeCRM = hasCRMAccess(userSession);
   const canSeeRRHH = hasRRHHAccess(userSession) && Boolean(onOpenRRHH);
   const canSeeCosts = hasCostsAccess(userSession) && Boolean(onOpenCosts);
+  const canSeeFinance = hasFinanceAccess(userSession) && Boolean(onOpenFinance);
+  const canSeeAccounting = hasAccountingAccess(userSession) && Boolean(onOpenAccounting);
   const canSeeSales = hasSalesAccess(userSession) && Boolean(onOpenSales);
   const canSeePricing = hasPricingAccess(userSession) && Boolean(onOpenPricing);
   const canSeeDashboards = hasDashboardsAccess(userSession) && Boolean(onOpenDashboards);
@@ -257,10 +281,31 @@ export const HubView: React.FC<HubViewProps> = ({
     [userSession, activeOperator, employees]
   );
 
-  const canSeeClosingSummaries = useMemo(
-    () => isAdminSession || isEncargadoUser(userSession, activeOperator || undefined, employees),
-    [isAdminSession, userSession, activeOperator, employees]
-  );
+  const canSeeClosingSummaries = useMemo(() => {
+    if (notificationRouting) {
+      return shouldSessionReceiveNotification(
+        'cash_closings',
+        userSession,
+        notificationRouting,
+        employees,
+        registeredUsers
+      );
+    }
+    return isAdminSession || isEncargadoUser(userSession, activeOperator || undefined, employees);
+  }, [notificationRouting, isAdminSession, userSession, activeOperator, employees, registeredUsers]);
+
+  const canSeeStalePriceAlerts = useMemo(() => {
+    if (notificationRouting) {
+      return shouldSessionReceiveNotification(
+        'stale_prices',
+        userSession,
+        notificationRouting,
+        employees,
+        registeredUsers
+      );
+    }
+    return isAdminSession;
+  }, [notificationRouting, isAdminSession, userSession, employees, registeredUsers]);
 
   useEffect(() => {
     if (!canSeeClosingSummaries) {
@@ -276,6 +321,20 @@ export const HubView: React.FC<HubViewProps> = ({
     const unsubQuotes = subscribeToPriceQuotes(setPriceQuotes);
     return () => unsubQuotes();
   }, [canSeePricing]);
+
+  useEffect(() => {
+    if (!canSeeStalePriceAlerts) {
+      setPriceListItems([]);
+      setPricingConfig(null);
+      return;
+    }
+    const unsubItems = subscribeToPriceListItems(setPriceListItems);
+    const unsubCfg = subscribeToPricingModuleConfig(setPricingConfig);
+    return () => {
+      unsubItems();
+      unsubCfg();
+    };
+  }, [canSeeStalePriceAlerts]);
 
   const pendingApprovalQuotes = useMemo(
     () => priceQuotes.filter((q) => q.status === 'pendiente_aprobacion'),
@@ -310,6 +369,9 @@ export const HubView: React.FC<HubViewProps> = ({
         crmTasks,
         companyColumns,
         salesBatches,
+        priceItems: priceListItems,
+        pricingConfig,
+        notificationRouting,
         canSeeClosingSummaries,
         canSeeCRM,
         canSeePricing,
@@ -330,6 +392,9 @@ export const HubView: React.FC<HubViewProps> = ({
       crmTasks,
       companyColumns,
       salesBatches,
+      priceListItems,
+      pricingConfig,
+      notificationRouting,
       canSeeClosingSummaries,
       canSeeCRM,
       canSeePricing,
@@ -363,6 +428,9 @@ export const HubView: React.FC<HubViewProps> = ({
     } else if (item.actionType === 'open_pricing_approvals') {
       if (onOpenPricingApprovals) onOpenPricingApprovals();
       else onOpenPricing?.();
+    } else if (item.actionType === 'open_admin_prices') {
+      if (onOpenAdminPrices) onOpenAdminPrices();
+      else onOpenAdmin();
     } else if (item.actionType === 'open_chat') {
       onOpenChat?.(item.chatThreadId);
     } else if (item.actionType === 'open_sales') {
@@ -418,17 +486,51 @@ export const HubView: React.FC<HubViewProps> = ({
     if (canSeeCosts && onOpenCosts) {
       cards.push({
         id: 'costs',
-        title: st?.hubCostsCardText || 'Costos & Finanzas',
-        description: st?.hubCostsCardDesc || 'Dashboard de situación y liquidez, cheques emitidos y recibidos, caja chica por local y control de costos.',
-        btnText: st?.hubCostsBtnText || 'Ir a Costos',
+        title: HUB_CARD_DEFAULTS_MAP.costs.defaultTitle,
+        description: HUB_CARD_DEFAULTS_MAP.costs.defaultDescription,
+        btnText: st?.hubCostsBtnText || HUB_CARD_DEFAULTS_MAP.costs.defaultBtnText,
         btnId: 'btn-hub-costs',
         onClick: onOpenCosts,
         hoverBorderClass: 'hover:border-[#18231C]',
         iconBoxClass: 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9]',
-        iconEl: <Wallet className="w-8 h-8" />,
+        iconEl: <Receipt className="w-8 h-8" />,
         defaultBtnBg: '#18231C',
         defaultBtnText: '#F5F2EC',
         defaultArrowColor: '#FDB813',
+      });
+    }
+
+    if (canSeeFinance && onOpenFinance) {
+      cards.push({
+        id: 'finance',
+        title: HUB_CARD_DEFAULTS_MAP.finance.defaultTitle,
+        description: HUB_CARD_DEFAULTS_MAP.finance.defaultDescription,
+        btnText: HUB_CARD_DEFAULTS_MAP.finance.defaultBtnText,
+        btnId: 'btn-hub-finance',
+        onClick: onOpenFinance,
+        hoverBorderClass: 'hover:border-[#0F4C5C]',
+        iconBoxClass: 'bg-sky-50 text-[#0F4C5C] border-sky-200',
+        iconEl: <Wallet className="w-8 h-8" />,
+        defaultBtnBg: HUB_CARD_DEFAULTS_MAP.finance.defaultBtnBg,
+        defaultBtnText: HUB_CARD_DEFAULTS_MAP.finance.defaultBtnTextColor,
+        defaultArrowColor: HUB_CARD_DEFAULTS_MAP.finance.defaultArrowColor,
+      });
+    }
+
+    if (canSeeAccounting && onOpenAccounting) {
+      cards.push({
+        id: 'accounting',
+        title: HUB_CARD_DEFAULTS_MAP.accounting.defaultTitle,
+        description: HUB_CARD_DEFAULTS_MAP.accounting.defaultDescription,
+        btnText: HUB_CARD_DEFAULTS_MAP.accounting.defaultBtnText,
+        btnId: 'btn-hub-accounting',
+        onClick: onOpenAccounting,
+        hoverBorderClass: 'hover:border-[#4C1D95]',
+        iconBoxClass: 'bg-violet-50 text-[#4C1D95] border-violet-200',
+        iconEl: <BookOpen className="w-8 h-8" />,
+        defaultBtnBg: HUB_CARD_DEFAULTS_MAP.accounting.defaultBtnBg,
+        defaultBtnText: HUB_CARD_DEFAULTS_MAP.accounting.defaultBtnTextColor,
+        defaultArrowColor: HUB_CARD_DEFAULTS_MAP.accounting.defaultArrowColor,
       });
     }
 
@@ -613,6 +715,8 @@ export const HubView: React.FC<HubViewProps> = ({
     canSeeCRM,
     canSeeRRHH,
     canSeeCosts,
+    canSeeFinance,
+    canSeeAccounting,
     canSeeSales,
     canSeePricing,
     canSeeDashboards,
@@ -621,6 +725,8 @@ export const HubView: React.FC<HubViewProps> = ({
     onOpenCRM,
     onOpenRRHH,
     onOpenCosts,
+    onOpenFinance,
+    onOpenAccounting,
     onOpenSales,
     onOpenPricing,
     onOpenDashboards,

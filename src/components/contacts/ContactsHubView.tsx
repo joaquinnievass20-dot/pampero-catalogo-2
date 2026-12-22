@@ -703,7 +703,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <Wallet className="w-4 h-4 shrink-0 text-emerald-400" />
-                  <span className="truncate">Costos & Finanzas</span>
+                  <span className="truncate">Costos</span>
                 </button>
               )}
             </div>
@@ -808,7 +808,7 @@ export const ContactsHubView: React.FC<ContactsHubViewProps> = ({
               canOpenCostsModule && onOpenCosts
                 ? [
                     {
-                      label: 'Costos & Finanzas',
+                      label: 'Costos',
                       onClick: onOpenCosts,
                       icon: <Wallet className="w-3.5 h-3.5 text-emerald-700" />,
                     },

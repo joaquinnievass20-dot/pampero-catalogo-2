@@ -336,3 +336,60 @@ test('Hub notifications strictly hide Admin and Encargado tasks from unauthorize
   assert.ok(!sellerNotifs.items.some((i) => i.id.includes('task-encargado-private')));
 });
 
+test('Hub stale-price notifications appear ONLY for Admin and respect stalePriceAlertDays config', () => {
+  const staleItems = [
+    {
+      id: 'p1',
+      code: 'CAL-1',
+      name: 'Botín',
+      sector: '5-CALZADO',
+      sectorCode: 5,
+      costo: 40000,
+      publico: 80000,
+      lista: 90000,
+      lista1: 97200,
+      empresa: 70000,
+      empSinIva: 58000,
+      mayorSinIva: 50000,
+      useAutoFormula: true,
+      costUpdatedAt: '2026-07-01T00:00:00.000Z', // >120d before 2026-12-11
+      updatedAt: '2026-07-01T00:00:00.000Z',
+    },
+  ];
+
+  const base = {
+    activeOperator: null,
+    employees: [],
+    pendingWithdrawals: [],
+    pendingApprovalQuotes: [],
+    unreadChatThreads: [],
+    crmOrders: [],
+    crmTasks: [],
+    companyColumns: sampleColumns,
+    priceItems: staleItems,
+    pricingConfig: {
+      stalePriceAlertEnabled: true,
+      stalePriceAlertDays: 45,
+      stalePriceAlertSectors: ['5-CALZADO'],
+    } as any,
+    canSeeCRM: false,
+    canSeePricing: true,
+    isQuoteApprover: false,
+    now,
+  };
+
+  const adminRes = buildHubNotifications({ ...base, userSession: adminSession });
+  const priceAlert = adminRes.items.find((i) => i.group === 'precios');
+  assert.ok(priceAlert, 'Admin must see stale price alert');
+  assert.equal(priceAlert?.actionType, 'open_admin_prices');
+  assert.ok(priceAlert?.badgeText.includes('+45d'));
+
+  const sellerRes = buildHubNotifications({ ...base, userSession: sellerSession });
+  assert.equal(
+    sellerRes.items.some((i) => i.group === 'precios'),
+    false,
+    'Non-admin must NOT see stale price alerts'
+  );
+});
+
+

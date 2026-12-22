@@ -1,0 +1,879 @@
+====================================================================
+AUDITORÍA COMPLETA DE PLANILLA: Copia de LISTA DE PRECIOS PAMPERO MAIPU
+Fecha exportación: 22/12/2026, 12:08:04
+Total pestañas: 24
+====================================================================
+
+####################################################################
+HOJA 1: "MAIPU" (Filas: 45 | Columnas: 12)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "f" | B1: "ARTICULO" | C1: "costo" | D1: "LISTA" | E1: "f" | F1: "EMP " | G1: " MAYOR" | H1: "MAYOR" | I1: "tela MTS" | J1: "PX TELA x mt" | K1: "VERO COSTO" | L1: "TOTAL"
+  Fila 2: A2: " " | B2: "AMBO CHAQUETA DAMA" | C2: =L2  [valor="12377"] | D2: =E2*1,21  [valor=" $  25.460 "] | E2: =C2*1,7  [valor=" $  21.041 "] | F2: =C2*1,45*1,21  [valor=" $  21.716 "] | G2: =C2*1,5  [valor=" $  18.566 "] | H2: =C2*1,3  [valor=" $  16.091 "] | I2: "1,5" | J2: "8900" | K2: "5616" | L2: =((J2/I2*1,03)+K2)+650  [valor="12377"]
+  Fila 3: A3: "   " | B3: "AMBO PANTALON  DAMA " | C3: =L3  [valor="12361"] | D3: =E3*1,21  [valor=" $  32.906 "] | E3: =C3*2,2  [valor=" $  27.195 "] | F3: =C3*1,45*1,21  [valor=" $  21.688 "] | G3: =C3*1,5  [valor=" $  18.542 "] | H3: =C3*1,3  [valor=" $  16.070 "] | I3: "1,5" | J3: "8900" | K3: "5600" | L3: =((J3/I3*1,03)+K3)+650  [valor="12361"]
+  Fila 4: A4: "PANTAMBOHO" | B4: "AMBO PANTALON HOMBRE" | C4: =L4  [valor="11475"] | D4: =E4*1,21  [valor=" $  30.546 "] | E4: =C4*2,2  [valor=" $  25.244 "] | F4: =C4*1,45*1,21  [valor=" $  20.132 "] | G4: =C4*1,5  [valor=" $  17.212 "] | H4: =C4*1,3  [valor=" $  14.917 "] | I4: "1,5" | J4: "7900" | K4: "5400" | L4: =((J4/I4*1,03)+K4)+650  [valor="11475"]
+  Fila 5: B5: "AMBOS" | C5: =L5  [valor="20163"] | D5: =E5*1,21  [valor=" $  53.673 "] | E5: =C5*2,2  [valor=" $  44.358 "] | F5: =C5*1,45*1,21  [valor=" $  35.375 "] | G5: =C5*1,5  [valor=" $  30.244 "] | H5: =C5*1,3  [valor=" $  26.211 "] | I5: "1" | J5: "8750" | K5: "10500" | L5: =((J5/I5*1,03)+K5)+650  [valor="20163"]
+  Fila 6: B6: "AMBOS TALLE ESPECIAL (XXL- XXXL)" | C6: =L6  [valor="23163"] | D6: =E6*1,21  [valor=" $  61.659 "] | E6: =C6*2,2  [valor=" $  50.958 "] | F6: =C6*1,45*1,21  [valor=" $  40.639 "] | G6: =C6*1,5  [valor=" $  34.744 "] | H6: =C6*1,3  [valor=" $  30.111 "] | I6: "1" | J6: "8750" | K6: "13500" | L6: =((J6/I6*1,03)+K6)+650  [valor="23163"]
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (costo / 12377):
+    • [44 filas] Ej. C2: =L2  => valor: "12377"
+  Columna D (LISTA /  $  25.460 ):
+    • [44 filas] Ej. D2: =E2*1,21  => valor: " $  25.460 "
+  Columna E (f /  $  21.041 ):
+    • [43 filas] Ej. E3: =C3*2,2  => valor: " $  27.195 "
+    • [1 filas] Ej. E2: =C2*1,7  => valor: " $  21.041 "
+  Columna F (EMP  /  $  21.716 ):
+    • [44 filas] Ej. F2: =C2*1,45*1,21  => valor: " $  21.716 "
+  Columna G ( MAYOR /  $  18.566 ):
+    • [44 filas] Ej. G2: =C2*1,5  => valor: " $  18.566 "
+  Columna H (MAYOR /  $  16.091 ):
+    • [43 filas] Ej. H2: =C2*1,3  => valor: " $  16.091 "
+  Columna L (TOTAL / 12377):
+    • [43 filas] Ej. L2: =((J2/I2*1,03)+K2)+650  => valor: "12377"
+
+
+####################################################################
+HOJA 2: "1-INDUSTRIA" (Filas: 158 | Columnas: 20)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " " | C1: "INDUSTRIA" | D1: "<" | K1: "15/8/2023"
+  Fila 2: A2: "CODIGO" | B2: "CODIGO" | C2: "ARTICULO" | D2: "COSTO" | E2: "LISTA" | F2: "trabajo" | G2: "PUBLICO" | H2: "EMPRESA " | I2: "EMP S/IVA" | J2: "MAYOR S/IVA" | K2: "LISTA 1" | L2: "0"
+  Fila 3: A3: "F" | B3: "561508510" | C3: "AMBO DAMA ENTALLADO ESTAMPADO" | D3: "49950" | E3: =D3*1,6*1,21  [valor=" $  96.703 "] | F3: =D3*1,6*1,21  [valor=" $  96.703 "] | G3: =D3*2,1  [valor=" $  104.895 "] | H3: =D3*1,45*1,21*1,08  [valor=" $  94.648 "] | I3: =D3*1,34  [valor=" $  66.933 "] | K3: =E3+(E3*$L$2)  [valor=" $  96.703 "] | L3: "1" | N3: "20/07/2026 06:31:03"
+  Fila 4: B4: "561508500" | C4: "AMBO DAMA ENTALLADO LISO" | D4: "49200" | E4: =D4*1,6*1,21  [valor=" $  95.251 "] | F4: =D4*1,6*1,21  [valor=" $  95.251 "] | G4: =D4*2,1  [valor=" $  103.320 "] | H4: =D4*1,45*1,21*1,08  [valor=" $  93.227 "] | I4: =D4*1,34  [valor=" $  65.928 "] | K4: =E4+(E4*$L$2)  [valor=" $  95.251 "] | L4: "1" | N4: "20/07/2026 06:31:07"
+  Fila 5: B5: "161508500-1" | C5: "AMBO ESTAMPADO HOMBRE UNISEX" | D5: "61400" | E5: =D5*1,6*1,21  [valor=" $  118.870 "] | F5: =D5*1,6*1,21  [valor=" $  118.870 "] | G5: =D5*2,1  [valor=" $  128.940 "] | H5: =D5*1,45*1,21*1,08  [valor=" $  116.344 "] | I5: =D5*1,34  [valor=" $  82.276 "] | K5: =E5+(E5*$L$2)  [valor=" $  118.870 "] | L5: "1" | N5: "20/07/2026 06:31:17"
+  Fila 6: B6: "161508500" | C6: "AMBO LISO HOMBRE UNISEX" | D6: "49950" | E6: =D6*1,6*1,21  [valor=" $  96.703 "] | F6: =D6*1,6*1,21  [valor=" $  96.703 "] | G6: =D6*2,1  [valor=" $  104.895 "] | H6: =D6*1,45*1,21*1,08  [valor=" $  94.648 "] | I6: =D6*1,34  [valor=" $  66.933 "] | K6: =E6+(E6*$L$2)  [valor=" $  96.703 "] | L6: "1" | N6: "20/07/2026 06:32:07"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna E (LISTA /  $  96.703 ):
+    • [156 filas] Ej. E3: =D3*1,6*1,21  => valor: " $  96.703 "
+  Columna F (trabajo /  $  96.703 ):
+    • [92 filas] Ej. F3: =D3*1,6*1,21  => valor: " $  96.703 "
+  Columna G (PUBLICO /  $  104.895 ):
+    • [146 filas] Ej. G3: =D3*2,1  => valor: " $  104.895 "
+  Columna H (EMPRESA  /  $  94.648 ):
+    • [147 filas] Ej. H3: =D3*1,45*1,21*1,08  => valor: " $  94.648 "
+  Columna I (EMP S/IVA /  $  66.933 ):
+    • [156 filas] Ej. I3: =D3*1,34  => valor: " $  66.933 "
+  Columna J (MAYOR S/IVA):
+    • [87 filas] Ej. J7: =D7*1,4  => valor: " $  45.727 "
+    • [2 filas] Ej. J35: =I35*2,2  => valor: " $  69.868 "
+  Columna K (15/8/2023 / LISTA 1):
+    • [156 filas] Ej. K3: =E3+(E3*$L$2)  => valor: " $  96.703 "
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (N2:N158): TEXT_EQUAL_TO -> [""]
+  • Regla 2 (N2:N158): CUSTOM_FORMULA -> ["=N2<TODAY()-120"]
+  • Regla 3 (N2:N158): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-120, N2<TODAY()-90)"]
+  • Regla 4 (N2:N158): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-90, N2<TODAY()-60)"]
+  • Regla 5 (N2:N158): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-60, N2<TODAY()-30)"]
+  • Regla 6 (N2:N158): CUSTOM_FORMULA -> ["=N2>=TODAY()-30"]
+
+
+####################################################################
+HOJA 3: "2-RURAL" (Filas: 53 | Columnas: 15)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "RURAL"
+  Fila 2: A2: "CODIGO" | B2: "CODIGO" | C2: "ARTICULO" | D2: "COSTO" | E2: "LISTA" | F2: "trabajo" | G2: "PUBLICO" | H2: "EMPRESA " | I2: "EMP. S/IVA" | J2: "MAYOR S/IVA" | K2: "LISTA 1" | L2: "0,08" | M2: "trabajo"
+  Fila 3: B3: "22113104V" | C3: "ALPARGATA CUERO NATURAL" | D3: "24192" | E3: =D3*2,2  [valor=" $  53.222 "] | G3: =D3*2,1  [valor=" $  50.803 "] | H3: =D3*1,45*1,21*1,08  [valor=" $  45.840 "] | I3: =D3*1,5  [valor=" $  36.288 "] | K3: =E2+(E2*$L$2)  [valor="#VALUE!"] | L3: "2" | N3: "12/06/2026 06:09:46" | O3: "27/01/2025 14:29:07"
+  Fila 4: B4: "22121306M" | C4: "ALPARGATA  INYECTADA PAMPERO" | D4: "15900" | E4: =D4*2,2  [valor=" $  34.980 "] | G4: =D4*2,1  [valor=" $  33.390 "] | H4: =D4*1,45*1,21*1,08  [valor=" $  30.128 "] | I4: =D4*1,5  [valor=" $  23.850 "] | K4: =E4+(E4*$L$2)  [valor=" $  37.778 "] | L4: "2" | N4: "20/07/2026 05:39:59" | O4: "24/10/2024 10:20:40"
+  Fila 5: B5: "22121306M" | C5: "ALPARGATA  INYECTADA PAMPERO JEANS" | D5: "5096" | E5: =D5*2,2  [valor=" $  11.210 "] | G5: =D5*2,1  [valor=" $  10.701 "] | H5: =D5*1,45*1,21*1,08  [valor=" $  9.656 "] | I5: =D5*1,5  [valor=" $  7.643 "] | K5: =E5+(E5*$L$2)  [valor=" $  12.107 "] | L5: "2"
+  Fila 6: B6: "22121306M" | C6: "ALPARGATA INYECTADA FANTASIA " | D6: "5096" | E6: =D6*2,2  [valor=" $  11.210 "] | G6: =D6*2,1  [valor=" $  10.701 "] | H6: =D6*1,45*1,21*1,08  [valor=" $  9.656 "] | I6: =D6*1,5  [valor=" $  7.643 "] | K6: =E6+(E6*$L$2)  [valor=" $  12.107 "] | L6: "2"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna E (LISTA /  $  53.222 ):
+    • [51 filas] Ej. E3: =D3*2,2  => valor: " $  53.222 "
+  Columna F (trabajo):
+    • [8 filas] Ej. F18: =D18*1,6*1,21  => valor: " $  51.953 "
+  Columna G (PUBLICO /  $  50.803 ):
+    • [51 filas] Ej. G3: =D3*2,1  => valor: " $  50.803 "
+  Columna H (EMPRESA  /  $  45.840 ):
+    • [51 filas] Ej. H3: =D3*1,45*1,21*1,08  => valor: " $  45.840 "
+  Columna I (EMP. S/IVA /  $  36.288 ):
+    • [51 filas] Ej. I3: =D3*1,5  => valor: " $  36.288 "
+  Columna J (MAYOR S/IVA):
+    • [35 filas] Ej. J10: =D10*1,35  => valor: " $  22.410 "
+  Columna K (LISTA 1 / #VALUE!):
+    • [50 filas] Ej. K4: =E4+(E4*$L$2)  => valor: " $  37.778 "
+    • [1 filas] Ej. K3: =E2+(E2*$L$2)  => valor: "#VALUE!"
+  Columna M (trabajo):
+    • [10 filas] Ej. M18: =D18*1,6*1,21  => valor: " $51.953"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (N2:N53): TEXT_EQUAL_TO -> [""]
+  • Regla 2 (N2:N53): CUSTOM_FORMULA -> ["=N2<TODAY()-120"]
+  • Regla 3 (N2:N53): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-120, N2<TODAY()-90)"]
+  • Regla 4 (N2:N53): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-90, N2<TODAY()-60)"]
+  • Regla 5 (N2:N53): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-60, N2<TODAY()-30)"]
+  • Regla 6 (N2:N53): CUSTOM_FORMULA -> ["=N2>=TODAY()-30"]
+
+
+####################################################################
+HOJA 4: "3-VTV" (Filas: 1085 | Columnas: 16)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "F" | C1: "VTV"
+  Fila 2: A2: "CODIGO" | B2: "CODIGO" | C2: "ARTICULO" | D2: "COSTO" | E2: "LISTA" | F2: "PUBLICO" | G2: "EMPRESA" | H2: "EMP. S/IVA" | I2: "LISTA 1" | L2: "0,08"
+  Fila 3: A3: "1" | B3: "CODIGO" | C3: "BABUCHA TAPALQUE " | D3: "50207" | E3: =F3*1,21  [valor=" $  127.575 "] | F3: =D3*2,1  [valor=" $  105.434 "] | G3: =D3*1,55*1,21*1,08  [valor=" $  101.696 "] | H3: =D3*1,55  [valor=" $  77.821 "] | I3: =E3+(E3*$L$2)  [valor=" $  137.782 "] | L3: "3" | M3: "05/08/2024 14:31:55" | N3: "14/03/2026 13:42:49"
+  Fila 4: A4: "1" | B4: "312530001" | C4: "BERMUDA ALGARROBO" | D4: "6457" | E4: =F4*1,21  [valor=" $  16.408 "] | F4: =D4*2,1  [valor=" $  13.560 "] | G4: =D4*1,55*1,21*1,08  [valor=" $  13.079 "] | H4: =D4*1,55  [valor=" $  10.009 "] | I4: =E4+(E4*$L$2)  [valor=" $  17.720 "] | L4: "3" | M4: "14/12/2023 9:31:33"
+  Fila 5: B5: "412122203" | C5: "BERMUDA MORON " | D5: "41000" | E5: =F5*1,21  [valor=" $  104.181 "] | F5: =D5*2,1  [valor=" $  86.100 "] | G5: =D5*1,55*1,21*1,08  [valor=" $  83.047 "] | H5: =D5*1,55  [valor=" $  63.550 "] | I5: =E5+(E5*$L$2)  [valor=" $  112.515 "] | L5: "3" | N5: "16/12/2026 04:23:01"
+  Fila 6: B6: "412122216" | C6: "BERMUDA CARGO ANDES" | D6: "36225" | E6: =F6*1,21  [valor=" $  92.048 "] | F6: =D6*2,1  [valor=" $  76.073 "] | G6: =D6*1,55*1,21*1,08  [valor=" $  73.375 "] | H6: =D6*1,55  [valor=" $  56.149 "] | I6: =E6+(E6*$L$2)  [valor=" $  99.412 "] | L6: "3" | N6: "04/12/2025 10:07:08"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna D (COSTO / 50207):
+    • [1 filas] Ej. D260: =(D259*0,1)+D259  => valor: "28820"
+  Columna E (LISTA /  $  127.575 ):
+    • [1080 filas] Ej. E3: =F3*1,21  => valor: " $  127.575 "
+  Columna F (PUBLICO /  $  105.434 ):
+    • [1080 filas] Ej. F3: =D3*2,1  => valor: " $  105.434 "
+  Columna G (EMPRESA /  $  101.696 ):
+    • [1080 filas] Ej. G3: =D3*1,55*1,21*1,08  => valor: " $  101.696 "
+  Columna H (EMP. S/IVA /  $  77.821 ):
+    • [1074 filas] Ej. H3: =D3*1,55  => valor: " $  77.821 "
+    • [6 filas] Ej. H167: =D167*1,45  => valor: " $  51.330 "
+  Columna I (LISTA 1 /  $  137.782 ):
+    • [1079 filas] Ej. I3: =E3+(E3*$L$2)  => valor: " $  137.782 "
+  Columna P (sin título):
+    • [1 filas] Ej. P358: =COUNTIF(A3:F1085;A1)  => valor: "0"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (N2:N1085): TEXT_EQUAL_TO -> [""]
+  • Regla 2 (N2:N1085): CUSTOM_FORMULA -> ["=N2<TODAY()-120"]
+  • Regla 3 (N2:N1085): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-120, N2<TODAY()-90)"]
+  • Regla 4 (N2:N1085): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-90, N2<TODAY()-60)"]
+  • Regla 5 (N2:N1085): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-60, N2<TODAY()-30)"]
+  • Regla 6 (N2:N1085): CUSTOM_FORMULA -> ["=N2>=TODAY()-30"]
+
+
+####################################################################
+HOJA 5: "4-NIÑOS" (Filas: 287 | Columnas: 18)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 2: A2: "CODIGO" | B2: "CODIGO" | C2: "ARTICULO" | D2: "COSTO" | E2: "LISTA" | F2: "PUBLICO" | G2: "EMPRES S/IVA" | H2: "EMPRESA " | I2: "MAYOR S/IVA2" | J2: "LISTA 1" | L2: "0,08"
+  Fila 3: B3: "941106003" | C3: "BANDANA FILTRO UV" | D3: "14322" | E3: =F3*1,1  [valor=" $  31.508 "] | F3: =D3*2  [valor=" $  28.644 "] | G3: =D3*1,5  [valor=" $  21.483 "] | H3: =D3*1,45*1,21*1,08  [valor="27138"] | I3: =D3*1,35  [valor="19335"] | J3: =E3+(E3*$L$2)  [valor=" $  34.029 "] | L3: "4" | N3: "14/03/2026 13:45:57"
+  Fila 4: B4: "912139016" | C4: "BERMUDA DANIEL" | D4: "10000" | E4: =F4*1,1  [valor=" $  22.000 "] | F4: =D4*2  [valor=" $  20.000 "] | G4: =D4*1,5  [valor=" $  15.000 "] | H4: =D4*1,45*1,21*1,08  [valor="18949"] | I4: =D4*1,35  [valor="13500"] | J4: =E4+(E4*$L$2)  [valor=" $  23.760 "] | L4: "4" | N4: "23/07/2026 08:25:22"
+  Fila 5: B5: "912506011" | C5: "BERMUDA HILARIO ESTAMPADA" | D5: "16000" | E5: =F5*1,1  [valor=" $  35.200 "] | F5: =D5*2  [valor=" $  32.000 "] | G5: =D5*1,5  [valor=" $  24.000 "] | H5: =D5*1,45*1,21*1,08  [valor="30318"] | I5: =D5*1,35  [valor="21600"] | J5: =E5+(E5*$L$2)  [valor=" $  38.016 "] | L5: "4" | N5: "23/07/2026 08:25:10"
+  Fila 6: B6: "912500002" | C6: "BERMUDA HILARIO DENIM" | D6: "20500" | E6: =F6*1,1  [valor=" $  45.100 "] | F6: =D6*2  [valor=" $  41.000 "] | G6: =D6*1,5  [valor=" $  30.750 "] | H6: =D6*1,45*1,21*1,08  [valor="38845"] | I6: =D6*1,35  [valor="27675"] | J6: =E6+(E6*$L$2)  [valor=" $  48.708 "] | L6: "4" | N6: "23/07/2026 07:42:33"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna E (LISTA /  $  31.508 ):
+    • [285 filas] Ej. E3: =F3*1,1  => valor: " $  31.508 "
+  Columna F (PUBLICO /  $  28.644 ):
+    • [285 filas] Ej. F3: =D3*2  => valor: " $  28.644 "
+  Columna G (EMPRES S/IVA /  $  21.483 ):
+    • [285 filas] Ej. G3: =D3*1,5  => valor: " $  21.483 "
+  Columna H (EMPRESA  / 27138):
+    • [285 filas] Ej. H3: =D3*1,45*1,21*1,08  => valor: "27138"
+  Columna I (MAYOR S/IVA2 / 19335):
+    • [285 filas] Ej. I3: =D3*1,35  => valor: "19335"
+  Columna J (LISTA 1 /  $  34.029 ):
+    • [285 filas] Ej. J3: =E3+(E3*$L$2)  => valor: " $  34.029 "
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (N2:N287): TEXT_EQUAL_TO -> [""]
+  • Regla 2 (N2:N287): CUSTOM_FORMULA -> ["=N2<TODAY()-120"]
+  • Regla 3 (N2:N287): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-120, N2<TODAY()-90)"]
+  • Regla 4 (N2:N287): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-90, N2<TODAY()-60)"]
+  • Regla 5 (N2:N287): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-60, N2<TODAY()-30)"]
+  • Regla 6 (N2:N287): CUSTOM_FORMULA -> ["=N2>=TODAY()-30"]
+
+
+####################################################################
+HOJA 6: "5-CALZADO" (Filas: 222 | Columnas: 16)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: C1: "CALZADO" | E1: " " | J1: "16/8/2023"
+  Fila 2: A2: "CODIGO" | B2: "CODIGO" | C2: "ARTICULO" | D2: "COSTO" | E2: "LISTA" | F2: "PUBLICO" | G2: "EMPRESA " | H2: "EMP. S/IVA" | I2: "MAYOR S/IVA" | J2: "LISTA 1" | L2: "0,08"
+  Fila 3: A3: "5" | B3: "130731131" | C3: "BORSEGUÍ LEÑADOR" | D3: "69447" | E3: =F3*1,1  [valor=" $  160.423 "] | F3: =D3*2,1  [valor=" $  145.839 "] | G3: =D3*1,45*1,21  [valor=" $  121.845 "] | H3: =D3*1,5  [valor=" $  104.171 "] | I3: =D3*1,4  [valor=" $  97.226 "] | J3: =E3+(E3*$L$2)  [valor=" $  173.256 "] | L3: "5" | M3: "06/08/24" | O3: "17/03/2026 10:23:38" | P3: =(D3*1,05)  [valor="72919,35"]
+  Fila 4: B4: "121931132" | C4: "BORCEGUI TACTICO C/CORDURA PU C/P" | D4: "53497,5" | E4: =F4*1,1  [valor=" $  123.579 "] | F4: =D4*2,1  [valor=" $  112.345 "] | G4: =D4*1,45*1,21  [valor=" $  93.861 "] | H4: =D4*1,5  [valor=" $  80.246 "] | J4: =E4+(E4*$L$2)  [valor=" $  133.466 "] | L4: "5" | M4: "06/08/24" | O4: "17/03/2026 10:23:47" | P4: =(D4*1,05)  [valor="56172,375"]
+  Fila 5: B5: "4008F" | C5: "BORCEGUI 408F FIRESTONE" | D5: "58228,8" | E5: =F5*1,1  [valor=" $  134.509 "] | F5: =D5*2,1  [valor=" $  122.280 "] | G5: =D5*1,45*1,21  [valor=" $  102.162 "] | H5: =D5*1,5  [valor=" $  87.343 "] | J5: =E5+(E5*$L$2)  [valor=" $  145.269 "] | L5: "5" | O5: "17/03/2026 10:23:49" | P5: =(D5*1,05)  [valor="61140,24"]
+  Fila 6: B6: "7001M" | C6: "BORCEGUÍ 7001 FIRESTONE" | D6: "57213,46" | E6: =F6*1,1  [valor=" $  132.163 "] | F6: =D6*2,1  [valor=" $  120.148 "] | G6: =D6*1,45*1,21  [valor=" $  100.381 "] | H6: =D6*1,5  [valor=" $  85.820 "] | J6: =E6+(E6*$L$2)  [valor=" $  142.736 "] | L6: "5" | O6: "17/03/2026 10:23:57" | P6: =(D6*1,05)  [valor="60074,133"]
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna E (  / LISTA):
+    • [215 filas] Ej. E3: =F3*1,1  => valor: " $  160.423 "
+  Columna F (PUBLICO /  $  145.839 ):
+    • [215 filas] Ej. F3: =D3*2,1  => valor: " $  145.839 "
+  Columna G (EMPRESA  /  $  121.845 ):
+    • [123 filas] Ej. G3: =D3*1,45*1,21  => valor: " $  121.845 "
+  Columna H (EMP. S/IVA /  $  104.171 ):
+    • [215 filas] Ej. H3: =D3*1,5  => valor: " $  104.171 "
+  Columna I (MAYOR S/IVA /  $  97.226 ):
+    • [42 filas] Ej. I3: =D3*1,4  => valor: " $  97.226 "
+  Columna J (16/8/2023 / LISTA 1):
+    • [214 filas] Ej. J3: =E3+(E3*$L$2)  => valor: " $  173.256 "
+  Columna P (72919,35 / 56172,375):
+    • [45 filas] Ej. P3: =(D3*1,05)  => valor: "72919,35"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (O2:O222): TEXT_EQUAL_TO -> [""]
+  • Regla 2 (O2:O222): CUSTOM_FORMULA -> ["=O2<TODAY()-120"]
+  • Regla 3 (O2:O222): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-120, N2<TODAY()-90)"]
+  • Regla 4 (O2:O222): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-90, N2<TODAY()-60)"]
+  • Regla 5 (O2:O222): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-60, N2<TODAY()-30)"]
+  • Regla 6 (O2:O222): CUSTOM_FORMULA -> ["=O2>=TODAY()-30"]
+
+
+####################################################################
+HOJA 7: "6-EPP" (Filas: 109 | Columnas: 14)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "EPP"
+  Fila 2: A2: "CODIGO" | B2: "CODIGO" | C2: "ARTICULO" | D2: "COSTO" | E2: "LISTA" | F2: "PUBLICO" | G2: "EMPRES" | H2: "EMP s/iva" | I2: "MAYOR S/IVA2" | J2: "LISTA 1" | L2: "0,08"
+  Fila 3: B3: "136533013" | C3: "AMARRE ANTICAIDAS C/AMORTIGUADOR 1.5M" | D3: "28378" | E3: =F3*1,1  [valor=" $  65.552 "] | F3: =D3*2,1  [valor=" $  59.593 "] | G3: =D3*1,45*1,21  [valor=" $  49.788 "] | H3: =D3*1,5  [valor=" $  42.566 "] | I3: =D3*1,35  [valor=" $  38.310 "] | J3: =E3+(E3*$L$2)  [valor=" $  70.796 "] | L3: "6" | M3: "06/08/24" | N3: "19/08/2026 05:58:48"
+  Fila 4: B4: "U32173000" | C4: "ANTEOJO CHIMANGO" | D4: "1357" | E4: =F4*1,1  [valor=" $  3.135 "] | F4: =D4*2,1  [valor=" $  2.850 "] | G4: =D4*1,45*1,21  [valor=" $  2.381 "] | H4: =D4*1,5  [valor=" $  2.036 "] | I4: =D4*1,35  [valor=" $  1.832 "] | J4: =E4+(E4*$L$2)  [valor=" $  3.385 "] | L4: "6" | N4: "19/08/2026 06:34:50"
+  Fila 5: B5: "U32173001" | C5: "ANTEOJO CONDOR" | D5: "1357" | E5: =F5*1,1  [valor=" $  3.135 "] | F5: =D5*2,1  [valor=" $  2.850 "] | G5: =D5*1,45*1,21  [valor=" $  2.381 "] | H5: =D5*1,5  [valor=" $  2.036 "] | I5: =D5*1,35  [valor=" $  1.832 "] | J5: =E5+(E5*$L$2)  [valor=" $  3.385 "] | L5: "6" | N5: "19/08/2026 06:34:52"
+  Fila 6: B6: "404" | C6: "ARNES ANTICAIDAS C/TOMA DORSAL" | D6: "41291" | E6: =F6*1,1  [valor=" $  95.382 "] | F6: =D6*2,1  [valor=" $  86.711 "] | G6: =D6*1,45*1,21  [valor=" $  72.445 "] | H6: =D6*1,5  [valor=" $  61.937 "] | I6: =D6*1,35  [valor=" $  55.743 "] | J6: =E6+(E6*$L$2)  [valor=" $  103.013 "] | L6: "6" | M6: "06/08/24" | N6: "10/05/2025 9:45:11"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna E (LISTA /  $  65.552 ):
+    • [107 filas] Ej. E3: =F3*1,1  => valor: " $  65.552 "
+  Columna F (PUBLICO /  $  59.593 ):
+    • [107 filas] Ej. F3: =D3*2,1  => valor: " $  59.593 "
+  Columna G (EMPRES /  $  49.788 ):
+    • [107 filas] Ej. G3: =D3*1,45*1,21  => valor: " $  49.788 "
+  Columna H (EMP s/iva /  $  42.566 ):
+    • [107 filas] Ej. H3: =D3*1,5  => valor: " $  42.566 "
+  Columna I (MAYOR S/IVA2 /  $  38.310 ):
+    • [97 filas] Ej. I3: =D3*1,35  => valor: " $  38.310 "
+  Columna J (LISTA 1 /  $  70.796 ):
+    • [107 filas] Ej. J3: =E3+(E3*$L$2)  => valor: " $  70.796 "
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (N2:N109): TEXT_EQUAL_TO -> [""]
+  • Regla 2 (N2:N109): CUSTOM_FORMULA -> ["=N2<TODAY()-120"]
+  • Regla 3 (N2:N109): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-120, N2<TODAY()-90)"]
+  • Regla 4 (N2:N109): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-90, N2<TODAY()-60)"]
+  • Regla 5 (N2:N109): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-60, N2<TODAY()-30)"]
+  • Regla 6 (N2:N109): CUSTOM_FORMULA -> ["=N2>=TODAY()-30"]
+
+
+####################################################################
+HOJA 8: "7-ACCESORIOS" (Filas: 1354 | Columnas: 21)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "8" | C1: "ACCESORIOS" | I1: "24/7/2025" | T1: "U2411602F" | U1: "U2411602F"
+  Fila 2: A2: "CODIGO" | B2: "CODIGO" | C2: "ARTICULO" | E2: "LISTA" | F2: "PUBLICO" | G2: "EMP S/IVA" | H2: "MAYOR S/IVA2" | I2: "LISTA 1" | L2: "0,08" | T2: "U2411602F" | U2: "U2411602F"
+  Fila 3: B3: "845174010" | C3: "ADORNO ESCRITORIO" | D3: "1800,0" | E3: =F3*1,1  [valor=" $  4.158 "] | F3: =D3*2,1  [valor=" $  3.780 "] | G3: " $  1.449 " | I3: =E3+(E3*$L$2)  [valor=" $  4.491 "] | L3: "7" | N3: "27/08/2026 05:57:02" | T3: "U2411602F" | U3: "U2411602F"
+  Fila 4: B4: "843174008" | C4: "ANILLO CHICO" | D4: "11000,0" | E4: =F4*1,1  [valor=" $  25.410 "] | F4: =D4*2,1  [valor=" $  23.100 "] | G4: =D4*1,4  [valor=" $  15.400 "] | H4: =D4*1,25  [valor=" $  13.750 "] | I4: =E4+(E4*$L$2)  [valor=" $  27.443 "] | J4: =VLOOKUP(B4;'Copia de Table 1'!$A$2:$C$89;3;FALSE)  [valor="#REF!"] | L4: "7" | N4: "27/08/2026 05:57:14" | T4: "U2411602F" | U4: "U2411602F"
+  Fila 5: B5: "843174018" | C5: "ANILLO CUERO Y ALUMINIO" | D5: "16000,0" | E5: =F5*1,1  [valor=" $  36.960 "] | F5: =D5*2,1  [valor=" $  33.600 "] | G5: =D5*1,4  [valor=" $  22.400 "] | I5: =E5+(E5*$L$2)  [valor=" $  39.917 "] | J5: =VLOOKUP(B5;'Copia de Table 1'!$A$2:$C$89;3;FALSE)  [valor="#REF!"] | L5: "7" | N5: "27/08/2026 05:57:21" | T5: "U2411602F" | U5: "U2411602F"
+  Fila 6: B6: "843174019" | C6: "ANILLO CHICO ALPACA Y RESINA" | D6: "8000,0" | E6: =F6*1,1  [valor=" $  18.480 "] | F6: =D6*2,1  [valor=" $  16.800 "] | G6: =D6*1,4  [valor=" $  11.200 "] | I6: =E6+(E6*$L$2)  [valor=" $  19.958 "] | J6: =VLOOKUP(B6;'Copia de Table 1'!$A$2:$C$89;3;FALSE)  [valor="#REF!"] | L6: "7" | N6: "27/08/2026 05:57:31" | T6: "U2411602F" | U6: "U2411602F"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna E (LISTA /  $  4.158 ):
+    • [672 filas] Ej. E3: =F3*1,1  => valor: " $  4.158 "
+  Columna F (PUBLICO /  $  3.780 ):
+    • [658 filas] Ej. F3: =D3*2,1  => valor: " $  3.780 "
+    • [15 filas] Ej. F402: =D402*1,8  => valor: " $  33.210 "
+  Columna G (EMP S/IVA /  $  1.449 ):
+    • [672 filas] Ej. G4: =D4*1,4  => valor: " $  15.400 "
+  Columna H (MAYOR S/IVA2 /  $  13.750 ):
+    • [602 filas] Ej. H4: =D4*1,25  => valor: " $  13.750 "
+    • [10 filas] Ej. H120: =D120*1,55  => valor: " $  12.323 "
+    • [5 filas] Ej. H355: =F355*2,1  => valor: " $  30.244 "
+    • [1 filas] Ej. H35: =D35*1,5  => valor: " $  20.250 "
+  Columna I (24/7/2025 / LISTA 1):
+    • [670 filas] Ej. I3: =E3+(E3*$L$2)  => valor: " $  4.491 "
+  Columna J (#REF!):
+    • [436 filas] Ej. J4: =VLOOKUP(B4;'Copia de Table 1'!$A$2:$C$89;3;FALSE)  => valor: "#REF!"
+    • [1 filas] Ej. J85: =VLOOKUP(#REF!;'Copia de Table 1'!$A$2:$C$89;3;FALSE)  => valor: "#REF!"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (N2:N675): TEXT_EQUAL_TO -> [""]
+  • Regla 2 (N2:N675): CUSTOM_FORMULA -> ["=N2<TODAY()-120"]
+  • Regla 3 (N2:N675): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-120, N2<TODAY()-90)"]
+  • Regla 4 (N2:N675): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-90, N2<TODAY()-60)"]
+  • Regla 5 (N2:N675): CUSTOM_FORMULA -> ["=AND(N2>=TODAY()-60, N2<TODAY()-30)"]
+  • Regla 6 (N2:N675): CUSTOM_FORMULA -> ["=N2>=TODAY()-30"]
+
+
+####################################################################
+HOJA 9: "TRANSNET" (Filas: 66 | Columnas: 14)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "  "
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna K (sin título):
+    • [53 filas] Ej. K14: =I14*1500  => valor: "11355"
+  Columna L (sin título):
+    • [38 filas] Ej. L14: =K14*H14  => valor: " $  2.498.100 "
+    • [1 filas] Ej. L60: =G60*150  => valor: "819"
+  Columna M (sin título):
+    • [26 filas] Ej. M14: =L14*1,21  => valor: " $  3.022.701 "
+    • [1 filas] Ej. M59: =K59*1,21  => valor: "0"
+  Columna N (sin título):
+    • [40 filas] Ej. N14: =M14*1,1  => valor: " $  3.324.971 "
+
+
+####################################################################
+HOJA 10: "LIQUIDACION INVIERNO" (Filas: 68 | Columnas: 6)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "CÓDIGO" | B1: "DESCRIPCIÓN" | C1: "LISTA" | D1: "-30%" | E1: "-40%" | F1: "CANTIDAD"
+  Fila 2: A2: "HOMBRE"
+  Fila 3: A3: "2122241245" | B3: "CHALECO CANVAS" | C3: " $130.300,00" | D3: =C3-(C3*0,3)  [valor=" $91.210,00"] | E3: "-" | F3: "13"
+  Fila 4: A4: "413101012" | B4: "CHALECO PESCADOR" | C4: " $55.300,00" | D4: "-" | E4: =C4-(C4*0,4)  [valor=" $33.180,00"] | F4: "1"
+  Fila 5: A5: "411118011" | B5: "CAMPERA BURGO" | C5: " $126.200,00" | D5: =C5-(C5*0,3)  [valor=" $88.340,00"] | E5: "-"
+  Fila 6: A6: "411135005" | B6: "SACO CUELLO SMOKING MANANTIALES" | C6: " $92.700,00" | D6: =C6-(C6*0,3)  [valor=" $64.890,00"] | E6: "-" | F6: "6"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna D (-30% /  $91.210,00):
+    • [47 filas] Ej. D3: =C3-(C3*0,3)  => valor: " $91.210,00"
+  Columna E (-40% / -):
+    • [15 filas] Ej. E4: =C4-(C4*0,4)  => valor: " $33.180,00"
+
+
+####################################################################
+HOJA 11: "LIQUIDACION VERANO 2025-26" (Filas: 184 | Columnas: 6)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 2: A2: "ARTICULO" | B2: "PRODUCTO" | C2: "LISTA" | D2: "20%" | E2: "30%" | F2: "50%"
+  Fila 3: A3: "HOMBRE"
+  Fila 4: A4: "421134136" | B4: "Zapato Independencia" | C4: "20%"
+  Fila 5: A5: "421134181" | B5: "Zapatilla Varadero" | C5: "20%"
+  Fila 6: A6: "421134148" | B6: "Sandalia Franciscana" | C6: "20%"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  (Sin fórmulas en esta hoja)
+
+
+####################################################################
+HOJA 12: "ORIGINAL (NO ELIMINAR)" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor=""]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: . El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [25 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: ""
+  Columna E (sin título):
+    • [25 filas] Ej. E18: =SUM(I18:Y18)  => valor: ""
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: ""
+  Columna F (sin título):
+    • [25 filas] Ej. F18: =IF(C18="";"";IF($E$43<10;AG18;IF(OR(AF18=1;AF18=2;AF18=5;AF18=6);IF(AND(10<=$E$43;$E$43<=50);AE18*1,1;IF(AND(51<=$E$43;$E$43<=119);AE18*1,05;IF($E$43>=120;AE18;"")));IF(OR(AF18=3;AF18=4;AF18=7);IF(AND(10<=$E$43;$E$43<=20);AE18*1,36;IF($E$43>=21;AE18*1,15;""));""))))  => valor: ""
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: ""
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: ""
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: ""
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: ""
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: ""
+  Columna AA (sin título):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: ""
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: ""
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: ""
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: ""
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 13: "VILDOZA" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor=""]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: . El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [25 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: "CAMISA DE TRABAJO H.M/L"
+  Columna E (sin título):
+    • [25 filas] Ej. E18: =SUM(I18:Y18)  => valor: "30"
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: "180"
+  Columna F (sin título):
+    • [25 filas] Ej. F18: =IF(C18="";"";IF($E$43<10;AG18;IF(OR(AF18=1;AF18=2;AF18=5;AF18=6);IF(AND(10<=$E$43;$E$43<=50);AE18*1,1;IF(AND(51<=$E$43;$E$43<=119);AE18*1,05;IF($E$43>=120;AE18;"")));IF(OR(AF18=3;AF18=4;AF18=7);IF(AND(10<=$E$43;$E$43<=20);AE18*1,36;IF($E$43>=21;AE18*1,15;""));""))))  => valor: "$ 25.723,98"
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: "$ 771.719,40"
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: "$ 1.671.719,40"
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: "$ 351.061,07"
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: "$ 2.022.780,47"
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: "$ 2.022.780,47"
+  Columna AA (sin título):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: ""
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: "25723,98"
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: "1"
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: "30715,2"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 14: "Copia de ORIGINAL (NO ELIMINAR) 5" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | R3: "1082" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor="1082 - CAVAS"]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:" | R4: "19/12/26"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:" | R5: "AGUSTIN"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:" | R6: "15 DÍAS"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: 15 DÍAS. El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [25 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: "BOTA PAMPERO JOB MASTER C.LARGA NEGRA"
+  Columna E (sin título):
+    • [25 filas] Ej. E18: =SUM(I18:Y18)  => valor: "4"
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: "4"
+  Columna F (sin título):
+    • [24 filas] Ej. F19: =IF(C19="";"";IF($E$43<10;AG19;IF(OR(AF19=1;AF19=2;AF19=5;AF19=6);IF(AND(10<=$E$43;$E$43<=50);AE19*1,1;IF(AND(51<=$E$43;$E$43<=119);AE19*1,05;IF($E$43>=120;AE19;"")));IF(OR(AF19=3;AF19=4;AF19=7);IF(AND(10<=$E$43;$E$43<=20);AE19*1,36;IF($E$43>=21;AE19*1,15;""));""))))  => valor: ""
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: "$ 146.291,56"
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: "$ 146.291,56"
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: "$ 30.721,23"
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: "$ 177.012,79"
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: "$ 177.012,79"
+  Columna AA (1082 - CAVAS):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: "1082 - CAVAS"
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: "26607,2625"
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: "5"
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: "36572,89173"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 15: "Copia de ORIGINAL (NO ELIMINAR) 4" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor=""]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: . El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [25 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: ""
+  Columna E (sin título):
+    • [25 filas] Ej. E18: =SUM(I18:Y18)  => valor: ""
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: ""
+  Columna F (sin título):
+    • [25 filas] Ej. F18: =IF(C18="";"";IF($E$43<10;AG18;IF(OR(AF18=1;AF18=2;AF18=5;AF18=6);IF(AND(10<=$E$43;$E$43<=50);AE18*1,1;IF(AND(51<=$E$43;$E$43<=119);AE18*1,05;IF($E$43>=120;AE18;"")));IF(OR(AF18=3;AF18=4;AF18=7);IF(AND(10<=$E$43;$E$43<=20);AE18*1,36;IF($E$43>=21;AE18*1,15;""));""))))  => valor: ""
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: ""
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: ""
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: ""
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: ""
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: ""
+  Columna AA (sin título):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: ""
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: ""
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: ""
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: ""
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 16: "Copia de ORIGINAL (NO ELIMINAR) 3" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor=""]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: . El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [25 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: ""
+  Columna E (sin título):
+    • [25 filas] Ej. E18: =SUM(I18:Y18)  => valor: ""
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: ""
+  Columna F (sin título):
+    • [25 filas] Ej. F18: =IF(C18="";"";IF($E$43<10;AG18;IF(OR(AF18=1;AF18=2;AF18=5;AF18=6);IF(AND(10<=$E$43;$E$43<=50);AE18*1,1;IF(AND(51<=$E$43;$E$43<=119);AE18*1,05;IF($E$43>=120;AE18;"")));IF(OR(AF18=3;AF18=4;AF18=7);IF(AND(10<=$E$43;$E$43<=20);AE18*1,36;IF($E$43>=21;AE18*1,15;""));""))))  => valor: ""
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: ""
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: ""
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: ""
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: ""
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: ""
+  Columna AA (sin título):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: ""
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: ""
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: ""
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: ""
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 17: "BODEGA FABRE" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | R3: "44L" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor="44L - BODEGA FABRE"]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:" | R4: "16/12/26"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:" | R5: "ITATI"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: . El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [24 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: "GORRA GABARDINA IND MAIPU"
+  Columna E (sin título):
+    • [24 filas] Ej. E18: =SUM(I18:Y18)  => valor: "20"
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: "20"
+  Columna F (sin título):
+    • [24 filas] Ej. F18: =IF(C18="";"";IF($E$43<10;AG18;IF(OR(AF18=1;AF18=2;AF18=5;AF18=6);IF(AND(10<=$E$43;$E$43<=50);AE18*1,1;IF(AND(51<=$E$43;$E$43<=119);AE18*1,05;IF($E$43>=120;AE18;"")));IF(OR(AF18=3;AF18=4;AF18=7);IF(AND(10<=$E$43;$E$43<=20);AE18*1,36;IF($E$43>=21;AE18*1,15;""));""))))  => valor: "$ 13.366,08"
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: "$ 353.321,60"
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: "$ 353.321,60"
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: "$ 74.197,54"
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: "$ 427.519,14"
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: "$ 427.519,14"
+  Columna AA (44L - BODEGA FABRE):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: "44L - BODEGA FABRE"
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: "9828"
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: "7"
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: "14473,96364"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 18: "control puesto del indio" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor=""]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: . El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [25 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: "CAMISA DE TRABAJO H.M/L"
+  Columna E (sin título):
+    • [16 filas] Ej. E27: =SUM(I27:Y27)  => valor: ""
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: "12"
+  Columna F (sin título):
+    • [24 filas] Ej. F18: =IF(C18="";"";IF($E$43<10;AG18;IF(OR(AF18=1;AF18=2;AF18=5;AF18=6);IF(AND(10<=$E$43;$E$43<=50);AE18*1,1;IF(AND(51<=$E$43;$E$43<=119);AE18*1,05;IF($E$43>=120;AE18;"")));IF(OR(AF18=3;AF18=4;AF18=7);IF(AND(10<=$E$43;$E$43<=20);AE18*1,36;IF($E$43>=21;AE18*1,15;""));""))))  => valor: "$ 28.296,38"
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: "$ 113.185,51"
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: "$ 517.788,30"
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: "$ 108.735,54"
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: "$ 626.523,85"
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: "$ 626.523,85"
+  Columna AA (sin título):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: ""
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: "25723,98"
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: "1"
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: "30715,2"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 19: "Copia de ORIGINAL (NO ELIMINAR) 2" (Filas: 53 | Columnas: 33)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: " "
+  Fila 3: C3: "PAMPERO GRAN MENDOZA                                                 " | N3: "PRESUPUESTO N°" | R3: "1071" | AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  [valor="1071 - CHORBET"]
+  Fila 4: C4: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo." | N4: "FECHA:" | R4: "17/12/26"
+  Fila 5: C5: "0261-4933530 / 2615276713" | N5: "HECHO POR:" | R5: "AGUSTIN"
+  Fila 6: C6: "ventas@pamperomaipu.com.ar" | N6: "VIGENCIA:" | R6: "10 DÍAS"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (PAMPERO GRAN MENDOZA                                                  / San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo.):
+    • [1 filas] Ej. C48: ="Validez de la oferta: " & R6 & ". El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."  => valor: "Validez de la oferta: 10 DÍAS. El precio se congela únicamente con el pago del 50 % de seña; caso contrario, queda sujeto a variación sin previo aviso."
+  Columna D (sin título):
+    • [24 filas] Ej. D18: =IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:I$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$H$80");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$F$1500");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$E$150");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$H$200");2;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$H$150");2;FALSE);VLOOKUP(C18;INDIRECT("'7-accesorios'!$B$3:$E$400");2;FALSE))))))))  => valor: "CHOMBA PIQUE PAMPERO UNISEX (SERVIPACK)"
+  Columna E (sin título):
+    • [25 filas] Ej. E18: =SUM(I18:Y18)  => valor: "8"
+    • [1 filas] Ej. E43: =SUM($E$18:$E$42)  => valor: "22"
+  Columna F (sin título):
+    • [23 filas] Ej. F20: =IF(C20="";"";IF($E$43<10;AG20;IF(OR(AF20=1;AF20=2;AF20=5;AF20=6);IF(AND(10<=$E$43;$E$43<=50);AE20*1,1;IF(AND(51<=$E$43;$E$43<=119);AE20*1,05;IF($E$43>=120;AE20;"")));IF(OR(AF20=3;AF20=4;AF20=7);IF(AND(10<=$E$43;$E$43<=20);AE20*1,36;IF($E$43>=21;AE20*1,15;""));""))))  => valor: "$ 54.408,29"
+  Columna H (sin título):
+    • [25 filas] Ej. H18: =E18*(F18+G18)  => valor: "$ 198.684,64"
+    • [1 filas] Ej. H45: =SUM($H$18:$H$42)  => valor: "$ 625.302,40"
+    • [1 filas] Ej. H46: =$H$45*0,21  => valor: "$ 131.313,50"
+    • [1 filas] Ej. H47: =$H$45+$H$46  => valor: "$ 756.615,90"
+    • [1 filas] Ej. H49: =$H$47-$H$48  => valor: "$ 756.615,90"
+  Columna AA (1071 - CHORBET):
+    • [1 filas] Ej. AA3: =IF(OR(R3="";D8=""); ""; UPPER(R3 & " - " & D8))  => valor: "1071 - CHORBET"
+  Columna AE (sin título):
+    • [25 filas] Ej. AE18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!B$3:K$150");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$K$80");8;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$K$1500");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$K$110");6;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$K$200");7;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$K$120");7;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$K$400");6;FALSE)))))))))  => valor: "23766,106"
+    • [1 filas] Ej. AE43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$K$458");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(AB43;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))  => valor: ""
+  Columna AF (sin título):
+    • [25 filas] Ej. AF18: =(IFERROR(IFERROR(VLOOKUP($C18;INDIRECT("'1-industria'!$B$3:$L$150");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'2-rural'!$B$3:$L$80");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'3-vtv'!$B$3:$L$1500");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'4-niños'!$B$3:$L$110");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'5-calzado'!$B$3:$L$200");11;FALSE);IFERROR(VLOOKUP($C18;INDIRECT("'6-epp'!$B$3:$L$110");11;FALSE);VLOOKUP($C18;INDIRECT("'7-accesorios'!$B$3:$L$400");11;FALSE)))))))))  => valor: "1"
+    • [1 filas] Ej. AF43: =(IFERROR(IFERROR(VLOOKUP($C43;INDIRECT("'1-industria'!$B$3:$L$113");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'2-rural'!$B$3:$L$35");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'3-vtv'!$B$3:$L$458");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'4-niños'!$B$3:$L$82");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'5-calzado'!$B$3:$L$118");11;FALSE);IFERROR(VLOOKUP($C43;INDIRECT("'6-epp'!$B$3:$L$89");11;FALSE);VLOOKUP(AD43;INDIRECT("'7-accesorios'!$B$3:$L$359");11;FALSE)))))))))  => valor: ""
+  Columna AG (sin título):
+    • [25 filas] Ej. AG18: =ARRAYFORMULA(IF(C18=""; "";
+  IF(AF18=1; INDEX('1-INDUSTRIA'!$K$3:$K; MATCH(C18&""; '1-INDUSTRIA'!$B$3:$B&""; 0));
+  IF(AF18=2; INDEX('2-RURAL'!$E$3:$E; MATCH(C18&""; '2-RURAL'!$B$3:$B&""; 0));
+  IF(AF18=3; INDEX('3-VTV'!$I$3:$I; MATCH(C18&""; '3-VTV'!$B$3:$B&""; 0));
+  IF(AF18=4; INDEX('4-NIÑOS'!$J$3:$J; MATCH(C18&""; '4-NIÑOS'!$B$3:$B&""; 0));
+  IF(AF18=5; INDEX('5-CALZADO'!$J$3:$J; MATCH(C18&""; '5-CALZADO'!$B$3:$B&""; 0));
+  IF(AF18=6; INDEX('6-EPP'!$J$3:$J; MATCH(C18&""; '6-EPP'!$B$3:$B&""; 0));
+  IF(AF18=7; INDEX('7-ACCESORIOS'!$I$3:$I; MATCH(C18&""; '7-ACCESORIOS'!$B$3:$B&""; 0)); ""))))))) / 1,21))  => valor: "28377,44"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (I18:Y42): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (H18:H42): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 20: "COT. ORIGINAL (NO MODIFICAR)" (Filas: 90 | Columnas: 28)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 2: B2: "PAMPERO MAIPU" | Q2: "PRESUPUESTO N°" | U2: "41" | W2: "ONP-01"
+  Fila 3: B3: "Maza 2583 Gutierrez - Mendoza" | N3: "13/06/2023 12:16:42" | R3: "ORDEN PEDIDO" | W3: "Vigencia" | Y3: "1 DIA"
+  Fila 4: B4: "0261-4933530 / 2615276713"
+  Fila 5: B5: "ventas@pamperomaipu.com.ar"
+  Fila 6: B6: "PRESUPUESTO"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna C (sin título):
+    • [8 filas] Ej. C17: =IFERROR(IFERROR(VLOOKUP($B17;INDIRECT("'1-industria'!B$3:I$113");2;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'2-rural'!$B$3:$H$35");2;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'3-vtv'!$B$3:$F$458");2;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'4-niños'!$B$3:$E$82");2;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'5-calzado'!$B$3:$H$118");2;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'6-epp'!$B$3:$H$89");2;FALSE);VLOOKUP(B17;INDIRECT("'7-accesorios'!$B$3:$E$359");2;FALSE))))))))  => valor: ""
+  Columna D (sin título):
+    • [8 filas] Ej. D17: =SUM(L17:AB17)  => valor: "0"
+  Columna E (sin título):
+    • [8 filas] Ej. E17: =IFERROR(IFERROR(VLOOKUP($B17;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'3-vtv'!$B$3:$K$458");6;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(B17;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE))))))))  => valor: ""
+  Columna F (sin título):
+    • [8 filas] Ej. F17: =(IFERROR(IFERROR(VLOOKUP($B17;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'3-vtv'!$B$3:$K$458");6;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(C17;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))*$F$16  => valor: " $0,00"
+  Columna G (sin título):
+    • [8 filas] Ej. G17: =(IFERROR(IFERROR(VLOOKUP($B17;INDIRECT("'1-industria'!B$3:K$113");8;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'2-rural'!$B$3:$K$35");8;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'3-vtv'!$B$3:$K$458");6;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'4-niños'!$B$3:$K$82");6;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'5-calzado'!$B$3:$K$118");7;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'6-epp'!$B$3:$K$89");7;FALSE);VLOOKUP(D17;INDIRECT("'7-accesorios'!$B$3:$K$359");6;FALSE)))))))))*$G$16  => valor: " $0,00"
+    • [1 filas] Ej. G16: =1+G15  => valor: "1,2"
+  Columna H (sin título):
+    • [8 filas] Ej. H17: =(IFERROR(IFERROR(VLOOKUP($B17;INDIRECT("'1-industria'!B$3:K$113");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'2-rural'!$B$3:$K$35");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'3-vtv'!$B$3:$K$458");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'4-niños'!$B$3:$K$82");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'5-calzado'!$B$3:$K$118");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'6-epp'!$B$3:$K$89");4;FALSE);VLOOKUP(E17;INDIRECT("'7-accesorios'!$B$3:$K$359");4;FALSE)))))))))/$H$16  => valor: " $0,00"
+  Columna I (sin título):
+    • [8 filas] Ej. I17: =(IFERROR(IFERROR(VLOOKUP($B17;INDIRECT("'1-industria'!B$3:K$113");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'2-rural'!$B$3:$K$35");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'3-vtv'!$B$3:$K$458");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'4-niños'!$B$3:$K$82");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'5-calzado'!$B$3:$K$118");4;FALSE);IFERROR(VLOOKUP($B17;INDIRECT("'6-epp'!$B$3:$K$89");4;FALSE);VLOOKUP(F17;INDIRECT("'7-accesorios'!$B$3:$K$359");4;FALSE)))))))))/$I$16  => valor: " $0,00"
+  Columna K (sin título):
+    • [8 filas] Ej. K17: =D17*(E17+J17)  => valor: " $0,00"
+    • [1 filas] Ej. K25: =SUM(K17:K24)  => valor: " $0,00"
+    • [1 filas] Ej. K26: =K25*0,21  => valor: " $0,00"
+    • [1 filas] Ej. K27: =K25+K26  => valor: " $0,00"
+    • [1 filas] Ej. K29: =K27-K28  => valor: " $0,00"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (L17:AB24): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (K17:K24): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 21: "GALED" (Filas: 24 | Columnas: 24)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 2: B2: "PAMPERO GRAN MENDOZA                                                 " | M2: "PRESUPUESTO N°" | S2: "ONP-01"
+  Fila 3: B3: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo - Pescara 230, Maipu - Maza 2583, Gutierrez" | M3: "HECHO POR:" | S3: "Vigencia" | U3: "1 DIA"
+  Fila 4: B4: "0261-4933530 / 2615276713"
+  Fila 5: B5: "ventas@pamperomaipu.com.ar"
+  Fila 6: B6: "PRESUPUESTO"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna D (sin título):
+    • [2 filas] Ej. D14: =SUM(H14:X14)  => valor: "50"
+    • [1 filas] Ej. D16: =SUM(D14:D15)  => valor: "100"
+  Columna G (sin título):
+    • [2 filas] Ej. G14: =D14*(E14+F14)  => valor: " $1.045.000,00"
+    • [1 filas] Ej. G17: =SUM(G14:G15)  => valor: " $1.790.000,00"
+    • [1 filas] Ej. G18: =G17*0,21  => valor: " $375.900,00"
+    • [1 filas] Ej. G19: =G17+G18  => valor: " $2.165.900,00"
+    • [1 filas] Ej. G21: =G19-G20  => valor: " $2.165.900,00"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (H14:X15): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (G14:G15): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 22: "GALED 1" (Filas: 24 | Columnas: 25)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 2: B2: "PAMPERO GRAN MENDOZA                                                 " | M2: "PRESUPUESTO N°" | S2: "ONP-01" | Y2: =C8  [valor="GALED"]
+  Fila 3: B3: "San Martin 477, Ciudad - Patricios 384, Lujan de Cuyo - Pescara 230, Maipu - Maza 2583, Gutierrez" | M3: "HECHO POR:" | S3: "Vigencia" | U3: "1 DIA"
+  Fila 4: B4: "0261-4933530 / 2615276713"
+  Fila 5: B5: "ventas@pamperomaipu.com.ar"
+  Fila 6: B6: "PRESUPUESTO"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna D (sin título):
+    • [2 filas] Ej. D14: =SUM(H14:X14)  => valor: "50"
+    • [1 filas] Ej. D16: =SUM(D14:D15)  => valor: "100"
+  Columna G (sin título):
+    • [2 filas] Ej. G14: =D14*(E14+F14)  => valor: " $1.138.403,00"
+    • [1 filas] Ej. G17: =SUM(G14:G15)  => valor: " $1.957.611,30"
+    • [1 filas] Ej. G18: =G17*0,21  => valor: " $411.098,37"
+    • [1 filas] Ej. G19: =G17+G18  => valor: " $2.368.709,67"
+    • [1 filas] Ej. G21: =G19-G20  => valor: " $2.368.709,67"
+  Columna Y (GALED):
+    • [1 filas] Ej. Y2: =C8  => valor: "GALED"
+
+[3] FORMATO CONDICIONAL:
+  • Regla 1 (H14:X15): NUMBER_GREATER_THAN -> [0]
+  • Regla 2 (G14:G15): CELL_NOT_EMPTY -> []
+
+
+####################################################################
+HOJA 23: "WEEK SALE" (Filas: 47 | Columnas: 4)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 2: A2: "CODIGO" | B2: "ARTICULO" | C2: "PRECIO LISTA" | D2: "PRECIO HOT SALE"
+  Fila 3: A3: "111128001" | B3: "Rompeviento Bagual Ripstop" | C3: " $105.000,00" | D3: =C3-(C3*0,2)  [valor=" $84.000,00"]
+  Fila 4: A4: "113106003" | B4: "Chaleco Cire" | C4: " $45.800,00" | D4: =C4-(C4*0,2)  [valor=" $36.640,00"]
+  Fila 5: A5: "224134000" | B5: "Botín Rodeo" | C5: " $127.700,00" | D5: =C5-(C5*0,2)  [valor=" $102.160,00"]
+  Fila 6: A6: "224134001" | B6: "Botin Arriero" | C6: " $127.700,00" | D6: =C6-(C6*0,2)  [valor=" $102.160,00"]
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  Columna D (PRECIO HOT SALE /  $84.000,00):
+    • [45 filas] Ej. D3: =C3-(C3*0,2)  => valor: " $84.000,00"
+
+
+####################################################################
+HOJA 24: "LIQUIDACION CALZADO" (Filas: 16 | Columnas: 5)
+####################################################################
+
+[1] PRIMERAS FILAS (Cabeceras, parámetros y muestras):
+  Fila 1: A1: "p"
+  Fila 2: A2: "CODIGO" | B2: "MODELO" | C2: "PRECIO" | D2: "PRECIO CON DESCUENTO" | E2: "DESCUENTO"
+  Fila 3: A3: "5006M40" | B3: "ZAPATO FIRESTONE EXPLORER" | C3: "$ 142.783" | D3: "$ 71.392" | E3: "50%"
+  Fila 4: A4: "4006G" | B4: "ZAPATO FIRESTONE SNIKER" | C4: "$ 124.437" | D4: "$ 62.219" | E4: "50%"
+  Fila 5: A5: "BT1432" | B5: "BOTIN CONSTRUCTOR" | C5: "$ 72.200" | D5: "$ 36.100" | E5: "50%"
+  Fila 6: A6: "130731131" | B6: "BORCEGUI LEÑADOR" | C6: "$169.755" | D6: "$101.853" | E6: "40%"
+
+[2] FÓRMULAS DETECTADAS POR COLUMNA (en todas las filas):
+  (Sin fórmulas en esta hoja)
+

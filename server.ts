@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import { GoogleGenAI } from '@google/genai';
 import type { ViteDevServer } from 'vite';
 import {
   INITIAL_PRODUCTS,
@@ -1008,6 +1009,208 @@ async function startServer() {
       return res.send(Buffer.from(arrayBuf));
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Error cargando imagen remota.' });
+    }
+  });
+
+  // AI Invoice Scanning (OCR multimodal PDF / Imagen) via Gemini Interactions API
+  const geminiApiKey = process.env.GEMINI_API_KEY;
+  const geminiClient = geminiApiKey
+    ? new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+    : null;
+
+  app.post('/api/finance/scan-invoice', async (req, res) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      const ai =
+        geminiClient ||
+        (apiKey
+          ? new GoogleGenAI({
+              apiKey,
+              httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+            })
+          : null);
+
+      if (!ai) {
+        return res.status(503).json({
+          error: 'El servicio de escaneo con IA no está disponible temporalmente (falta configuración del servidor).',
+        });
+      }
+
+      const {
+        base64Data,
+        mimeType,
+        fileName,
+        knownSuppliers,
+        knownCategories,
+      } = req.body || {};
+
+      if (typeof base64Data !== 'string' || !base64Data.trim()) {
+        return res.status(400).json({ error: 'Falta el archivo de la factura para escanear.' });
+      }
+
+      const cleanBase64 = base64Data.includes(',')
+        ? base64Data.slice(base64Data.indexOf(',') + 1).trim()
+        : base64Data.trim();
+
+      const safeMime = String(mimeType || 'image/jpeg').toLowerCase().trim();
+      const isPdf = safeMime === 'application/pdf';
+      const isImage =
+        safeMime === 'image/jpeg' ||
+        safeMime === 'image/jpg' ||
+        safeMime === 'image/png' ||
+        safeMime === 'image/webp';
+
+      if (!isPdf && !isImage) {
+        return res.status(400).json({
+          error: 'Formato no soportado para escaneo automático. Usá PDF, JPG, PNG o WEBP.',
+        });
+      }
+
+      const normalizedMime = safeMime === 'image/jpg' ? 'image/jpeg' : safeMime;
+      const suppliersHint = Array.isArray(knownSuppliers) && knownSuppliers.length > 0
+        ? `Proveedores habituales registrados: ${knownSuppliers.slice(0, 60).join(', ')}.`
+        : '';
+      const categoriesHint = Array.isArray(knownCategories) && knownCategories.length > 0
+        ? `Rubros/Categorías disponibles: ${knownCategories.slice(0, 40).join(', ')}.`
+        : '';
+
+      const invoiceSchema = {
+        type: 'object',
+        properties: {
+          invoiceType: {
+            type: 'string',
+            description:
+              'Tipo de comprobante argentino: Factura A, Factura B, Factura C, Remito / Compra Proveedor, Servicio / Impuesto, Recibo / Ticket, Nota de Débito, o Nota de Crédito',
+          },
+          invoiceNumber: {
+            type: 'string',
+            description: 'Punto de venta y número de comprobante (ej: 0001-00012345)',
+          },
+          supplierName: {
+            type: 'string',
+            description: 'Razón social o nombre comercial del emisor/proveedor (NO el comprador Pampero Gran Mendoza)',
+          },
+          cuit: {
+            type: 'string',
+            description: 'CUIT del emisor con formato XX-XXXXXXXX-X si aparece',
+          },
+          issueDate: {
+            type: 'string',
+            description: 'Fecha de emisión en formato YYYY-MM-DD (vacío si no figura)',
+          },
+          dueDate: {
+            type: 'string',
+            description: 'Fecha de vencimiento en formato YYYY-MM-DD (vacío si no figura)',
+          },
+          subtotalNeto: {
+            type: 'number',
+            description: 'Subtotal neto gravado antes de IVA en pesos ARS (0 si no se discrimina)',
+          },
+          ivaAmount: {
+            type: 'number',
+            description: 'Importe total de IVA en pesos ARS (0 si no se discrimina)',
+          },
+          totalAmount: {
+            type: 'number',
+            description: 'Importe TOTAL final de la factura en pesos ARS',
+          },
+          suggestedKind: {
+            type: 'string',
+            enum: ['compra_mercaderia', 'transporte_flete', 'gasto_servicio'],
+            description:
+              'compra_mercaderia si es compra de ropa/calzado/mercadería para reventa; transporte_flete si es flete/transporte/envío/encomienda; gasto_servicio si es luz, agua, gas, alquiler, impuesto, internet, honorarios u otro servicio',
+          },
+          suggestedCategory: {
+            type: 'string',
+            description: 'Categoría de costo sugerida de la lista disponible',
+          },
+          notes: {
+            type: 'string',
+            description: 'Resumen breve del concepto de la factura (máximo 120 caracteres)',
+          },
+          confidence: {
+            type: 'string',
+            enum: ['alta', 'media', 'baja'],
+          },
+          items: {
+            type: 'array',
+            description: 'Detalle de ítems o artículos facturados con código, descripción, cantidad y precio unitario (vacío si es un servicio sin ítems de productos)',
+            items: {
+              type: 'object',
+              properties: {
+                code: { type: 'string' },
+                description: { type: 'string' },
+                quantity: { type: 'number' },
+                unitPrice: { type: 'number' },
+              },
+              required: ['description', 'quantity'],
+            },
+          },
+        },
+        required: [
+          'invoiceType',
+          'invoiceNumber',
+          'supplierName',
+          'totalAmount',
+          'suggestedKind',
+          'confidence',
+        ],
+      };
+
+      const promptText = [
+        'Analizá esta factura o comprobante comercial argentino para Pampero Gran Mendoza.',
+        'Extraé los datos exactos del EMISOR (proveedor), nunca confundas el receptor/cliente con el proveedor.',
+        'Devolvé importes numéricos puros en ARS (sin símbolos $ ni separadores de miles).',
+        'Fechas estrictamente en formato YYYY-MM-DD.',
+        'Si es una factura de compra de mercadería con tabla de artículos, extraé todos los códigos, descripciones, cantidades y precios unitarios en items.',
+        fileName ? `Nombre de archivo: ${fileName}.` : '',
+        suppliersHint,
+        categoriesHint,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const mediaBlock: any = isPdf
+        ? { type: 'document', mime_type: 'application/pdf', data: cleanBase64 }
+        : { type: 'image', mime_type: normalizedMime, data: cleanBase64 };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'Sos un asistente administrativo contable argentino experto en lectura de facturas AFIP (A, B, C), remitos, boletas de servicios y comprobantes de transporte.',
+        input: [
+          mediaBlock,
+          { type: 'text', text: promptText },
+        ],
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: invoiceSchema,
+        } as any,
+      });
+
+      const rawText = (interaction as any)?.output_text || '';
+      if (!rawText) {
+        return res.status(502).json({
+          error: 'No se pudo leer contenido estructurado de la factura. Probá con una foto o PDF más nítido.',
+        });
+      }
+
+      const parsed = JSON.parse(rawText);
+      return res.json({
+        success: true,
+        data: parsed,
+      });
+    } catch (err: any) {
+      console.error('[SCAN INVOICE ERROR]', err);
+      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+      return res.status(status).json({
+        error: err?.message || 'Error al analizar la factura con IA.',
+      });
     }
   });
 

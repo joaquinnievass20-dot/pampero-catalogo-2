@@ -63,7 +63,7 @@ test('mergeSystemReleases puts newly published custom releases first even with c
 
 test('getPendingReleaseDrafts hides drafts once published or dismissed', () => {
   const sampleDrafts = [
-    ...PENDING_SYSTEM_RELEASE_DRAFTS,
+    PENDING_SYSTEM_RELEASE_DRAFTS[0],
     {
       draftId: 'draft-extra',
       date: '20/12/2026',

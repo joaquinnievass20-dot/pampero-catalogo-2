@@ -708,18 +708,38 @@ export function buildTabularBackupSheets(backup: FullSystemBackupFile): BackupSh
     buildGenericTable('RRHH_Horarios_Cfg', 'RRHH & Costos', 'rrhh_settings', getCollectionDocs(backup, 'rrhh_settings'))
   );
   pushTable(
-    buildGenericTable('Costos_Cheques', 'RRHH & Costos', 'finance_checks', getCollectionDocs(backup, 'finance_checks'), [
-      'type', 'number', 'bank', 'issuerOrPayee', 'amount', 'issueDate', 'dueDate', 'status', 'branch',
+    buildGenericTable('Finanzas_Cheques', 'Finanzas & Tesorería', 'finance_checks', getCollectionDocs(backup, 'finance_checks'), [
+      'direction', 'checkMode', 'checkNumber', 'bank', 'partyName', 'amount', 'issueDate', 'dueDate', 'status', 'branch',
     ])
   );
   pushTable(
-    buildGenericTable('Costos_Facturas', 'RRHH & Costos', 'finance_expense_invoices', getCollectionDocs(backup, 'finance_expense_invoices'))
+    buildGenericTable('Costos_Facturas', 'Costos & Proveedores', 'finance_expense_invoices', getCollectionDocs(backup, 'finance_expense_invoices'))
   );
   pushTable(
-    buildGenericTable('Costos_Caja_Chica', 'RRHH & Costos', 'finance_petty_cash', getCollectionDocs(backup, 'finance_petty_cash'))
+    buildGenericTable('Costos_Param_Prov', 'Costos & Proveedores', 'finance_supplier_cost_profiles', getCollectionDocs(backup, 'finance_supplier_cost_profiles'))
   );
   pushTable(
-    buildGenericTable('Costos_Gastos_CRM', 'RRHH & Costos', 'crm_expenses', getCollectionDocs(backup, 'crm_expenses'))
+    buildGenericTable('Finanzas_CajaChica', 'Finanzas & Tesorería', 'finance_petty_cash', getCollectionDocs(backup, 'finance_petty_cash'))
+  );
+  pushTable(
+    buildGenericTable('Finanzas_Tarj_MP', 'Finanzas & Tesorería', 'finance_payment_settlements', getCollectionDocs(backup, 'finance_payment_settlements'), [
+      'saleDate', 'expectedSettlementDate', 'actualSettlementDate', 'branch', 'category', 'providerName', 'cardOrBrand', 'installments', 'batchOrCouponNumber', 'grossAmount', 'totalFeeCost', 'netAmount', 'status',
+    ])
+  );
+  pushTable(
+    buildGenericTable('Finanzas_Reglas_MP', 'Finanzas & Tesorería', 'finance_payment_gateway_rules', getCollectionDocs(backup, 'finance_payment_gateway_rules'))
+  );
+  pushTable(
+    buildGenericTable('Contab_PlanCuentas', 'Contabilidad', 'finance_accounting_accounts', getCollectionDocs(backup, 'finance_accounting_accounts'))
+  );
+  pushTable(
+    buildGenericTable('Contab_Conciliac', 'Contabilidad', 'finance_accounting_reconciliations', getCollectionDocs(backup, 'finance_accounting_reconciliations'))
+  );
+  pushTable(
+    buildGenericTable('Contab_AsientosMan', 'Contabilidad', 'finance_accounting_manual_entries', getCollectionDocs(backup, 'finance_accounting_manual_entries'))
+  );
+  pushTable(
+    buildGenericTable('Costos_Gastos_CRM', 'Costos & Proveedores', 'crm_expenses', getCollectionDocs(backup, 'crm_expenses'))
   );
   pushTable(
     buildGenericTable('CRM_Cierres_Prev', 'CRM & Operaciones', 'crm_sales', getCollectionDocs(backup, 'crm_sales'))

@@ -3,6 +3,8 @@ export type HelpModuleKey =
   | 'sales'
   | 'crm'
   | 'costs'
+  | 'finance'
+  | 'accounting'
   | 'pricing'
   | 'rrhh'
   | 'dashboards'
@@ -21,6 +23,8 @@ export interface HelpNavPermissions {
   canSeeSales: boolean;
   canSeeCRM: boolean;
   canSeeCosts: boolean;
+  canSeeFinance?: boolean;
+  canSeeAccounting?: boolean;
   canSeePricing: boolean;
   canSeeRRHH: boolean;
   canSeeDashboards: boolean;
@@ -83,7 +87,9 @@ export const MODULE_HELP_LABELS: Record<HelpModuleKey, string> = {
   hub: 'Hub Principal',
   sales: 'Módulo Venta',
   crm: 'Gestión / CRM',
-  costs: 'Costos & Finanzas',
+  costs: 'Costos',
+  finance: 'Finanzas',
+  accounting: 'Contabilidad',
   pricing: 'Precios & Cotizador',
   rrhh: 'Recursos Humanos',
   dashboards: 'Centro de Tableros',
@@ -1762,6 +1768,174 @@ export const CONTEXTUAL_HELP_GUIDES: HelpGuideEntry[] = [
       },
     ],
   },
+
+  // =========================================================================
+  // FINANZAS (CTAS. CTES., TARJETAS & MP, CAJA CHICA Y CHEQUES)
+  // =========================================================================
+  {
+    id: 'finance:overview',
+    module: 'finance',
+    subTab: 'overview',
+    moduleLabel: 'Finanzas',
+    screenTitle: 'Finanzas y Tesorería',
+    subtitle: 'Cuentas corrientes de proveedores y clientes, cupones de tarjetas/MP, caja chica y cheques',
+    summary:
+      'Centraliza el flujo financiero real de Pampero Gran Mendoza: saldos a pagar a proveedores, cobranzas pendientes de clientes, acreditaciones y comisiones de tarjetas bancarias / Mercado Pago, pisos de caja chica por sucursal, retiros firmados y cheques.',
+    flowSteps: [
+      {
+        stepNumber: 1,
+        title: 'Controlá el Resumen Financiero',
+        detail:
+          'Mirá en un solo vistazo lo que tenés por cobrar (Cta. Cte. Clientes + Tarjetas/MP a acreditar) frente a lo que debés pagar (Facturas Proveedores + Cheques).',
+      },
+      {
+        stepNumber: 2,
+        title: 'Gestioná pagos a proveedores y cobros de clientes',
+        detail:
+          'En Cta. Cte. Proveedores podés registrar pagos (descontando Caja Chica o emitiendo un Cheque al instante). En Cta. Cte. Clientes seguís los saldos pendientes de Ventas.',
+      },
+      {
+        stepNumber: 3,
+        title: 'Traé cupones desde Ventas y liquidalos',
+        detail:
+          'En Tarjetas & Mercado Pago usá "Traer de Ventas" para importar automáticamente los cierres con tarjeta/MP, calcular aranceles/comisiones y acreditar cuando entra la plata.',
+      },
+      {
+        stepNumber: 4,
+        title: 'Auditá Caja Chica, Retiros y Cheques',
+        detail:
+          'Controlá los pisos mínimos de efectivo por sucursal, confirmá los sobres de retiro y seguí los cheques emitidos/recibidos con exportación a Excel.',
+      },
+    ],
+    buttons: [
+      {
+        id: 'fin-sync-sales',
+        buttonLabel: 'Traer de Ventas (Tarjetas & MP)',
+        badge: 'Sincronización',
+        description:
+          'Detecta los cierres de Ventas que tuvieron cobros con tarjetas o Mercado Pago y los precarga con su regla de comisión y fecha estimada de acreditación.',
+        result: 'Evita doble carga manual y registra automáticamente el gasto de comisión en Costos.',
+      },
+      {
+        id: 'fin-pay-supplier',
+        buttonLabel: 'Registrar Pago a Proveedor',
+        badge: 'Tesorería',
+        description:
+          'Cancela total o parcialmente una factura de proveedor con opción de descontar Caja Chica o generar un Cheque en el mismo paso.',
+        result: 'Actualiza el saldo de la factura, el gasto asociado y la Contabilidad.',
+      },
+      {
+        id: 'fin-cash-floors',
+        buttonLabel: 'Editar Pisos de Caja Chica',
+        badge: 'Control',
+        description:
+          'Permite ajustar el fondo fijo objetivo de cada sucursal y ver la diferencia real de efectivo.',
+        role: 'admin',
+      },
+    ],
+    tips: [
+      'Configurá tus reglas de arancel y plazo por pasarela (Mercado Pago, Visa, Mastercard, Naranja, Débito) para que los costos financieros se calculen solos.',
+      'Cuando pagues una factura de proveedor en efectivo desde un local, tildá "Descontar de Caja Chica" para que el saldo del local quede exacto sin doble conteo en Contabilidad.',
+    ],
+    connections: [
+      {
+        id: 'fin-from-sales',
+        direction: 'in',
+        targetModuleLabel: 'Módulo Venta',
+        targetSubLabel: '1. Carga Público / 5. Cuenta Corriente',
+        reason: 'Alimenta Cta. Cte. Clientes, Retiros de efectivo y cupones de Tarjetas / Mercado Pago.',
+        navigateTo: { module: 'sales', subTab: 'cuenta_corriente' },
+      },
+      {
+        id: 'fin-from-costs',
+        direction: 'in',
+        targetModuleLabel: 'Costos',
+        targetSubLabel: 'Facturas y Compras',
+        reason: 'Todas las facturas de proveedores aparecen acá para controlar su cuenta corriente y registrar pagos.',
+        navigateTo: { module: 'costs', subTab: 'invoices' },
+      },
+      {
+        id: 'fin-to-accounting',
+        direction: 'out',
+        targetModuleLabel: 'Contabilidad',
+        targetSubLabel: 'Libro Diario y Conciliación',
+        reason: 'Cada pago, cobro, retiro y acreditación genera automáticamente su asiento contable.',
+        navigateTo: { module: 'accounting', subTab: 'ledger' },
+      },
+    ],
+    spotlightSteps: SHARED_SIDEBAR_SPOTLIGHT_STEPS,
+  },
+
+  // =========================================================================
+  // CONTABILIDAD INDEPENDIENTE
+  // =========================================================================
+  {
+    id: 'accounting:ledger',
+    module: 'accounting',
+    subTab: 'ledger',
+    moduleLabel: 'Contabilidad',
+    screenTitle: 'Contabilidad y Conciliación',
+    subtitle: 'Plan de cuentas, libro de movimientos en partida doble, balance y conciliación bancaria',
+    summary:
+      'Reúne automáticamente todos los movimientos del sistema (Ventas, Facturas y pagos a Proveedores, Gastos, Cta. Cte. Clientes, Retiros de efectivo, Tarjetas/MP, Caja Chica y Cheques) organizados por Plan de Cuentas para conciliar de a poco sin duplicaciones.',
+    flowSteps: [
+      {
+        stepNumber: 1,
+        title: 'Filtrá por período, cuenta contable u origen',
+        detail:
+          'Elegí el mes o buscá por número de factura, proveedor o cliente para revisar movimientos puntuales.',
+      },
+      {
+        stepNumber: 2,
+        title: 'Tildá cada movimiento conciliado',
+        detail:
+          'Al contrastar contra tu banco o caja, marcá el movimiento como Conciliado para llevar control real del avance.',
+      },
+      {
+        stepNumber: 3,
+        title: 'Consultá Balance por Cuenta o personalizá el Plan',
+        detail:
+          'Revisá Activos, Pasivos (incluyendo Proveedores a Pagar 2.1.01), Ingresos y Egresos, o agregá cuentas propias y exportá a Excel.',
+      },
+    ],
+    buttons: [
+      {
+        id: 'acc-reconcile',
+        buttonLabel: 'Conciliar / Desconciliar',
+        badge: 'Auditoría',
+        description: 'Marca cada asiento revisado con fecha y usuario que lo validó.',
+      },
+      {
+        id: 'acc-export',
+        buttonLabel: 'Exportar Excel Contable',
+        badge: 'Estudio contable',
+        description: 'Descarga el libro filtrado y el balance por cuenta listos para compartir con tu contador.',
+      },
+    ],
+    tips: [
+      'Los pagos de facturas realizados desde Caja Chica se consolidan sin duplicar el egreso: podés conciliar tranquilo.',
+      'Las facturas de proveedores sin pagar se reflejan en el pasivo 2.1.01 Proveedores a Pagar hasta que se registra su cancelación.',
+    ],
+    connections: [
+      {
+        id: 'acc-from-costs',
+        direction: 'in',
+        targetModuleLabel: 'Costos',
+        targetSubLabel: 'Facturas y Gastos',
+        reason: 'Envía automáticamente compras, servicios, fletes y gastos indirectos.',
+        navigateTo: { module: 'costs', subTab: 'invoices' },
+      },
+      {
+        id: 'acc-from-finance',
+        direction: 'in',
+        targetModuleLabel: 'Finanzas',
+        targetSubLabel: 'Tesorería y Tarjetas/MP',
+        reason: 'Envía acreditaciones, comisiones, cheques, caja chica y pagos a proveedores.',
+        navigateTo: { module: 'finance', subTab: 'overview' },
+      },
+    ],
+    spotlightSteps: SHARED_SIDEBAR_SPOTLIGHT_STEPS,
+  },
 ];
 
 /**
@@ -1777,6 +1951,14 @@ const SUBTAB_ALIAS_MAP: Record<string, string> = {
   dashboard: 'costs',
   margins: 'costs',
   checks: 'invoices',
+  // Finance aliases
+  cc_suppliers: 'overview',
+  cc_clients: 'overview',
+  cards_mp: 'overview',
+  treasury: 'overview',
+  // Accounting aliases
+  accounts: 'ledger',
+  balance: 'ledger',
   // Pricing aliases
   cotizador: 'listas',
   // RRHH aliases
@@ -1873,6 +2055,10 @@ export function canNavigateToHelpTarget(
       return permissions.canSeeCRM;
     case 'costs':
       return permissions.canSeeCosts;
+    case 'finance':
+      return Boolean(permissions.canSeeFinance);
+    case 'accounting':
+      return Boolean(permissions.canSeeAccounting);
     case 'pricing':
       return permissions.canSeePricing;
     case 'rrhh':

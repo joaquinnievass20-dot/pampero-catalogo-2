@@ -4,7 +4,11 @@ import {
   CRMTask,
   EmployeeAccount,
   InternalChatThread,
+  NotificationRoutingConfig,
+  NotificationTypeKey,
+  PriceListItem,
   PriceQuoteRecord,
+  PricingModuleConfig,
   RegisteredUser,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
@@ -21,8 +25,10 @@ import {
   formatSignedDeltaARS,
   formatSignedPct,
 } from './closingComparison';
+import { buildStalePriceSectorSummaries } from './pricingFormulaHelpers';
+import { shouldSessionReceiveNotification } from './notificationRouting';
 
-export type HubNotificationGroup = 'retiros' | 'cierres' | 'gestion' | 'cotizaciones' | 'chat';
+export type HubNotificationGroup = 'retiros' | 'cierres' | 'precios' | 'gestion' | 'cotizaciones' | 'chat';
 export type HubNotificationSignal = 'critical' | 'milestone' | 'routine';
 export type AdminManagementNotifMode = 'smart' | 'all';
 
@@ -35,7 +41,13 @@ export interface HubNotificationItem {
   meta: string;
   badgeText: string;
   badgeClass: string;
-  actionType: 'confirm_withdrawal' | 'open_crm' | 'open_pricing_approvals' | 'open_chat' | 'open_sales';
+  actionType:
+    | 'confirm_withdrawal'
+    | 'open_crm'
+    | 'open_pricing_approvals'
+    | 'open_admin_prices'
+    | 'open_chat'
+    | 'open_sales';
   chatThreadId?: string;
   closingSummary?: ClosingComparisonSummary;
 }
@@ -89,6 +101,9 @@ export interface BuildHubNotificationsParams {
   crmTasks: CRMTask[];
   companyColumns: KanbanColumnConfig[];
   salesBatches?: SalesBatchRecord[];
+  priceItems?: PriceListItem[];
+  pricingConfig?: PricingModuleConfig | null;
+  notificationRouting?: NotificationRoutingConfig | null;
   canSeeClosingSummaries?: boolean;
   canSeeCRM: boolean;
   canSeePricing: boolean;
@@ -112,6 +127,9 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
     crmTasks,
     companyColumns,
     salesBatches = [],
+    priceItems = [],
+    pricingConfig = null,
+    notificationRouting = null,
     canSeeClosingSummaries = false,
     canSeeCRM,
     canSeePricing,
@@ -127,6 +145,21 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
     userSession.sellerRole === 'admin';
   const useSmartAdminFilter = isAdmin && adminManagementMode === 'smart';
 
+  const allow = (typeKey: NotificationTypeKey): boolean => {
+    if (!notificationRouting) return true;
+    return shouldSessionReceiveNotification(
+      typeKey,
+      userSession,
+      notificationRouting,
+      params.employees,
+      params.registeredUsers
+    );
+  };
+
+  const effectiveStaleDays = notificationRouting?.staleQuoteDays
+    ? Math.max(1, Number(notificationRouting.staleQuoteDays))
+    : staleDays;
+
   const items: HubNotificationItem[] = [];
   let filteredOutRoutineCount = 0;
 
@@ -137,7 +170,7 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
   const DAY_MS = 24 * 60 * 60 * 1000;
 
   // 1. RETIROS DE EFECTIVO PENDIENTES DE TU CONFIRMACIÓN (Máxima prioridad siempre)
-  if (pendingWithdrawals.length > 0) {
+  if (pendingWithdrawals.length > 0 && allow('cash_withdrawals')) {
     const groupedByBatch = new Map<string, SalesCashWithdrawalRecord[]>();
     pendingWithdrawals.forEach((w) => {
       const k = w.handoverBatchId || w.id;
@@ -167,8 +200,11 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
     });
   }
 
-  // 1B. RESÚMENES COMPARATIVOS DE CIERRES DE CAJA (Solo Administradores y Encargados)
-  if (canSeeClosingSummaries && Array.isArray(salesBatches) && salesBatches.length > 0) {
+  // 1B. RESÚMENES COMPARATIVOS DE CIERRES DE CAJA (Según permisos / matriz de notificaciones)
+  const canReceiveClosings = notificationRouting
+    ? allow('cash_closings')
+    : canSeeClosingSummaries;
+  if (canReceiveClosings && Array.isArray(salesBatches) && salesBatches.length > 0) {
     const closingSummaries = buildClosingComparisonSummaries(salesBatches, {
       maxDays: 14,
       maxItems: 10,
@@ -227,8 +263,40 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
     });
   }
 
-  // 2. COTIZACIONES ESPERANDO APROBACIÓN (Admin / Encargados)
-  if (canSeePricing && isQuoteApprover && pendingApprovalQuotes.length > 0) {
+  // 1C. ALERTAS DE COSTOS / PRECIOS SIN ACTUALIZAR (Según matriz de destinatarios o solo Admin por defecto)
+  const canReceiveStalePrices = notificationRouting ? allow('stale_prices') : isAdmin;
+  if (canReceiveStalePrices && Array.isArray(priceItems) && priceItems.length > 0) {
+    const effectivePricingCfg: PricingModuleConfig | null = notificationRouting
+      ? ({
+          ...(pricingConfig || {}),
+          stalePriceAlertEnabled: notificationRouting.globalEnabled.stale_prices !== false,
+          stalePriceAlertDays: notificationRouting.stalePriceDays,
+          stalePriceAlertSectors: notificationRouting.stalePriceSectors as any,
+        } as PricingModuleConfig)
+      : pricingConfig;
+    const staleSummaries = buildStalePriceSectorSummaries(priceItems, effectivePricingCfg, now);
+    staleSummaries.forEach((summary) => {
+      items.push({
+        id: `hub-stale-prices-${summary.sector}-${summary.staleCount}-${summary.thresholdDays}`,
+        group: 'precios',
+        signal: summary.criticalCount > 0 ? 'critical' : 'milestone',
+        title: `${summary.sectorLabel} · ${summary.staleCount} artículo${summary.staleCount === 1 ? '' : 's'} sin actualizar costo`,
+        subtitle: `Superan los ${summary.thresholdDays} días sin cambio de costo${
+          summary.criticalCount > 0 ? ` (${summary.criticalCount} con +120 días)` : ''
+        }.`,
+        meta: `Antigüedad máx.: ${summary.maxDays} días · Tocá para actualizar en Listas de Precios`,
+        badgeText: `+${summary.thresholdDays}d costo`,
+        badgeClass:
+          summary.criticalCount > 0
+            ? 'bg-red-100 border-red-400 text-red-900'
+            : 'bg-amber-100 border-amber-400 text-amber-950',
+        actionType: 'open_admin_prices',
+      });
+    });
+  }
+
+  // 2. COTIZACIONES ESPERANDO APROBACIÓN (Admin / Encargados / Matriz)
+  if (canSeePricing && isQuoteApprover && allow('quote_approvals') && pendingApprovalQuotes.length > 0) {
     pendingApprovalQuotes.forEach((q) => {
       items.push({
         id: `hub-quote-approve-${q.id}-${q.updatedAt || q.createdAt}`,
@@ -245,7 +313,7 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
   }
 
   // 3. CHAT INTERNO SIN LEER
-  if (unreadChatThreads.length > 0 && chatParticipantKey) {
+  if (unreadChatThreads.length > 0 && chatParticipantKey && allow('internal_chat')) {
     unreadChatThreads.forEach((thread) => {
       const unread = Number(
         thread.unreadCounts?.[chatParticipantKey] ||
@@ -303,26 +371,28 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
 
       // 4A. Completados / Entregados recientes (hito clave para Admin: últimos 3 días)
       if (isCompleted) {
-        const refTs = new Date(o.updatedAt || o.date || 0).getTime();
-        const ageDays = Number.isFinite(refTs) ? (nowMs - refTs) / DAY_MS : 99;
-        if (ageDays <= 3) {
-          items.push({
-            id: `hub-crm-completed-${o.id}-${colId}`,
-            group: 'gestion',
-            signal: 'milestone',
-            title: `${client} (${code})`,
-            subtitle: `Pedido completado en "${colLabel}"`,
-            meta: `${branchLabel} · ${sellerLabel}`,
-            badgeText: 'Completado',
-            badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
-            actionType: 'open_crm',
-          });
+        if (allow('completed_orders')) {
+          const refTs = new Date(o.updatedAt || o.date || 0).getTime();
+          const ageDays = Number.isFinite(refTs) ? (nowMs - refTs) / DAY_MS : 99;
+          if (ageDays <= 3) {
+            items.push({
+              id: `hub-crm-completed-${o.id}-${colId}`,
+              group: 'gestion',
+              signal: 'milestone',
+              title: `${client} (${code})`,
+              subtitle: `Pedido completado en "${colLabel}"`,
+              meta: `${branchLabel} · ${sellerLabel}`,
+              badgeText: 'Completado',
+              badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+              actionType: 'open_crm',
+            });
+          }
         }
         return;
       }
 
       // 4B. Llegó al local / Listo para retirar (hito clave!)
-      if (isArrivedBranch) {
+      if (isArrivedBranch && allow('arrived_at_branch')) {
         items.push({
           id: `hub-crm-local-${o.id}-${colId}`,
           group: 'gestion',
@@ -337,30 +407,32 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
       }
 
       // 4C. Bloqueados o rechazados por el cliente (crítico)
-      if (o.blockReason) {
-        items.push({
-          id: `hub-crm-blocked-${o.id}-${String(o.blockReason).slice(0, 20)}`,
-          group: 'gestion',
-          signal: 'critical',
-          title: `${client} (${code})`,
-          subtitle: `Bloqueado: ${fixUtf8Encoding(String(o.blockReason))}`,
-          meta: `${branchLabel} · ${sellerLabel}`,
-          badgeText: 'Bloqueado',
-          badgeClass: 'bg-red-50 border-red-300 text-red-900',
-          actionType: 'open_crm',
-        });
-      } else if (normalizeKey(o.clientApprovalStatus) === 'rechazada') {
-        items.push({
-          id: `hub-crm-rejected-${o.id}-${o.clientRejectionDate || o.updatedAt || ''}`,
-          group: 'gestion',
-          signal: 'critical',
-          title: `${client} (${code})`,
-          subtitle: `Cotización rechazada por el cliente${o.clientRejectionReason ? `: "${fixUtf8Encoding(o.clientRejectionReason)}"` : ''}`,
-          meta: `${branchLabel} · ${sellerLabel}`,
-          badgeText: 'Rechazada',
-          badgeClass: 'bg-rose-50 border-rose-300 text-rose-900',
-          actionType: 'open_crm',
-        });
+      if (allow('blocked_orders')) {
+        if (o.blockReason) {
+          items.push({
+            id: `hub-crm-blocked-${o.id}-${String(o.blockReason).slice(0, 20)}`,
+            group: 'gestion',
+            signal: 'critical',
+            title: `${client} (${code})`,
+            subtitle: `Bloqueado: ${fixUtf8Encoding(String(o.blockReason))}`,
+            meta: `${branchLabel} · ${sellerLabel}`,
+            badgeText: 'Bloqueado',
+            badgeClass: 'bg-red-50 border-red-300 text-red-900',
+            actionType: 'open_crm',
+          });
+        } else if (normalizeKey(o.clientApprovalStatus) === 'rechazada') {
+          items.push({
+            id: `hub-crm-rejected-${o.id}-${o.clientRejectionDate || o.updatedAt || ''}`,
+            group: 'gestion',
+            signal: 'critical',
+            title: `${client} (${code})`,
+            subtitle: `Cotización rechazada por el cliente${o.clientRejectionReason ? `: "${fixUtf8Encoding(o.clientRejectionReason)}"` : ''}`,
+            meta: `${branchLabel} · ${sellerLabel}`,
+            badgeText: 'Rechazada',
+            badgeClass: 'bg-rose-50 border-rose-300 text-rose-900',
+            actionType: 'open_crm',
+          });
+        }
       }
 
       // 4D. Pedidos demorados (crítico)
@@ -368,7 +440,7 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
       const daysStale = Number.isFinite(lastTouchMs)
         ? Math.floor((nowMs - lastTouchMs) / DAY_MS)
         : 0;
-      if (daysStale >= staleDays) {
+      if (daysStale >= effectiveStaleDays && allow('stale_orders')) {
         items.push({
           id: `hub-crm-delayed-${o.id}-${colId}`,
           group: 'gestion',
@@ -383,7 +455,7 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
       }
 
       // 4E. Recordatorios vencidos / de hoy (crítico)
-      if (o.reminderDate && o.reminderDate <= todayIso) {
+      if (o.reminderDate && o.reminderDate <= todayIso && allow('order_reminders')) {
         items.push({
           id: `hub-crm-rem-${o.id}-${o.reminderDate}`,
           group: 'gestion',
@@ -398,8 +470,8 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
       }
 
       // 4F. Avances / Cotizaciones nuevas de rutina (se ocultan por defecto al Admin en modo 'smart')
-      const isNewQuote = normalizeKey(colId) === 'cotizacion' && daysStale < staleDays;
-      if (isNewQuote) {
+      const isNewQuote = normalizeKey(colId) === 'cotizacion' && daysStale < effectiveStaleDays;
+      if (isNewQuote && allow('new_quotes')) {
         if (useSmartAdminFilter) {
           filteredOutRoutineCount += 1;
         } else {
@@ -419,14 +491,16 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
     });
 
     // 4G. Tareas internas vencidas o completadas recientes (con regla estricta de privacidad por rol/sucursal/Casa Central)
-    const scopedTasks = filterVisibleTasksForUser(crmTasks, {
-      userSession,
-      assignedBranch: userBranch,
-      assignedSellerName: userSession.sellerName || userSession.name,
-      employees: params.employees,
-      registeredUsers: params.registeredUsers,
-      branches: params.branches,
-    });
+    const scopedTasks = allow('tasks_overdue')
+      ? filterVisibleTasksForUser(crmTasks, {
+          userSession,
+          assignedBranch: userBranch,
+          assignedSellerName: userSession.sellerName || userSession.name,
+          employees: params.employees,
+          registeredUsers: params.registeredUsers,
+          branches: params.branches,
+        })
+      : [];
 
     scopedTasks.forEach((t) => {
       const colNorm = normalizeKey(t.columnId);

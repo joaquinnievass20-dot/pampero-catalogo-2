@@ -529,3 +529,175 @@ export function sellerMatchesFilter(
   return rowKey === targetKey;
 }
 
+const LEGACY_GHOST_OPERATOR_EMAILS = new Set<string>([
+  'ventas.ciudad@pampero.com.ar',
+  'ventas.lujan@pampero.com.ar',
+  'ventas.maipu@pampero.com.ar',
+  'ventas@pamperomaipu.com.ar',
+  'operador.ciudad@pampero.com.ar',
+  'operador.lujan@pampero.com.ar',
+  'operador.maipu@pampero.com.ar',
+  'ventas.ciudad@pampero.com',
+  'ventas.lujan@pampero.com',
+  'operador.ciudad@pampero.com',
+  'operador.lujan@pampero.com',
+]);
+
+const LEGACY_GHOST_OPERATOR_NAMES = new Set<string>([
+  'operador ciudad mendoza',
+  'operador lujan de cuyo',
+  'operador maipu',
+  'operador ciudad',
+  'operador lujan',
+  'ventas ciudad',
+  'ventas lujan',
+  'ventas maipu',
+]);
+
+/**
+ * Detecta cuentas fantasma heredadas de semillas viejas (ej. "Operador Ciudad Mendoza" /
+ * ventas.ciudad@pampero.com.ar, "Operador Luján de Cuyo" / ventas.lujan@pampero.com.ar)
+ * que ya no existen en el equipo real y no deben mostrarse en Permisos ni en Notificaciones.
+ */
+export function isLegacyGhostOperatorAccount(
+  account?: Partial<Pick<EmployeeAccount, 'id' | 'name' | 'sellerName' | 'email' | 'isBranchAccount'>> | null
+): boolean {
+  if (!account) return false;
+  const email = String(account.email || '').toLowerCase().trim();
+  if (email && email === MASTER_ADMIN_EMAIL.toLowerCase()) return false;
+  if (email && LEGACY_GHOST_OPERATOR_EMAILS.has(email)) {
+    return true;
+  }
+
+  const nameNorm = normKey(account.name || account.sellerName);
+  if (nameNorm && LEGACY_GHOST_OPERATOR_NAMES.has(nameNorm) && !account.isBranchAccount) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Filtra cuentas fantasma legacy de una lista de empleados.
+ */
+export function filterOutLegacyGhostEmployees(employees: EmployeeAccount[] = []): EmployeeAccount[] {
+  return (employees || []).filter((emp) => !isLegacyGhostOperatorAccount(emp));
+}
+
+export interface AdminPermissionAccountItem {
+  id: string;
+  name: string;
+  email: string;
+  branch?: string;
+  isMaster: boolean;
+  sourceUser?: RegisteredUser;
+  sourceEmployee?: EmployeeAccount;
+}
+
+/**
+ * Recopila todas las cuentas reales con rol Administrador (ej. Joaquín Nievas, Gustavo Nievas, etc.)
+ * combinando `registeredUsers` y `employees`, para que siempre aparezcan en Permisos & Roles.
+ */
+export function collectAdminAccountsForPermissions(
+  registeredUsers: RegisteredUser[] = [],
+  employees: EmployeeAccount[] = []
+): AdminPermissionAccountItem[] {
+  const byEmail = new Map<string, AdminPermissionAccountItem>();
+  const byName = new Map<string, string>();
+
+  const upsert = (item: AdminPermissionAccountItem) => {
+    const cleanEmail = String(item.email || '').toLowerCase().trim();
+    const cleanName = fixUtf8Encoding(String(item.name || '')).trim();
+    const isMaster = cleanEmail === MASTER_ADMIN_EMAIL.toLowerCase();
+    const displayName = isMaster
+      ? 'Joaquín Nievas'
+      : cleanName.replace(/^Administrador Maestro\s+/i, '').trim() || cleanEmail.split('@')[0] || 'Administrador';
+    const normName = normKey(displayName);
+    const key = cleanEmail || `name:${normName}`;
+    if (!key) return;
+
+    const existingKey = (cleanEmail && byEmail.has(cleanEmail) ? cleanEmail : '') || byName.get(normName) || '';
+    if (existingKey) {
+      const prev = byEmail.get(existingKey)!;
+      const merged: AdminPermissionAccountItem = {
+        id: prev.id || item.id,
+        name: isMaster ? 'Joaquín Nievas' : prev.name || displayName,
+        email: prev.email || cleanEmail,
+        branch: prev.branch || item.branch,
+        isMaster: prev.isMaster || isMaster,
+        sourceUser: prev.sourceUser || item.sourceUser,
+        sourceEmployee: prev.sourceEmployee || item.sourceEmployee,
+      };
+      byEmail.set(existingKey, merged);
+      if (merged.email && existingKey !== merged.email) {
+        byEmail.delete(existingKey);
+        byEmail.set(merged.email, merged);
+        byName.set(normKey(merged.name), merged.email);
+      }
+      return;
+    }
+
+    const entry: AdminPermissionAccountItem = {
+      id: item.id || (isMaster ? 'admin-master' : `admin-${key}`),
+      name: displayName,
+      email: cleanEmail,
+      branch: item.branch ? fixUtf8Encoding(item.branch) : 'Todas',
+      isMaster,
+      sourceUser: item.sourceUser,
+      sourceEmployee: item.sourceEmployee,
+    };
+    byEmail.set(key, entry);
+    if (normName) byName.set(normName, key);
+  };
+
+  // 1. Master Admin siempre presente
+  upsert({
+    id: 'admin-master',
+    name: 'Joaquín Nievas',
+    email: MASTER_ADMIN_EMAIL,
+    branch: 'Todas',
+    isMaster: true,
+  });
+
+  // 2. Admins en registeredUsers (ej. Gustavo Nievas y otros administradores)
+  (registeredUsers || []).forEach((u) => {
+    if (!u) return;
+    if (u.status === 'suspended' || (u as { active?: boolean }).active === false) return;
+    if (isLegacyGhostOperatorAccount(u)) return;
+    const isAdmin = u.role === 'admin' || u.type === 'admin' || u.sellerRole === 'admin';
+    if (!isAdmin) return;
+    upsert({
+      id: u.id,
+      name: u.name || u.repName || u.username || u.email,
+      email: u.email,
+      branch: u.branch || 'Todas',
+      isMaster: String(u.email || '').toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase(),
+      sourceUser: u,
+    });
+  });
+
+  // 3. Admins en employees (por si existiera un registro espejo)
+  (employees || []).forEach((emp) => {
+    if (!emp || emp.active === false) return;
+    if (isLegacyGhostOperatorAccount(emp)) return;
+    const empRole = (emp as { role?: string }).role;
+    const isAdmin = emp.sellerRole === 'admin' || empRole === 'admin';
+    if (!isAdmin) return;
+    upsert({
+      id: emp.id,
+      name: emp.sellerName || emp.name || emp.email,
+      email: emp.email,
+      branch: emp.branch || 'Todas',
+      isMaster: String(emp.email || '').toLowerCase().trim() === MASTER_ADMIN_EMAIL.toLowerCase(),
+      sourceEmployee: emp,
+    });
+  });
+
+  return Array.from(byEmail.values()).sort((a, b) => {
+    if (a.isMaster && !b.isMaster) return -1;
+    if (!a.isMaster && b.isMaster) return 1;
+    return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' });
+  });
+}
+
+

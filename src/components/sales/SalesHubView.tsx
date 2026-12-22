@@ -569,7 +569,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold opacity-85 hover:opacity-100 hover:bg-white/10 transition-colors cursor-pointer text-left"
                 >
                   <Wallet className="w-4 h-4 shrink-0 text-emerald-400" />
-                  <span className="truncate">{st?.salesCostsBridgeBtnText || 'Costos & Finanzas'}</span>
+                  <span className="truncate">{st?.salesCostsBridgeBtnText || 'Costos'}</span>
                 </button>
               )}
               {canJumpSalesAdmin && onOpenSalesAdmin && (
@@ -681,7 +681,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               ...(canJumpCosts && onOpenCosts
                 ? [
                     {
-                      label: st?.salesCostsBridgeBtnText || 'Costos & Finanzas',
+                      label: st?.salesCostsBridgeBtnText || 'Costos',
                       onClick: onOpenCosts,
                       icon: <Wallet className="w-3.5 h-3.5 text-emerald-700" />,
                     },

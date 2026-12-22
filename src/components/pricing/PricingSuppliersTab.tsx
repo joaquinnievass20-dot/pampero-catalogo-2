@@ -335,8 +335,11 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
 
     setApplyingBulk(true);
     try {
+      const nowIso = new Date().toISOString();
       const updatedItems = bulkPreview.map((p) => ({
         ...p.after,
+        costUpdatedAt: nowIso,
+        updatedAt: nowIso,
         updatedBy: actorName,
       }));
       const res = await savePriceListItemsBatch(
@@ -446,7 +449,7 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
             Proveedores, Asociación de Artículos & Aumentos Masivos ({supplierStats.length})
           </h4>
           <p className="text-[11px] text-[#6F6860] mt-0.5">
-            Asociá productos por proveedor para actualizar costos en bloque. El análisis de márgenes y rentabilidad por rubro se consulta desde el módulo <strong>Costos & Finanzas</strong>.
+            Asociá productos por proveedor para actualizar costos en bloque. El análisis de márgenes y rentabilidad por rubro se consulta desde el módulo <strong>Costos</strong>.
           </p>
         </div>
 

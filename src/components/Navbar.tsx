@@ -49,6 +49,8 @@ interface NavbarProps {
   onOpenCRM?: () => void;
   onOpenRRHH?: () => void;
   onOpenCosts?: () => void;
+  onOpenFinance?: () => void;
+  onOpenAccounting?: () => void;
   onOpenSales?: () => void;
   onOpenHub?: () => void;
   promotions: Promotion[];
@@ -81,6 +83,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenCRM,
   onOpenRRHH,
   onOpenCosts,
+  onOpenFinance,
+  onOpenAccounting,
   onOpenSales,
   onOpenHub,
   promotions,
@@ -477,6 +481,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             onOpenCRM={onOpenCRM}
             onOpenRRHH={onOpenRRHH}
             onOpenCosts={onOpenCosts}
+            onOpenFinance={onOpenFinance}
+            onOpenAccounting={onOpenAccounting}
             onOpenSales={onOpenSales}
             onOpenHub={onOpenHub}
             onOpenProfile={onOpenProfile}

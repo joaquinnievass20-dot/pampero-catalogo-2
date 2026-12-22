@@ -9,6 +9,7 @@ import {
   ExpenseInvoiceRecord,
   FinancialCheckRecord,
   LeadVisit,
+  PaymentSettlementRecord,
   PettyCashMovement,
   PriceListItem,
   PriceQuoteRecord,
@@ -42,6 +43,7 @@ import {
   subscribeToFirestoreBranches,
   subscribeToKanbanColumns,
   subscribeToLeadVisits,
+  subscribeToPaymentSettlements,
   subscribeToPettyCashMovements,
   subscribeToRRHHCheckIns,
   subscribeToRRHHLegajos,
@@ -63,14 +65,17 @@ import {
 import {
   DashboardHubSectionKey,
   getDashboardsAllowedSections,
+  hasAccountingAccess,
   hasAdminPanelAccess,
   hasCostsAccess,
   hasCRMAccess,
+  hasFinanceAccess,
   hasPricingAccess,
   hasRRHHAccess,
   hasSalesAccess,
   resolveEmployeeRecord,
 } from '../../utils/permissions';
+import { summarizePaymentSettlements } from '../../utils/paymentSettlementsEngine';
 import {
   resolveActorDisplayName,
   useIndividualCollaborators,
@@ -111,6 +116,7 @@ import { CostsDarkDashboardTab } from './CostsDarkDashboardTab';
 import { CRMDarkDashboardTab } from './CRMDarkDashboardTab';
 import { CatalogDarkDashboardTab } from './CatalogDarkDashboardTab';
 import type { CostsSubTab } from '../costs/CostsHubView';
+import type { FinanceTabKey } from '../finance/FinanceHubView';
 import type { CRMTabKey } from '../crm/CRMView';
 import type { AdminTabKey } from '../AdminPanel';
 import {
@@ -149,6 +155,8 @@ interface DashboardsHubViewProps {
   onClose: () => void;
   onOpenSales?: () => void;
   onOpenCosts?: (tab?: CostsSubTab) => void;
+  onOpenFinance?: (tab?: FinanceTabKey) => void;
+  onOpenAccounting?: () => void;
   onOpenCRM?: (tab?: CRMTabKey) => void;
   onOpenPricing?: () => void;
   onOpenRRHH?: () => void;
@@ -174,6 +182,8 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   onClose,
   onOpenSales,
   onOpenCosts,
+  onOpenFinance,
+  onOpenAccounting,
   onOpenCRM,
   onOpenPricing,
   onOpenRRHH,
@@ -235,6 +245,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [checks, setChecks] = useState<FinancialCheckRecord[]>([]);
   const [pettyCash, setPettyCash] = useState<PettyCashMovement[]>([]);
   const [invoices, setInvoices] = useState<ExpenseInvoiceRecord[]>([]);
+  const [paymentSettlements, setPaymentSettlements] = useState<PaymentSettlementRecord[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
   const [priceQuotes, setPriceQuotes] = useState<PriceQuoteRecord[]>([]);
   const [priceSuppliers, setPriceSuppliers] = useState<PricingSupplier[]>([]);
@@ -357,6 +368,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       subscribeToFinancialChecks(setChecks),
       subscribeToPettyCashMovements(setPettyCash),
       subscribeToExpenseInvoices(setInvoices),
+      subscribeToPaymentSettlements(setPaymentSettlements),
     ];
     return () => {
       unsubs.forEach((u) => {
@@ -914,10 +926,26 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
 
   const canJumpSales = hasSalesAccess(userSession) && Boolean(onOpenSales);
   const canJumpCosts = hasCostsAccess(userSession) && Boolean(onOpenCosts);
+  const canJumpFinance = hasFinanceAccess(userSession) && Boolean(onOpenFinance);
+  const canJumpAccounting = hasAccountingAccess(userSession) && Boolean(onOpenAccounting);
   const canJumpCRM = hasCRMAccess(userSession) && Boolean(onOpenCRM);
   const canJumpPricing = hasPricingAccess(userSession) && Boolean(onOpenPricing);
   const canJumpRRHH = hasRRHHAccess(userSession) && Boolean(onOpenRRHH || onOpenAdminTab);
   const canJumpAdmin = hasAdminPanelAccess(userSession) && Boolean(onOpenAdminTab);
+
+  const financeCardsSummary = useMemo(
+    () => summarizePaymentSettlements(paymentSettlements, todayIso),
+    [paymentSettlements, todayIso]
+  );
+
+  const clientCCPendingTotal = useMemo(
+    () =>
+      cuentaCorriente.reduce((acc, row) => {
+        if (String(row.estado || '').toUpperCase().includes('PAGAD')) return acc;
+        return acc + (Number(row.monto) || 0);
+      }, 0),
+    [cuentaCorriente]
+  );
 
   const sidebarActiveBg = sb.activeBg;
   const ActiveNavIcon = activeNavMeta?.icon || LayoutDashboard;
@@ -930,7 +958,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       return { label: 'Abrir Precios & Cotizaciones', action: onOpenPricing };
     }
     if (activeSection === 'costos' && canJumpCosts && onOpenCosts) {
-      return { label: 'Abrir Costos & Finanzas', action: () => onOpenCosts('costs') };
+      return { label: 'Abrir Costos', action: () => onOpenCosts('costs') };
     }
     if (activeSection === 'crm' && canJumpCRM && onOpenCRM) {
       return { label: 'Abrir Gestión', action: () => onOpenCRM('board') };
@@ -1298,7 +1326,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenCosts('costs')}
-                          title="Ir directamente a Costos & Finanzas"
+                          title="Ir directamente a Costos"
                           className="group inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-neutral-300 hover:text-[#FDB813] cursor-pointer transition-colors"
                         >
                           <span className="group-hover:underline">Liquidez Neta Proyectada</span>
@@ -1558,21 +1586,21 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <span className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-400">
-                          Área Financiera
+                          Área Financiera · Costos, Finanzas & Contabilidad
                         </span>
                         {canJumpCosts && onOpenCosts ? (
                           <button
                             type="button"
                             onClick={() => onOpenCosts('costs')}
-                            title="Clic para abrir Costos & Finanzas"
+                            title="Clic para abrir Costos"
                             className="group mt-0.5 flex items-center gap-1.5 text-left text-sm font-black uppercase text-white hover:text-[#FDB813] transition-colors cursor-pointer"
                           >
-                            <span className="group-hover:underline">Costos, Equilibrio & Márgenes</span>
+                            <span className="group-hover:underline">Costos, Tesorería & Márgenes</span>
                             <ArrowUpRight className="w-4 h-4 shrink-0 text-[#FDB813]" />
                           </button>
                         ) : (
                           <h3 className="text-sm font-black uppercase text-white mt-0.5">
-                            Costos, Equilibrio & Márgenes
+                            Costos, Tesorería & Márgenes
                           </h3>
                         )}
                         <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
@@ -1585,23 +1613,66 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
                           )}
                           .
                         </p>
+                        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-400">
+                          <span>
+                            Tarj/MP pend.:{' '}
+                            <strong className="text-amber-300 tabular-nums">
+                              {formatARS(financeCardsSummary.pendingNet)}
+                            </strong>
+                            {financeCardsSummary.pendingCount > 0 && (
+                              <span className="text-neutral-500"> ({financeCardsSummary.pendingCount})</span>
+                            )}
+                          </span>
+                          <span>
+                            Cta. Cte. Clientes:{' '}
+                            <strong className="text-emerald-300 tabular-nums">
+                              {formatARS(clientCCPendingTotal)}
+                            </strong>
+                          </span>
+                        </div>
                       </div>
                       <div className="p-2.5 rounded-xs bg-[#252525] border border-white/10 text-emerald-400 shrink-0">
                         <Wallet className="w-5 h-5" />
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCostsSubMode('situacion');
-                        setActiveSection('costos');
-                      }}
-                      style={{ backgroundColor: darkAccent, color: '#121212' }}
-                      className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <BarChart3 className="w-3.5 h-3.5" />
-                      <span>Abrir Dashboard Costos</span>
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCostsSubMode('situacion');
+                          setActiveSection('costos');
+                        }}
+                        style={{ backgroundColor: darkAccent, color: '#121212' }}
+                        className="w-full px-3 py-2 rounded-xs hover:brightness-110 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        <span>Abrir Dashboard Costos</span>
+                      </button>
+                      {(canJumpFinance || canJumpAccounting) && (
+                        <div className="grid grid-cols-2 gap-2">
+                          {canJumpFinance && onOpenFinance && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenFinance('overview')}
+                              className="px-2.5 py-1.5 rounded-xs bg-[#0F4C5C]/40 hover:bg-[#0F4C5C]/70 border border-cyan-500/30 text-cyan-200 text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <span>Abrir Finanzas</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          )}
+                          {canJumpAccounting && onOpenAccounting && (
+                            <button
+                              type="button"
+                              onClick={onOpenAccounting}
+                              className="px-2.5 py-1.5 rounded-xs bg-violet-950/60 hover:bg-violet-900/70 border border-violet-400/30 text-violet-200 text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <span>Contabilidad</span>
+                              <ArrowUpRight className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1866,7 +1937,11 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               initialSubMode={costsSubMode}
               appearanceConfig={salesAppearance}
               onOpenPettyCash={
-                canJumpCosts && onOpenCosts ? () => onOpenCosts('petty_cash') : undefined
+                canJumpFinance && onOpenFinance
+                  ? () => onOpenFinance('treasury')
+                  : canJumpCosts && onOpenCosts
+                    ? () => onOpenCosts('petty_cash')
+                    : undefined
               }
             />
           )}

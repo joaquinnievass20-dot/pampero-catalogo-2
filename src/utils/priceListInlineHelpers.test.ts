@@ -99,3 +99,57 @@ test('applyInlineCellEdit validates non-empty code and name', () => {
   assert.equal(validName.syncNeeded, true);
   assert.equal(validName.updatedItem.name, 'Pantalón Cargo Reforzado');
 });
+
+test('applyInlineCellEdit autoRecalcOnCostEdit forces auto-formula, recalculates prices, and stamps costUpdatedAt', () => {
+  const manualItem: PriceListItem = { ...sampleItem, useAutoFormula: false };
+  const res = applyInlineCellEdit(manualItem, 'costo', '30000', baseConfig, {
+    nowIso: '2026-12-22T18:00:00.000Z',
+    autoRecalcOnCostEdit: true,
+  });
+  assert.equal(res.changed, true);
+  assert.equal(res.updatedItem.useAutoFormula, true);
+  assert.equal(res.updatedItem.costo, 30000);
+  assert.equal(res.updatedItem.costUpdatedAt, '2026-12-22T18:00:00.000Z');
+  assert.equal(res.updatedItem.publico, Math.round(30000 * 2.1));
+});
+
+test('applyInlineCellEdit lockSingleColumnOnPriceEdit locks only the edited price column while preserving auto-formula on others', () => {
+  const res = applyInlineCellEdit(sampleItem, 'lista', '55000', baseConfig, {
+    lockSingleColumnOnPriceEdit: true,
+  });
+  assert.equal(res.changed, true);
+  assert.equal(res.updatedItem.useAutoFormula, true);
+  assert.equal(res.updatedItem.lista, 55000);
+  assert.equal(res.updatedItem.manualColumnLocks?.lista, true);
+
+  // Subsequent cost edit recalculates publico but preserves locked lista
+  const resCost = applyInlineCellEdit(res.updatedItem, 'costo', '25000', baseConfig, {
+    autoRecalcOnCostEdit: true,
+  });
+  assert.equal(resCost.updatedItem.lista, 55000);
+  assert.equal(resCost.updatedItem.publico, Math.round(25000 * 2.1));
+});
+
+test('applyInlineCellEdit maipu_px_tela recalculates Maipu costo and stamps costUpdatedAt', () => {
+  const maipuItem: PriceListItem = {
+    ...sampleItem,
+    id: 'maipu-1',
+    sector: 'MAIPU',
+    sectorCode: 8,
+    fabricMeters: 2,
+    fabricPricePerMeter: 10000,
+    sewingCost: 5000,
+    talleresExtraCost: 650,
+    useAutoFormula: true,
+  };
+  const res = applyInlineCellEdit(maipuItem, 'maipu_px_tela', '12000', baseConfig, {
+    nowIso: '2026-12-22T19:00:00.000Z',
+    autoRecalcOnCostEdit: true,
+  });
+  assert.equal(res.changed, true);
+  assert.equal(res.updatedItem.fabricPricePerMeter, 12000);
+  assert.equal(res.updatedItem.costUpdatedAt, '2026-12-22T19:00:00.000Z');
+  // ((12000 / 2) * 1.03) + 5000 + 650 = 6180 + 5650 = 11830
+  assert.equal(res.updatedItem.costo, 11830);
+});
+

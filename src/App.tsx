@@ -60,6 +60,8 @@ import {
   hasAdminPanelAccess,
   hasRRHHAccess,
   hasCostsAccess,
+  hasFinanceAccess,
+  hasAccountingAccess,
   hasSalesAccess,
   hasPricingAccess,
   hasDashboardsAccess,
@@ -82,6 +84,8 @@ import { HorseshoeLoader, persistHorseshoeVariantLocal } from './components/Hors
 import type { AdminTabKey } from './components/AdminPanel';
 import type { CRMTabKey } from './components/crm/CRMView';
 import type { CostsSubTab } from './components/costs/CostsHubView';
+import type { FinanceTabKey } from './components/finance/FinanceHubView';
+import type { AccountingSubTab } from './components/costs/AccountingModulePanel';
 import type { SalesTabKey } from './components/sales/SalesHubView';
 import type { HelpModuleKey, HelpNavigationTarget } from './utils/contextualHelpCatalog';
 import {
@@ -104,6 +108,8 @@ const AdminPanel = React.lazy(() => import('./components/AdminPanel').then((m) =
 const CRMView = React.lazy(() => import('./components/crm/CRMView').then((m) => ({ default: m.CRMView })));
 const RRHHView = React.lazy(() => import('./components/rrhh/RRHHView').then((m) => ({ default: m.RRHHView })));
 const CostsHubView = React.lazy(() => import('./components/costs/CostsHubView').then((m) => ({ default: m.CostsHubView })));
+const FinanceHubView = React.lazy(() => import('./components/finance/FinanceHubView').then((m) => ({ default: m.FinanceHubView })));
+const AccountingHubView = React.lazy(() => import('./components/accounting/AccountingHubView').then((m) => ({ default: m.AccountingHubView })));
 const SalesHubView = React.lazy(() => import('./components/sales/SalesHubView').then((m) => ({ default: m.SalesHubView })));
 const PricingHubView = React.lazy(() => import('./components/pricing/PricingHubView').then((m) => ({ default: m.PricingHubView })));
 const ContactsHubView = React.lazy(() => import('./components/contacts/ContactsHubView').then((m) => ({ default: m.ContactsHubView })));
@@ -638,15 +644,15 @@ export default function App() {
   // 'sizing_portal'     -> Client digital employee sizing portal
   // 'order_tracking'    -> Client live order status view (Kanban phase tracking)
   // 'hub'               -> Internal staff & admin hub with large action cards
-  const [viewMode, setViewMode] = useState<'landing' | 'auth' | 'catalog' | 'product_detail' | 'admin' | 'lookbook' | 'crm' | 'rrhh' | 'costs' | 'sales' | 'pricing' | 'contacts' | 'dashboards' | 'uniform_simulator' | 'sizing_portal' | 'order_tracking' | 'hub'>(() => {
+  const [viewMode, setViewMode] = useState<'landing' | 'auth' | 'catalog' | 'product_detail' | 'admin' | 'lookbook' | 'crm' | 'rrhh' | 'costs' | 'finance' | 'accounting' | 'sales' | 'pricing' | 'contacts' | 'dashboards' | 'uniform_simulator' | 'sizing_portal' | 'order_tracking' | 'hub'>(() => {
     if (launchedWithCleanLogin) return 'auth';
     try {
       const saved = sessionStorage.getItem('pampero_active_view');
-      const internalViews = ['admin', 'hub', 'crm', 'rrhh', 'costs', 'sales', 'pricing', 'contacts', 'dashboards'];
+      const internalViews = ['admin', 'hub', 'crm', 'rrhh', 'costs', 'finance', 'accounting', 'sales', 'pricing', 'contacts', 'dashboards'];
       if (saved && internalViews.includes(saved) && !userSession) {
         return 'landing';
       }
-      if (saved && ['landing', 'auth', 'catalog', 'product_detail', 'admin', 'lookbook', 'crm', 'rrhh', 'costs', 'sales', 'pricing', 'contacts', 'dashboards', 'uniform_simulator', 'sizing_portal', 'order_tracking', 'hub'].includes(saved)) {
+      if (saved && ['landing', 'auth', 'catalog', 'product_detail', 'admin', 'lookbook', 'crm', 'rrhh', 'costs', 'finance', 'accounting', 'sales', 'pricing', 'contacts', 'dashboards', 'uniform_simulator', 'sizing_portal', 'order_tracking', 'hub'].includes(saved)) {
         return saved as any;
       }
     } catch {}
@@ -657,6 +663,9 @@ export default function App() {
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTabKey | undefined>(undefined);
   const [dashboardsInitialSection, setDashboardsInitialSection] = useState<DashboardHubSectionKey>('resumen');
   const [costsInitialTab, setCostsInitialTab] = useState<CostsSubTab | undefined>(undefined);
+  const [costsInitialEditInvoiceId, setCostsInitialEditInvoiceId] = useState<string | undefined>(undefined);
+  const [financeInitialTab, setFinanceInitialTab] = useState<FinanceTabKey | undefined>(undefined);
+  const [accountingInitialTab, setAccountingInitialTab] = useState<AccountingSubTab | undefined>(undefined);
   const [salesInitialTab, setSalesInitialTab] = useState<SalesTabKey | undefined>(undefined);
   const [pricingInitialQuoteSubView, setPricingInitialQuoteSubView] = useState<
     'builder' | 'approvals' | 'history' | undefined
@@ -667,8 +676,27 @@ export default function App() {
     setViewMode('dashboards');
   };
 
-  const openCostsModule = (tab?: CostsSubTab) => {
+  const openFinanceModule = (tab: FinanceTabKey = 'overview') => {
+    setFinanceInitialTab(tab);
+    setViewMode('finance');
+  };
+
+  const openAccountingModule = (tab: AccountingSubTab = 'ledger') => {
+    setAccountingInitialTab(tab);
+    setViewMode('accounting');
+  };
+
+  const openCostsModule = (tab?: CostsSubTab, editInvoiceId?: string) => {
+    if (tab === 'checks' || tab === 'petty_cash') {
+      openFinanceModule('treasury');
+      return;
+    }
+    if (tab === 'accounting') {
+      openAccountingModule('ledger');
+      return;
+    }
     setCostsInitialTab(tab);
+    setCostsInitialEditInvoiceId(editInvoiceId);
     setViewMode('costs');
   };
 
@@ -923,7 +951,11 @@ export default function App() {
       } else if (target === 'sales' && hasSalesAccess(userSession)) {
         setViewMode('sales');
       } else if (target === 'costs' && hasCostsAccess(userSession)) {
-        openCostsModule('costs');
+        openCostsModule('invoices');
+      } else if (target === 'finance' && hasFinanceAccess(userSession)) {
+        openFinanceModule('overview');
+      } else if (target === 'accounting' && hasAccountingAccess(userSession)) {
+        openAccountingModule('ledger');
       } else if (target === 'crm' && hasCRMAccess(userSession)) {
         openCRMModule('overview');
       } else if (target === 'pricing' && hasPricingAccess(userSession)) {
@@ -1177,6 +1209,10 @@ export default function App() {
           const changed =
             JSON.stringify(prev.allowedTabs || []) !== JSON.stringify(match.allowedTabs || []) ||
             JSON.stringify(prev.crmTabs || []) !== JSON.stringify(match.crmTabs || []) ||
+            JSON.stringify(prev.costsTabs || []) !== JSON.stringify(match.costsTabs || []) ||
+            Boolean(prev.costsTabsConfigured) !== Boolean(match.costsTabsConfigured) ||
+            JSON.stringify(prev.financeTabs || []) !== JSON.stringify(match.financeTabs || []) ||
+            Boolean(prev.financeTabsConfigured) !== Boolean(match.financeTabsConfigured) ||
             JSON.stringify(prev.salesTabs || []) !== JSON.stringify(match.salesTabs || []) ||
             Boolean(prev.salesTabsConfigured) !== Boolean(match.salesTabsConfigured) ||
             JSON.stringify(prev.pricingTabs || []) !== JSON.stringify(match.pricingTabs || []) ||
@@ -1197,6 +1233,10 @@ export default function App() {
             ...prev,
             allowedTabs: match.allowedTabs,
             crmTabs: match.crmTabs,
+            costsTabs: match.costsTabs,
+            costsTabsConfigured: match.costsTabsConfigured,
+            financeTabs: match.financeTabs,
+            financeTabsConfigured: match.financeTabsConfigured,
             salesTabs: match.salesTabs,
             salesTabsConfigured: match.salesTabsConfigured,
             pricingTabs: match.pricingTabs,
@@ -1245,6 +1285,8 @@ export default function App() {
         'crm',
         'rrhh',
         'costs',
+        'finance',
+        'accounting',
         'sales',
         'pricing',
         'contacts',
@@ -1264,6 +1306,12 @@ export default function App() {
         replaceNextHistoryRef.current = true;
         setViewMode('hub');
       } else if (viewMode === 'costs' && !hasCostsAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
+        setViewMode('hub');
+      } else if (viewMode === 'finance' && !hasFinanceAccess(userSession)) {
+        replaceNextHistoryRef.current = true;
+        setViewMode('hub');
+      } else if (viewMode === 'accounting' && !hasAccountingAccess(userSession)) {
         replaceNextHistoryRef.current = true;
         setViewMode('hub');
       } else if (viewMode === 'sales' && !hasSalesAccess(userSession)) {
@@ -1286,7 +1334,7 @@ export default function App() {
         setViewMode('hub');
       }
     } else {
-      const restrictedInternalViews: Array<typeof viewMode> = ['hub', 'admin', 'crm', 'rrhh', 'costs', 'sales', 'pricing', 'contacts', 'dashboards'];
+      const restrictedInternalViews: Array<typeof viewMode> = ['hub', 'admin', 'crm', 'rrhh', 'costs', 'finance', 'accounting', 'sales', 'pricing', 'contacts', 'dashboards'];
       if (restrictedInternalViews.includes(viewMode)) {
         replaceNextHistoryRef.current = true;
         setViewMode(userSession ? 'catalog' : 'landing');
@@ -1542,6 +1590,8 @@ export default function App() {
     canSeeSales: Boolean(userSession && hasSalesAccess(userSession)),
     canSeeCRM: Boolean(userSession && hasCRMAccess(userSession)),
     canSeeCosts: Boolean(userSession && hasCostsAccess(userSession)),
+    canSeeFinance: Boolean(userSession && hasFinanceAccess(userSession)),
+    canSeeAccounting: Boolean(userSession && hasAccountingAccess(userSession)),
     canSeePricing: Boolean(userSession && hasPricingAccess(userSession)),
     canSeeRRHH: Boolean(userSession && hasRRHHAccess(userSession)),
     canSeeDashboards: Boolean(userSession && hasDashboardsAccess(userSession)),
@@ -1563,6 +1613,12 @@ export default function App() {
         break;
       case 'costs':
         openCostsModule(target.subTab as CostsSubTab | undefined);
+        break;
+      case 'finance':
+        openFinanceModule((target.subTab as FinanceTabKey) || 'overview');
+        break;
+      case 'accounting':
+        openAccountingModule((target.subTab as AccountingSubTab) || 'ledger');
         break;
       case 'pricing':
         openPricingModule(
@@ -1592,7 +1648,7 @@ export default function App() {
   };
 
   const activeHelpModuleFallback: HelpModuleKey = (
-    ['hub', 'sales', 'crm', 'costs', 'pricing', 'rrhh', 'dashboards', 'contacts', 'admin'] as const
+    ['hub', 'sales', 'crm', 'costs', 'finance', 'accounting', 'pricing', 'rrhh', 'dashboards', 'contacts', 'admin'] as const
   ).includes(viewMode as any)
     ? (viewMode as HelpModuleKey)
     : 'hub';
@@ -1655,7 +1711,9 @@ export default function App() {
             setViewMode('crm');
           }}
           onOpenRRHH={() => setViewMode('rrhh')}
-          onOpenCosts={() => setViewMode('costs')}
+          onOpenCosts={() => openCostsModule('invoices')}
+          onOpenFinance={() => openFinanceModule('overview')}
+          onOpenAccounting={() => openAccountingModule('ledger')}
           onOpenSales={() => setViewMode('sales')}
           onOpenHub={() => setViewMode('hub')}
           onOpenProfile={() => setIsProfileOpen(true)}
@@ -1859,17 +1917,55 @@ export default function App() {
             />
           )}
 
-          {/* VIEW 10C: COSTOS & FINANZAS (Liquidez, Cheques, Caja Chica y Control de Costos) */}
+          {/* VIEW 10C: MÓDULO COSTOS (Facturas, Proveedores, Gastos y Rentabilidad) */}
           {viewMode === 'costs' && userSession && hasCostsAccess(userSession) && (
             <CostsHubView
               userSession={userSession}
               theme={theme}
               branches={branches}
               initialTab={costsInitialTab}
+              initialEditInvoiceId={costsInitialEditInvoiceId}
               onOpenDashboards={openDashboards}
               onOpenSales={() => setViewMode('sales')}
+              onOpenFinance={(tab) => openFinanceModule((tab as FinanceTabKey) || 'overview')}
+              onOpenAccounting={() => openAccountingModule('ledger')}
               onClose={() => {
                 setCostsInitialTab(undefined);
+                setCostsInitialEditInvoiceId(undefined);
+                setViewMode('hub');
+              }}
+            />
+          )}
+
+          {/* VIEW 10C-FIN: MÓDULO FINANZAS (Ctas. Ctes. Proveedores/Clientes, Tarjetas & MP, Caja Chica y Cheques) */}
+          {viewMode === 'finance' && userSession && hasFinanceAccess(userSession) && (
+            <FinanceHubView
+              userSession={userSession}
+              theme={theme}
+              branches={branches}
+              initialTab={financeInitialTab}
+              onOpenCosts={(editInvoiceId) => openCostsModule('invoices', editInvoiceId)}
+              onOpenAccounting={() => openAccountingModule('ledger')}
+              onOpenSales={() => setViewMode('sales')}
+              onClose={() => {
+                setFinanceInitialTab(undefined);
+                setViewMode('hub');
+              }}
+            />
+          )}
+
+          {/* VIEW 10C-ACC: MÓDULO CONTABILIDAD INDEPENDIENTE (Plan de Cuentas, Movimientos y Conciliación) */}
+          {viewMode === 'accounting' && userSession && hasAccountingAccess(userSession) && (
+            <AccountingHubView
+              userSession={userSession}
+              theme={theme}
+              branches={branches}
+              initialTab={accountingInitialTab}
+              onOpenCosts={() => openCostsModule('invoices')}
+              onOpenFinance={() => openFinanceModule('overview')}
+              onOpenSales={() => setViewMode('sales')}
+              onClose={() => {
+                setAccountingInitialTab(undefined);
                 setViewMode('hub');
               }}
             />
@@ -1926,6 +2022,8 @@ export default function App() {
               initialSection={dashboardsInitialSection}
               onOpenSales={() => setViewMode('sales')}
               onOpenCosts={openCostsModule}
+              onOpenFinance={openFinanceModule}
+              onOpenAccounting={() => openAccountingModule('ledger')}
               onOpenCRM={openCRMModule}
               onOpenPricing={() => openPricingModule(undefined)}
               onOpenRRHH={() => setViewMode('rrhh')}
@@ -1941,13 +2039,16 @@ export default function App() {
               theme={theme}
               onOpenCRM={() => openCRMModule('overview')}
               onOpenRRHH={() => setViewMode('rrhh')}
-              onOpenCosts={() => openCostsModule('costs')}
+              onOpenCosts={() => openCostsModule('invoices')}
+              onOpenFinance={() => openFinanceModule('overview')}
+              onOpenAccounting={() => openAccountingModule('ledger')}
               onOpenSales={() => setViewMode('sales')}
               onOpenPricing={() => openPricingModule(undefined)}
               onOpenPricingApprovals={() => openPricingModule('approvals')}
               onOpenContacts={() => setViewMode('contacts')}
               onOpenDashboards={() => openDashboards('resumen')}
               onOpenAdmin={() => openAdminModule(undefined)}
+              onOpenAdminPrices={() => openAdminModule('prices')}
               onOpenCatalog={() => setViewMode('catalog')}
               onLogout={handleLogout}
               onOpenProfile={() => setIsProfileOpen(true)}
@@ -1960,7 +2061,7 @@ export default function App() {
         </main>
 
       {/* Footer (only shown on public storefront / client views, hidden on internal workspaces) */}
-      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards' || viewMode === 'admin') && (
+      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'finance' || viewMode === 'accounting' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards' || viewMode === 'admin') && (
         <Footer
           theme={theme}
           branches={branches}
@@ -1985,7 +2086,7 @@ export default function App() {
       )}
 
       {/* Admin Floating Quick Access Button (only outside internal workspaces) */}
-      {userSession?.role === 'admin' && !(viewMode === 'admin' || viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards') && (
+      {userSession?.role === 'admin' && !(viewMode === 'admin' || viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'finance' || viewMode === 'accounting' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards') && (
         <button
           id="btn-admin-floating-quick"
           type="button"
@@ -2021,7 +2122,7 @@ export default function App() {
       )}
 
       {/* Floating WhatsApp Contact Button (public storefront / client views only) */}
-      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards' || viewMode === 'admin') && (
+      {!(viewMode === 'hub' || viewMode === 'crm' || viewMode === 'rrhh' || viewMode === 'costs' || viewMode === 'finance' || viewMode === 'accounting' || viewMode === 'sales' || viewMode === 'pricing' || viewMode === 'contacts' || viewMode === 'dashboards' || viewMode === 'admin') && (
         <a
           href={`https://wa.me/5492615276713?text=Hola%20Pampero%20Gran%20Mendoza,%20quisiera%20hacer%20una%20consulta%20directa%20sobre%20su%20cat%C3%A1logo.`}
           target="_blank"

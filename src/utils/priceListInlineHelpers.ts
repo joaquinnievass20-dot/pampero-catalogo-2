@@ -20,20 +20,23 @@ export type InlineEditablePriceColumn =
   | 'supplier'
   | 'costo'
   | 'maipu_mts'
+  | 'maipu_px_tela'
   | 'maipu_costura'
   | 'transnet_lt250'
   | 'transnet_gt250'
   | 'publico'
   | 'lista'
+  | 'trabajo'
   | 'lista1'
   | 'empresa'
   | 'empSinIva'
   | 'mayorSinIva'
   | 'promo';
 
-const PRICE_NUMBER_COLS = new Set<SyncablePriceColumnKey>([
+const PRICE_NUMBER_COLS = new Set<SyncablePriceColumnKey | 'trabajo'>([
   'publico',
   'lista',
+  'trabajo',
   'lista1',
   'empresa',
   'empSinIva',
@@ -140,7 +143,13 @@ export function applyInlineCellEdit(
   colKey: InlineEditablePriceColumn,
   rawValue: string,
   config: PricingModuleConfig,
-  options?: { isTransnetView?: boolean; updatedBy?: string; nowIso?: string }
+  options?: {
+    isTransnetView?: boolean;
+    updatedBy?: string;
+    nowIso?: string;
+    autoRecalcOnCostEdit?: boolean;
+    lockSingleColumnOnPriceEdit?: boolean;
+  }
 ): InlineCellEditResult {
   const nowIso = options?.nowIso || new Date().toISOString();
   const updatedBy = options?.updatedBy || item.updatedBy || 'Admin';
@@ -221,15 +230,21 @@ export function applyInlineCellEdit(
   }
 
   if (colKey === 'costo') {
+    const shouldAutoRecalc = Boolean(item.useAutoFormula || options?.autoRecalcOnCostEdit);
     if (isTransnet) {
       const nextUsd = Number(parsedNum.toFixed(2));
       if (nextUsd === Number(item.usdCost || 0)) {
         return { updatedItem: item, changed: false, syncNeeded: false };
       }
-      const nextItem = recalculatePriceListItem(
-        { ...item, usdCost: nextUsd, updatedAt: nowIso, updatedBy },
-        config
-      );
+      const basePatched: PriceListItem = {
+        ...item,
+        usdCost: nextUsd,
+        useAutoFormula: shouldAutoRecalc,
+        costUpdatedAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy,
+      };
+      const nextItem = shouldAutoRecalc ? recalculatePriceListItem(basePatched, config) : basePatched;
       return {
         updatedItem: nextItem,
         changed: true,
@@ -240,8 +255,15 @@ export function applyInlineCellEdit(
     if (nextCosto === Math.round(Number(item.costo || 0))) {
       return { updatedItem: item, changed: false, syncNeeded: false };
     }
-    const patched: PriceListItem = { ...item, costo: nextCosto, updatedAt: nowIso, updatedBy };
-    const nextItem = patched.useAutoFormula ? recalculatePriceListItem(patched, config) : patched;
+    const patched: PriceListItem = {
+      ...item,
+      costo: nextCosto,
+      useAutoFormula: shouldAutoRecalc,
+      costUpdatedAt: nowIso,
+      updatedAt: nowIso,
+      updatedBy,
+    };
+    const nextItem = shouldAutoRecalc ? recalculatePriceListItem(patched, config) : patched;
     return {
       updatedItem: nextItem,
       changed: true,
@@ -249,24 +271,30 @@ export function applyInlineCellEdit(
     };
   }
 
-  if (colKey === 'maipu_mts' || colKey === 'maipu_costura') {
+  if (colKey === 'maipu_mts' || colKey === 'maipu_px_tela' || colKey === 'maipu_costura') {
     const nextMeters = colKey === 'maipu_mts' ? Number(parsedNum.toFixed(2)) : Number(item.fabricMeters || 0);
+    const nextPxTela = colKey === 'maipu_px_tela' ? Math.round(parsedNum) : Number(item.fabricPricePerMeter || 0);
     const nextSewing = colKey === 'maipu_costura' ? Math.round(parsedNum) : Number(item.sewingCost || 0);
     if (
       (colKey === 'maipu_mts' && nextMeters === Number(item.fabricMeters || 0)) ||
+      (colKey === 'maipu_px_tela' && nextPxTela === Number(item.fabricPricePerMeter || 0)) ||
       (colKey === 'maipu_costura' && nextSewing === Number(item.sewingCost || 0))
     ) {
       return { updatedItem: item, changed: false, syncNeeded: false };
     }
+    const shouldAutoRecalc = Boolean(item.useAutoFormula || options?.autoRecalcOnCostEdit);
     const basePatched: PriceListItem = {
       ...item,
       fabricMeters: nextMeters,
+      fabricPricePerMeter: nextPxTela,
       sewingCost: nextSewing,
+      useAutoFormula: shouldAutoRecalc,
+      costUpdatedAt: nowIso,
       updatedAt: nowIso,
       updatedBy,
     };
     basePatched.costo = computeMaipuCosto(basePatched);
-    const nextItem = basePatched.useAutoFormula ? recalculatePriceListItem(basePatched, config) : basePatched;
+    const nextItem = shouldAutoRecalc ? recalculatePriceListItem(basePatched, config) : basePatched;
     return {
       updatedItem: nextItem,
       changed: true,
@@ -281,7 +309,7 @@ export function applyInlineCellEdit(
       return { updatedItem: item, changed: false, syncNeeded: false };
     }
     const nextItem = recalculatePriceListItem(
-      { ...item, [field]: nextUsd, updatedAt: nowIso, updatedBy },
+      { ...item, [field]: nextUsd, costUpdatedAt: nowIso, updatedAt: nowIso, updatedBy },
       config
     );
     return {
@@ -303,14 +331,31 @@ export function applyInlineCellEdit(
     };
   }
 
-  if (PRICE_NUMBER_COLS.has(colKey as SyncablePriceColumnKey)) {
-    const priceKey = colKey as SyncablePriceColumnKey;
+  if (PRICE_NUMBER_COLS.has(colKey as SyncablePriceColumnKey | 'trabajo')) {
+    const priceKey = colKey as SyncablePriceColumnKey | 'trabajo';
     const nextPrice = Math.round(parsedNum);
     if (nextPrice === Math.round(Number(item[priceKey] || 0))) {
       return { updatedItem: item, changed: false, syncNeeded: false };
     }
-    // Al editar manualmente una celda de precio específica, desactivar fórmula automática
-    // en ese ítem para que el monto ingresado por el usuario se conserve exacto.
+    if (options?.lockSingleColumnOnPriceEdit && item.useAutoFormula) {
+      // Bloquear únicamente esta columna para conservar el resto de las fórmulas automáticas activas
+      const nextLocks = { ...(item.manualColumnLocks || {}), [priceKey]: true };
+      const baseWithLock: PriceListItem = {
+        ...item,
+        [priceKey]: nextPrice,
+        manualColumnLocks: nextLocks,
+        updatedAt: nowIso,
+        updatedBy,
+      };
+      const recalced = recalculatePriceListItem(baseWithLock, config);
+      return {
+        updatedItem: recalced,
+        changed: true,
+        syncNeeded: priceKey === syncCol || recalced[syncCol] !== item[syncCol],
+      };
+    }
+
+    // Comportamiento clásico: al editar manualmente una celda de precio específica, desactivar fórmula automática
     const nextItem: PriceListItem = {
       ...item,
       [priceKey]: nextPrice,

@@ -292,3 +292,64 @@ test('insertQuoteSize, moveQuoteSize, removeQuoteSize, and resolveQuoteSheetHead
   assert.equal(header.emailLine, 'custom@pampero.com');
 });
 
+test('recalculatePriceListItem calculates Trabajo, supports formulaOverrides and respects manualColumnLocks', () => {
+  const item: PriceListItem = {
+    id: 'ind-ovr',
+    code: '11111002',
+    name: 'Camisa Especial Talle 62',
+    sector: '1-INDUSTRIA',
+    sectorCode: 1,
+    costo: 20000,
+    publico: 0,
+    lista: 55555, // locked manually
+    lista1: 0,
+    empresa: 0,
+    empSinIva: 0,
+    mayorSinIva: 0,
+    useAutoFormula: true,
+    formulaOverrides: {
+      costSurchargePct: 10, // +10% sobre costo -> 22000 efectivo
+      publicoMult: 1.8,
+    },
+    manualColumnLocks: {
+      lista: true,
+    },
+    updatedAt: '2026-12-22T00:00:00Z',
+  };
+
+  const calc = recalculatePriceListItem(item, DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(calc.publico, Math.round(22000 * 1.8));
+  assert.equal(calc.lista, 55555); // locked!
+  assert.equal(calc.trabajo, Math.round(22000 * 1.936));
+  assert.equal(calc.empSinIva, Math.round(22000 * 1.34));
+});
+
+test('recalculatePriceListItem supports exact Google Sheets TRANSNET USD formula (K=I*USD, L=K*H, M=L*1.21, N=M*1.10)', () => {
+  const transnetItem: PriceListItem = {
+    id: 'tr-1',
+    code: 'TR-20',
+    name: 'Balde 20kg',
+    sector: 'TRANSNET',
+    sectorCode: 9,
+    costo: 0,
+    usdCost: 10, // I
+    kgPerUnit: 20, // H
+    publico: 0,
+    lista: 0,
+    lista1: 0,
+    empresa: 0,
+    empSinIva: 0,
+    mayorSinIva: 0,
+    useAutoFormula: true,
+    updatedAt: '2026-12-22T00:00:00Z',
+  };
+
+  const cfg = { ...DEFAULT_PRICING_MODULE_CONFIG, usdRate: 1500 };
+  const calc = recalculatePriceListItem(transnetItem, cfg);
+  // K = 10 * 1500 = 15000, L = 15000 * 20 = 300000, M = 300000 * 1.21 = 363000, N = 363000 * 1.10 = 399300
+  assert.equal(calc.empSinIva, 300000);
+  assert.equal(calc.lista, 363000);
+  assert.equal(calc.lista1, 399300);
+});
+
+

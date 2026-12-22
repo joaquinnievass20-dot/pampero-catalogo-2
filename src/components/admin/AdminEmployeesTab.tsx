@@ -31,7 +31,9 @@ interface AdminEmployeesTabProps {
 export const AVAILABLE_TABS_FOR_EMPLOYEE = [
   { id: 'crm', label: 'Tablero de Gestión (Pedidos y Empresas)' },
   { id: 'rrhh', label: 'Módulo RRHH (Fichaje de Llegada, Horarios y Legajo)' },
-  { id: 'costs', label: 'Módulo Costos & Finanzas (Liquidez, Cheques y Caja Chica — Uso Restringido)' },
+  { id: 'costs', label: 'Módulo Costos (Facturas, Proveedores, Gastos y Márgenes — Uso Restringido)' },
+  { id: 'finance', label: 'Módulo Finanzas (Ctas. Ctes. Proveedores/Clientes, Tarjetas/MP, Caja y Cheques — Uso Restringido)' },
+  { id: 'accounting', label: 'Módulo Contabilidad (Libro Contable, Conciliación y Plan de Cuentas — Uso Restringido)' },
   { id: 'sales', label: 'Módulo Venta (Cierres Diarios Dragonfish, Empresas, No Venta y Tableros)' },
   ...ADMIN_PANEL_TAB_DEFINITIONS.map((t) => ({ id: t.key, label: `Panel · ${t.label}` })),
 ];

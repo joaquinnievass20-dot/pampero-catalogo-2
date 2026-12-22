@@ -14,9 +14,14 @@ import {
   PettyCashMovement,
   PettyCashMovementType,
   ExpenseInvoiceRecord,
+  ExpenseInvoiceRole,
   ExpenseInvoiceStatus,
   ExpenseInvoiceType,
   ExpenseType,
+  DirectCostProductAllocation,
+  SupplierCostProfile,
+  AccountingAccount,
+  AccountingReconciliationRecord,
   PriceListItem,
   PricingModuleConfig,
   SalesBatchRecord,
@@ -43,6 +48,9 @@ import {
   saveExpenseInvoice,
   deleteExpenseInvoice,
   upsertInvoiceDueCalendarEvent,
+  subscribeToSupplierCostProfiles,
+  saveSupplierCostProfile,
+  subscribeToAccountingAccounts,
   subscribeToFirestoreBranches,
   subscribeToReadNotifications,
   saveReadNotifications,
@@ -100,6 +108,7 @@ import {
 } from '../../utils/rrhhBranches';
 import {
   DashboardHubSectionKey,
+  getCostsAllowedTabs,
   hasDashboardsAccess,
   hasSalesAccess,
   resolveEmployeeRecord,
@@ -140,11 +149,41 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   BarChart2,
+  Sparkles,
+  Truck,
+  Package,
+  Sliders,
+  BookOpen,
+  Building2,
+  Loader2,
+  Link2,
+  CalendarClock,
 } from 'lucide-react';
 import { QuickTaskSidebarButton, useVisualEditor } from '../shared/VisualEditorContext';
 import { InternalHeaderActions } from '../shared/InternalHeaderActions';
 import { EditableSidebarNavGroup, SidebarNavItemConfig } from '../shared/EditableSidebarNav';
 import { SupplierDirectorySelector } from '../shared/SupplierDirectorySelector';
+import { SupplierCostProfilesPanel } from './SupplierCostProfilesPanel';
+import { SupplierCuentaCorrientePanel } from './SupplierCuentaCorrientePanel';
+import { BulkInvoicesExcelModal } from './BulkInvoicesExcelModal';
+import { MonthlyFixedBillsModal } from './MonthlyFixedBillsModal';
+import {
+  applySupplierProfileDefaults,
+  buildFreightAllocationFromPurchaseInvoice,
+  buildSupplierProfileId,
+  findDuplicateInvoice,
+  findSupplierCostProfile,
+  formatPurchaseInvoiceLabel,
+  matchScannedItemsToPriceList,
+} from '../../utils/supplierCostProfiles';
+import {
+  applyPaymentToInvoice,
+  computeInvoiceBalance,
+} from '../../utils/supplierAccountCurrent';
+import {
+  inferAccountCodeForCategory,
+  mergeChartOfAccounts,
+} from '../../utils/accountingEngine';
 
 interface CostsHubViewProps {
   userSession: UserSession;
@@ -153,10 +192,20 @@ interface CostsHubViewProps {
   onClose: () => void;
   onOpenDashboards?: (section?: DashboardHubSectionKey) => void;
   onOpenSales?: () => void;
+  onOpenFinance?: (tab?: 'overview' | 'cc_suppliers' | 'cc_clients' | 'cards_mp' | 'treasury') => void;
+  onOpenAccounting?: () => void;
   initialTab?: CostsSubTab;
+  initialEditInvoiceId?: string;
 }
 
-export type CostsSubTab = 'dashboard' | 'costs' | 'margins' | 'invoices' | 'checks' | 'petty_cash';
+export type CostsSubTab =
+  | 'dashboard'
+  | 'costs'
+  | 'margins'
+  | 'invoices'
+  | 'checks'
+  | 'petty_cash'
+  | 'accounting';
 
 const CHECK_STATUS_LABELS: Record<FinancialCheckStatus, string> = {
   en_cartera: 'En cartera',
@@ -230,11 +279,19 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   onClose,
   onOpenDashboards,
   onOpenSales,
+  onOpenFinance,
+  onOpenAccounting,
   initialTab,
+  initialEditInvoiceId,
 }) => {
   const st = theme?.siteTexts;
   const accent = theme?.accentColor || '#FDB813';
-  const [activeTab, setActiveTab] = useState<CostsSubTab>(initialTab || 'costs');
+  const [activeTab, setActiveTab] = useState<CostsSubTab>(initialTab || 'invoices');
+  const [invoicesSubView, setInvoicesSubView] = useState<'list' | 'cuenta_corriente' | 'profiles'>('list');
+  const [showBulkExcelModal, setShowBulkExcelModal] = useState(false);
+  const [showMonthlyFixedModal, setShowMonthlyFixedModal] = useState(false);
+  const [allowDuplicateInvoiceOverride, setAllowDuplicateInvoiceOverride] = useState(false);
+  const [consumedInitialEditId, setConsumedInitialEditId] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false);
   const { suppliers: directorySuppliers } = useUnifiedDirectory();
@@ -251,6 +308,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [checks, setChecks] = useState<FinancialCheckRecord[]>([]);
   const [pettyCash, setPettyCash] = useState<PettyCashMovement[]>([]);
   const [invoices, setInvoices] = useState<ExpenseInvoiceRecord[]>([]);
+  const [supplierProfiles, setSupplierProfiles] = useState<SupplierCostProfile[]>([]);
+  const [accountingAccounts, setAccountingAccounts] = useState<AccountingAccount[]>([]);
   const [priceListItems, setPriceListItems] = useState<PriceListItem[]>([]);
   const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(DEFAULT_PRICING_MODULE_CONFIG);
   const [remoteBranches, setRemoteBranches] = useState<BranchLocation[]>(propBranches || []);
@@ -292,6 +351,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [payInvoiceTarget, setPayInvoiceTarget] = useState<ExpenseInvoiceRecord | null>(null);
 
   // Invoice Form State
+  const [invRole, setInvRole] = useState<ExpenseInvoiceRole>('gasto_servicio');
   const [invType, setInvType] = useState<string>('Factura A');
   const [invNumber, setInvNumber] = useState('');
   const [invSupplier, setInvSupplier] = useState('');
@@ -299,6 +359,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [invCategory, setInvCategory] = useState(DEFAULT_COST_CATEGORIES[0]?.name || 'Alquiler y expensas');
   const [invCostType, setInvCostType] = useState<ExpenseType>('Fijo');
   const [invBranch, setInvBranch] = useState('Pampero Maipú');
+  const [invAccountCode, setInvAccountCode] = useState('5.2.06');
   const [invIssueDate, setInvIssueDate] = useState(todayIso);
   const [invDueDate, setInvDueDate] = useState(todayIso);
   const [invAmount, setInvAmount] = useState('');
@@ -314,11 +375,21 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [invDirectDraft, setInvDirectDraft] = useState<DirectAllocationDraftState>(() =>
     createEmptyDirectAllocationDraft('indirecto')
   );
+  const [invPurchasedItems, setInvPurchasedItems] = useState<DirectCostProductAllocation[]>([]);
+  const [invPurchasedSearch, setInvPurchasedSearch] = useState('');
+  const [invLinkedPurchaseId, setInvLinkedPurchaseId] = useState('');
+  const [invFreightExcludeVat21, setInvFreightExcludeVat21] = useState(true);
+  const [invSaveAsSupplierProfile, setInvSaveAsSupplierProfile] = useState(false);
+  const [invAppliedProfileName, setInvAppliedProfileName] = useState<string | null>(null);
+  const [isScanningInvoice, setIsScanningInvoice] = useState(false);
+  const [scanFeedback, setScanFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [isSavingInvoice, setIsSavingInvoice] = useState(false);
 
   // Pay Invoice Modal State
   const [payDate, setPayDate] = useState(todayIso);
+  const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('Transferencia');
+  const [payNotes, setPayNotes] = useState('');
   const [payDeductPettyCash, setPayDeductPettyCash] = useState(false);
   const [payRegisterExpense, setPayRegisterExpense] = useState(true);
   const [isPayingInvoice, setIsPayingInvoice] = useState(false);
@@ -394,6 +465,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     const unsubChecks = subscribeToFinancialChecks(setChecks);
     const unsubPc = subscribeToPettyCashMovements(setPettyCash);
     const unsubInv = subscribeToExpenseInvoices(setInvoices);
+    const unsubSupProf = subscribeToSupplierCostProfiles(setSupplierProfiles);
+    const unsubAcc = subscribeToAccountingAccounts(setAccountingAccounts);
     const unsubBranches = subscribeToFirestoreBranches((list) => {
       if (Array.isArray(list) && list.length > 0) setRemoteBranches(list);
     });
@@ -418,6 +491,8 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       unsubChecks();
       unsubPc();
       unsubInv();
+      unsubSupProf();
+      unsubAcc();
       unsubBranches();
       unsubKanban();
       unsubReads();
@@ -873,26 +948,124 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     };
   }, [effectiveSales, expenses, orders, checks, pettyCash, invoices, dashMonth, dashBranch, branchOptions, companyColumns, approvedStartIndex, todayIso]);
 
+  const mergedAccountingChart = useMemo(
+    () => mergeChartOfAccounts(accountingAccounts),
+    [accountingAccounts]
+  );
+
+  // Facturas de compra de mercadería disponibles para vincular un flete/transporte
+  const purchaseInvoicesForFreightLink = useMemo(() => {
+    return invoices
+      .filter((inv) => {
+        if (inv.status === 'anulada') return false;
+        if (inv.id === editingInvoice?.id) return false;
+        const hasItems = Array.isArray(inv.purchasedItems) && inv.purchasedItems.length > 0;
+        const isPurchaseRole =
+          inv.invoiceRole === 'compra_mercaderia' ||
+          (inv.category || '').toLowerCase().includes('compra') ||
+          (inv.category || '').toLowerCase().includes('mercader');
+        return hasItems || isPurchaseRole;
+      })
+      .sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''));
+  }, [invoices, editingInvoice]);
+
+  const applyInvoiceRolePreset = (nextRole: ExpenseInvoiceRole) => {
+    setInvRole(nextRole);
+    if (nextRole === 'compra_mercaderia') {
+      const purchaseCat =
+        costCategories.find(
+          (c) =>
+            c.name.toLowerCase().includes('compra') ||
+            c.name.toLowerCase().includes('mercader')
+        )?.name || 'Mercadería / Proveedores';
+      setInvType('Factura A');
+      setInvCategory(purchaseCat);
+      setInvCostType('Variable');
+      setInvAccountCode('5.1.01');
+      setInvLinkedPurchaseId('');
+      setInvDirectDraft(createEmptyDirectAllocationDraft('indirecto'));
+    } else if (nextRole === 'transporte_flete') {
+      const freightCat =
+        costCategories.find(
+          (c) =>
+            c.name.toLowerCase().includes('flete') ||
+            c.name.toLowerCase().includes('transporte') ||
+            c.name.toLowerCase().includes('logística') ||
+            c.name.toLowerCase().includes('logistica')
+        )?.name || 'Logística / Fletes';
+      setInvType('Factura A');
+      setInvCategory(freightCat);
+      setInvCostType('Variable');
+      setInvAccountCode('5.1.02');
+      setInvFreightExcludeVat21(true);
+      setInvDirectDraft(createEmptyDirectAllocationDraft('directo'));
+    } else {
+      const serviceCat =
+        costCategories.find((c) => c.defaultType === 'Fijo')?.name ||
+        'Servicios (Luz / Agua / Gas / Internet)';
+      setInvType('Servicio / Impuesto');
+      setInvCategory(serviceCat);
+      setInvCostType('Fijo');
+      setInvAccountCode(inferAccountCodeForCategory(serviceCat, 'gasto_servicio', mergedAccountingChart));
+      setInvLinkedPurchaseId('');
+      setInvDirectDraft(createEmptyDirectAllocationDraft('indirecto'));
+    }
+  };
+
+  const applySupplierProfileToInvoiceForm = (
+    supName: string,
+    cuitVal?: string,
+    issueDateVal?: string
+  ) => {
+    const profile = findSupplierCostProfile(supplierProfiles, supName, cuitVal);
+    if (!profile) {
+      setInvAppliedProfileName(null);
+      return false;
+    }
+    const defaults = applySupplierProfileDefaults(profile, issueDateVal || invIssueDate || todayIso);
+    setInvRole(defaults.invoiceRole);
+    if (defaults.invoiceType) setInvType(defaults.invoiceType);
+    if (defaults.category) setInvCategory(defaults.category);
+    setInvCostType(defaults.costType);
+    if (defaults.branch) {
+      const resolved = resolveConfiguredBranchName(defaults.branch, remoteBranches, false);
+      if (resolved) setInvBranch(resolved);
+    }
+    if (defaults.dueDate) setInvDueDate(defaults.dueDate);
+    if (defaults.paymentMethod) setInvPaymentMethod(defaults.paymentMethod);
+    if (defaults.accountCode) setInvAccountCode(defaults.accountCode);
+    if (defaults.cuit && !cuitVal) setInvCuit(defaults.cuit);
+    setInvFreightExcludeVat21(defaults.excludeVat21);
+    setInvDirectDraft((prev) => ({
+      ...prev,
+      costNature: defaults.costNature,
+      excludeVat21: defaults.excludeVat21,
+    }));
+    setInvAppliedProfileName(profile.supplierName);
+    return true;
+  };
+
   // --- INVOICE HANDLERS ---
-  const openNewInvoiceModal = (preset?: 'compra_mercaderia' | 'gasto_fijo') => {
+  const openNewInvoiceModal = (
+    preset?: 'compra_mercaderia' | 'transporte_flete' | 'gasto_fijo'
+  ) => {
     setEditingInvoice(null);
-    setInvType('Factura A');
     setInvNumber('');
     setInvSupplier('');
     setInvCuit('');
+    setInvPurchasedItems([]);
+    setInvPurchasedSearch('');
+    setInvLinkedPurchaseId('');
+    setInvSaveAsSupplierProfile(false);
+    setInvAppliedProfileName(null);
+    setScanFeedback(null);
+
     if (preset === 'compra_mercaderia') {
-      const purchaseCat =
-        costCategories.find((c) => c.name.toLowerCase().includes('compra'))?.name || 'Costo de compra';
-      setInvCategory(purchaseCat);
-      setInvCostType('Variable');
-      setInvDirectDraft(createEmptyDirectAllocationDraft('directo'));
+      applyInvoiceRolePreset('compra_mercaderia');
+    } else if (preset === 'transporte_flete') {
+      applyInvoiceRolePreset('transporte_flete');
     } else {
-      const firstCat = costCategories[0]?.name || 'Alquiler y expensas';
-      setInvCategory(firstCat);
-      setInvCostType(costCategories[0]?.defaultType || 'Fijo');
-      setInvDirectDraft(
-        createEmptyDirectAllocationDraft(inferDefaultNatureForCategory(firstCat, costCategories))
-      );
+      applyInvoiceRolePreset('gasto_servicio');
     }
     setInvBranch(branchOptions[0] || 'Pampero Maipú');
     setInvIssueDate(todayIso);
@@ -912,13 +1085,34 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
   const openEditInvoiceModal = (inv: ExpenseInvoiceRecord) => {
     setEditingInvoice(inv);
+    const inferredRole: ExpenseInvoiceRole =
+      inv.invoiceRole ||
+      (inv.linkedPurchaseInvoiceId ||
+      (inv.category || '').toLowerCase().includes('flete') ||
+      (inv.category || '').toLowerCase().includes('transporte')
+        ? 'transporte_flete'
+        : (inv.purchasedItems && inv.purchasedItems.length > 0) ||
+          (inv.category || '').toLowerCase().includes('mercader') ||
+          (inv.category || '').toLowerCase().includes('compra')
+        ? 'compra_mercaderia'
+        : 'gasto_servicio');
+
+    setInvRole(inferredRole);
     setInvType(inv.invoiceType || 'Factura A');
     setInvNumber(inv.invoiceNumber || '');
     setInvSupplier(inv.supplierOrEntity || '');
     setInvCuit(inv.cuit || '');
     setInvCategory(inv.category || costCategories[0]?.name || 'Otros Gastos');
     setInvCostType(inv.costType || 'Fijo');
-    setInvBranch(resolveConfiguredBranchName(inv.branch, remoteBranches, false) || branchOptions[0] || 'Pampero Maipú');
+    setInvBranch(
+      resolveConfiguredBranchName(inv.branch, remoteBranches, false) ||
+        branchOptions[0] ||
+        'Pampero Maipú'
+    );
+    setInvAccountCode(
+      inv.accountCode ||
+        inferAccountCodeForCategory(inv.category, inferredRole, mergedAccountingChart)
+    );
     setInvIssueDate(inv.issueDate || todayIso);
     setInvDueDate(inv.dueDate || todayIso);
     setInvAmount(String(inv.amount || ''));
@@ -932,6 +1126,15 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     setInvSyncCalendar(inv.syncToCalendar !== false);
     setInvNotes(inv.notes || '');
     setInvDirectDraft(draftFromDirectAllocation(inv.costNature, inv.directAllocation));
+    setInvPurchasedItems(Array.isArray(inv.purchasedItems) ? inv.purchasedItems : []);
+    setInvPurchasedSearch('');
+    setInvLinkedPurchaseId(
+      inv.linkedPurchaseInvoiceId || inv.directAllocation?.linkedPurchaseInvoiceId || ''
+    );
+    setInvFreightExcludeVat21(inv.directAllocation?.excludeVat21 ?? true);
+    setInvSaveAsSupplierProfile(false);
+    setInvAppliedProfileName(null);
+    setScanFeedback(null);
     setShowInvoiceModal(true);
   };
 
@@ -941,18 +1144,144 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     if (matched) {
       setInvCostType(matched.defaultType);
     }
+    setInvAccountCode(inferAccountCodeForCategory(catName, invRole, mergedAccountingChart));
     const suggestedNature = inferDefaultNatureForCategory(catName, costCategories);
     setInvDirectDraft((prev) => ({
       ...prev,
-      costNature: suggestedNature,
+      costNature: invRole === 'transporte_flete' ? 'directo' : suggestedNature,
     }));
+  };
+
+  const handleScanInvoiceFile = async (file: File) => {
+    const maxScanBytes = 9 * 1024 * 1024;
+    if (file.size > maxScanBytes) {
+      setScanFeedback({
+        type: 'err',
+        text: 'El archivo supera los 9 MB. Comprimilo o sacale una foto más liviana para escanearlo.',
+      });
+      return;
+    }
+
+    setIsScanningInvoice(true);
+    setScanFeedback(null);
+    try {
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('No se pudo leer el archivo seleccionado.'));
+        reader.readAsDataURL(file);
+      });
+
+      // Adjuntar automáticamente si entra dentro del límite liviano de Firestore
+      if (file.size <= 850 * 1024) {
+        setInvAttachmentUrl(dataUrl);
+        setInvAttachmentName(file.name);
+      }
+
+      const resp = await fetch('/api/finance/scan-invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          base64Data: dataUrl,
+          mimeType: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
+          fileName: file.name,
+          knownSuppliers: Array.from(
+            new Set([
+              ...supplierProfiles.map((p) => p.supplierName),
+              ...directorySuppliers.map((s) => s.name),
+            ])
+          ).slice(0, 60),
+          knownCategories: costCategories.map((c) => fixUtf8Encoding(c.name)),
+        }),
+      });
+
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok || !payload?.data) {
+        throw new Error(payload?.error || 'No se pudo analizar la factura.');
+      }
+
+      const d = payload.data;
+      if (d.invoiceType) setInvType(String(d.invoiceType));
+      if (d.invoiceNumber) setInvNumber(String(d.invoiceNumber));
+      if (d.supplierName) setInvSupplier(String(d.supplierName));
+      if (d.cuit) setInvCuit(String(d.cuit));
+      if (d.issueDate && /^\d{4}-\d{2}-\d{2}$/.test(d.issueDate)) {
+        setInvIssueDate(d.issueDate);
+      }
+      if (d.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(d.dueDate)) {
+        setInvDueDate(d.dueDate);
+      }
+      if (Number(d.totalAmount) > 0) {
+        setInvAmount(String(Math.round(Number(d.totalAmount) * 100) / 100));
+      }
+      if (d.notes) setInvNotes(String(d.notes));
+
+      // Primero intentamos aplicar perfil guardado del proveedor; si no existe, usamos la clasificación de la IA
+      const appliedProfile = applySupplierProfileToInvoiceForm(
+        String(d.supplierName || ''),
+        String(d.cuit || ''),
+        d.issueDate || todayIso
+      );
+
+      if (!appliedProfile) {
+        const aiKind: ExpenseInvoiceRole =
+          d.suggestedKind === 'compra_mercaderia' ||
+          d.suggestedKind === 'transporte_flete' ||
+          d.suggestedKind === 'gasto_servicio'
+            ? d.suggestedKind
+            : 'gasto_servicio';
+        setInvRole(aiKind);
+        if (d.suggestedCategory) {
+          const matchedCat = costCategories.find(
+            (c) =>
+              fixUtf8Encoding(c.name).toLowerCase() === String(d.suggestedCategory).toLowerCase()
+          );
+          const nextCat = matchedCat ? matchedCat.name : String(d.suggestedCategory);
+          setInvCategory(nextCat);
+          setInvAccountCode(inferAccountCodeForCategory(nextCat, aiKind, mergedAccountingChart));
+        } else {
+          setInvAccountCode(inferAccountCodeForCategory(invCategory, aiKind, mergedAccountingChart));
+        }
+        if (aiKind === 'transporte_flete') {
+          setInvCostType('Variable');
+          setInvDirectDraft((prev) => ({ ...prev, costNature: 'directo' }));
+        } else if (aiKind === 'compra_mercaderia') {
+          setInvCostType('Variable');
+          setInvDirectDraft((prev) => ({ ...prev, costNature: 'indirecto' }));
+        }
+      }
+
+      // Si vinieron ítems de productos escaneados, emparejarlos contra la lista de precios
+      let matchedItemsCount = 0;
+      if (Array.isArray(d.items) && d.items.length > 0) {
+        const matchedItems = matchScannedItemsToPriceList(d.items, priceListItems);
+        if (matchedItems.length > 0) {
+          setInvPurchasedItems(matchedItems);
+          matchedItemsCount = matchedItems.length;
+        }
+      }
+
+      setScanFeedback({
+        type: 'ok',
+        text: `Datos extraídos con IA (confianza ${d.confidence || 'media'})${
+          appliedProfile ? ' · Perfil de proveedor aplicado automáticamente' : ''
+        }${matchedItemsCount > 0 ? ` · ${matchedItemsCount} artículo(s) detectados` : ''}. Revisá y guardá.`,
+      });
+    } catch (err: any) {
+      setScanFeedback({
+        type: 'err',
+        text: err?.message || 'No se pudo escanear la factura. Podés completar los campos manualmente.',
+      });
+    } finally {
+      setIsScanningInvoice(false);
+    }
   };
 
   const handleInvoiceAttachmentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 850 * 1024) {
-      showToast('El archivo adjunto no debe superar 850 KB');
+      showToast('El archivo adjunto no debe superar 850 KB (para escanear archivos más grandes usá el botón Escanear con IA arriba).');
       return;
     }
     const reader = new FileReader();
@@ -965,22 +1294,96 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const duplicateInvoiceMatch = useMemo(
+    () =>
+      findDuplicateInvoice(invoices, {
+        cuit: invCuit,
+        supplierOrEntity: invSupplier,
+        invoiceType: invType,
+        invoiceNumber: invNumber,
+        excludeId: editingInvoice?.id,
+      }),
+    [invoices, invCuit, invSupplier, invType, invNumber, editingInvoice?.id]
+  );
+
+  useEffect(() => {
+    setAllowDuplicateInvoiceOverride(false);
+  }, [invNumber, invSupplier, invType, editingInvoice?.id, showInvoiceModal]);
+
+  useEffect(() => {
+    if (!initialEditInvoiceId || consumedInitialEditId === initialEditInvoiceId) return;
+    const found = invoices.find((i) => i.id === initialEditInvoiceId);
+    if (found) {
+      setActiveTab('invoices');
+      openEditInvoiceModal(found);
+      setConsumedInitialEditId(initialEditInvoiceId);
+    }
+  }, [initialEditInvoiceId, invoices, consumedInitialEditId]);
+
   const handleSaveInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invNumber.trim() || !invSupplier.trim() || !(Number(invAmount) > 0)) return;
-    const parsedAmount = Math.max(0, Number(invAmount) || 0);
-    const directValidation = validateDirectAllocationInput({
-      costNature: invDirectDraft.costNature,
-      amount: parsedAmount,
-      scope: invDirectDraft.scope,
-      products: invDirectDraft.products,
-      supplierName: invDirectDraft.supplierName,
-      sector: invDirectDraft.sector,
-      totalUnits: Number(invDirectDraft.totalUnits) || 0,
-    });
-    if (!directValidation.ok) {
-      showToast(directValidation.error || 'Completá la imputación directa de la factura.');
+    if (duplicateInvoiceMatch && !allowDuplicateInvoiceOverride) {
+      showToast(
+        `Posible factura duplicada: ya existe ${duplicateInvoiceMatch.invoiceType} #${duplicateInvoiceMatch.invoiceNumber} de ${duplicateInvoiceMatch.supplierOrEntity}. Revisala o tildá la confirmación para cargarla igual.`
+      );
       return;
+    }
+    const parsedAmount = Math.max(0, Number(invAmount) || 0);
+    const signedAmount = invType === 'Nota de Crédito' ? -parsedAmount : parsedAmount;
+
+    let finalDirectAllocation: ExpenseInvoiceRecord['directAllocation'] = undefined;
+    let finalCostNature: ExpenseInvoiceRecord['costNature'] = invDirectDraft.costNature;
+    let finalLinkedPurchaseId: string | undefined = undefined;
+    let finalLinkedPurchaseLabel: string | undefined = undefined;
+
+    if (invRole === 'transporte_flete' && invLinkedPurchaseId) {
+      const targetPurchase = invoices.find((i) => i.id === invLinkedPurchaseId);
+      if (!targetPurchase) {
+        showToast('No se encontró la factura de compra seleccionada.');
+        return;
+      }
+      const linked = buildFreightAllocationFromPurchaseInvoice({
+        freightAmount: Math.abs(signedAmount),
+        freightSupplierOrConcept: invSupplier.trim() || 'Transporte / Flete',
+        purchaseInvoice: targetPurchase,
+        excludeVat21: invFreightExcludeVat21,
+      });
+      if (!linked.ok || !linked.allocation) {
+        showToast(linked.error || 'No se pudo vincular el flete a la factura de compra.');
+        return;
+      }
+      finalDirectAllocation = linked.allocation;
+      finalCostNature = 'directo';
+      finalLinkedPurchaseId = targetPurchase.id;
+      finalLinkedPurchaseLabel = linked.label;
+    } else if (invRole !== 'gasto_servicio' && invDirectDraft.costNature === 'directo') {
+      const directValidation = validateDirectAllocationInput({
+        costNature: invDirectDraft.costNature,
+        amount: parsedAmount,
+        scope: invDirectDraft.scope,
+        products: invDirectDraft.products,
+        supplierName: invDirectDraft.supplierName,
+        sector: invDirectDraft.sector,
+        totalUnits: Number(invDirectDraft.totalUnits) || 0,
+      });
+      if (!directValidation.ok) {
+        showToast(directValidation.error || 'Completá la imputación directa de la factura.');
+        return;
+      }
+      finalDirectAllocation = buildDirectCostAllocation({
+        amount: Math.abs(signedAmount),
+        scope: invDirectDraft.scope,
+        transportOrConcept: invDirectDraft.transportOrConcept || invSupplier.trim() || invCategory,
+        supplierName: invDirectDraft.supplierName,
+        sector: invDirectDraft.sector,
+        products: invDirectDraft.products,
+        totalUnits: Number(invDirectDraft.totalUnits) || 0,
+        excludeVat21: invDirectDraft.excludeVat21,
+      });
+      finalCostNature = 'directo';
+    } else {
+      finalCostNature = 'indirecto';
     }
 
     const auth = await ensureBranchOperatorSession(
@@ -989,25 +1392,15 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       'Validá tu contraseña de colaborador para registrar o editar esta factura.'
     );
     if (!auth.ok) return;
-    const actorName = (isBranchPC && auth.operatorName) ? auth.operatorName : activeOperatorName;
+    const actorName = isBranchPC && auth.operatorName ? auth.operatorName : activeOperatorName;
 
     setIsSavingInvoice(true);
     try {
-      const invId = editingInvoice?.id || `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const signedAmount = invType === 'Nota de Crédito' ? -parsedAmount : parsedAmount;
-      const directAllocation =
-        invDirectDraft.costNature === 'directo'
-          ? buildDirectCostAllocation({
-              amount: Math.abs(signedAmount),
-              scope: invDirectDraft.scope,
-              transportOrConcept: invDirectDraft.transportOrConcept || invSupplier.trim() || invCategory,
-              supplierName: invDirectDraft.supplierName,
-              sector: invDirectDraft.sector,
-              products: invDirectDraft.products,
-              totalUnits: Number(invDirectDraft.totalUnits) || 0,
-              excludeVat21: invDirectDraft.excludeVat21,
-            })
-          : undefined;
+      const invId =
+        editingInvoice?.id || `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const resolvedAccountCode =
+        invAccountCode ||
+        inferAccountCodeForCategory(invCategory, invRole, mergedAccountingChart);
 
       let linkedExpenseId = editingInvoice?.linkedExpenseId;
 
@@ -1015,12 +1408,13 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         const expId = linkedExpenseId || `exp-inv-${invId}`;
         const expRecord: CRMExpense = sanitizeObjectEncoding({
           id: expId,
-          date: invStatus === 'pagada' ? (invPaidDate || todayIso) : (invIssueDate || todayIso),
+          date: invStatus === 'pagada' ? invPaidDate || todayIso : invIssueDate || todayIso,
           branch: invBranch,
           type: invCostType,
-          costNature: invDirectDraft.costNature,
-          directAllocation,
+          costNature: finalCostNature,
+          directAllocation: finalDirectAllocation,
           category: invCategory,
+          accountCode: resolvedAccountCode,
           amount: signedAmount,
           detail: `${invType} #${invNumber.trim()} · ${invSupplier.trim()}`,
           registeredBy: actorName,
@@ -1034,24 +1428,39 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         linkedExpenseId = undefined;
       }
 
+      const cleanPurchasedItems =
+        invRole === 'compra_mercaderia'
+          ? invPurchasedItems.filter((p) => Number(p.units) > 0)
+          : undefined;
+
       const record: ExpenseInvoiceRecord = sanitizeObjectEncoding({
         id: invId,
         invoiceType: invType,
         invoiceNumber: invNumber.trim(),
+        invoiceRole: invRole,
         supplierOrEntity: invSupplier.trim(),
         cuit: invCuit.trim() || undefined,
         category: invCategory,
         costType: invCostType,
-        costNature: invDirectDraft.costNature,
-        directAllocation,
+        costNature: finalCostNature,
+        directAllocation: finalDirectAllocation,
+        purchasedItems: cleanPurchasedItems,
+        linkedPurchaseInvoiceId: finalLinkedPurchaseId,
+        linkedPurchaseInvoiceLabel: finalLinkedPurchaseLabel,
+        accountCode: resolvedAccountCode,
         branch: invBranch,
         issueDate: invIssueDate || todayIso,
         dueDate: invDueDate || invIssueDate || todayIso,
         amount: parsedAmount,
+        paidAmount:
+          invStatus === 'pagada'
+            ? parsedAmount
+            : editingInvoice?.paidAmount || 0,
+        payments: editingInvoice?.payments,
         status: invStatus,
         notifyDaysBefore: Math.max(0, Number(invNotifyDays) || 0),
-        paidDate: invStatus === 'pagada' ? (invPaidDate || todayIso) : undefined,
-        paymentMethod: invStatus === 'pagada' ? invPaymentMethod : undefined,
+        paidDate: invStatus === 'pagada' ? invPaidDate || todayIso : undefined,
+        paymentMethod: invStatus === 'pagada' ? invPaymentMethod : editingInvoice?.paymentMethod,
         linkedExpenseId,
         syncToCalendar: invSyncCalendar,
         attachmentUrl: invAttachmentUrl || undefined,
@@ -1065,17 +1474,116 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       setInvoices((prev) => [record, ...prev.filter((x) => x.id !== record.id)]);
       await saveExpenseInvoice(record);
       await upsertInvoiceDueCalendarEvent(record, actorName, userSession.email);
+
+      // Si el usuario tildó guardar esta configuración como parámetro fijo del proveedor
+      if (invSaveAsSupplierProfile && invSupplier.trim()) {
+        const diffDays = Math.max(
+          0,
+          Math.round(
+            (new Date(`${invDueDate || todayIso}T12:00:00Z`).getTime() -
+              new Date(`${invIssueDate || todayIso}T12:00:00Z`).getTime()) /
+              (1000 * 60 * 60 * 24)
+          ) || 15
+        );
+        const existingProf = findSupplierCostProfile(
+          supplierProfiles,
+          invSupplier.trim(),
+          invCuit.trim()
+        );
+        await saveSupplierCostProfile({
+          id: existingProf?.id || buildSupplierProfileId(invSupplier.trim()),
+          supplierName: invSupplier.trim(),
+          cuit: invCuit.trim() || existingProf?.cuit,
+          defaultInvoiceRole: invRole,
+          defaultInvoiceType: invType,
+          defaultCategory: invCategory,
+          defaultCostType: invCostType,
+          defaultCostNature: finalCostNature || 'indirecto',
+          defaultBranch: invBranch,
+          defaultPaymentTermDays: diffDays,
+          defaultPaymentMethod: invPaymentMethod || 'Transferencia',
+          defaultAccountCode: resolvedAccountCode,
+          defaultExcludeVat21: invFreightExcludeVat21,
+          updatedBy: actorName,
+          createdAt: existingProf?.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
       setShowInvoiceModal(false);
-      showToast(editingInvoice ? 'Factura actualizada correctamente' : 'Factura y vencimiento registrados');
+      showToast(
+        editingInvoice
+          ? 'Factura actualizada correctamente'
+          : invSaveAsSupplierProfile
+          ? 'Factura registrada y parámetros del proveedor guardados'
+          : 'Factura y vencimiento registrados'
+      );
     } finally {
       setIsSavingInvoice(false);
     }
   };
 
-  const openPayInvoiceModal = (inv: ExpenseInvoiceRecord) => {
+  const handleBulkImportInvoices = async (
+    records: ExpenseInvoiceRecord[],
+    syncToExpenses: boolean
+  ) => {
+    const auth = await ensureBranchOperatorSession(
+      userSession,
+      staffEmployees,
+      'Validá tu contraseña de colaborador para importar facturas masivamente desde Excel.'
+    );
+    if (!auth.ok) return;
+    const actorName = isBranchPC && auth.operatorName ? auth.operatorName : activeOperatorName;
+
+    const savedRecords: ExpenseInvoiceRecord[] = [];
+    for (const rawRec of records) {
+      let linkedExpenseId: string | undefined;
+      if (syncToExpenses && rawRec.status !== 'anulada') {
+        const expId = `exp-inv-${rawRec.id}`;
+        await saveCRMExpense(
+          sanitizeObjectEncoding({
+            id: expId,
+            date: rawRec.paidDate || rawRec.issueDate,
+            branch: rawRec.branch,
+            type: rawRec.costType,
+            costNature: rawRec.costNature || 'indirecto',
+            category: rawRec.category,
+            accountCode: rawRec.accountCode,
+            amount: rawRec.amount,
+            detail: `${rawRec.invoiceType} #${rawRec.invoiceNumber} · ${rawRec.supplierOrEntity}`,
+            registeredBy: actorName,
+            createdAt: rawRec.createdAt,
+            updatedAt: rawRec.updatedAt,
+          })
+        );
+        linkedExpenseId = expId;
+      }
+      const cleanRec = sanitizeObjectEncoding({
+        ...rawRec,
+        linkedExpenseId,
+        registeredBy: actorName,
+      });
+      await saveExpenseInvoice(cleanRec);
+      await upsertInvoiceDueCalendarEvent(cleanRec, actorName, userSession.email);
+      savedRecords.push(cleanRec);
+    }
+    setInvoices((prev) => [...savedRecords, ...prev]);
+    showToast(`Se importaron ${savedRecords.length} facturas desde Excel correctamente`);
+  };
+
+  const openPayInvoiceModal = (inv: ExpenseInvoiceRecord, suggestedRemaining?: number) => {
+    const snap = computeInvoiceBalance(inv, todayIso);
+    const rem =
+      typeof suggestedRemaining === 'number' && suggestedRemaining > 0
+        ? suggestedRemaining
+        : snap.remainingBalance > 0
+        ? snap.remainingBalance
+        : Number(inv.amount) || 0;
     setPayInvoiceTarget(inv);
     setPayDate(todayIso);
+    setPayAmount(String(Math.round(rem * 100) / 100));
     setPayMethod(inv.paymentMethod || 'Transferencia');
+    setPayNotes('');
     setPayDeductPettyCash(false);
     setPayRegisterExpense(!inv.linkedExpenseId);
   };
@@ -1083,13 +1591,18 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const handleConfirmPayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payInvoiceTarget) return;
+    const numericPayAmount = Math.max(0, Number(payAmount) || 0);
+    if (!(numericPayAmount > 0)) {
+      showToast('Ingresá un monto de pago mayor a $0.');
+      return;
+    }
     const auth = await ensureBranchOperatorSession(
       userSession,
       staffEmployees,
       'Validá tu contraseña de colaborador para registrar el pago de esta factura.'
     );
     if (!auth.ok) return;
-    const actorName = (isBranchPC && auth.operatorName) ? auth.operatorName : activeOperatorName;
+    const actorName = isBranchPC && auth.operatorName ? auth.operatorName : activeOperatorName;
 
     setIsPayingInvoice(true);
     try {
@@ -1105,6 +1618,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           costNature: payInvoiceTarget.costNature,
           directAllocation: payInvoiceTarget.directAllocation,
           category: payInvoiceTarget.category,
+          accountCode: payInvoiceTarget.accountCode,
           amount: Number(payInvoiceTarget.amount) || 0,
           detail: `${payInvoiceTarget.invoiceType} #${payInvoiceTarget.invoiceNumber} · ${payInvoiceTarget.supplierOrEntity}`,
           registeredBy: actorName,
@@ -1123,10 +1637,10 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           movementType: 'egreso',
           category: 'Pago de Factura / Servicio',
           concept: `Pago ${payInvoiceTarget.invoiceType} #${payInvoiceTarget.invoiceNumber} (${payInvoiceTarget.supplierOrEntity})`,
-          amount: Number(payInvoiceTarget.amount) || 0,
+          amount: numericPayAmount,
           receiptNumber: payInvoiceTarget.invoiceNumber,
           responsible: actorName,
-          notes: `Pago registrado desde Facturas y Vencimientos`,
+          notes: payNotes.trim() || 'Pago registrado desde Facturas y Cuenta Corriente',
           registeredBy: actorName,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
@@ -1135,19 +1649,27 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         await savePettyCashMovement(pcMovement);
       }
 
+      const withPayment = applyPaymentToInvoice(payInvoiceTarget, {
+        date: payDate || todayIso,
+        amount: numericPayAmount,
+        method: payMethod,
+        notes: payNotes.trim() || undefined,
+        registeredBy: actorName,
+      });
+
       const updated: ExpenseInvoiceRecord = {
-        ...payInvoiceTarget,
-        status: 'pagada',
-        paidDate: payDate || todayIso,
-        paymentMethod: payMethod,
+        ...withPayment,
         linkedExpenseId,
-        updatedAt: new Date().toISOString(),
       };
       setInvoices((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
       await saveExpenseInvoice(updated);
       await upsertInvoiceDueCalendarEvent(updated, actorName, userSession.email);
       setPayInvoiceTarget(null);
-      showToast(`Factura #${updated.invoiceNumber} marcada como Pagada`);
+      showToast(
+        updated.status === 'pagada'
+          ? `Factura #${updated.invoiceNumber} saldada por completo`
+          : `Pago parcial de ${formatARS(numericPayAmount)} registrado en #${updated.invoiceNumber}`
+      );
     } finally {
       setIsPayingInvoice(false);
     }
@@ -1560,27 +2082,36 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     icon: any;
     badge: number;
   }> = [
-    { key: 'costs', category: 'Control & Rentabilidad', label: st?.costsTabCostsText || '1. Costos y Ventas', icon: Receipt, badge: 0 },
-    {
-      key: 'margins',
-      category: 'Control & Rentabilidad',
-      label: st?.costsTabSalesSyncText || '2. Rentabilidad & Márgenes',
-      icon: BarChart2,
-      badge: marginOverview.lowCount,
-    },
     {
       key: 'invoices',
-      category: 'Comprobantes & Caja',
-      label: st?.costsTabInvoicesText || '3. Facturas y Vencimientos',
+      category: 'Gestión de Costos',
+      label: '1. Facturas & Proveedores',
       icon: FileText,
       badge: invoiceSummary.overdueCount + invoiceSummary.soonCount,
     },
-    { key: 'checks', category: 'Comprobantes & Caja', label: st?.costsTabChecksText || '4. Cheques Emitidos y Recibidos', icon: FileSpreadsheet, badge: 0 },
-    { key: 'petty_cash', category: 'Comprobantes & Caja', label: st?.costsTabPettyCashText || '5. Caja Chica & Retiros', icon: Store, badge: 0 },
+    {
+      key: 'costs',
+      category: 'Gestión de Costos',
+      label: '2. Gastos & Estructura',
+      icon: Receipt,
+      badge: 0,
+    },
+    {
+      key: 'margins',
+      category: 'Análisis de Costos',
+      label: '3. Márgenes Reales',
+      icon: BarChart2,
+      badge: marginOverview.lowCount,
+    },
   ];
 
+  const allowedCostsTabSet = useMemo(
+    () => new Set(getCostsAllowedTabs(userSession)),
+    [userSession]
+  );
+
   const orderedCostsTabs = applyOrderedFilter(
-    rawCostsTabs,
+    rawCostsTabs.filter((t) => allowedCostsTabSet.has(t.key as any)),
     (t) => t.key,
     theme?.costsTabOrder,
     theme?.costsHiddenTabs
@@ -1599,9 +2130,13 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     }
   });
 
+  const effectiveSidebarKey: CostsSubTab = activeTab;
+
   useEffect(() => {
     if (
       activeTab !== 'dashboard' &&
+      activeTab !== 'margins' &&
+      activeTab !== 'checks' &&
       orderedCostsTabs.length > 0 &&
       !orderedCostsTabs.some((t) => t.key === activeTab)
     ) {
@@ -1614,14 +2149,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
   const activeTabMeta = (() => {
     for (const cat of costsNavCategories) {
-      const found = cat.tabs.find((t) => t.key === activeTab);
+      const found = cat.tabs.find((t) => t.key === effectiveSidebarKey);
       if (found) return { category: cat.title, ...found };
     }
     return {
-      category: 'Control & Rentabilidad',
-      key: 'costs' as CostsSubTab,
-      label: st?.costsTabCostsText || '1. Costos y Ventas',
-      icon: Receipt,
+      category: 'Gestión Diaria',
+      key: 'invoices' as CostsSubTab,
+      label: '1. Facturas & Proveedores',
+      icon: FileText,
       badge: 0,
     };
   })();
@@ -1701,13 +2236,13 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 style={{ color: sidebarAccent }}
                 className="font-display font-bold text-[12px] uppercase tracking-wide whitespace-normal leading-tight"
               >
-                {costsSidebarOv?.label || st?.costsTitle || 'Costos & Finanzas'}
+                {costsSidebarOv?.label || 'Módulo Costos'}
               </h2>
               <span
                 style={{ color: costsSidebarOv?.textColor || sidebarText }}
                 className="text-[10px] opacity-80 block whitespace-normal leading-tight mt-0.5"
               >
-                {costsSidebarOv?.subtitle || st?.costsSubtitle || 'Gran Mendoza · Tesorería'}
+                {costsSidebarOv?.subtitle || 'Facturas · Gastos · Márgenes'}
               </span>
             </div>
           </div>
@@ -1742,7 +2277,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 label: tab.label,
                 icon: tab.icon,
                 alertBadge: tab.badge > 0 ? tab.badge : undefined,
-                active: activeTab === tab.key,
+                active: effectiveSidebarKey === tab.key,
                 onClick: () => {
                   setActiveTab(tab.key);
                   setIsMobileSidebarOpen(false);
@@ -1755,7 +2290,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             />
           ))}
 
-          {(canOpenDashboard || canOpenSalesModule) && (
+          {(canOpenDashboard || canOpenSalesModule || Boolean(onOpenFinance) || Boolean(onOpenAccounting)) && (
             <div className="space-y-1 pt-2.5 border-t border-white/10">
               <span
                 style={{ color: sidebarMutedText }}
@@ -1764,6 +2299,34 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 Accesos Directos
               </span>
               <div className="space-y-0.5">
+                {onOpenFinance && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileSidebarOpen(false);
+                      onOpenFinance('overview');
+                    }}
+                    style={{ color: sidebarText }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold hover:bg-black/15 transition-all cursor-pointer text-left"
+                  >
+                    <CreditCard style={{ color: sidebarAccent }} className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Ir a Finanzas</span>
+                  </button>
+                )}
+                {onOpenAccounting && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileSidebarOpen(false);
+                      onOpenAccounting();
+                    }}
+                    style={{ color: sidebarText }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xs text-xs font-bold hover:bg-black/15 transition-all cursor-pointer text-left"
+                  >
+                    <BookOpen style={{ color: sidebarAccent }} className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Ir a Contabilidad</span>
+                  </button>
+                )}
                 {canOpenDashboard && onOpenDashboards && (
                   <button
                     type="button"
@@ -1879,7 +2442,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               <h1
                 style={{ color: costsHeaderOv?.textColor || costsHeaderText }}
-                className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-none truncate"
+                className="font-display font-bold text-base sm:text-lg uppercase tracking-wider flex items-center gap-1.5 leading-normal py-0.5 truncate"
               >
                 <ActiveTabIcon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{activeTabMeta.label}</span>
@@ -2450,35 +3013,140 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
           </div>
         )}
 
-        {/* === SUB-TAB 2: COSTOS Y VENTAS === */}
-        {activeTab === 'costs' && (
-          <CRMCostsTab
-            accentColor={accent}
-            userRole="admin"
-            defaultBranch={defaultBranch}
-            orders={orders}
-            embeddedInCostsHub={true}
-            userSession={userSession}
-          />
+        {/* === PILAR 2 & 3: GASTOS & ESTRUCTURA / RENTABILIDAD & MÁRGENES === */}
+        {(activeTab === 'costs' || activeTab === 'margins') && (
+          <div className="space-y-4 animate-fadeIn">
+            {activeTab === 'costs' && (
+              <div className="bg-white border border-[#DCD4C9] rounded-xs px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6F6860]">
+                <span>
+                  Tip: Si ya cargaste una factura en <strong>1. Facturas & Proveedores</strong>, se sincroniza acá sola (no hace falta cargarla dos veces). Usá esta pantalla para gastos rápidos sin factura o revisar totales.
+                </span>
+              </div>
+            )}
+
+            {activeTab === 'costs' ? (
+              <CRMCostsTab
+                accentColor={accent}
+                userRole="admin"
+                defaultBranch={defaultBranch}
+                orders={orders}
+                embeddedInCostsHub={true}
+                userSession={userSession}
+              />
+            ) : (
+              <CostsMarginAnalysisTab
+                cardBg={costsCardBg}
+                cardBorder={costsCardBorder}
+                expenses={expenses}
+                invoices={invoices}
+                salesBatches={salesBatches}
+                priceItems={priceListItems}
+                pricingConfig={pricingConfig}
+                branches={branchOptions}
+              />
+            )}
+          </div>
         )}
 
-        {/* === SUB-TAB 3: RENTABILIDAD & MÁRGENES (COSTOS DIRECTOS + INDIRECTOS) === */}
-        {activeTab === 'margins' && (
-          <CostsMarginAnalysisTab
-            cardBg={costsCardBg}
-            cardBorder={costsCardBorder}
-            expenses={expenses}
-            invoices={invoices}
-            salesBatches={salesBatches}
-            priceItems={priceListItems}
-            pricingConfig={pricingConfig}
-            branches={branchOptions}
-          />
-        )}
-
-        {/* === SUB-TAB 3: FACTURAS Y VENCIMIENTOS === */}
+        {/* === PILAR 1: FACTURAS & PROVEEDORES (FACTURAS + CTA CTE + PARÁMETROS) === */}
         {activeTab === 'invoices' && (
           <div className="space-y-4 animate-fadeIn">
+            {/* Switcher limpio de 3 vistas dentro de Facturas & Proveedores */}
+            <div className="bg-white border border-[#DCD4C9] rounded-xs p-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setInvoicesSubView('list')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xs cursor-pointer transition-colors ${
+                    invoicesSubView === 'list'
+                      ? 'bg-[#18231C] text-white'
+                      : 'text-[#6F6860] hover:bg-[#FAF8F5] hover:text-[#18231C]'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Facturas ({invoices.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInvoicesSubView('profiles')}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xs cursor-pointer transition-colors ${
+                    invoicesSubView === 'profiles'
+                      ? 'bg-[#18231C] text-white'
+                      : 'text-[#6F6860] hover:bg-[#FAF8F5] hover:text-[#18231C]'
+                  }`}
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>Parámetros Proveedores ({supplierProfiles.length})</span>
+                </button>
+                {onOpenFinance && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFinance('cc_suppliers')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xs cursor-pointer transition-colors bg-sky-50 text-[#0F4C5C] border border-sky-200 hover:bg-sky-100"
+                    title="Abrir Cuenta Corriente Proveedores en Módulo Finanzas"
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Cta. Cte. Proveedores (Finanzas)</span>
+                    {invoiceSummary.overdueCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-black">
+                        {invoiceSummary.overdueCount} venc.
+                      </span>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setShowMonthlyFixedModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#fdfaf3] hover:bg-[#f5ecd7] border border-[#e6dec8] text-[#7a5a18] text-xs font-bold rounded-xs cursor-pointer transition-colors"
+                  title="Generar en 1 clic las facturas de gastos fijos mensuales sin duplicar"
+                >
+                  <CalendarClock className="w-3.5 h-3.5 text-[#a85124]" />
+                  <span>Generar Fijos del Mes</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBulkExcelModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-xs font-bold rounded-xs cursor-pointer transition-colors"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Carga Masiva Excel (Gastos)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewInvoiceModal('gasto_fijo')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#18231C] hover:bg-black text-white text-xs font-bold rounded-xs cursor-pointer transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#FDB813]" />
+                  <span>Cargar / Escanear Factura</span>
+                </button>
+              </div>
+            </div>
+
+            {invoicesSubView === 'cuenta_corriente' && (
+              <SupplierCuentaCorrientePanel
+                invoices={invoices}
+                onRegisterPayment={(inv, rem) => openPayInvoiceModal(inv, rem)}
+                onEditInvoice={(inv) => openEditInvoiceModal(inv)}
+              />
+            )}
+
+            {invoicesSubView === 'profiles' && (
+              <SupplierCostProfilesPanel
+                profiles={supplierProfiles}
+                invoices={invoices}
+                categories={costCategories}
+                accountingAccounts={accountingAccounts}
+                branches={branchOptions}
+                knownSupplierNames={directorySuppliers.map((s) => s.name)}
+                operatorName={activeOperatorName}
+              />
+            )}
+
+            {invoicesSubView === 'list' && (
+              <>
             {/* Summary KPI Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-1">
@@ -2582,14 +3250,14 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                   <option value="Administración Central">Administración Central</option>
                 </select>
 
-                <div className="relative">
+                <div className="relative flex-1 min-w-[230px]">
                   <Search className="w-3.5 h-3.5 text-[#8C827A] absolute left-2.5 top-2" />
                   <input
                     type="text"
                     value={invSearch}
                     onChange={(e) => setInvSearch(e.target.value)}
                     placeholder="Proveedor, N° factura, rubro..."
-                    className="pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none w-52"
+                    className="pl-8 pr-3 py-1.5 text-xs border border-[#DCD4C9] rounded-xs bg-white outline-none w-full"
                   />
                 </div>
               </div>
@@ -2598,18 +3266,26 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openNewInvoiceModal('compra_mercaderia')}
-                  className="px-3.5 py-2 bg-[#B9522F] hover:bg-[#9E3E1E] text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                  className="px-3 py-2 bg-[#19281e] hover:bg-black text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Factura de Compra (Mercadería)</span>
+                  <Package className="w-3.5 h-3.5 text-[#FDB813]" />
+                  <span>Compra Mercadería</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewInvoiceModal('transporte_flete')}
+                  className="px-3 py-2 bg-[#B9522F] hover:bg-[#9E3E1E] text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  <span>Transporte / Flete</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => openNewInvoiceModal('gasto_fijo')}
-                  className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-white text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                  className="px-3 py-2 bg-white hover:bg-[#FAF8F5] border border-[#18231C] text-[#18231C] text-xs font-bold uppercase rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <Plus className="w-3.5 h-3.5" style={{ color: accent }} />
-                  <span>Cargar Factura / Servicio</span>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Servicio / Gasto</span>
                 </button>
               </div>
             </div>
@@ -2671,7 +3347,22 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                                 {inv.linkedExpenseId && (
                                   <span className="text-emerald-700 font-semibold">· En Costos</span>
                                 )}
+                                {inv.accountCode && (
+                                  <span className="font-mono text-[#18231C]/75">· Cta {inv.accountCode}</span>
+                                )}
                               </div>
+                              {inv.linkedPurchaseInvoiceLabel && (
+                                <div className="text-[10px] font-semibold text-[#B9522F] flex items-center gap-1 mt-0.5">
+                                  <Link2 className="w-3 h-3 shrink-0" />
+                                  <span>Flete → {inv.linkedPurchaseInvoiceLabel}</span>
+                                </div>
+                              )}
+                              {Array.isArray(inv.purchasedItems) && inv.purchasedItems.length > 0 && (
+                                <div className="text-[10px] font-semibold text-[#19281e] mt-0.5">
+                                  {inv.purchasedItems.length} art. ·{' '}
+                                  {inv.purchasedItems.reduce((a, p) => a + (Number(p.units) || 0), 0)} u. cargadas
+                                </div>
+                              )}
                               {inv.directAllocation && inv.directAllocation.totalUnits > 0 && (
                                 <div className="text-[10px] font-mono text-[#6F6860]">
                                   {inv.directAllocation.transportOrConcept || 'Directo'} ·{' '}
@@ -2693,7 +3384,12 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums text-[#18231C] whitespace-nowrap">
-                              {formatARS(inv.amount)}
+                              <div>{formatARS(inv.amount)}</div>
+                              {inv.status === 'pendiente' && Number(inv.paidAmount || 0) > 0 && (
+                                <div className="text-[10px] font-semibold text-amber-800">
+                                  Saldo: {formatARS(Math.max(0, Number(inv.amount || 0) - Number(inv.paidAmount || 0)))}
+                                </div>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               {inv.status === 'pagada' ? (
@@ -2705,6 +3401,13 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                                 </div>
                               ) : inv.status === 'anulada' ? (
                                 <span className="font-bold text-[#6F6860]">Anulada</span>
+                              ) : Number(inv.paidAmount || 0) > 0 ? (
+                                <div>
+                                  <span className="font-bold text-amber-800">Pago parcial</span>
+                                  <div className="text-[10px] text-[#6F6860]">
+                                    Pagado: {formatARS(Number(inv.paidAmount || 0))}
+                                  </div>
+                                </div>
                               ) : isOverdue ? (
                                 <span className="font-bold text-rose-700">
                                   Vencida ({Math.abs(days)}d)
@@ -2786,6 +3489,38 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </table>
               </div>
             </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* === PILAR 3: CAJA & CHEQUES (SWITCHER UNIFICADO) === */}
+        {(activeTab === 'checks' || activeTab === 'petty_cash') && (
+          <div className="bg-white border border-[#DCD4C9] rounded-xs p-2 flex items-center gap-1.5 mb-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('petty_cash')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xs cursor-pointer transition-colors ${
+                activeTab === 'petty_cash'
+                  ? 'bg-[#18231C] text-white'
+                  : 'text-[#6F6860] hover:bg-[#FAF8F5] hover:text-[#18231C]'
+              }`}
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>Caja Chica & Retiros</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('checks')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xs cursor-pointer transition-colors ${
+                activeTab === 'checks'
+                  ? 'bg-[#18231C] text-white'
+                  : 'text-[#6F6860] hover:bg-[#FAF8F5] hover:text-[#18231C]'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Cheques Emitidos y Recibidos ({checks.length})</span>
+            </button>
           </div>
         )}
 
@@ -3536,43 +4271,154 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveInvoice} className="p-5 space-y-3.5 text-xs overflow-y-auto">
-              {!editingInvoice && (
-                <div className="flex flex-wrap items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs">
-                  <span className="text-[10px] font-bold uppercase text-[#6F6860] mr-1">Atajo rápido:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInvType('Factura A');
-                      const cat =
-                        costCategories.find((c) => c.name.toLowerCase().includes('compra'))?.name ||
-                        'Costo de compra';
-                      setInvCategory(cat);
-                      setInvCostType('Variable');
-                      setInvSyncExpense(true);
-                      setInvSyncCalendar(true);
+              {/* ESCÁNER IA DE FACTURA (PDF O FOTO) */}
+              <div className="p-3.5 bg-[#f4f7f5] border border-[#c7d9cc] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="p-2 rounded-lg bg-[#18231C] text-[#FDB813] shrink-0">
+                    {isScanningInvoice ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="font-black text-[#18231C] text-xs">
+                      Escanear Factura con IA (PDF o Foto)
+                    </div>
+                    <p className="text-[11px] text-[#556158]">
+                      Subí el PDF o foto y completamos solos proveedor, CUIT, número, fechas, importe y artículos.
+                    </p>
+                  </div>
+                </div>
+                <label
+                  className={`px-3.5 py-2 rounded-lg text-[11px] font-black uppercase tracking-wider cursor-pointer inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors ${
+                    isScanningInvoice
+                      ? 'bg-[#6F6860] text-white pointer-events-none'
+                      : 'bg-[#18231C] hover:bg-black text-[#FDB813]'
+                  }`}
+                >
+                  {isScanningInvoice ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Leyendo...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Subir y Escanear</span>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    disabled={isScanningInvoice}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleScanInvoiceFile(f);
+                      e.currentTarget.value = '';
                     }}
-                    className="px-2.5 py-1 text-[11px] font-bold bg-[#B9522F] text-white rounded-xs cursor-pointer"
-                  >
-                    Compra de Mercadería (Costo Variable)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInvType('Servicio / Impuesto');
-                      const cat =
-                        costCategories.find((c) => c.defaultType === 'Fijo')?.name ||
-                        'Alquiler y expensas';
-                      setInvCategory(cat);
-                      setInvCostType('Fijo');
-                      setInvSyncExpense(true);
-                      setInvSyncCalendar(true);
-                    }}
-                    className="px-2.5 py-1 text-[11px] font-bold bg-white border border-[#DCD4C9] text-[#18231C] rounded-xs cursor-pointer"
-                  >
-                    Servicio / Alquiler (Costo Fijo)
-                  </button>
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {scanFeedback && (
+                <div
+                  className={`p-2.5 rounded-lg text-[11px] font-semibold flex items-center gap-2 border ${
+                    scanFeedback.type === 'ok'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {scanFeedback.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{scanFeedback.text}</span>
                 </div>
               )}
+
+              {duplicateInvoiceMatch && (
+                <div className="p-3 rounded-lg bg-amber-50 border-2 border-amber-400 text-amber-950 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="text-[11px] leading-snug">
+                      <span className="font-black uppercase">Factura posiblemente duplicada:</span>{' '}
+                      ya existe{' '}
+                      <strong>
+                        {duplicateInvoiceMatch.invoiceType} #{duplicateInvoiceMatch.invoiceNumber}
+                      </strong>{' '}
+                      de <strong>{duplicateInvoiceMatch.supplierOrEntity}</strong> (fecha{' '}
+                      {duplicateInvoiceMatch.issueDate} · {formatARS(duplicateInvoiceMatch.amount)} ·{' '}
+                      estado {duplicateInvoiceMatch.status}).
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowDuplicateInvoiceOverride}
+                      onChange={(e) => setAllowDuplicateInvoiceOverride(e.target.checked)}
+                    />
+                    <span>Confirmo que NO es duplicada y quiero guardarla igual</span>
+                  </label>
+                </div>
+              )}
+
+              {/* SELECTOR CLARO DE TIPO DE OPERACIÓN (3 MODOS) */}
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1.5">
+                  ¿Qué tipo de factura estás cargando?
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'compra_mercaderia' as ExpenseInvoiceRole,
+                        label: 'Compra Mercadería',
+                        sub: 'Registra productos del envío',
+                        icon: Package,
+                      },
+                      {
+                        id: 'transporte_flete' as ExpenseInvoiceRole,
+                        label: 'Transporte / Flete',
+                        sub: 'Se vincula a una compra',
+                        icon: Truck,
+                      },
+                      {
+                        id: 'gasto_servicio' as ExpenseInvoiceRole,
+                        label: 'Gasto / Servicio',
+                        sub: 'Luz, alquiler, impuestos',
+                        icon: Receipt,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = invRole === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => applyInvoiceRolePreset(opt.id)}
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#18231C] text-white border-[#18231C]'
+                            : 'bg-[#FAF8F5] text-[#18231C] border-[#DCD4C9] hover:border-[#18231C]/50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 font-bold text-[11px]">
+                          <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#FDB813]' : 'text-[#B9522F]'}`} />
+                          <span>{opt.label}</span>
+                        </div>
+                        <div className={`text-[10px] mt-0.5 ${active ? 'text-white/75' : 'text-[#6F6860]'}`}>
+                          {opt.sub}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Tipo Comprobante *</label>
@@ -3618,9 +4464,17 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                    Proveedor / Ente Emisor *
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860]">
+                      Proveedor / Ente Emisor *
+                    </label>
+                    {invAppliedProfileName && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Parámetros aplicados ({invAppliedProfileName})
+                      </span>
+                    )}
+                  </div>
                   <SupplierDirectorySelector
                     value={invSupplier}
                     required
@@ -3632,12 +4486,16 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                       if (matched?.cuitOrDni && !invCuit.trim()) {
                         setInvCuit(matched.cuitOrDni);
                       }
+                      if (nextName.trim().length >= 3) {
+                        applySupplierProfileToInvoiceForm(nextName, matched?.cuitOrDni || invCuit);
+                      }
                     }}
                     onSelectSupplier={(sup) => {
                       setInvSupplier(sup.supplierName);
                       if (sup.cuit) {
                         setInvCuit(sup.cuit);
                       }
+                      applySupplierProfileToInvoiceForm(sup.supplierName, sup.cuit);
                       if (
                         invDirectDraft.costNature === 'directo' &&
                         invDirectDraft.scope === 'proveedor' &&
@@ -3658,7 +4516,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                     }}
                     actorName={activeOperatorName}
                     branchOptions={branchOptions}
-                    placeholder="Elegí un proveedor sincronizado o tocá + para cargar uno nuevo..."
+                    placeholder="Elegí un proveedor o escribí el nombre..."
                     onCreatedNotice={showToast}
                   />
                 </div>
@@ -3674,13 +4532,13 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Rubro / Categoría *</label>
                   <select
                     value={invCategory}
                     onChange={(e) => handleInvoiceCategoryChange(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold outline-none cursor-pointer"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold outline-none cursor-pointer"
                   >
                     {costCategories.map((cat) => (
                       <option key={cat.id} value={cat.name}>
@@ -3695,7 +4553,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                   <select
                     value={invCostType}
                     onChange={(e) => setInvCostType(e.target.value as ExpenseType)}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-bold outline-none cursor-pointer"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs bg-white font-bold outline-none cursor-pointer"
                   >
                     <option value="Fijo">Costo Fijo</option>
                     <option value="Variable">Costo Variable</option>
@@ -3703,11 +4561,11 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Sucursal / Imputación *</label>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Sucursal *</label>
                   <select
                     value={invBranch}
                     onChange={(e) => setInvBranch(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold outline-none cursor-pointer"
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold outline-none cursor-pointer"
                   >
                     {branchOptions.map((b) => (
                       <option key={b} value={b}>
@@ -3717,19 +4575,249 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                     <option value="Administración Central">Administración Central</option>
                   </select>
                 </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Cuenta Contable</label>
+                  <select
+                    value={invAccountCode}
+                    onChange={(e) => setInvAccountCode(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold outline-none cursor-pointer"
+                  >
+                    {mergedAccountingChart.map((acc) => (
+                      <option key={acc.code} value={acc.code}>
+                        {acc.code} · {acc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              {/* Imputación de Costo Directo vs Indirecto */}
-              <DirectCostAllocationPanel
-                draft={invDirectDraft}
-                onChange={setInvDirectDraft}
-                amount={Number(invAmount) || 0}
-                priceItems={priceListItems}
-                pricingConfig={pricingConfig}
-                extraSuppliers={directorySuppliers.map((s) => s.name)}
-                compact={true}
-                idPrefix="invoice-direct"
-              />
+              {/* SECCIÓN ESPECIAL: COMPRA DE MERCADERÍA -> PRODUCTOS RECIBIDOS EN ESTA FACTURA */}
+              {invRole === 'compra_mercaderia' && (
+                <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-lg space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-black uppercase text-[#18231C] flex items-center gap-1.5">
+                        <Package className="w-3.5 h-3.5 text-[#B9522F]" />
+                        Productos incluidos en esta factura de compra
+                      </div>
+                      <p className="text-[10px] text-[#6F6860]">
+                        Cargalos acá (o escaneá el PDF arriba) para que después los fletes de transporte se repartan SOLO entre estos artículos.
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-black text-[#18231C] bg-white border border-[#DCD4C9] px-2 py-1 rounded">
+                      {invPurchasedItems.reduce((a, p) => a + (Number(p.units) || 0), 0)} u. totales
+                    </span>
+                  </div>
+
+                  {/* Buscador rápido en lista de precios */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#6F6860] absolute left-2.5 top-2.5" />
+                    <input
+                      type="text"
+                      value={invPurchasedSearch}
+                      onChange={(e) => setInvPurchasedSearch(e.target.value)}
+                      placeholder="Buscar producto por código o nombre para agregar a esta factura..."
+                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#DCD4C9] rounded-xs outline-none focus:border-[#18231C]"
+                    />
+                  </div>
+                  {invPurchasedSearch.trim().length >= 2 && (
+                    <div className="max-h-36 overflow-y-auto bg-white border border-[#DCD4C9] rounded-xs divide-y divide-[#ECE5DC]">
+                      {priceListItems
+                        .filter((p) => {
+                          const q = invPurchasedSearch.toLowerCase();
+                          return (
+                            (p.code || '').toLowerCase().includes(q) ||
+                            (p.name || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .slice(0, 10)
+                        .map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setInvPurchasedItems((prev) => {
+                                if (prev.some((x) => x.priceItemId === item.id)) return prev;
+                                return [
+                                  ...prev,
+                                  {
+                                    priceItemId: item.id,
+                                    code: item.code,
+                                    name: item.name,
+                                    units: 10,
+                                  },
+                                ];
+                              });
+                              setInvPurchasedSearch('');
+                            }}
+                            className="w-full px-3 py-1.5 text-left hover:bg-[#FAF8F5] flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="truncate font-semibold text-[#18231C]">
+                              <span className="font-mono text-[#B9522F] mr-1.5">{item.code}</span>
+                              {item.name}
+                            </span>
+                            <span className="text-[10px] font-bold text-[#18231C] shrink-0">+ Agregar</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+
+                  {invPurchasedItems.length > 0 && (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                      {invPurchasedItems.map((item, idx) => (
+                        <div
+                          key={`${item.priceItemId}-${idx}`}
+                          className="flex items-center justify-between gap-2 bg-white border border-[#DCD4C9] px-2.5 py-1.5 rounded-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono text-[10px] font-bold text-[#B9522F] mr-1.5">
+                              {item.code}
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#18231C] truncate">
+                              {item.name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <label className="text-[10px] text-[#6F6860]">Unid.</label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={item.units}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setInvPurchasedItems((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, units: val } : x))
+                                );
+                              }}
+                              className="w-16 px-2 py-1 text-xs font-mono font-bold text-right border border-[#DCD4C9] rounded-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInvPurchasedItems((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1 text-[#6F6860] hover:text-rose-700"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SECCIÓN ESPECIAL: TRANSPORTE / FLETE -> VINCULAR A FACTURA DE COMPRA */}
+              {invRole === 'transporte_flete' && (
+                <div className="p-3.5 bg-[#fdf5ef] border border-[#ecc9b2] rounded-lg space-y-3">
+                  <div className="flex items-start gap-2">
+                    <Link2 className="w-4 h-4 text-[#B9522F] mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-[11px] font-black uppercase text-[#8f3a18]">
+                        Vincular flete a una Factura de Compra
+                      </div>
+                      <p className="text-[11px] text-[#7a4b35]">
+                        El costo de este transporte se prorrateará <strong>únicamente</strong> entre los productos que venían en la factura de compra elegida.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#8f3a18] mb-1">
+                      Factura de Compra Relacionada
+                    </label>
+                    <select
+                      value={invLinkedPurchaseId}
+                      onChange={(e) => setInvLinkedPurchaseId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs font-semibold bg-white border border-[#e3b99f] rounded-xs outline-none"
+                    >
+                      <option value="">— Seleccionar factura de compra (o usar imputación manual abajo) —</option>
+                      {purchaseInvoicesForFreightLink.map((pInv) => (
+                        <option key={pInv.id} value={pInv.id}>
+                          {formatPurchaseInvoiceLabel(pInv)} ({pInv.issueDate})
+                          {!(pInv.purchasedItems && pInv.purchasedItems.length > 0)
+                            ? ' [Sin productos cargados aún]'
+                            : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {invLinkedPurchaseId && (() => {
+                    const selectedPurchase = invoices.find((i) => i.id === invLinkedPurchaseId);
+                    const preview = selectedPurchase
+                      ? buildFreightAllocationFromPurchaseInvoice({
+                          freightAmount: Number(invAmount) || 0,
+                          freightSupplierOrConcept: invSupplier || 'Transporte',
+                          purchaseInvoice: selectedPurchase,
+                          excludeVat21: invFreightExcludeVat21,
+                        })
+                      : null;
+
+                    return (
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 text-[11px] font-semibold text-[#18231C] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={invFreightExcludeVat21}
+                            onChange={(e) => setInvFreightExcludeVat21(e.target.checked)}
+                            className="accent-[#B9522F]"
+                          />
+                          <span>Descontar 21% IVA del flete al prorratear al costo unitario (Factura A)</span>
+                        </label>
+
+                        {preview?.ok && preview.allocation ? (
+                          <div className="p-2.5 bg-white border border-[#ecc9b2] rounded-xs space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-bold text-[#18231C]">
+                                Impacto exacto en {preview.allocation.products?.length || 0} producto(s) · {preview.allocation.totalUnits} u.
+                              </span>
+                              <span className="font-mono font-black text-[#B9522F]">
+                                + $ {Number(preview.allocation.unitCost || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })} / unidad
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {(preview.allocation.products || []).slice(0, 8).map((p, idx) => (
+                                <span
+                                  key={`${p.priceItemId}-${idx}`}
+                                  className="px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded text-[10px] text-[#18231C]"
+                                >
+                                  <strong>{p.code}</strong> ({p.units} u.)
+                                </span>
+                              ))}
+                              {(preview.allocation.products || []).length > 8 && (
+                                <span className="text-[10px] text-[#6F6860] self-center">
+                                  +{(preview.allocation.products || []).length - 8} más
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xs text-[11px] text-amber-800 font-semibold">
+                            {preview?.error || 'Esa factura de compra todavía no tiene productos cargados.'}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Solo mostrar imputación directa manual si NO vinculó una factura de compra */}
+                  {!invLinkedPurchaseId && (
+                    <DirectCostAllocationPanel
+                      draft={invDirectDraft}
+                      onChange={setInvDirectDraft}
+                      amount={Number(invAmount) || 0}
+                      priceItems={priceListItems}
+                      pricingConfig={pricingConfig}
+                      extraSuppliers={directorySuppliers.map((s) => s.name)}
+                      compact={true}
+                      idPrefix="invoice-direct"
+                    />
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -3814,7 +4902,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                   <Paperclip className="w-4 h-4 text-[#6F6860]" />
                   <div>
                     <div className="font-bold text-[#18231C]">
-                      {invAttachmentName ? `Adjunto: ${invAttachmentName}` : 'Adjuntar factura (PDF o imagen, máx 850 KB)'}
+                      {invAttachmentName ? `Adjunto: ${invAttachmentName}` : 'Adjuntar archivo de respaldo (PDF o imagen, máx 850 KB)'}
                     </div>
                   </div>
                 </div>
@@ -3833,7 +4921,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                   )}
                   <label className="px-3 py-1.5 bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] text-[11px] font-bold uppercase rounded-xs cursor-pointer flex items-center gap-1.5">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>{invAttachmentUrl ? 'Cambiar archivo' : 'Subir archivo'}</span>
+                    <span>{invAttachmentUrl ? 'Cambiar archivo' : 'Adjuntar'}</span>
                     <input
                       type="file"
                       accept="image/*,application/pdf"
@@ -3845,7 +4933,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
               </div>
 
               {/* Automation toggles */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
                 <label className="flex items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs cursor-pointer">
                   <input
                     type="checkbox"
@@ -3854,7 +4942,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                     className="accent-[#18231C]"
                   />
                   <span className="text-[11px] font-semibold text-[#18231C]">
-                    Sincronizar gasto en Costos y Ventas
+                    Sincronizar en Costos
                   </span>
                 </label>
                 <label className="flex items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs cursor-pointer">
@@ -3865,7 +4953,18 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
                     className="accent-[#18231C]"
                   />
                   <span className="text-[11px] font-semibold text-[#18231C]">
-                    Agendar vencimiento en Calendario de Gestión
+                    Agendar vencimiento
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 p-2.5 bg-[#f4f7f5] border border-[#c7d9cc] rounded-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={invSaveAsSupplierProfile}
+                    onChange={(e) => setInvSaveAsSupplierProfile(e.target.checked)}
+                    className="accent-[#18231C]"
+                  />
+                  <span className="text-[11px] font-bold text-[#18231C]">
+                    Guardar parámetros de proveedor
                   </span>
                 </label>
               </div>
@@ -3902,116 +5001,198 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         </div>
       )}
 
-      {/* Modal Registrar Pago de Factura */}
-      {payInvoiceTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-xs border border-[#DCD4C9] max-w-md w-full overflow-hidden shadow-2xl">
-            <div className="bg-[#18231C] px-5 py-4 flex items-center justify-between text-white">
-              <div className="flex items-center gap-2">
-                <CreditCard className="w-4 h-4 text-[#FDB813]" />
-                <h4 className="font-bold text-sm uppercase tracking-wider">
-                  Registrar Pago de Factura
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPayInvoiceTarget(null)}
-                className="text-white/70 hover:text-white cursor-pointer p-1"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmPayInvoice} className="p-5 space-y-3.5 text-xs">
-              <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-1">
-                <div className="font-bold text-[#18231C]">
-                  {fixUtf8Encoding(payInvoiceTarget.supplierOrEntity)} · {payInvoiceTarget.invoiceType} #{payInvoiceTarget.invoiceNumber}
+      {/* Modal Registrar Pago de Factura (Soporta Pago Total o Parcial) */}
+      {payInvoiceTarget && (() => {
+        const paySnap = computeInvoiceBalance(payInvoiceTarget, todayIso);
+        const enteredAmount = Math.max(0, Number(payAmount) || 0);
+        const willBePartial = enteredAmount > 0 && enteredAmount < paySnap.remainingBalance - 0.01;
+        return (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+            <div className="bg-white rounded-xs border border-[#DCD4C9] max-w-md w-full overflow-hidden shadow-2xl">
+              <div className="bg-[#18231C] px-5 py-4 flex items-center justify-between text-white">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-[#FDB813]" />
+                  <h4 className="font-bold text-sm uppercase tracking-wider">
+                    Registrar Pago (Total o Parcial)
+                  </h4>
                 </div>
-                <div className="text-[11px] text-[#6F6860]">
-                  Sucursal: {fixUtf8Encoding(payInvoiceTarget.branch)} · Vto: {payInvoiceTarget.dueDate}
-                </div>
-                <div className="text-base font-bold font-mono tabular-nums text-[#18231C] pt-1">
-                  Importe: {formatARS(payInvoiceTarget.amount)}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Fecha de Pago *</label>
-                  <input
-                    type="date"
-                    required
-                    value={payDate}
-                    onChange={(e) => setPayDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-mono outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Medio de Pago *</label>
-                  <select
-                    value={payMethod}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setPayMethod(next);
-                      if (next === 'Caja Chica') setPayDeductPettyCash(true);
-                    }}
-                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold outline-none cursor-pointer"
-                  >
-                    {PAYMENT_METHODS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={payDeductPettyCash}
-                  onChange={(e) => setPayDeductPettyCash(e.target.checked)}
-                  className="accent-[#18231C]"
-                />
-                <span className="text-[11px] font-semibold text-[#18231C]">
-                  Descontar automáticamente de Caja Chica ({fixUtf8Encoding(payInvoiceTarget.branch)})
-                </span>
-              </label>
-
-              {!payInvoiceTarget.linkedExpenseId && (
-                <label className="flex items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={payRegisterExpense}
-                    onChange={(e) => setPayRegisterExpense(e.target.checked)}
-                    className="accent-[#18231C]"
-                  />
-                  <span className="text-[11px] font-semibold text-[#18231C]">
-                    Impactar también como gasto en Costos y Ventas
-                  </span>
-                </label>
-              )}
-
-              <div className="pt-3 border-t border-[#DCD4C9] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setPayInvoiceTarget(null)}
-                  className="px-4 py-2 border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase rounded-xs cursor-pointer"
+                  className="text-white/70 hover:text-white cursor-pointer p-1"
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isPayingInvoice}
-                  className="px-4 py-2 bg-[#18231C] hover:bg-black disabled:opacity-50 text-white text-xs font-bold uppercase rounded-xs cursor-pointer"
-                >
-                  {isPayingInvoice ? 'Procesando...' : 'Confirmar Pago'}
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleConfirmPayInvoice} className="p-5 space-y-3.5 text-xs">
+                <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-1">
+                  <div className="font-bold text-[#18231C]">
+                    {fixUtf8Encoding(payInvoiceTarget.supplierOrEntity)} · {payInvoiceTarget.invoiceType} #{payInvoiceTarget.invoiceNumber}
+                  </div>
+                  <div className="text-[11px] text-[#6F6860]">
+                    Sucursal: {fixUtf8Encoding(payInvoiceTarget.branch)} · Vto: {payInvoiceTarget.dueDate}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-[#ECE5DC] mt-1.5">
+                    <div>
+                      <span className="block text-[10px] text-[#6F6860] uppercase">Total</span>
+                      <span className="font-mono font-bold text-[#18231C]">{formatARS(payInvoiceTarget.amount)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[#6F6860] uppercase">Ya pagado</span>
+                      <span className="font-mono font-bold text-emerald-700">{formatARS(paySnap.paidAmount)}</span>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] text-[#B9522F] uppercase">Saldo</span>
+                      <span className="font-mono font-black text-[#B9522F]">{formatARS(paySnap.remainingBalance)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860]">
+                      Importe a Pagar Ahora (ARS) *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setPayAmount(String(paySnap.remainingBalance))}
+                      className="text-[10px] font-bold text-[#18231C] underline cursor-pointer"
+                    >
+                      Completar saldo total
+                    </button>
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    step="0.01"
+                    required
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-mono text-sm font-black tabular-nums outline-none focus:border-[#18231C]"
+                  />
+                  {willBePartial && (
+                    <div className="text-[11px] text-amber-800 font-semibold mt-1">
+                      Se registrará como <strong>pago parcial</strong>. Quedará un saldo pendiente de{' '}
+                      {formatARS(Math.max(0, paySnap.remainingBalance - enteredAmount))}.
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Fecha de Pago *</label>
+                    <input
+                      type="date"
+                      required
+                      value={payDate}
+                      onChange={(e) => setPayDate(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">Medio de Pago *</label>
+                    <select
+                      value={payMethod}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setPayMethod(next);
+                        if (next === 'Caja Chica') setPayDeductPettyCash(true);
+                      }}
+                      className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white font-semibold outline-none cursor-pointer"
+                    >
+                      {PAYMENT_METHODS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                    Referencia / Nota de pago (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={payNotes}
+                    onChange={(e) => setPayNotes(e.target.value)}
+                    placeholder="Ej: Transf. Banco Nación #4821 / Entrega a cuenta"
+                    className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={payDeductPettyCash}
+                    onChange={(e) => setPayDeductPettyCash(e.target.checked)}
+                    className="accent-[#18231C]"
+                  />
+                  <span className="text-[11px] font-semibold text-[#18231C]">
+                    Descontar automáticamente de Caja Chica ({fixUtf8Encoding(payInvoiceTarget.branch)})
+                  </span>
+                </label>
+
+                {!payInvoiceTarget.linkedExpenseId && (
+                  <label className="flex items-center gap-2 p-2.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={payRegisterExpense}
+                      onChange={(e) => setPayRegisterExpense(e.target.checked)}
+                      className="accent-[#18231C]"
+                    />
+                    <span className="text-[11px] font-semibold text-[#18231C]">
+                      Impactar también como gasto en Costos y Ventas
+                    </span>
+                  </label>
+                )}
+
+                <div className="pt-3 border-t border-[#DCD4C9] flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPayInvoiceTarget(null)}
+                    className="px-4 py-2 border border-[#DCD4C9] bg-[#FAF8F5] hover:bg-[#ECE5DC] text-[#18231C] text-xs font-bold uppercase rounded-xs cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isPayingInvoice}
+                    className="px-4 py-2 bg-[#18231C] hover:bg-black disabled:opacity-50 text-white text-xs font-bold uppercase rounded-xs cursor-pointer"
+                  >
+                    {isPayingInvoice ? 'Procesando...' : willBePartial ? 'Registrar Pago Parcial' : 'Confirmar Pago'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Modal Carga Masiva Excel (Facturas No-Mercadería) */}
+      <BulkInvoicesExcelModal
+        isOpen={showBulkExcelModal}
+        onClose={() => setShowBulkExcelModal(false)}
+        profiles={supplierProfiles}
+        existingInvoices={invoices}
+        defaultBranch={defaultBranch}
+        operatorName={activeOperatorName}
+        onImportInvoices={handleBulkImportInvoices}
+      />
+
+      {/* Modal Generador de Gastos Fijos del Mes */}
+      <MonthlyFixedBillsModal
+        isOpen={showMonthlyFixedModal}
+        onClose={() => setShowMonthlyFixedModal(false)}
+        profiles={supplierProfiles}
+        existingInvoices={invoices}
+        branches={branchOptions}
+        defaultBranch={defaultBranch}
+        operatorName={activeOperatorName}
+        onGenerateInvoices={handleBulkImportInvoices}
+      />
 
       {/* Modal Previsualizar Adjunto de Factura */}
       {previewInvoice && previewInvoice.attachmentUrl && (

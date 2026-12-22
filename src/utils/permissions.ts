@@ -1,12 +1,14 @@
 import {
+  CostsTabPermissionKey,
   DashboardHubSectionKey,
   EmployeeAccount,
+  FinanceTabPermissionKey,
   PricingTabPermissionKey,
   SalesTabPermissionKey,
   UserSession,
 } from '../types';
 
-export type { DashboardHubSectionKey };
+export type { DashboardHubSectionKey, CostsTabPermissionKey, FinanceTabPermissionKey };
 
 export interface AdminPanelTabDefinition {
   key: string;
@@ -37,9 +39,13 @@ export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
   // RRHH & Personal
   { key: 'rrhh_admin', label: 'RRHH, Legajos y Horarios', category: 'RRHH & Personal', description: 'Legajos, horarios por local, vacaciones y fichajes GPS' },
 
-  // Finanzas & Costos
-  { key: 'prices', label: 'Precios & Descuentos', category: 'Finanzas & Costos', description: 'Listas de precios, Excel y descuentos por volumen' },
-  { key: 'cost_categories', label: 'Caja Chica & Costos', category: 'Finanzas & Costos', description: 'Mínimo de caja chica por local y rubros de costos fijos y variables' },
+  // Precios, Costos, Finanzas & Contabilidad
+  { key: 'prices', label: 'Precios & Listas Maestras', category: 'Precios, Costos, Finanzas & Contabilidad', description: 'Listas de precios, Excel, proveedores y descuentos por volumen' },
+  { key: 'pricing_formulas', label: 'Fórmulas & Reglas de Precios', category: 'Precios, Costos, Finanzas & Contabilidad', description: 'Fórmulas Excel vs Porcentajes, Lista 1 %, Trabajo x, Dólar, Escala F18 y plantillas' },
+  { key: 'cost_categories', label: 'Caja Chica & Rubros de Costos', category: 'Precios, Costos, Finanzas & Contabilidad', description: 'Mínimo de caja chica por local y rubros de costos fijos y variables' },
+  { key: 'supplier_cost_profiles', label: 'Proveedores & Fletes (Costos)', category: 'Precios, Costos, Finanzas & Contabilidad', description: 'Parámetros por proveedor, fletes, comprobantes y cuentas sugeridas de Costos' },
+  { key: 'finance_gateways', label: 'Tarjetas, MP & Comisiones', category: 'Precios, Costos, Finanzas & Contabilidad', description: 'Aranceles de tarjetas bancarias, cuotas, Mercado Pago, retenciones y plazos de acreditación' },
+  { key: 'accounting_chart', label: 'Contabilidad & Plan de Cuentas', category: 'Precios, Costos, Finanzas & Contabilidad', description: 'Alta y edición de cuentas de Activo, Pasivo, Patrimonio, Ingresos y Egresos' },
 
   // Configuración del Sitio
   { key: 'theme', label: 'Logo & Estilos Visuales', category: 'Configuración del Sitio', description: 'Colores, tipografía, logo y editor visual' },
@@ -223,17 +229,197 @@ export function canManageRRHH(userSession: UserSession | null | undefined): bool
   return panelTabs.includes('rrhh_admin');
 }
 
+export interface CostsModuleTabDefinition {
+  key: CostsTabPermissionKey;
+  label: string;
+  badge: string;
+  description: string;
+}
+
+export const COSTS_TAB_DEFINITIONS: CostsModuleTabDefinition[] = [
+  {
+    key: 'invoices',
+    label: '1. Facturas & Proveedores',
+    badge: 'Operativo',
+    description: 'Carga de facturas, escáner IA, Excel masivo, fletes a compras y parámetros de proveedores',
+  },
+  {
+    key: 'costs',
+    label: '2. Gastos & Estructura',
+    badge: 'Gestión',
+    description: 'Gastos fijos y variables por sucursal y rubros de estructura',
+  },
+  {
+    key: 'margins',
+    label: '3. Márgenes Reales',
+    badge: 'Gerencial',
+    description: 'Rentabilidad real por producto, costo directo/flete y rentabilidad neta',
+  },
+];
+
+export const ALL_COSTS_TAB_KEYS: CostsTabPermissionKey[] = COSTS_TAB_DEFINITIONS.map((t) => t.key);
+export const COSTS_TAB_KEY_SET = new Set<string>(ALL_COSTS_TAB_KEYS);
+
+export function resolveEmployeeCostsTabs(
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'costsTabsConfigured' | 'costsTabs'>
+): CostsTabPermissionKey[] {
+  const hasFlag = Boolean((target.allowedTabs || []).includes('costs'));
+  if (target.costsTabsConfigured) {
+    return (target.costsTabs || []).filter((t): t is CostsTabPermissionKey =>
+      COSTS_TAB_KEY_SET.has(t)
+    );
+  }
+  if (!hasFlag) return [];
+  if (Array.isArray(target.costsTabs) && target.costsTabs.length > 0) {
+    return target.costsTabs.filter((t): t is CostsTabPermissionKey => COSTS_TAB_KEY_SET.has(t));
+  }
+  return [...ALL_COSTS_TAB_KEYS];
+}
+
+export function getCostsAllowedTabs(
+  userSession: UserSession | null | undefined
+): CostsTabPermissionKey[] {
+  if (!userSession) return [];
+  if (userSession.role === 'admin') return [...ALL_COSTS_TAB_KEYS];
+  if (userSession.role !== 'employee') return [];
+
+  const emp = resolveEmployeeRecord(userSession);
+  const rawAllowed = emp?.allowedTabs || userSession.allowedTabs || [];
+  const hasModuleFlag = Array.isArray(rawAllowed) && rawAllowed.includes('costs');
+  const isConfigured = Boolean(emp?.costsTabsConfigured || userSession.costsTabsConfigured);
+  const explicitTabs = emp?.costsTabs || userSession.costsTabs;
+
+  if (isConfigured) {
+    if (!Array.isArray(explicitTabs) || explicitTabs.length === 0) return [];
+    return explicitTabs.filter((t): t is CostsTabPermissionKey => COSTS_TAB_KEY_SET.has(t));
+  }
+  if (!hasModuleFlag) return [];
+  if (Array.isArray(explicitTabs) && explicitTabs.length > 0) {
+    return explicitTabs.filter((t): t is CostsTabPermissionKey => COSTS_TAB_KEY_SET.has(t));
+  }
+  return [...ALL_COSTS_TAB_KEYS];
+}
+
 /**
- * Acceso al Módulo independiente de Costos & Finanzas (Dashboard, Cheques, Caja Chica).
- * Restringido exclusivamente a Administradores o empleados/encargados explícitamente autorizados con 'costs' en allowedTabs.
+ * Acceso al Módulo independiente de Costos (Facturas, Parámetros Proveedores, Gastos y Márgenes).
+ * Restringido exclusivamente a Administradores o empleados explícitamente autorizados.
  */
 export function hasCostsAccess(userSession: UserSession | null | undefined): boolean {
   if (!userSession) return false;
   if (userSession.role === 'admin') return true;
   if (userSession.role !== 'employee') return false;
+  return getCostsAllowedTabs(userSession).length > 0;
+}
+
+export interface FinanceModuleTabDefinition {
+  key: FinanceTabPermissionKey;
+  label: string;
+  badge: string;
+  description: string;
+}
+
+export const FINANCE_TAB_DEFINITIONS: FinanceModuleTabDefinition[] = [
+  {
+    key: 'overview',
+    label: '1. Resumen Financiero',
+    badge: 'Gerencial',
+    description: 'Posición neta consolidada (a cobrar, a pagar y caja chica)',
+  },
+  {
+    key: 'cc_suppliers',
+    label: '2. Cta. Cte. Proveedores',
+    badge: 'Pagos',
+    description: 'Saldos por proveedor, vencimientos y registro de pagos parciales/totales',
+  },
+  {
+    key: 'cc_clients',
+    label: '3. Cta. Cte. Clientes',
+    badge: 'Cobros',
+    description: 'Deudas de clientes/empresas y liquidación de cobros sincronizada con Ventas',
+  },
+  {
+    key: 'cards_mp',
+    label: '4. Tarjetas & Mercado Pago',
+    badge: 'Acreditaciones',
+    description: 'Cupones, lotes, importación desde Ventas, aranceles y costos de cobro',
+  },
+  {
+    key: 'treasury',
+    label: '5. Caja Chica & Cheques',
+    badge: 'Tesorería',
+    description: 'Fondos fijos por sucursal, pisos mínimos, retiros firmados y cheques',
+  },
+];
+
+export const ALL_FINANCE_TAB_KEYS: FinanceTabPermissionKey[] = FINANCE_TAB_DEFINITIONS.map(
+  (t) => t.key
+);
+export const FINANCE_TAB_KEY_SET = new Set<string>(ALL_FINANCE_TAB_KEYS);
+
+export function resolveEmployeeFinanceTabs(
+  target: Pick<EmployeeAccount, 'allowedTabs' | 'financeTabsConfigured' | 'financeTabs'>
+): FinanceTabPermissionKey[] {
+  const hasFlag = Boolean((target.allowedTabs || []).includes('finance'));
+  if (target.financeTabsConfigured) {
+    return (target.financeTabs || []).filter((t): t is FinanceTabPermissionKey =>
+      FINANCE_TAB_KEY_SET.has(t)
+    );
+  }
+  if (!hasFlag) return [];
+  if (Array.isArray(target.financeTabs) && target.financeTabs.length > 0) {
+    return target.financeTabs.filter((t): t is FinanceTabPermissionKey =>
+      FINANCE_TAB_KEY_SET.has(t)
+    );
+  }
+  return [...ALL_FINANCE_TAB_KEYS];
+}
+
+export function getFinanceAllowedTabs(
+  userSession: UserSession | null | undefined
+): FinanceTabPermissionKey[] {
+  if (!userSession) return [];
+  if (userSession.role === 'admin') return [...ALL_FINANCE_TAB_KEYS];
+  if (userSession.role !== 'employee') return [];
+
+  const emp = resolveEmployeeRecord(userSession);
+  const rawAllowed = emp?.allowedTabs || userSession.allowedTabs || [];
+  const hasModuleFlag = Array.isArray(rawAllowed) && rawAllowed.includes('finance');
+  const isConfigured = Boolean(emp?.financeTabsConfigured || userSession.financeTabsConfigured);
+  const explicitTabs = emp?.financeTabs || userSession.financeTabs;
+
+  if (isConfigured) {
+    if (!Array.isArray(explicitTabs) || explicitTabs.length === 0) return [];
+    return explicitTabs.filter((t): t is FinanceTabPermissionKey => FINANCE_TAB_KEY_SET.has(t));
+  }
+  if (!hasModuleFlag) return [];
+  if (Array.isArray(explicitTabs) && explicitTabs.length > 0) {
+    return explicitTabs.filter((t): t is FinanceTabPermissionKey => FINANCE_TAB_KEY_SET.has(t));
+  }
+  return [...ALL_FINANCE_TAB_KEYS];
+}
+
+/**
+ * Acceso al Módulo independiente de Finanzas (Ctas. Ctes. Proveedores/Clientes, Tarjetas/MP, Caja Chica y Cheques).
+ * Controlado explícitamente desde Panel de Control → Permisos & Roles ('finance').
+ */
+export function hasFinanceAccess(userSession: UserSession | null | undefined): boolean {
+  if (!userSession) return false;
+  if (userSession.role === 'admin') return true;
+  if (userSession.role !== 'employee') return false;
+  return getFinanceAllowedTabs(userSession).length > 0;
+}
+
+/**
+ * Acceso al Módulo independiente de Contabilidad (Libro de Movimientos, Conciliación, Balance y Plan de Cuentas).
+ * Controlado explícitamente desde Panel de Control → Permisos & Roles ('accounting').
+ */
+export function hasAccountingAccess(userSession: UserSession | null | undefined): boolean {
+  if (!userSession) return false;
+  if (userSession.role === 'admin') return true;
+  if (userSession.role !== 'employee') return false;
   const emp = resolveEmployeeRecord(userSession);
   const rawTabs = emp?.allowedTabs || userSession.allowedTabs || [];
-  return Array.isArray(rawTabs) && rawTabs.includes('costs');
+  return Array.isArray(rawTabs) && rawTabs.includes('accounting');
 }
 
 /**

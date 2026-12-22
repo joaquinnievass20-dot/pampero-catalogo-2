@@ -4,6 +4,11 @@ import {
   getOperatorIdleTimeoutSeconds,
   setLocalOperatorIdleTimeoutSeconds,
 } from '../utils/branchOperatorTimeout';
+import { isLegacyGhostOperatorAccount } from '../utils/teamAccountsRules';
+import {
+  DEFAULT_NOTIFICATION_ROUTING_CONFIG,
+  normalizeNotificationRoutingConfig,
+} from '../utils/notificationRouting';
 import {
   getAuth,
   createUserWithEmailAndPassword,
@@ -76,6 +81,10 @@ import {
   FinancialCheckRecord,
   PettyCashMovement,
   ExpenseInvoiceRecord,
+  SupplierCostProfile,
+  AccountingAccount,
+  AccountingManualEntry,
+  AccountingReconciliationRecord,
   ChatParticipantInfo,
   ChatParticipantRole,
   InternalChatThread,
@@ -2512,6 +2521,9 @@ export const subscribeToFirestoreUsers = (
           if (extraRevoked && (extraRevoked.has(email) || extraRevoked.has(id) || (eKey && extraRevoked.has(eKey)) || (iKey && extraRevoked.has(iKey)))) {
             return false;
           }
+          if (isLegacyGhostOperatorAccount(u)) {
+            return false;
+          }
           return true;
         });
       };
@@ -3842,6 +3854,10 @@ export const saveFirestoreEmployee = async (employee: EmployeeAccount): Promise<
     const permPatch = {
       allowedTabs: cleaned.allowedTabs ?? null,
       crmTabs: cleaned.crmTabs ?? null,
+      costsTabs: cleaned.costsTabs ?? null,
+      costsTabsConfigured: Boolean(cleaned.costsTabsConfigured),
+      financeTabs: cleaned.financeTabs ?? null,
+      financeTabsConfigured: Boolean(cleaned.financeTabsConfigured),
       salesTabs: cleaned.salesTabs ?? null,
       salesTabsConfigured: Boolean(cleaned.salesTabsConfigured),
       pricingTabs: cleaned.pricingTabs ?? null,
@@ -3906,7 +3922,8 @@ export const subscribeToFirestoreEmployees = (
                 localRevoked.has(empEmail) ||
                 localRevoked.has(empId.toLowerCase()) ||
                 (eKey && localRevoked.has(eKey)) ||
-                (iKey && localRevoked.has(iKey))
+                (iKey && localRevoked.has(iKey)) ||
+                isLegacyGhostOperatorAccount({ ...data, id: empId })
               ) {
                 return;
               }
@@ -5845,6 +5862,10 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
               crmTabs: Array.isArray(data.crmTabs) ? data.crmTabs : undefined,
+              costsTabs: Array.isArray(data.costsTabs) ? data.costsTabs : undefined,
+              costsTabsConfigured: Boolean(data.costsTabsConfigured),
+              financeTabs: Array.isArray(data.financeTabs) ? data.financeTabs : undefined,
+              financeTabsConfigured: Boolean(data.financeTabsConfigured),
               salesTabs: Array.isArray(data.salesTabs) ? data.salesTabs : undefined,
               salesTabsConfigured: Boolean(data.salesTabsConfigured),
               pricingTabs: Array.isArray(data.pricingTabs) ? data.pricingTabs : undefined,
@@ -5913,6 +5934,10 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
               canControlTasks: Boolean(data.canControlTasks || role === 'admin' || data.sellerRole === 'local' || data.sellerRole === 'encargado'),
               allowedTabs: Array.isArray(data.allowedTabs) ? data.allowedTabs : undefined,
               crmTabs: Array.isArray(data.crmTabs) ? data.crmTabs : undefined,
+              costsTabs: Array.isArray(data.costsTabs) ? data.costsTabs : undefined,
+              costsTabsConfigured: Boolean(data.costsTabsConfigured),
+              financeTabs: Array.isArray(data.financeTabs) ? data.financeTabs : undefined,
+              financeTabsConfigured: Boolean(data.financeTabsConfigured),
               salesTabs: Array.isArray(data.salesTabs) ? data.salesTabs : undefined,
               salesTabsConfigured: Boolean(data.salesTabsConfigured),
               pricingTabs: Array.isArray(data.pricingTabs) ? data.pricingTabs : undefined,
@@ -5971,6 +5996,10 @@ export async function fetchUserProfileByUidOrEmail(uid: string, email?: string |
           canControlTasks: Boolean(match.canControlTasks || role === 'admin' || match.sellerRole === 'local' || match.sellerRole === 'encargado'),
           allowedTabs: Array.isArray(match.allowedTabs) ? match.allowedTabs : undefined,
           crmTabs: Array.isArray(match.crmTabs) ? match.crmTabs : undefined,
+          costsTabs: Array.isArray(match.costsTabs) ? match.costsTabs : undefined,
+          costsTabsConfigured: Boolean(match.costsTabsConfigured),
+          financeTabs: Array.isArray(match.financeTabs) ? match.financeTabs : undefined,
+          financeTabsConfigured: Boolean(match.financeTabsConfigured),
           salesTabs: Array.isArray(match.salesTabs) ? match.salesTabs : undefined,
           salesTabsConfigured: Boolean(match.salesTabsConfigured),
           pricingTabs: Array.isArray(match.pricingTabs) ? match.pricingTabs : undefined,
@@ -7156,6 +7185,347 @@ export async function upsertInvoiceDueCalendarEvent(
     updatedAt: new Date().toISOString(),
   });
   await saveCRMCalendarEvent(cleanEvent);
+}
+
+// --- FINANZAS: PERFILES PARAMETRIZADOS DE PROVEEDORES ---
+const FINANCE_SUPPLIER_PROFILES_LS_KEY = 'pampero_finance_supplier_cost_profiles_v1';
+
+export function subscribeToSupplierCostProfiles(
+  onUpdate: (profiles: SupplierCostProfile[]) => void
+): () => void {
+  try {
+    const cached = localStorage.getItem(FINANCE_SUPPLIER_PROFILES_LS_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'finance_supplier_cost_profiles'),
+      (snap) => {
+        const list: SupplierCostProfile[] = snap.docs
+          .map((d) => ({ ...(d.data() as SupplierCostProfile), id: d.id }))
+          .sort((a, b) => (a.supplierName || '').localeCompare(b.supplierName || ''));
+        try {
+          localStorage.setItem(FINANCE_SUPPLIER_PROFILES_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE FINANZAS] Supplier profiles listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveSupplierCostProfile(
+  profile: SupplierCostProfile
+): Promise<{ success: boolean; error?: string }> {
+  const docId = profile.id || `sup-prof-${Date.now()}`;
+  const payload: SupplierCostProfile = {
+    ...profile,
+    id: docId,
+    createdAt: profile.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    const local: SupplierCostProfile[] = JSON.parse(
+      localStorage.getItem(FINANCE_SUPPLIER_PROFILES_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...local.filter((p) => p.id !== docId)].sort((a, b) =>
+      (a.supplierName || '').localeCompare(b.supplierName || '')
+    );
+    localStorage.setItem(FINANCE_SUPPLIER_PROFILES_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'finance_supplier_cost_profiles', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE FINANZAS] Error guardando perfil proveedor:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteSupplierCostProfile(id: string): Promise<void> {
+  try {
+    const local: SupplierCostProfile[] = JSON.parse(
+      localStorage.getItem(FINANCE_SUPPLIER_PROFILES_LS_KEY) || '[]'
+    );
+    localStorage.setItem(
+      FINANCE_SUPPLIER_PROFILES_LS_KEY,
+      JSON.stringify(local.filter((p) => p.id !== id))
+    );
+  } catch {}
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'finance_supplier_cost_profiles', id));
+  } catch {}
+}
+
+// --- CONTABILIDAD: PLAN DE CUENTAS Y CONCILIACIÓN ---
+const FINANCE_ACCOUNTING_ACCOUNTS_LS_KEY = 'pampero_finance_accounting_accounts_v1';
+const FINANCE_ACCOUNTING_RECONCILIATIONS_LS_KEY = 'pampero_finance_accounting_reconciliations_v1';
+
+export function subscribeToAccountingAccounts(
+  onUpdate: (accounts: AccountingAccount[]) => void
+): () => void {
+  try {
+    const cached = localStorage.getItem(FINANCE_ACCOUNTING_ACCOUNTS_LS_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'finance_accounting_accounts'),
+      (snap) => {
+        const list: AccountingAccount[] = snap.docs
+          .map((d) => ({ ...(d.data() as AccountingAccount), id: d.id }))
+          .sort((a, b) => (a.code || '').localeCompare(b.code || ''));
+        try {
+          localStorage.setItem(FINANCE_ACCOUNTING_ACCOUNTS_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE CONTABILIDAD] Accounts listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveAccountingAccount(
+  account: AccountingAccount
+): Promise<{ success: boolean; error?: string }> {
+  const docId = account.id || `acc-${account.code.replace(/[^a-zA-Z0-9]/g, '-')}-${Date.now()}`;
+  const payload: AccountingAccount = {
+    ...account,
+    id: docId,
+    createdAt: account.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    const local: AccountingAccount[] = JSON.parse(
+      localStorage.getItem(FINANCE_ACCOUNTING_ACCOUNTS_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...local.filter((a) => a.id !== docId)].sort((a, b) =>
+      (a.code || '').localeCompare(b.code || '')
+    );
+    localStorage.setItem(FINANCE_ACCOUNTING_ACCOUNTS_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'finance_accounting_accounts', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE CONTABILIDAD] Error guardando cuenta contable:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteAccountingAccount(id: string): Promise<void> {
+  try {
+    const local: AccountingAccount[] = JSON.parse(
+      localStorage.getItem(FINANCE_ACCOUNTING_ACCOUNTS_LS_KEY) || '[]'
+    );
+    localStorage.setItem(
+      FINANCE_ACCOUNTING_ACCOUNTS_LS_KEY,
+      JSON.stringify(local.filter((a) => a.id !== id))
+    );
+  } catch {}
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'finance_accounting_accounts', id));
+  } catch {}
+}
+
+export function subscribeToAccountingReconciliations(
+  onUpdate: (records: AccountingReconciliationRecord[]) => void
+): () => void {
+  try {
+    const cached = localStorage.getItem(FINANCE_ACCOUNTING_RECONCILIATIONS_LS_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'finance_accounting_reconciliations'),
+      (snap) => {
+        const list: AccountingReconciliationRecord[] = snap.docs.map((d) => ({
+          ...(d.data() as AccountingReconciliationRecord),
+          id: d.id,
+        }));
+        try {
+          localStorage.setItem(FINANCE_ACCOUNTING_RECONCILIATIONS_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE CONTABILIDAD] Reconciliations listener notice:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveAccountingReconciliation(
+  record: AccountingReconciliationRecord
+): Promise<{ success: boolean; error?: string }> {
+  const docId = record.id;
+  const payload: AccountingReconciliationRecord = {
+    ...record,
+    id: docId,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    const local: AccountingReconciliationRecord[] = JSON.parse(
+      localStorage.getItem(FINANCE_ACCOUNTING_RECONCILIATIONS_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...local.filter((r) => r.id !== docId)];
+    localStorage.setItem(FINANCE_ACCOUNTING_RECONCILIATIONS_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'finance_accounting_reconciliations', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE CONTABILIDAD] Error guardando conciliación:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+const FINANCE_ACCOUNTING_MANUAL_ENTRIES_LS_KEY = 'pampero_finance_accounting_manual_entries_v1';
+
+export function subscribeToAccountingManualEntries(
+  callback: (list: AccountingManualEntry[]) => void
+): () => void {
+  try {
+    const cached = localStorage.getItem(FINANCE_ACCOUNTING_MANUAL_ENTRIES_LS_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed)) callback(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'finance_accounting_manual_entries'),
+      (snap) => {
+        const list: AccountingManualEntry[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as any;
+          list.push({ ...data, id: docSnap.id });
+        });
+        list.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        try {
+          localStorage.setItem(FINANCE_ACCOUNTING_MANUAL_ENTRIES_LS_KEY, JSON.stringify(list));
+        } catch {}
+        callback(list);
+      },
+      (err) => {
+        console.warn('[FIREBASE CONTABILIDAD] Error leyendo asientos manuales:', err?.message || err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function saveAccountingManualEntry(
+  entry: AccountingManualEntry
+): Promise<{ success: boolean; id?: string; error?: string }> {
+  const now = new Date().toISOString();
+  const docId =
+    entry.id || `man-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const payload: AccountingManualEntry = {
+    ...entry,
+    id: docId,
+    createdAt: entry.createdAt || now,
+    updatedAt: now,
+  };
+
+  try {
+    const local: AccountingManualEntry[] = JSON.parse(
+      localStorage.getItem(FINANCE_ACCOUNTING_MANUAL_ENTRIES_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...local.filter((r) => r.id !== docId)];
+    localStorage.setItem(FINANCE_ACCOUNTING_MANUAL_ENTRIES_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true, id: docId };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'finance_accounting_manual_entries', docId), cleaned, {
+      merge: true,
+    });
+    return { success: true, id: docId };
+  } catch (err: any) {
+    console.warn('[FIREBASE CONTABILIDAD] Error guardando asiento manual:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deleteAccountingManualEntry(
+  entryId: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const local: AccountingManualEntry[] = JSON.parse(
+      localStorage.getItem(FINANCE_ACCOUNTING_MANUAL_ENTRIES_LS_KEY) || '[]'
+    );
+    localStorage.setItem(
+      FINANCE_ACCOUNTING_MANUAL_ENTRIES_LS_KEY,
+      JSON.stringify(local.filter((r) => r.id !== entryId))
+    );
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await deleteDoc(doc(firestoreDb, 'finance_accounting_manual_entries', entryId));
+    return { success: true };
+  } catch (err: any) {
+    console.warn('[FIREBASE CONTABILIDAD] Error eliminando asiento manual:', err?.message || err);
+    return { success: false, error: err?.message || String(err) };
+  }
 }
 
 // ==========================================
@@ -9008,9 +9378,15 @@ export const FULL_BACKUP_COLLECTIONS: Array<{
   { key: 'rrhh_legajos', group: 'RRHH & Costos', label: 'RRHH Legajos' },
   { key: 'rrhh_fichajes', group: 'RRHH & Costos', label: 'RRHH Fichajes' },
   { key: 'rrhh_settings', group: 'RRHH & Costos', label: 'RRHH Horarios y config' },
-  { key: 'finance_checks', group: 'RRHH & Costos', label: 'Cheques (Costos)' },
-  { key: 'finance_expense_invoices', group: 'RRHH & Costos', label: 'Facturas de gastos' },
-  { key: 'finance_petty_cash', group: 'RRHH & Costos', label: 'Caja chica' },
+  { key: 'finance_checks', group: 'Finanzas & Tesorería', label: 'Cheques (Finanzas)' },
+  { key: 'finance_expense_invoices', group: 'Costos & Proveedores', label: 'Facturas de compras y gastos' },
+  { key: 'finance_supplier_cost_profiles', group: 'Costos & Proveedores', label: 'Parámetros de Proveedores' },
+  { key: 'finance_petty_cash', group: 'Finanzas & Tesorería', label: 'Caja chica' },
+  { key: 'finance_payment_settlements', group: 'Finanzas & Tesorería', label: 'Cupones Tarjetas y Mercado Pago' },
+  { key: 'finance_payment_gateway_rules', group: 'Finanzas & Tesorería', label: 'Reglas de Aranceles Tarjetas/MP' },
+  { key: 'finance_accounting_accounts', group: 'Contabilidad', label: 'Plan de Cuentas Contable' },
+  { key: 'finance_accounting_reconciliations', group: 'Contabilidad', label: 'Conciliaciones Contables' },
+  { key: 'finance_accounting_manual_entries', group: 'Contabilidad', label: 'Asientos Contables Manuales' },
   { key: 'employees', group: 'Equipo & Mensajes', label: 'Colaboradores (principal)' },
   { key: 'empleados', group: 'Equipo & Mensajes', label: 'Colaboradores (espejo)' },
   { key: 'users', group: 'Equipo & Mensajes', label: 'Usuarios registrados' },
@@ -9187,7 +9563,7 @@ export function isMasterAdminSession(session?: UserSession | null): boolean {
 
 export interface ResettableDatasetSpec {
   id: string;
-  moduleId: 'crm' | 'sales' | 'costs' | 'pricing' | 'rrhh' | 'contacts' | 'system';
+  moduleId: 'crm' | 'sales' | 'costs' | 'finance' | 'accounting' | 'pricing' | 'rrhh' | 'contacts' | 'system';
   label: string;
   description: string;
   collections: string[];
@@ -9349,20 +9725,53 @@ export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
   },
   {
     id: 'costs',
-    title: 'Costos y Finanzas',
-    subtitle: 'Facturas de gastos, cheques y caja chica por sucursal',
+    title: 'Costos',
+    subtitle: 'Facturas de compra/gastos y parámetros de proveedores',
     datasets: [
       {
         id: 'finance_invoices',
         moduleId: 'costs',
-        label: 'Facturas de Gastos / Proveedores',
-        description: 'Comprobantes de egresos y costos cargados.',
+        label: 'Facturas de Compra, Fletes y Gastos',
+        description: 'Comprobantes de proveedores, fletes prorrateados y servicios.',
         collections: ['finance_expense_invoices'],
         localStorageKeys: ['pampero_finance_invoices'],
       },
       {
-        id: 'finance_checks',
+        id: 'finance_supplier_profiles',
         moduleId: 'costs',
+        label: 'Parámetros de Proveedores',
+        description: 'Reglas por proveedor (plazo, rubro, cuenta contable e IVA).',
+        collections: ['finance_supplier_cost_profiles'],
+        localStorageKeys: ['pampero_finance_supplier_cost_profiles_v1'],
+        isBaseOrCatalog: true,
+      },
+    ],
+  },
+  {
+    id: 'finance',
+    title: 'Finanzas y Tesorería',
+    subtitle: 'Tarjetas & Mercado Pago, cheques y caja chica por sucursal',
+    datasets: [
+      {
+        id: 'finance_payment_settlements',
+        moduleId: 'finance',
+        label: 'Cupones de Tarjetas y Mercado Pago',
+        description: 'Lotes, acreditaciones, aranceles y retenciones de cobro.',
+        collections: ['finance_payment_settlements'],
+        localStorageKeys: ['pampero_finance_payment_settlements_v1'],
+      },
+      {
+        id: 'finance_payment_gateway_rules',
+        moduleId: 'finance',
+        label: 'Reglas de Aranceles y Plazos (Tarjetas/MP)',
+        description: 'Tasas y días hábiles de acreditación configurados por medio.',
+        collections: ['finance_payment_gateway_rules'],
+        localStorageKeys: ['pampero_finance_payment_gateway_rules_v1'],
+        isBaseOrCatalog: true,
+      },
+      {
+        id: 'finance_checks',
+        moduleId: 'finance',
         label: 'Cheques (Cartera y Emitidos)',
         description: 'Registro de cheques, vencimientos y estados.',
         collections: ['finance_checks'],
@@ -9370,11 +9779,43 @@ export const RESETTABLE_MODULE_GROUPS: ResettableModuleGroup[] = [
       },
       {
         id: 'finance_petty_cash',
-        moduleId: 'costs',
+        moduleId: 'finance',
         label: 'Movimientos de Caja Chica',
         description: 'Ingresos y egresos diarios de caja chica.',
         collections: ['finance_petty_cash'],
         localStorageKeys: ['pampero_finance_petty_cash'],
+      },
+    ],
+  },
+  {
+    id: 'accounting',
+    title: 'Contabilidad',
+    subtitle: 'Plan de cuentas personalizado y marcas de conciliación',
+    datasets: [
+      {
+        id: 'finance_accounting_reconciliations',
+        moduleId: 'accounting',
+        label: 'Conciliaciones Contables',
+        description: 'Tildes de conciliación y reasignaciones de cuenta en movimientos.',
+        collections: ['finance_accounting_reconciliations'],
+        localStorageKeys: ['pampero_finance_accounting_reconciliations_v1'],
+      },
+      {
+        id: 'finance_accounting_manual_entries',
+        moduleId: 'accounting',
+        label: 'Asientos Contables Manuales',
+        description: 'Asientos de ajuste, aportes, impuestos o comisiones bancarias cargados a mano.',
+        collections: ['finance_accounting_manual_entries'],
+        localStorageKeys: ['pampero_finance_accounting_manual_entries_v1'],
+      },
+      {
+        id: 'finance_accounting_accounts',
+        moduleId: 'accounting',
+        label: 'Plan de Cuentas Personalizado',
+        description: 'Cuentas contables agregadas o editadas manualmente.',
+        collections: ['finance_accounting_accounts'],
+        localStorageKeys: ['pampero_finance_accounting_accounts_v1'],
+        isBaseOrCatalog: true,
       },
     ],
   },
@@ -10043,3 +10484,263 @@ export async function deleteCustomSystemUpdate(
     return { success: false, error: err?.message || String(err) };
   }
 }
+
+// ============================================================================
+// FINANZAS: CUPONES DE TARJETAS BANCARIAS, MERCADO PAGO Y REGLAS DE ARANCELES
+// ============================================================================
+
+const PAYMENT_SETTLEMENTS_LS_KEY = 'pampero_finance_payment_settlements_v1';
+const PAYMENT_GATEWAY_RULES_LS_KEY = 'pampero_finance_payment_gateway_rules_v1';
+
+export function subscribeToPaymentSettlements(
+  onUpdate: (items: import('../types').PaymentSettlementRecord[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(PAYMENT_SETTLEMENTS_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'finance_payment_settlements'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ ...(d.data() as import('../types').PaymentSettlementRecord), id: d.id }))
+          .sort((a, b) => (b.saleDate || '').localeCompare(a.saleDate || ''));
+        try {
+          localStorage.setItem(PAYMENT_SETTLEMENTS_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE FINANZAS] Payment settlements listener:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function savePaymentSettlement(
+  record: import('../types').PaymentSettlementRecord
+): Promise<{ success: boolean; error?: string }> {
+  const docId = record.id || `pst-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const payload: import('../types').PaymentSettlementRecord = sanitizeObjectEncoding({
+    ...record,
+    id: docId,
+    createdAt: record.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    const existing: import('../types').PaymentSettlementRecord[] = JSON.parse(
+      localStorage.getItem(PAYMENT_SETTLEMENTS_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...existing.filter((x) => x.id !== docId)];
+    localStorage.setItem(PAYMENT_SETTLEMENTS_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'finance_payment_settlements', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deletePaymentSettlement(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const existing: import('../types').PaymentSettlementRecord[] = JSON.parse(
+      localStorage.getItem(PAYMENT_SETTLEMENTS_LS_KEY) || '[]'
+    );
+    localStorage.setItem(
+      PAYMENT_SETTLEMENTS_LS_KEY,
+      JSON.stringify(existing.filter((x) => x.id !== id))
+    );
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await deleteDoc(doc(firestoreDb, 'finance_payment_settlements', id));
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export function subscribeToPaymentGatewayRules(
+  onUpdate: (items: import('../types').PaymentGatewayFeeRule[]) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(PAYMENT_GATEWAY_RULES_LS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) onUpdate(parsed);
+    }
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return () => {};
+
+  try {
+    return onSnapshot(
+      collection(firestoreDb, 'finance_payment_gateway_rules'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ ...(d.data() as import('../types').PaymentGatewayFeeRule), id: d.id }))
+          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        try {
+          localStorage.setItem(PAYMENT_GATEWAY_RULES_LS_KEY, JSON.stringify(list));
+        } catch {}
+        onUpdate(list);
+      },
+      (err) => console.warn('[FIREBASE FINANZAS] Payment gateway rules listener:', err?.message || err)
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function savePaymentGatewayRule(
+  rule: import('../types').PaymentGatewayFeeRule
+): Promise<{ success: boolean; error?: string }> {
+  const docId = rule.id || `gwr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const payload: import('../types').PaymentGatewayFeeRule = sanitizeObjectEncoding({
+    ...rule,
+    id: docId,
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    const existing: import('../types').PaymentGatewayFeeRule[] = JSON.parse(
+      localStorage.getItem(PAYMENT_GATEWAY_RULES_LS_KEY) || '[]'
+    );
+    const updated = [payload, ...existing.filter((x) => x.id !== docId)];
+    localStorage.setItem(PAYMENT_GATEWAY_RULES_LS_KEY, JSON.stringify(updated));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
+    await setDoc(doc(firestoreDb, 'finance_payment_gateway_rules', docId), cleaned, { merge: true });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export async function deletePaymentGatewayRule(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const existing: import('../types').PaymentGatewayFeeRule[] = JSON.parse(
+      localStorage.getItem(PAYMENT_GATEWAY_RULES_LS_KEY) || '[]'
+    );
+    localStorage.setItem(
+      PAYMENT_GATEWAY_RULES_LS_KEY,
+      JSON.stringify(existing.filter((x) => x.id !== id))
+    );
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await deleteDoc(doc(firestoreDb, 'finance_payment_gateway_rules', id));
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+// =========================================================================
+// NOTIFICATION ROUTING CONFIG (app_settings/notification_routing)
+// =========================================================================
+const NOTIFICATION_ROUTING_LS_KEY = 'pampero_notification_routing';
+
+export function subscribeToNotificationRoutingConfig(
+  onUpdate: (config: import('../types').NotificationRoutingConfig) => void
+): () => void {
+  try {
+    const raw = localStorage.getItem(NOTIFICATION_ROUTING_LS_KEY);
+    if (raw) {
+      onUpdate(normalizeNotificationRoutingConfig(JSON.parse(raw)));
+    } else {
+      onUpdate({ ...DEFAULT_NOTIFICATION_ROUTING_CONFIG });
+    }
+  } catch {
+    onUpdate({ ...DEFAULT_NOTIFICATION_ROUTING_CONFIG });
+  }
+
+  return subscribeShared<import('../types').NotificationRoutingConfig>(
+    'firestore:notification_routing',
+    (emit) => {
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+      try {
+        const ref = doc(firestoreDb, 'app_settings', 'notification_routing');
+        return onSnapshot(
+          ref,
+          (snap) => {
+            const normalized = snap.exists()
+              ? normalizeNotificationRoutingConfig(snap.data() as any)
+              : { ...DEFAULT_NOTIFICATION_ROUTING_CONFIG };
+            try {
+              localStorage.setItem(NOTIFICATION_ROUTING_LS_KEY, JSON.stringify(normalized));
+            } catch {}
+            emit(normalized);
+          },
+          (err) =>
+            console.warn('[FIREBASE NOTIFICATIONS] Routing listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
+      }
+    },
+    onUpdate
+  );
+}
+
+export async function saveNotificationRoutingConfig(
+  config: import('../types').NotificationRoutingConfig
+): Promise<{ success: boolean; error?: string }> {
+  const normalized = normalizeNotificationRoutingConfig({
+    ...config,
+    updatedAt: new Date().toISOString(),
+  });
+
+  try {
+    localStorage.setItem(NOTIFICATION_ROUTING_LS_KEY, JSON.stringify(normalized));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    const cleaned = JSON.parse(
+      JSON.stringify(normalized, (_k, v) => (v === undefined ? null : v))
+    );
+    await setDoc(doc(firestoreDb, 'app_settings', 'notification_routing'), cleaned, {
+      merge: false,
+    });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+

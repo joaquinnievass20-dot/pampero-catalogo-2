@@ -1,28 +1,44 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
+  CostsTabPermissionKey,
   DashboardHubSectionKey,
   EmployeeAccount,
+  FinanceTabPermissionKey,
   PricingTabPermissionKey,
+  RegisteredUser,
   SalesTabPermissionKey,
 } from '../../types';
 import {
   saveFirestoreEmployee,
+  saveFirestoreUser,
   subscribeToFirestoreEmployees,
+  subscribeToFirestoreUsers,
 } from '../../services/firebase';
+import {
+  AdminPermissionAccountItem,
+  collectAdminAccountsForPermissions,
+  filterOutLegacyGhostEmployees,
+} from '../../utils/teamAccountsRules';
 import {
   ADMIN_PANEL_TAB_DEFINITIONS,
   ADMIN_PANEL_TAB_KEYS,
+  ALL_COSTS_TAB_KEYS,
   ALL_DASHBOARD_SECTION_KEYS,
+  ALL_FINANCE_TAB_KEYS,
   ALL_PRICING_TAB_KEYS,
   ALL_SALES_TAB_KEYS,
+  COSTS_TAB_DEFINITIONS,
   DASHBOARD_SECTION_DEFINITIONS,
+  FINANCE_TAB_DEFINITIONS,
   PRICING_SELLER_DEFAULT_TABS,
   PRICING_TAB_DEFINITIONS,
   PRICING_TAB_KEY_SET,
   SALES_OPERATOR_DEFAULT_TABS,
   SALES_TAB_DEFINITIONS,
   resolveEmployeeContactsAccess,
+  resolveEmployeeCostsTabs,
   resolveEmployeeDashboardSections,
+  resolveEmployeeFinanceTabs,
   resolveEmployeeRRHHAccess,
   resolveEmployeeSalesTabs,
 } from '../../utils/permissions';
@@ -38,6 +54,8 @@ import {
   Users,
   Clock,
   Wallet,
+  Receipt,
+  BookOpen,
   TrendingUp,
   Calculator,
   Search,
@@ -95,6 +113,16 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
       const saved = localStorage.getItem('pampero_employees');
       if (saved) {
         const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return filterOutLegacyGhostEmployees(parsed);
+      }
+    } catch {}
+    return [];
+  });
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(() => {
+    try {
+      const saved = localStorage.getItem('pampero_registered_users');
+      if (saved) {
+        const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
@@ -104,6 +132,8 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   const [savingId, setSavingId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [expandedPanelEmpId, setExpandedPanelEmpId] = useState<string | null>(null);
+  const [expandedCostsEmpId, setExpandedCostsEmpId] = useState<string | null>(null);
+  const [expandedFinanceEmpId, setExpandedFinanceEmpId] = useState<string | null>(null);
   const [expandedSalesEmpId, setExpandedSalesEmpId] = useState<string | null>(null);
   const [expandedPricingEmpId, setExpandedPricingEmpId] = useState<string | null>(null);
   const [expandedDashboardsEmpId, setExpandedDashboardsEmpId] = useState<string | null>(null);
@@ -113,20 +143,61 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   // Filtros de matriz de permisos
   const [searchQuery, setSearchQuery] = useState('');
   const [branchFilter, setBranchFilter] = useState('TODOS');
-  const [roleFilter, setRoleFilter] = useState<'TODOS' | 'vendedor' | 'local' | 'encargado' | 'branch_account'>('TODOS');
+  const [roleFilter, setRoleFilter] = useState<'TODOS' | 'admin' | 'vendedor' | 'local' | 'encargado' | 'branch_account'>('TODOS');
   const [columnGroup, setColumnGroup] = useState<'all' | 'crm' | 'rrhh' | 'finanzas' | 'panel'>('all');
 
   useEffect(() => {
     const unsub = subscribeToFirestoreEmployees((remote) => {
       if (Array.isArray(remote)) {
-        setEmployees(remote);
+        const cleaned = filterOutLegacyGhostEmployees(remote);
+        setEmployees(cleaned);
         try {
-          localStorage.setItem('pampero_employees', JSON.stringify(remote));
+          localStorage.setItem('pampero_employees', JSON.stringify(cleaned));
         } catch {}
       }
     });
-    return () => unsub();
+    const unsubUsers = subscribeToFirestoreUsers((remoteUsers) => {
+      if (Array.isArray(remoteUsers)) {
+        setRegisteredUsers(remoteUsers);
+      }
+    });
+    return () => {
+      unsub();
+      unsubUsers();
+    };
   }, []);
+
+  const adminAccounts = useMemo(
+    () => collectAdminAccountsForPermissions(registeredUsers, employees),
+    [registeredUsers, employees]
+  );
+
+  const adminEmailSet = useMemo(
+    () => new Set(adminAccounts.map((a) => a.email.toLowerCase().trim()).filter(Boolean)),
+    [adminAccounts]
+  );
+
+  const filteredAdmins = useMemo(() => {
+    if (roleFilter !== 'TODOS' && roleFilter !== 'admin') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return adminAccounts.filter((adm) => {
+      if (!q) return true;
+      const hay = `${adm.name} ${adm.email} administrador`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [adminAccounts, roleFilter, searchQuery]);
+
+  const nonAdminEmployees = useMemo(
+    () =>
+      employees.filter((emp) => {
+        const email = String(emp.email || '').toLowerCase().trim();
+        const empRole = (emp as { role?: string }).role;
+        if (emp.sellerRole === 'admin' || empRole === 'admin') return false;
+        if (email && adminEmailSet.has(email)) return false;
+        return true;
+      }),
+    [employees, adminEmailSet]
+  );
 
   const panelTabsByCategory = useMemo(() => {
     const groups: Array<{ category: string; tabs: typeof ADMIN_PANEL_TAB_DEFINITIONS }> = [];
@@ -140,16 +211,17 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
 
   const branchOptions = useMemo(() => {
     const set = new Set<string>();
-    employees.forEach((emp) => {
+    nonAdminEmployees.forEach((emp) => {
       const b = String(emp.branch || '').trim();
       if (b && b.toLowerCase() !== 'todas') set.add(b);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }, [employees]);
+  }, [nonAdminEmployees]);
 
   const filteredEmployees = useMemo(() => {
+    if (roleFilter === 'admin') return [];
     const q = searchQuery.trim().toLowerCase();
-    return employees.filter((emp) => {
+    return nonAdminEmployees.filter((emp) => {
       const resolvedRole: 'vendedor' | 'local' | 'encargado' =
         emp.sellerRole === 'encargado'
           ? 'encargado'
@@ -178,7 +250,49 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
 
       return true;
     });
-  }, [employees, searchQuery, branchFilter, roleFilter]);
+  }, [nonAdminEmployees, searchQuery, branchFilter, roleFilter]);
+
+  const handleDemoteAdminToCollaborator = async (
+    adm: AdminPermissionAccountItem,
+    nextSellerRole: 'encargado' | 'local' | 'vendedor'
+  ) => {
+    if (adm.isMaster) return;
+    setSavingId(adm.id);
+    try {
+      const nextBranch = nextSellerRole === 'encargado' ? 'Todas' : adm.branch || 'Pampero Maipú';
+      if (adm.sourceUser) {
+        const updatedUser: RegisteredUser = {
+          ...adm.sourceUser,
+          role: 'employee',
+          type: 'empleado',
+          sellerRole: nextSellerRole,
+          branch: nextBranch,
+        };
+        await saveFirestoreUser(updatedUser);
+      }
+      const nextEmp: EmployeeAccount = {
+        ...(adm.sourceEmployee || {
+          id: adm.id,
+          name: adm.name,
+          sellerName: adm.name,
+          email: adm.email,
+          createdAt: new Date().toISOString(),
+          active: true,
+        }),
+        role: 'employee',
+        sellerRole: nextSellerRole,
+        branch: nextBranch,
+        crmScope: nextSellerRole === 'encargado' ? 'all' : 'branch_only',
+        allowedTabs: adm.sourceEmployee?.allowedTabs || ['crm', 'pricing', 'sales'],
+      };
+      await saveFirestoreEmployee(nextEmp);
+      setSuccessMsg(`${adm.name} actualizado a ${nextSellerRole === 'encargado' ? 'Encargado General' : nextSellerRole === 'local' ? 'Encargado de Local' : 'Vendedor'}`);
+      triggerSaveNotice?.();
+      setTimeout(() => setSuccessMsg(null), 3500);
+    } finally {
+      setSavingId(null);
+    }
+  };
 
   const showCrmCols = columnGroup === 'all' || columnGroup === 'crm';
   const showRrhhCols = columnGroup === 'all' || columnGroup === 'rrhh';
@@ -189,7 +303,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     4 +
     (showCrmCols ? CRM_TAB_DEFINITIONS.length + 1 : 0) +
     (showRrhhCols ? 2 : 0) +
-    (showFinanzasCols ? 5 : 0) +
+    (showFinanzasCols ? 7 : 0) +
     (showPanelCols ? 1 : 0);
 
   const hasActiveFilters =
@@ -218,8 +332,14 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
   const getResolvedRRHHAccess = (target: EmployeeAccount): boolean =>
     resolveEmployeeRRHHAccess(target);
 
-  const getResolvedCostsAccess = (target: EmployeeAccount): boolean => {
-    return Boolean((target.allowedTabs || []).includes('costs'));
+  const getResolvedCostsTabs = (target: EmployeeAccount): CostsTabPermissionKey[] =>
+    resolveEmployeeCostsTabs(target);
+
+  const getResolvedFinanceTabs = (target: EmployeeAccount): FinanceTabPermissionKey[] =>
+    resolveEmployeeFinanceTabs(target);
+
+  const getResolvedAccountingAccess = (target: EmployeeAccount): boolean => {
+    return Boolean((target.allowedTabs || []).includes('accounting'));
   };
 
   const getResolvedContactsAccess = (target: EmployeeAccount): boolean =>
@@ -363,28 +483,126 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     );
   };
 
-  const handleToggleCosts = async (empId: string) => {
+  const handleToggleCostsTab = async (empId: string, tabKey: CostsTabPermissionKey) => {
     const target = employees.find((e) => e.id === empId);
     if (!target) return;
 
-    const currentlyHas = getResolvedCostsAccess(target);
-    const nextHas = !currentlyHas;
-    const baseAllowed = target.allowedTabs || [];
-    const nextAllowed = nextHas
-      ? Array.from(new Set([...baseAllowed, 'costs']))
-      : baseAllowed.filter((t) => t !== 'costs');
+    const currentTabs = getResolvedCostsTabs(target);
+    const exists = currentTabs.includes(tabKey);
+    const nextTabs = exists
+      ? currentTabs.filter((k) => k !== tabKey)
+      : [...currentTabs, tabKey];
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'costs');
+    const nextAllowed = nextTabs.length > 0 ? [...baseAllowed, 'costs'] : baseAllowed;
 
     const updatedEmp: EmployeeAccount = {
       ...target,
+      costsTabsConfigured: true,
+      costsTabs: nextTabs,
       allowedTabs: nextAllowed,
     };
 
     await persistEmployeeUpdate(
       empId,
       updatedEmp,
+      `Pestañas de Costos actualizadas para ${updatedEmp.name}`
+    );
+  };
+
+  const handleSetCostsPreset = async (
+    empId: string,
+    nextTabs: CostsTabPermissionKey[],
+    presetLabel: string
+  ) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'costs');
+    const nextAllowed = nextTabs.length > 0 ? [...baseAllowed, 'costs'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      costsTabsConfigured: true,
+      costsTabs: [...nextTabs],
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `${presetLabel} aplicado a ${updatedEmp.name}`
+    );
+  };
+
+  const handleToggleFinanceTab = async (empId: string, tabKey: FinanceTabPermissionKey) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const currentTabs = getResolvedFinanceTabs(target);
+    const exists = currentTabs.includes(tabKey);
+    const nextTabs = exists
+      ? currentTabs.filter((k) => k !== tabKey)
+      : [...currentTabs, tabKey];
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'finance');
+    const nextAllowed = nextTabs.length > 0 ? [...baseAllowed, 'finance'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      financeTabsConfigured: true,
+      financeTabs: nextTabs,
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `Pestañas de Finanzas actualizadas para ${updatedEmp.name}`
+    );
+  };
+
+  const handleSetFinancePreset = async (
+    empId: string,
+    nextTabs: FinanceTabPermissionKey[],
+    presetLabel: string
+  ) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+
+    const baseAllowed = (target.allowedTabs || []).filter((t) => t !== 'finance');
+    const nextAllowed = nextTabs.length > 0 ? [...baseAllowed, 'finance'] : baseAllowed;
+
+    const updatedEmp: EmployeeAccount = {
+      ...target,
+      financeTabsConfigured: true,
+      financeTabs: [...nextTabs],
+      allowedTabs: nextAllowed,
+    };
+
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
+      `${presetLabel} aplicado a ${updatedEmp.name}`
+    );
+  };
+
+  const handleToggleAccounting = async (empId: string) => {
+    const target = employees.find((e) => e.id === empId);
+    if (!target) return;
+    const currentlyHas = getResolvedAccountingAccess(target);
+    const nextHas = !currentlyHas;
+    const baseAllowed = target.allowedTabs || [];
+    const nextAllowed = nextHas
+      ? Array.from(new Set([...baseAllowed, 'accounting']))
+      : baseAllowed.filter((t) => t !== 'accounting');
+    const updatedEmp: EmployeeAccount = { ...target, allowedTabs: nextAllowed };
+    await persistEmployeeUpdate(
+      empId,
+      updatedEmp,
       nextHas
-        ? `Acceso al Módulo Costos & Finanzas habilitado para ${updatedEmp.name}`
-        : `Acceso al Módulo Costos & Finanzas removido para ${updatedEmp.name}`
+        ? `Acceso al Módulo Contabilidad habilitado para ${updatedEmp.name}`
+        : `Acceso al Módulo Contabilidad removido para ${updatedEmp.name}`
     );
   };
 
@@ -704,6 +922,10 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
     const updatedEmp: EmployeeAccount = {
       ...target,
       crmTabs: [],
+      costsTabs: [],
+      costsTabsConfigured: true,
+      financeTabs: [],
+      financeTabsConfigured: true,
       salesTabs: [],
       salesTabsConfigured: true,
       pricingTabs: [],
@@ -792,12 +1014,13 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
             value={roleFilter}
             onChange={(e) =>
               setRoleFilter(
-                e.target.value as 'TODOS' | 'vendedor' | 'local' | 'encargado' | 'branch_account'
+                e.target.value as 'TODOS' | 'admin' | 'vendedor' | 'local' | 'encargado' | 'branch_account'
               )
             }
             className="px-2.5 py-1.5 text-xs font-bold bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#18231C] outline-none cursor-pointer"
           >
             <option value="TODOS">Rol: Todos</option>
+            <option value="admin">Solo Administradores</option>
             <option value="vendedor">Vendedor (Su Local)</option>
             <option value="local">Encargado de Local</option>
             <option value="encargado">Encargado General</option>
@@ -821,8 +1044,9 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
           )}
 
           <span className="ml-auto text-[11px] font-bold text-[#6F6860] tabular-nums">
-            Mostrando <strong className="text-[#18231C]">{filteredEmployees.length}</strong> de{' '}
-            {employees.length} colaboradores
+            <strong className="text-[#18231C]">{filteredAdmins.length}</strong> admin{filteredAdmins.length === 1 ? '' : 's'} ·{' '}
+            <strong className="text-[#18231C]">{filteredEmployees.length}</strong> de{' '}
+            {nonAdminEmployees.length} colaboradores
           </span>
         </div>
 
@@ -835,7 +1059,7 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
               { id: 'all', label: 'Todas las columnas' },
               { id: 'crm', label: 'Gestión & Tareas' },
               { id: 'rrhh', label: 'RRHH' },
-              { id: 'finanzas', label: 'Ventas, Costos, Precios, Tableros & Contactos' },
+              { id: 'finanzas', label: 'Ventas, Costos, Finanzas, Contab. & Tableros' },
               { id: 'panel', label: 'Panel de Control' },
             ] as const
           ).map((grp) => (
@@ -854,6 +1078,102 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
           ))}
         </div>
       </div>
+
+      {/* Administradores del Sistema (Acceso Total) */}
+      {filteredAdmins.length > 0 && (
+        <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
+          <div className="px-4 py-3 bg-[#18231C] text-[#F5F2EC] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#FDB813]" />
+              <h4 className="text-xs font-black uppercase tracking-wider">
+                Administradores del Sistema ({filteredAdmins.length})
+              </h4>
+            </div>
+            <span className="text-[11px] text-[#DCD4C9]">
+              Acceso total a Gestión, Ventas, Precios, Costos, Finanzas, Contabilidad, RRHH y Panel de Control
+            </span>
+          </div>
+          <div className="divide-y divide-[#ECE5DC]">
+            {filteredAdmins.map((adm) => {
+              const initial = (adm.name || 'A').charAt(0).toUpperCase();
+              const isSaving = savingId === adm.id;
+              return (
+                <div
+                  key={adm.id || adm.email}
+                  className="px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FAF8F5]"
+                >
+                  <div className="flex items-center gap-3 lg:w-[270px] shrink-0">
+                    <div className="w-9 h-9 rounded-full bg-[#18231C] text-[#FDB813] flex items-center justify-center font-black text-sm shrink-0">
+                      {initial}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-xs text-[#18231C]">{adm.name}</span>
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-xs border ${
+                            adm.isMaster
+                              ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                              : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                          }`}
+                        >
+                          {adm.isMaster ? 'Administrador Maestro' : 'Administrador'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-[#6F6860] mt-0.5 truncate">
+                        {adm.email || 'Sin correo'} · Todas las sucursales
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                    {['Gestión', 'Ventas', 'Precios', 'Costos', 'Finanzas', 'Contabilidad', 'RRHH', 'Panel de Control'].map(
+                      (mod) => (
+                        <span
+                          key={mod}
+                          className="px-2 py-0.5 bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-bold rounded-xs"
+                        >
+                          ✓ {mod}
+                        </span>
+                      )
+                    )}
+                    {adm.isMaster && (
+                      <span className="px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-950 text-[10px] font-black rounded-xs">
+                        ✓ Seguridad & 2FA
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {adm.isMaster ? (
+                      <span className="text-[11px] font-bold text-[#6F6860] bg-[#FAF8F5] border border-[#DCD4C9] px-2.5 py-1 rounded-xs">
+                        Cuenta protegida
+                      </span>
+                    ) : (
+                      <select
+                        aria-label={`Rol de ${adm.name}`}
+                        disabled={isSaving}
+                        value="admin"
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === 'encargado' || val === 'local' || val === 'vendedor') {
+                            handleDemoteAdminToCollaborator(adm, val);
+                          }
+                        }}
+                        className="px-2.5 py-1.5 text-xs font-bold bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#18231C] cursor-pointer"
+                      >
+                        <option value="admin">Administrador (Acceso Total)</option>
+                        <option value="encargado">Cambiar a Encargado General</option>
+                        <option value="local">Cambiar a Encargado de Local</option>
+                        <option value="vendedor">Cambiar a Vendedor</option>
+                      </select>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Permissions Matrix */}
       <div className="bg-white border border-[#DCD4C9] rounded-xs overflow-hidden">
@@ -914,7 +1234,19 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                     <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
                       <div className="text-[#18231C]">Módulo Costos</div>
                       <span className="text-[9px] font-normal text-[#6F6860] lowercase">
-                        finanzas/caja
+                        facturas/márgenes
+                      </span>
+                    </th>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-[#0F4C5C]">Módulo Finanzas</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        ctas ctes/tarj/caja
+                      </span>
+                    </th>
+                    <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
+                      <div className="text-[#4C1D95]">Contabilidad</div>
+                      <span className="text-[9px] font-normal text-[#6F6860] lowercase">
+                        libro/conciliación
                       </span>
                     </th>
                     <th className="py-3.5 px-2.5 text-center sticky top-0 z-20 bg-[#FAF8F5] whitespace-nowrap shadow-[inset_0_-2px_0_#DCD4C9]">
@@ -967,14 +1299,18 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
               {filteredEmployees.map((emp) => {
                 const assignedTabs = getResolvedTabs(emp);
                 const resolvedPanelTabs = getResolvedPanelTabs(emp);
+                const resolvedCostsTabs = getResolvedCostsTabs(emp);
+                const resolvedFinanceTabs = getResolvedFinanceTabs(emp);
                 const resolvedSalesTabs = getResolvedSalesTabs(emp);
                 const resolvedPricingTabs = getResolvedPricingTabs(emp);
                 const resolvedDashboardSections = getResolvedDashboardSections(emp);
                 const hasRRHH = getResolvedRRHHAccess(emp);
-                const hasCosts = getResolvedCostsAccess(emp);
+                const hasAccounting = getResolvedAccountingAccess(emp);
                 const hasContacts = getResolvedContactsAccess(emp);
                 const managesRRHH = Boolean(emp.canManageRRHH || resolvedPanelTabs.includes('rrhh_admin'));
                 const isPanelExpanded = expandedPanelEmpId === emp.id;
+                const isCostsExpanded = expandedCostsEmpId === emp.id;
+                const isFinanceExpanded = expandedFinanceEmpId === emp.id;
                 const isSalesExpanded = expandedSalesEmpId === emp.id;
                 const isPricingExpanded = expandedPricingEmpId === emp.id;
                 const isDashboardsExpanded = expandedDashboardsEmpId === emp.id;
@@ -1158,20 +1494,70 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                           <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
                             <button
                               type="button"
-                              disabled={isSaving}
-                              onClick={() => handleToggleCosts(emp.id)}
-                              className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
-                                hasCosts
+                              onClick={() => setExpandedCostsEmpId(isCostsExpanded ? null : emp.id)}
+                              className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                                resolvedCostsTabs.length > 0
                                   ? 'bg-[#18231C] border-[#18231C] text-[#FDB813] hover:bg-black'
+                                  : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                              }`}
+                              title="Elegir pestañas del Módulo Costos permitidas"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">
+                                {resolvedCostsTabs.length > 0
+                                  ? `Costos (${resolvedCostsTabs.length}/${ALL_COSTS_TAB_KEYS.length})`
+                                  : 'Sin Costos'}
+                              </span>
+                              {isCostsExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </td>
+
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedFinanceEmpId(isFinanceExpanded ? null : emp.id)}
+                              className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                                resolvedFinanceTabs.length > 0
+                                  ? 'bg-[#0F4C5C] border-[#0F4C5C] text-[#FDB813] hover:bg-[#0B3945]'
+                                  : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-neutral-100'
+                              }`}
+                              title="Elegir pestañas del Módulo Finanzas permitidas"
+                            >
+                              <Wallet className="w-3.5 h-3.5" />
+                              <span className="tabular-nums">
+                                {resolvedFinanceTabs.length > 0
+                                  ? `Finanzas (${resolvedFinanceTabs.length}/${ALL_FINANCE_TAB_KEYS.length})`
+                                  : 'Sin Finanzas'}
+                              </span>
+                              {isFinanceExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </td>
+
+                          <td className="py-3.5 px-2.5 text-center border-b border-[#ECE5DC]">
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => handleToggleAccounting(emp.id)}
+                              className={`p-2 rounded-xs border transition-colors cursor-pointer inline-flex items-center justify-center ${
+                                hasAccounting
+                                  ? 'bg-[#4C1D95] border-[#4C1D95] text-[#FDB813] hover:bg-[#3B0764]'
                                   : 'bg-neutral-100 border-[#DCD4C9] text-neutral-400 hover:bg-neutral-200'
                               }`}
                               title={
-                                hasCosts
-                                  ? 'Acceso autorizado al Módulo Costos & Finanzas (Liquidez, Cheques, Caja Chica)'
-                                  : 'Sin acceso al Módulo Costos & Finanzas'
+                                hasAccounting
+                                  ? 'Acceso autorizado al Módulo Contabilidad (Libro, Conciliación y Plan de Cuentas)'
+                                  : 'Sin acceso al Módulo Contabilidad'
                               }
                             >
-                              <Wallet className="w-4 h-4" />
+                              <BookOpen className="w-4 h-4" />
                             </button>
                           </td>
 
@@ -1413,6 +1799,224 @@ export const AdminPermissionsTab: React.FC<AdminPermissionsTabProps> = ({ trigge
                                   </div>
                                 </div>
                               ))}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* Expandable Checklist Dropdown for Módulo Costos Sub-Tabs */}
+                    {isCostsExpanded && (
+                      <tr className="bg-[#FAF8F5]">
+                        <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
+                          <div className="sticky left-4 bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4 w-[min(1040px,calc(100vw-20rem))] max-w-full">
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
+                              <div>
+                                <h4 className="font-bold text-xs uppercase tracking-wider text-[#18231C] flex items-center gap-2">
+                                  <Receipt className="w-4 h-4 text-[#B9522F]" />
+                                  <span>
+                                    Pestañas del Módulo Costos habilitadas para {emp.name}
+                                  </span>
+                                </h4>
+                                <p className="text-[11px] text-[#6F6860] mt-0.5">
+                                  Elegí exactamente qué pantallas de Costos puede ver. Si no hay ninguna tildada, &ldquo;Costos&rdquo; no aparecerá en su Hub.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetCostsPreset(
+                                      emp.id,
+                                      ['invoices'],
+                                      'Solo Carga de Facturas y Proveedores'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Solo Facturas
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetCostsPreset(
+                                      emp.id,
+                                      ALL_COSTS_TAB_KEYS,
+                                      'Acceso completo a Costos'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-[#18231C]/10 hover:bg-[#18231C]/20 border border-[#18231C]/30 text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Todas
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetCostsPreset(emp.id, [], 'Módulo Costos deshabilitado')
+                                  }
+                                  className="px-2.5 py-1 bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Ninguna
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedCostsEmpId(null)}
+                                  className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Cerrar
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {COSTS_TAB_DEFINITIONS.map((tab) => {
+                                const checked = resolvedCostsTabs.includes(tab.key);
+                                return (
+                                  <label
+                                    key={tab.key}
+                                    className={`flex items-start gap-2.5 p-3 rounded-xs border cursor-pointer transition-colors ${
+                                      checked
+                                        ? 'bg-white border-[#18231C] shadow-2xs'
+                                        : 'bg-[#FAF8F5] border-[#DCD4C9] hover:bg-white'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={isSaving}
+                                      checked={checked}
+                                      onChange={() => handleToggleCostsTab(emp.id, tab.key)}
+                                      className="mt-0.5 accent-[#B9522F] cursor-pointer"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <span className="text-xs font-bold text-[#18231C] leading-tight">
+                                          {tab.label}
+                                        </span>
+                                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-amber-50 border border-amber-200 text-amber-900 shrink-0">
+                                          {tab.badge}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] text-[#6F6860] block leading-tight mt-1">
+                                        {tab.description}
+                                      </span>
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* Expandable Checklist Dropdown for Módulo Finanzas Sub-Tabs */}
+                    {isFinanceExpanded && (
+                      <tr className="bg-[#FAF8F5]">
+                        <td colSpan={visibleColSpan} className="p-4 border-b border-[#DCD4C9]">
+                          <div className="sticky left-4 bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-4 w-[min(1040px,calc(100vw-20rem))] max-w-full">
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2 pb-3 border-b border-[#DCD4C9]">
+                              <div>
+                                <h4 className="font-bold text-xs uppercase tracking-wider text-[#0F4C5C] flex items-center gap-2">
+                                  <Wallet className="w-4 h-4 text-[#0F4C5C]" />
+                                  <span>
+                                    Pestañas del Módulo Finanzas habilitadas para {emp.name}
+                                  </span>
+                                </h4>
+                                <p className="text-[11px] text-[#6F6860] mt-0.5">
+                                  Definí qué áreas de tesorería puede ver u operar. Si no hay ninguna tildada, &ldquo;Finanzas&rdquo; no aparecerá en su Hub.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetFinancePreset(
+                                      emp.id,
+                                      ['overview', 'treasury'],
+                                      'Solo Tesorería y Caja Chica'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-cyan-50 hover:bg-cyan-100 border border-cyan-300 text-cyan-900 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Solo Caja/Cheques
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetFinancePreset(
+                                      emp.id,
+                                      ALL_FINANCE_TAB_KEYS,
+                                      'Acceso completo a Finanzas'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-[#0F4C5C]/10 hover:bg-[#0F4C5C]/20 border border-[#0F4C5C]/30 text-[#0F4C5C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Todas
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    handleSetFinancePreset(
+                                      emp.id,
+                                      [],
+                                      'Módulo Finanzas deshabilitado'
+                                    )
+                                  }
+                                  className="px-2.5 py-1 bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Ninguna
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedFinanceEmpId(null)}
+                                  className="px-2.5 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
+                                >
+                                  Cerrar
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {FINANCE_TAB_DEFINITIONS.map((tab) => {
+                                const checked = resolvedFinanceTabs.includes(tab.key);
+                                return (
+                                  <label
+                                    key={tab.key}
+                                    className={`flex items-start gap-2.5 p-3 rounded-xs border cursor-pointer transition-colors ${
+                                      checked
+                                        ? 'bg-white border-[#0F4C5C] shadow-2xs'
+                                        : 'bg-[#FAF8F5] border-[#DCD4C9] hover:bg-white'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      disabled={isSaving}
+                                      checked={checked}
+                                      onChange={() => handleToggleFinanceTab(emp.id, tab.key)}
+                                      className="mt-0.5 accent-[#0F4C5C] cursor-pointer"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center justify-between gap-1.5">
+                                        <span className="text-xs font-bold text-[#18231C] leading-tight">
+                                          {tab.label}
+                                        </span>
+                                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-cyan-50 border border-cyan-200 text-cyan-900 shrink-0">
+                                          {tab.badge}
+                                        </span>
+                                      </div>
+                                      <span className="text-[10px] text-[#6F6860] block leading-tight mt-1">
+                                        {tab.description}
+                                      </span>
+                                    </div>
+                                  </label>
+                                );
+                              })}
                             </div>
                           </div>
                         </td>

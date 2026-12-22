@@ -37,6 +37,39 @@ export const CURRENT_RELEASE_DATE = '10/12/2026';
  */
 export const PENDING_SYSTEM_RELEASE_DRAFTS: SystemReleaseDraft[] = [
   {
+    draftId: 'draft-2026-12-22-costos-finanzas-contabilidad-pro',
+    date: '22/12/2026',
+    title: 'Suite Financiera Pro: Costos, Finanzas (Cashflow & Tarjetas/MP) y Contabilidad (P&L & Partida Doble)',
+    summary:
+      'Se separó e integró de punta a punta la gestión económica en tres módulos profesionales — Costos, Finanzas y Contabilidad — con partida doble automática sin duplicaciones, proyección de flujo de caja a 7/15/30/60 días, Estado de Resultados (P&L), asientos contables manuales, conciliación masiva, generador de gastos fijos mensuales, fletes prorrateados directo a Lista de Precios y permisos granulares.',
+    highlights: [
+      {
+        area: 'Finanzas & Cashflow',
+        title: 'Proyección de Flujo de Caja (7/15/30/60 días), Radar de Alertas y Tarjetas/MP',
+        detail:
+          'Nuevo tablero financiero con Cta. Cte. Proveedores y Clientes, importación de cupones de Tarjetas y Mercado Pago desde cierres de Ventas con cálculo de aranceles, Caja Chica por sucursal con pisos mínimos, Cheques y proyección diaria de liquidez exportable a Excel.',
+      },
+      {
+        area: 'Contabilidad Profesional',
+        title: 'Partida Doble sin duplicaciones, Estado de Resultados (P&L), Asientos Manuales y Conciliación en Lote',
+        detail:
+          'Todas las operaciones (ventas, facturas con pasivo 2.1.01, pagos, cobros de clientes, comisiones de tarjetas, caja chica, retiros confirmados y cheques) se consolidan automáticamente. Incluye Cuadro de Resultados estructurado, carga de asientos manuales balanceados, conciliación masiva y Excel de 3 hojas para el contador.',
+      },
+      {
+        area: 'Costos & Proveedores',
+        title: 'Generador de Gastos Fijos del Mes, Escaneo de Facturas, Antiduplicados y Fletes a Precios',
+        detail:
+          'Parametrización de proveedores con marca de Gasto Fijo Mensual para generar facturas del mes en 1 clic sin duplicados, alerta de comprobantes repetidos y propagación de fletes y costos directos a la Lista de Precios.',
+      },
+      {
+        area: 'Panel de Control & Seguridad',
+        title: 'Permisos granulares, Respaldos completos y Personalización de los 3 módulos',
+        detail:
+          'Permisos independientes por sub-pestaña para Costos, Finanzas y Contabilidad, inclusión total en Respaldos JSON/Excel y Reset por módulo, y personalización de cabeceras y botones rápidos desde Panel de Control.',
+      },
+    ],
+  },
+  {
     draftId: 'draft-2026-12-21-chat-rrhh-filtros-rechazados',
     date: '21/12/2026',
     title: 'Chat Suc. Reparado, RRHH Francos ½ Día & Semanas, Filtros Excel A-Z y Rechazados en CRM',

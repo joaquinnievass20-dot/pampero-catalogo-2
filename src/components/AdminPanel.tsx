@@ -125,8 +125,16 @@ import {
   Calendar,
   History,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Calculator,
+  Truck,
+  CreditCard,
+  BookOpen,
 } from 'lucide-react';
+import { AdminPricingFormulasTab } from './admin/AdminPricingFormulasTab';
+import { AdminSupplierCostProfilesTab } from './admin/AdminSupplierCostProfilesTab';
+import { AdminFinanceGatewaysTab } from './admin/AdminFinanceGatewaysTab';
+import { AdminAccountingConfigTab } from './admin/AdminAccountingConfigTab';
 import { QuickTaskSidebarButton, useVisualEditor } from './shared/VisualEditorContext';
 import { InternalHeaderActions } from './shared/InternalHeaderActions';
 import { EditableSidebarNavGroup, SidebarNavItemConfig } from './shared/EditableSidebarNav';
@@ -136,6 +144,7 @@ export type AdminTabKey =
   | 'calendar'
   | 'mass_images' 
   | 'prices' 
+  | 'pricing_formulas'
   | 'categories'
   | 'coupons' 
   | 'theme' 
@@ -151,6 +160,9 @@ export type AdminTabKey =
   | 'kanban_config'
   | 'sales_studio'
   | 'cost_categories'
+  | 'supplier_cost_profiles'
+  | 'finance_gateways'
+  | 'accounting_chart'
   | 'sizing_portal'
   | 'uniform_simulator'
   | 'notifications'
@@ -990,10 +1002,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     },
     {
       id: 'finance',
-      title: 'Finanzas & Costos',
+      title: 'Precios, Costos, Finanzas & Contabilidad',
       tabs: [
-        { key: 'prices', label: 'Precios & Descuentos', icon: DollarSign },
-        { key: 'cost_categories', label: 'Caja Chica & Costos', icon: Scale },
+        { key: 'prices', label: 'Precios & Listas Maestras', icon: DollarSign },
+        { key: 'pricing_formulas', label: 'Fórmulas & Reglas de Precios', icon: Calculator },
+        { key: 'cost_categories', label: 'Caja Chica & Rubros de Costos', icon: Scale },
+        { key: 'supplier_cost_profiles', label: 'Proveedores & Fletes (Costos)', icon: Truck },
+        { key: 'finance_gateways', label: 'Tarjetas, MP & Comisiones', icon: CreditCard },
+        { key: 'accounting_chart', label: 'Contabilidad & Plan de Cuentas', icon: BookOpen },
       ],
     },
     {
@@ -3251,6 +3267,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             />
           )}
 
+          {/* TAB: FÓRMULAS & REGLAS DE PRECIOS */}
+          {activeTab === 'pricing_formulas' && (
+            <AdminPricingFormulasTab
+              userSession={userSession}
+              triggerSaveNotice={triggerSaveNotice}
+            />
+          )}
+
+          {/* TAB: PROVEEDORES, FLETES & PARÁMETROS DE COSTOS */}
+          {activeTab === 'supplier_cost_profiles' && (
+            <AdminSupplierCostProfilesTab
+              branches={branches}
+              userSession={userSession}
+            />
+          )}
+
+          {/* TAB: FINANZAS — TARJETAS, MERCADO PAGO & COMISIONES */}
+          {activeTab === 'finance_gateways' && (
+            <AdminFinanceGatewaysTab
+              branches={branches}
+              userSession={userSession}
+            />
+          )}
+
+          {/* TAB: CONTABILIDAD — PLAN DE CUENTAS */}
+          {activeTab === 'accounting_chart' && (
+            <AdminAccountingConfigTab
+              branches={branches}
+              userSession={userSession}
+            />
+          )}
+
           {/* TAB: CONFIGURACIÓN PORTAL DE TALLES */}
           {activeTab === 'sizing_portal' && (
             <AdminSizingPortalConfigTab
@@ -3307,6 +3355,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {activeTab === 'notifications' && (
             <AdminNotificationsTab
               triggerSaveNotice={triggerSaveNotice}
+              userSession={userSession}
             />
           )}
 

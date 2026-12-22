@@ -1,5 +1,17 @@
 export interface HubCardVisualDefaults {
-  id: 'admin' | 'catalog' | 'chat' | 'contacts' | 'costs' | 'crm' | 'dashboards' | 'pricing' | 'rrhh' | 'sales';
+  id:
+    | 'accounting'
+    | 'admin'
+    | 'catalog'
+    | 'chat'
+    | 'contacts'
+    | 'costs'
+    | 'crm'
+    | 'dashboards'
+    | 'finance'
+    | 'pricing'
+    | 'rrhh'
+    | 'sales';
   label: string;
   defaultTitle: string;
   defaultDescription: string;
@@ -65,10 +77,10 @@ export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
   },
   {
     id: 'costs',
-    label: 'Costos & Finanzas',
-    defaultTitle: 'Costos & Finanzas',
+    label: 'Costos',
+    defaultTitle: 'Costos',
     defaultDescription:
-      'Cuadro de costos, rentabilidad y márgenes, facturas y vencimientos, cheques, caja chica por local y control de retiros.',
+      'Facturas de compra, fletes prorrateados a productos, parámetros de proveedores, carga masiva Excel, gastos y márgenes reales.',
     defaultBtnText: 'Ir a Costos',
     defaultBtnBg: '#18231C',
     defaultBtnTextColor: '#F5F2EC',
@@ -78,6 +90,38 @@ export const HUB_CARD_DEFINITIONS: HubCardVisualDefaults[] = [
     defaultIconBg: '#FAF8F5',
     defaultIconColor: '#18231C',
     defaultIconBorder: '#DCD4C9',
+  },
+  {
+    id: 'finance',
+    label: 'Finanzas',
+    defaultTitle: 'Finanzas',
+    defaultDescription:
+      'Cuentas corrientes de proveedores y clientes, cupones de tarjetas bancarias y Mercado Pago, costos de cobro, caja chica y cheques.',
+    defaultBtnText: 'Ir a Finanzas',
+    defaultBtnBg: '#0F4C5C',
+    defaultBtnTextColor: '#FFFFFF',
+    defaultArrowColor: '#FDB813',
+    defaultCardBg: '#FFFFFF',
+    defaultCardBorder: '#DCD4C9',
+    defaultIconBg: '#F0F9FF',
+    defaultIconColor: '#0F4C5C',
+    defaultIconBorder: '#BAE6FD',
+  },
+  {
+    id: 'accounting',
+    label: 'Contabilidad',
+    defaultTitle: 'Contabilidad',
+    defaultDescription:
+      'Módulo contable independiente: libro unificado automático de movimientos, conciliación gradual, balance por cuenta y plan de cuentas.',
+    defaultBtnText: 'Ir a Contabilidad',
+    defaultBtnBg: '#4C1D95',
+    defaultBtnTextColor: '#FFFFFF',
+    defaultArrowColor: '#FDB813',
+    defaultCardBg: '#FFFFFF',
+    defaultCardBorder: '#DCD4C9',
+    defaultIconBg: '#F5F3FF',
+    defaultIconColor: '#4C1D95',
+    defaultIconBorder: '#DDD6FE',
   },
   {
     id: 'pricing',
@@ -185,12 +229,14 @@ export const HUB_CARD_DEFAULTS_MAP: Record<string, HubCardVisualDefaults> =
 
 export const DEFAULT_HUB_ORDER: string[] = [
   'dashboards',
+  'accounting',
   'admin',
   'catalog',
   'chat',
   'contacts',
   'costs',
   'crm',
+  'finance',
   'pricing',
   'rrhh',
   'sales',

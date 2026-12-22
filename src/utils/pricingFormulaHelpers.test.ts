@@ -1,0 +1,180 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PriceListItem } from '../types';
+import { DEFAULT_PRICING_MODULE_CONFIG } from './pricingEngine';
+import {
+  buildStalePriceSectorSummaries,
+  getCostStalenessInfo,
+  matchesCostStalenessFilter,
+  parseCostDateCell,
+  parseExpressCostText,
+} from './pricingFormulaHelpers';
+
+const NOW = new Date('2026-12-22T12:00:00.000Z');
+
+function makeItem(overrides: Partial<PriceListItem>): PriceListItem {
+  return {
+    id: overrides.id || 'item-1',
+    code: overrides.code || '10001',
+    name: overrides.name || 'Pantalón Cargo',
+    sector: overrides.sector || '1-INDUSTRIA',
+    sectorCode: overrides.sectorCode ?? 1,
+    costo: overrides.costo ?? 20000,
+    publico: overrides.publico ?? 42000,
+    lista: overrides.lista ?? 50820,
+    lista1: overrides.lista1 ?? 50820,
+    empresa: overrides.empresa ?? 32428,
+    empSinIva: overrides.empSinIva ?? 26800,
+    mayorSinIva: overrides.mayorSinIva ?? 24000,
+    useAutoFormula: overrides.useAutoFormula ?? true,
+    updatedAt: overrides.updatedAt || '2026-12-22T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+test('parseCostDateCell parses Google Sheets dd/MM/yyyy HH:mm:ss, dd/MM/yyyy, ISO and Excel serials', () => {
+  const d1 = parseCostDateCell('15/06/2026 14:30:05');
+  assert.ok(d1 && d1.startsWith('2026-06-15'));
+
+  const d2 = parseCostDateCell('01/03/2026');
+  assert.ok(d2 && d2.startsWith('2026-03-01'));
+
+  const d3 = parseCostDateCell('2026-09-10T10:00:00.000Z');
+  assert.ok(d3 && d3.startsWith('2026-09-10'));
+
+  // Excel serial date (46000 -> Dec 2025)
+  const d4 = parseCostDateCell(46000);
+  assert.ok(d4 && d4.startsWith('2025-12-'));
+
+  assert.equal(parseCostDateCell(''), undefined);
+  assert.equal(parseCostDateCell('no es fecha'), undefined);
+});
+
+test('getCostStalenessInfo replicates exact 5-tier Google Sheets traffic-light colors and days', () => {
+  const noDate = getCostStalenessInfo(undefined, NOW);
+  assert.equal(noDate.tier, 'sin_fecha');
+  assert.equal(noDate.bgHex, null);
+  assert.equal(noDate.days, null);
+
+  // <= 30 días (#C6EFCE)
+  const fresh = getCostStalenessInfo('2026-12-05T10:00:00.000Z', NOW);
+  assert.equal(fresh.tier, 'fresh');
+  assert.equal(fresh.days, 17);
+  assert.equal(fresh.bgHex, '#C6EFCE');
+
+  // 31..60 días (#A9D18E)
+  const ok = getCostStalenessInfo('2026-11-05T10:00:00.000Z', NOW);
+  assert.equal(ok.tier, 'ok');
+  assert.equal(ok.days, 47);
+  assert.equal(ok.bgHex, '#A9D18E');
+
+  // 61..90 días (#FFE699)
+  const warn = getCostStalenessInfo('2026-10-05T10:00:00.000Z', NOW);
+  assert.equal(warn.tier, 'warn');
+  assert.equal(warn.days, 78);
+  assert.equal(warn.bgHex, '#FFE699');
+
+  // 91..120 días (#FDC38B)
+  const old = getCostStalenessInfo('2026-09-05T10:00:00.000Z', NOW);
+  assert.equal(old.tier, 'old');
+  assert.equal(old.days, 108);
+  assert.equal(old.bgHex, '#FDC38B');
+
+  // > 120 días (#FFCCCC)
+  const critical = getCostStalenessInfo('2026-07-01T10:00:00.000Z', NOW);
+  assert.equal(critical.tier, 'critical');
+  assert.equal(critical.bgHex, '#FFCCCC');
+  assert.ok((critical.days || 0) > 120);
+});
+
+test('matchesCostStalenessFilter filters accurately across all buckets', () => {
+  assert.equal(matchesCostStalenessFilter('2026-12-10T00:00:00.000Z', 'fresh', NOW), true);
+  assert.equal(matchesCostStalenessFilter('2026-10-01T00:00:00.000Z', 'gt60', NOW), true);
+  assert.equal(matchesCostStalenessFilter('2026-12-10T00:00:00.000Z', 'gt60', NOW), false);
+  assert.equal(matchesCostStalenessFilter('2026-07-01T00:00:00.000Z', 'gt120', NOW), true);
+  assert.equal(matchesCostStalenessFilter(undefined, 'sin_fecha', NOW), true);
+  assert.equal(matchesCostStalenessFilter(undefined, 'gt60', NOW), false);
+});
+
+test('buildStalePriceSectorSummaries groups stale active items by sector and respects config thresholds', () => {
+  const items: PriceListItem[] = [
+    makeItem({ id: 'a1', code: 'A1', sector: '5-CALZADO', costUpdatedAt: '2026-07-01T00:00:00.000Z' }), // >120d
+    makeItem({ id: 'a2', code: 'A2', sector: '5-CALZADO', costUpdatedAt: '2026-10-01T00:00:00.000Z' }), // 82d
+    makeItem({ id: 'a3', code: 'A3', sector: '5-CALZADO', hidden: true, costUpdatedAt: '2026-06-01T00:00:00.000Z' }), // hidden ignored
+    makeItem({ id: 'b1', code: 'B1', sector: '1-INDUSTRIA', costUpdatedAt: '2026-12-10T00:00:00.000Z' }), // 12d fresh
+    makeItem({ id: 'c1', code: 'C1', sector: 'LIQ_VERANO', costUpdatedAt: '2026-05-01T00:00:00.000Z' }), // not in monitored sectors
+  ];
+
+  const summaries = buildStalePriceSectorSummaries(
+    items,
+    {
+      ...DEFAULT_PRICING_MODULE_CONFIG,
+      stalePriceAlertEnabled: true,
+      stalePriceAlertDays: 60,
+      stalePriceAlertSectors: ['1-INDUSTRIA', '5-CALZADO'],
+    },
+    NOW
+  );
+
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].sector, '5-CALZADO');
+  assert.equal(summaries[0].staleCount, 2);
+  assert.equal(summaries[0].criticalCount, 1);
+  assert.equal(summaries[0].thresholdDays, 60);
+
+  // Disabled returns empty
+  const disabled = buildStalePriceSectorSummaries(
+    items,
+    { ...DEFAULT_PRICING_MODULE_CONFIG, stalePriceAlertEnabled: false },
+    NOW
+  );
+  assert.equal(disabled.length, 0);
+});
+
+test('parseExpressCostText parses 2-col and 3-col pasted lists, recalculates formulas, and stamps costUpdatedAt', () => {
+  const items: PriceListItem[] = [
+    makeItem({
+      id: 'i1',
+      code: '10001',
+      sector: '1-INDUSTRIA',
+      costo: 20000,
+      useAutoFormula: false,
+    }),
+    makeItem({
+      id: 'i2',
+      code: 'CAL-42',
+      sector: '5-CALZADO',
+      costo: 50000,
+      useAutoFormula: true,
+    }),
+  ];
+
+  const pasted = [
+    'CODIGO\tCOSTO',
+    '10001\t$ 25.000',
+    'CAL-42;Botin Seguridad;60000',
+    'NO-EXISTE\t15000',
+  ].join('\n');
+
+  const res = parseExpressCostText(pasted, items, DEFAULT_PRICING_MODULE_CONFIG, {
+    nowIso: '2026-12-22T15:00:00.000Z',
+    updatedBy: 'Joaquín',
+    forceAutoFormula: true,
+  });
+
+  assert.equal(res.ignoredRows, 1); // header
+  assert.equal(res.unmatched.length, 1);
+  assert.equal(res.unmatched[0].code, 'NO-EXISTE');
+  assert.equal(res.matched.length, 2);
+
+  const m1 = res.matched.find((m) => m.code === '10001')!;
+  assert.equal(m1.after.costo, 25000);
+  assert.equal(m1.after.useAutoFormula, true);
+  assert.equal(m1.after.costUpdatedAt, '2026-12-22T15:00:00.000Z');
+  assert.equal(m1.after.publico, Math.round(25000 * 2.1));
+  assert.equal(m1.deltaPct, 25);
+
+  const m2 = res.matched.find((m) => m.code === 'CAL-42')!;
+  assert.equal(m2.after.costo, 60000);
+  assert.equal(m2.deltaPct, 20);
+});

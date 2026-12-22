@@ -6,6 +6,7 @@ import {
   Calculator,
   Check,
   CheckCheck,
+  Clock,
   Filter,
   LayoutDashboard,
   Maximize2,
@@ -36,6 +37,7 @@ const BASE_GROUP_TABS: Array<{ key: 'all' | HubNotificationGroup; label: string 
   { key: 'all', label: 'Todas' },
   { key: 'retiros', label: 'Retiros' },
   { key: 'cierres', label: 'Cierres' },
+  { key: 'precios', label: 'Precios' },
   { key: 'gestion', label: 'Gestión' },
   { key: 'cotizaciones', label: 'Cotiz.' },
   { key: 'chat', label: 'Chat' },
@@ -76,9 +78,19 @@ export const HubNotificationBell: React.FC<HubNotificationBellProps> = ({
     [canSeeClosings, items]
   );
 
+  const showPricesTab = useMemo(
+    () => Boolean(isAdmin || items.some((i) => i.group === 'precios')),
+    [isAdmin, items]
+  );
+
   const visibleTabs = useMemo(
-    () => BASE_GROUP_TABS.filter((tab) => tab.key !== 'cierres' || showClosingsTab),
-    [showClosingsTab]
+    () =>
+      BASE_GROUP_TABS.filter(
+        (tab) =>
+          (tab.key !== 'cierres' || showClosingsTab) &&
+          (tab.key !== 'precios' || showPricesTab)
+      ),
+    [showClosingsTab, showPricesTab]
   );
 
   const readSet = useMemo(() => new Set(readIds), [readIds]);
@@ -127,6 +139,7 @@ export const HubNotificationBell: React.FC<HubNotificationBellProps> = ({
   const renderGroupIcon = (group: HubNotificationGroup) => {
     if (group === 'retiros') return <Banknote className="w-3.5 h-3.5 text-emerald-700" />;
     if (group === 'cierres') return <BarChart3 className="w-3.5 h-3.5 text-[#18231C]" />;
+    if (group === 'precios') return <Clock className="w-3.5 h-3.5 text-[#B9522F]" />;
     if (group === 'cotizaciones') return <Calculator className="w-3.5 h-3.5 text-amber-700" />;
     if (group === 'chat') return <MessageSquare className="w-3.5 h-3.5 text-blue-700" />;
     return <LayoutDashboard className="w-3.5 h-3.5 text-[#B9522F]" />;

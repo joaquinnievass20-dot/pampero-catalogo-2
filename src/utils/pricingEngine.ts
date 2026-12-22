@@ -71,6 +71,7 @@ export const DEFAULT_SECTOR_RULES: Record<PriceSectorKey, PricingSectorRule> = {
     listaMode: 'costo_mult',
     listaMult: 1.936, // 1.6 * 1.21
     lista1Recargo: 0, // En Google Sheets 1-INDUSTRIA!L2 = 0 (Lista 1 = Lista)
+    trabajoMult: 1.936, // 1.6 * 1.21 (Columna F "trabajo")
     scaleRuleType: 'A',
   },
   '2-RURAL': {
@@ -85,6 +86,7 @@ export const DEFAULT_SECTOR_RULES: Record<PriceSectorKey, PricingSectorRule> = {
     listaMode: 'costo_mult',
     listaMult: 2.2,
     lista1Recargo: 0.08,
+    trabajoMult: 1.936, // 1.6 * 1.21 (Columna F/M "trabajo")
     scaleRuleType: 'A',
   },
   '3-VTV': {
@@ -277,13 +279,17 @@ export const PRICE_LIST_COLUMN_DEFS: Array<{
   { key: 'name', label: 'Artículo' },
   { key: 'sector', label: 'Rubro / Pestaña' },
   { key: 'supplier', label: 'Proveedor' },
+  { key: 'formulaMode', label: 'Modo Fórmula', adminOnly: true },
   { key: 'costo', label: 'Costo ($ / U$S)', costOnly: true },
+  { key: 'costUpdatedAt', label: 'Últ. Costo', costOnly: true },
   { key: 'maipu_mts', label: 'Mts Tela (Maipú)', costOnly: true },
+  { key: 'maipu_px_tela', label: 'Px Tela x Mt (Maipú)', costOnly: true },
   { key: 'maipu_costura', label: 'Costura (Maipú)', costOnly: true },
   { key: 'transnet_lt250', label: 'U$S <250 (Transnet)' },
   { key: 'transnet_gt250', label: 'U$S >250 (Transnet)' },
   { key: 'publico', label: 'Público' },
   { key: 'lista', label: 'Lista' },
+  { key: 'trabajo', label: 'Trabajo (Ind./Rural)' },
   { key: 'lista1', label: 'Lista 1 (+8%)' },
   { key: 'empresa', label: 'Empresa' },
   { key: 'empSinIva', label: 'Emp s/IVA' },
@@ -339,6 +345,18 @@ export const DEFAULT_PRICING_MODULE_CONFIG: PricingModuleConfig = {
     sellerSignatureLabel: 'FIRMA VENDEDOR',
     clientSignatureLabel: 'FIRMA CLIENTE',
   },
+  stalePriceAlertEnabled: true,
+  stalePriceAlertDays: 60,
+  stalePriceAlertSectors: [
+    '1-INDUSTRIA',
+    '2-RURAL',
+    '3-VTV',
+    '4-NIÑOS',
+    '5-CALZADO',
+    '6-EPP',
+    '7-ACCESORIOS',
+    'MAIPU',
+  ],
   appearance: DEFAULT_PRICING_APPEARANCE,
 };
 
@@ -671,6 +689,42 @@ export function normalizePriceCode(raw: string): string {
   return String(raw || '').trim().toUpperCase();
 }
 
+export function parseCostDateCell(raw: unknown): string | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined;
+  if (raw instanceof Date && Number.isFinite(raw.getTime())) {
+    return raw.toISOString();
+  }
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 25000 && raw < 80000) {
+    const utcMs = Math.round((raw - 25569) * DAY_MS);
+    const d = new Date(utcMs);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
+  }
+  const txt = String(raw).trim();
+  if (!txt) return undefined;
+  const arMatch = txt.match(
+    /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+  if (arMatch) {
+    const day = Number(arMatch[1]);
+    const month = Number(arMatch[2]);
+    let year = Number(arMatch[3]);
+    if (year < 100) year += 2000;
+    const hour = arMatch[4] ? Number(arMatch[4]) : 12;
+    const min = arMatch[5] ? Number(arMatch[5]) : 0;
+    const sec = arMatch[6] ? Number(arMatch[6]) : 0;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && year >= 2000 && year <= 2100) {
+      const d = new Date(Date.UTC(year, month - 1, day, hour, min, sec));
+      if (Number.isFinite(d.getTime())) return d.toISOString();
+    }
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(txt)) {
+    const d = new Date(txt);
+    if (Number.isFinite(d.getTime())) return d.toISOString();
+  }
+  return undefined;
+}
+
 export function computeMaipuCosto(item: Partial<PriceListItem>): number {
   const mts = Number(item.fabricMeters || 0);
   const pxTela = Number(item.fabricPricePerMeter || 0);
@@ -688,7 +742,25 @@ export function recalculatePriceListItem(
   config: PricingModuleConfig
 ): PriceListItem {
   const rule = config.sectorRules?.[item.sector] || DEFAULT_SECTOR_RULES[item.sector] || DEFAULT_SECTOR_RULES['1-INDUSTRIA'];
-  const recargo = Number(rule.lista1Recargo ?? config.lista1Recargo ?? 0.08);
+  const ov = item.formulaOverrides || {};
+  const locks = item.manualColumnLocks || {};
+  const recargo = Number(
+    ov.lista1Recargo !== undefined
+      ? ov.lista1Recargo
+      : rule.lista1Recargo !== undefined
+        ? rule.lista1Recargo
+        : config.lista1Recargo ?? 0.08
+  );
+
+  const pickVal = (
+    key: 'publico' | 'lista' | 'lista1' | 'empresa' | 'empSinIva' | 'mayorSinIva' | 'trabajo',
+    computed: number
+  ): number => {
+    if (locks[key]) {
+      return Math.round(Number(item[key] ?? computed));
+    }
+    return computed;
+  };
 
   if (item.sector === 'TRANSNET') {
     const rate = Number(item.customUsdRate || config.usdRate || 1500);
@@ -698,13 +770,40 @@ export function recalculatePriceListItem(
     const usdGt250 = Number(item.usdGt250 || 0);
 
     if (item.useAutoFormula && (usdCost > 0 || usdLt250 > 0 || usdGt250 > 0)) {
+      // Fórmula real de Google Sheets TRANSNET: K=I*1500, L=K*H (kg/factor), M=L*1.21, N=M*1.10
+      const hasBracketUsd = usdLt250 > 0 || usdGt250 > 0;
+      if (usdCost > 0 && !hasBracketUsd) {
+        const netArs = Math.round(usdCost * rate * kg); // L = (I * USD) * H
+        const conIva = Math.round(netArs * 1.21); // M = L * 1.21
+        const conCheque = Math.round(conIva * (1 + (recargo || 0.1))); // N = M * 1.10
+        const publico = pickVal('publico', netArs);
+        const lista = pickVal('lista', conIva);
+        const lista1 = pickVal('lista1', conCheque);
+        const empSinIva = pickVal('empSinIva', netArs);
+        const empresa = pickVal('empresa', conIva);
+        const mayorSinIva = pickVal('mayorSinIva', Math.round(netArs * 0.92));
+        return {
+          ...item,
+          sectorCode: rule.sectorCode,
+          costo: netArs,
+          publico,
+          lista,
+          lista1,
+          empresa,
+          empSinIva,
+          mayorSinIva,
+        };
+      }
+
       const costo = Math.round((usdCost || usdGt250 * 0.65) * rate * kg);
-      const publico = Math.round((usdLt250 || usdCost * 1.8) * rate * kg);
-      const empSinIva = Math.round((usdGt250 || usdLt250 * 0.9 || usdCost * 1.5) * rate * kg);
-      const lista = Math.round(publico * 1.21);
-      const lista1 = Math.round(lista * (1 + (rule.lista1Recargo || 0.1)));
-      const empresa = Math.round(empSinIva * 1.21);
-      const mayorSinIva = Math.round(empSinIva * 0.92);
+      const calcPublico = Math.round((usdLt250 || usdCost * 1.8) * rate * kg);
+      const calcEmpSinIva = Math.round((usdGt250 || usdLt250 * 0.9 || usdCost * 1.5) * rate * kg);
+      const publico = pickVal('publico', calcPublico);
+      const empSinIva = pickVal('empSinIva', calcEmpSinIva);
+      const lista = pickVal('lista', Math.round(publico * 1.21));
+      const lista1 = pickVal('lista1', Math.round(lista * (1 + (recargo || 0.1))));
+      const empresa = pickVal('empresa', Math.round(empSinIva * 1.21));
+      const mayorSinIva = pickVal('mayorSinIva', Math.round(empSinIva * 0.92));
       return {
         ...item,
         sectorCode: rule.sectorCode,
@@ -723,6 +822,13 @@ export function recalculatePriceListItem(
   if (item.sector === 'MAIPU' && Number(item.fabricMeters || 0) > 0 && Number(item.fabricPricePerMeter || 0) > 0) {
     effectiveCosto = computeMaipuCosto(item);
   }
+
+  // Recargo opcional sobre costo (ej. +10% talle especial como D260 = D259*1.1 en 3-VTV)
+  const costSurchargePct = Number(ov.costSurchargePct || 0);
+  const formulaBaseCosto =
+    costSurchargePct !== 0
+      ? effectiveCosto * (1 + costSurchargePct / 100)
+      : effectiveCosto;
 
   if (!item.useAutoFormula) {
     const lista = Math.round(Number(item.lista || 0));
@@ -744,52 +850,70 @@ export function recalculatePriceListItem(
     const discountPct = Number(item.discountPct ?? rule.defaultDiscountPct ?? 30);
     let baseLista = Math.round(Number(item.lista || 0));
     let publico = Math.round(Number(item.publico || 0));
-    if (effectiveCosto > 0 && baseLista === 0) {
-      publico = Math.round(effectiveCosto * rule.publicoMult);
-      baseLista = Math.round(publico * rule.listaMult);
+    const effPublicoMult = Number(ov.publicoMult ?? rule.publicoMult);
+    const effListaMult = Number(ov.listaMult ?? rule.listaMult);
+    const effEmpSinIvaMult = Number(ov.empSinIvaMult ?? rule.empSinIvaMult);
+    const effMayorSinIvaMult = Number(ov.mayorSinIvaMult ?? rule.mayorSinIvaMult);
+    const effEmpresaMult = Number(ov.empresaMult ?? rule.empresaMult);
+
+    if (formulaBaseCosto > 0 && baseLista === 0) {
+      publico = Math.round(formulaBaseCosto * effPublicoMult);
+      baseLista = Math.round(publico * effListaMult);
     } else if (baseLista > 0 && publico === 0) {
       publico = Math.round(baseLista / 1.21);
     }
-    const empSinIva = effectiveCosto > 0
-      ? Math.round(effectiveCosto * rule.empSinIvaMult)
+    const empSinIva = formulaBaseCosto > 0
+      ? Math.round(formulaBaseCosto * effEmpSinIvaMult)
       : Math.round(baseLista * 0.65);
-    const mayorSinIva = effectiveCosto > 0
-      ? Math.round(effectiveCosto * rule.mayorSinIvaMult)
+    const mayorSinIva = formulaBaseCosto > 0
+      ? Math.round(formulaBaseCosto * effMayorSinIvaMult)
       : Math.round(baseLista * 0.58);
-    const empresa = effectiveCosto > 0
-      ? Math.round(effectiveCosto * rule.empresaMult)
+    const empresa = formulaBaseCosto > 0
+      ? Math.round(formulaBaseCosto * effEmpresaMult)
       : Math.round(empSinIva * 1.21);
     const promoLista = Math.round(baseLista * (1 - discountPct / 100));
     return {
       ...item,
       sectorCode: rule.sectorCode,
       costo: Math.round(effectiveCosto),
-      publico,
-      lista: baseLista,
-      lista1: Math.round(baseLista * (1 + recargo)),
-      empresa,
-      empSinIva,
-      mayorSinIva,
+      publico: pickVal('publico', publico),
+      lista: pickVal('lista', baseLista),
+      lista1: pickVal('lista1', Math.round(baseLista * (1 + recargo))),
+      empresa: pickVal('empresa', empresa),
+      empSinIva: pickVal('empSinIva', empSinIva),
+      mayorSinIva: pickVal('mayorSinIva', mayorSinIva),
       discountPct,
       promoLista,
     };
   }
 
-  // Fórmulas estándares de Rubros 1..7 + Maipú
-  const publico = Math.round(effectiveCosto * rule.publicoMult);
-  let lista = 0;
-  if (rule.listaMode === 'costo_mult') {
-    lista = Math.round(effectiveCosto * rule.listaMult);
-  } else if (rule.listaMode === 'publico_mult') {
-    lista = Math.round(publico * rule.listaMult);
-  } else {
-    lista = Math.round(effectiveCosto * rule.listaMult);
-  }
+  // Fórmulas estándares de Rubros 1..7 + Maipú (con soporte para excepciones puntuales por artículo)
+  const effPublicoMult = Number(ov.publicoMult ?? rule.publicoMult);
+  const effListaMult = Number(ov.listaMult ?? rule.listaMult);
+  const effEmpSinIvaMult = Number(ov.empSinIvaMult ?? rule.empSinIvaMult);
+  const effMayorSinIvaMult = Number(ov.mayorSinIvaMult ?? rule.mayorSinIvaMult);
+  const effEmpresaMult = Number(ov.empresaMult ?? rule.empresaMult);
+  const effTrabajoMult = ov.trabajoMult !== undefined ? Number(ov.trabajoMult) : Number(rule.trabajoMult || 0);
 
-  const empSinIva = Math.round(effectiveCosto * rule.empSinIvaMult);
-  const mayorSinIva = Math.round(effectiveCosto * rule.mayorSinIvaMult);
-  const empresa = Math.round(effectiveCosto * rule.empresaMult);
-  const lista1 = Math.round(lista * (1 + recargo));
+  const publico = pickVal('publico', Math.round(formulaBaseCosto * effPublicoMult));
+  let calcLista = 0;
+  if (rule.listaMode === 'costo_mult') {
+    calcLista = Math.round(formulaBaseCosto * effListaMult);
+  } else if (rule.listaMode === 'publico_mult') {
+    calcLista = Math.round(publico * effListaMult);
+  } else {
+    calcLista = Math.round(formulaBaseCosto * effListaMult);
+  }
+  const lista = pickVal('lista', calcLista);
+
+  const empSinIva = pickVal('empSinIva', Math.round(formulaBaseCosto * effEmpSinIvaMult));
+  const mayorSinIva = pickVal('mayorSinIva', Math.round(formulaBaseCosto * effMayorSinIvaMult));
+  const empresa = pickVal('empresa', Math.round(formulaBaseCosto * effEmpresaMult));
+  const lista1 = pickVal('lista1', Math.round(lista * (1 + recargo)));
+  const trabajo =
+    effTrabajoMult > 0
+      ? pickVal('trabajo', Math.round(formulaBaseCosto * effTrabajoMult))
+      : item.trabajo;
 
   return {
     ...item,
@@ -797,6 +921,7 @@ export function recalculatePriceListItem(
     costo: Math.round(effectiveCosto),
     publico,
     lista,
+    ...(trabajo !== undefined ? { trabajo } : {}),
     lista1,
     empresa,
     empSinIva,
@@ -1311,12 +1436,14 @@ export function parseWorkbookToPriceListItems(
           else if (tok === 'PUBLICO' || tok === 'PVP') colMap.publico = idx;
           else if (tok === 'LISTA 1' || tok === 'LISTA1') colMap.lista1 = idx;
           else if (tok === 'LISTA' || tok === 'PRECIO LISTA' || tok === 'LISTA C/IVA') colMap.lista = idx;
-          else if (tok === 'EMP S/IVA' || tok === 'EMP. S/IVA' || tok === 'EMPRESA S/IVA') colMap.empSinIva = idx;
-          else if (tok === 'EMPRESA' || tok === 'EMP' || tok === 'EMP C/IVA') colMap.empresa = idx;
-          else if (tok === 'MAYOR S/IVA' || tok === 'MAYOR' || tok === 'MAYORISTA') colMap.mayorSinIva = idx;
+          else if (tok === 'TRABAJO') colMap.trabajo = idx;
+          else if (tok === 'EMP S/IVA' || tok === 'EMP. S/IVA' || tok === 'EMPRESA S/IVA' || tok === 'EMPRES S/IVA') colMap.empSinIva = idx;
+          else if (tok === 'EMPRESA' || tok === 'EMP' || tok === 'EMPRES' || tok === 'EMP C/IVA') colMap.empresa = idx;
+          else if (tok === 'MAYOR S/IVA' || tok === 'MAYOR S/IVA2' || tok === 'MAYOR' || tok === 'MAYORISTA') colMap.mayorSinIva = idx;
           else if (tok.includes('MTS')) colMap.mts = idx;
           else if (tok.includes('PX TELA') || tok.includes('TELA')) colMap.pxTela = idx;
-          else if (tok === 'VERO' || tok.includes('COSTURA')) colMap.sewing = idx;
+          else if (tok === 'VERO' || tok.includes('COSTURA') || tok.includes('VERO COSTO')) colMap.sewing = idx;
+          else if (tok.includes('ULT') && tok.includes('COSTO') || tok === 'FECHA COSTO' || tok === 'MODIFICACION') colMap.costDate = idx;
           else if (tok.includes('DESC') || tok === 'DTO' || tok === '% DESC') colMap.discount = idx;
           else if (tok === 'STOCK' || tok === 'CANT') colMap.stock = idx;
           else if (tok.includes('PROMO') || tok.includes('LIQ') || tok.includes('FINAL')) colMap.promoLista = idx;
@@ -1335,7 +1462,7 @@ export function parseWorkbookToPriceListItems(
       headerIdx = 0;
     }
 
-    // Fallback positional defaults matching their Google Sheets structure (A:Codigo, B:Articulo, C:Proveedor?, D:Costo...)
+    // Fallback positional defaults matching their Google Sheets structure (A:Codigo, B:Codigo, C:Articulo, D:Costo...)
     if (colMap.name === undefined && colMap.code !== undefined) {
       colMap.name = colMap.code + 1;
     } else if (colMap.name === undefined && colMap.code === undefined) {
@@ -1356,12 +1483,19 @@ export function parseWorkbookToPriceListItems(
       const costo = colMap.costo !== undefined ? parseSheetNumber(row[colMap.costo]) : 0;
       const publico = colMap.publico !== undefined ? parseSheetNumber(row[colMap.publico]) : 0;
       const lista = colMap.lista !== undefined ? parseSheetNumber(row[colMap.lista]) : 0;
+      const trabajo = colMap.trabajo !== undefined ? parseSheetNumber(row[colMap.trabajo]) : 0;
       const lista1 = colMap.lista1 !== undefined ? parseSheetNumber(row[colMap.lista1]) : 0;
       const empresa = colMap.empresa !== undefined ? parseSheetNumber(row[colMap.empresa]) : 0;
       const empSinIva = colMap.empSinIva !== undefined ? parseSheetNumber(row[colMap.empSinIva]) : 0;
       const mayorSinIva = colMap.mayorSinIva !== undefined ? parseSheetNumber(row[colMap.mayorSinIva]) : 0;
       const usdCost = colMap.usdCost !== undefined ? parseSheetNumber(row[colMap.usdCost]) : 0;
       const promoLista = colMap.promoLista !== undefined ? parseSheetNumber(row[colMap.promoLista]) : 0;
+
+      // Detectar fecha de modificación de costo (Columna explícita, o Columna N=13 / O=14 en 5-CALZADO de Google Sheets)
+      const parsedCostDate =
+        (colMap.costDate !== undefined ? parseCostDateCell(row[colMap.costDate]) : undefined) ||
+        parseCostDateCell(row[13]) ||
+        (sector === '5-CALZADO' ? parseCostDateCell(row[14]) : undefined);
 
       if (costo <= 0 && lista <= 0 && publico <= 0 && usdCost <= 0 && promoLista <= 0) {
         continue; // Saltar títulos de subsección sin precios
@@ -1380,6 +1514,13 @@ export function parseWorkbookToPriceListItems(
 
       const finalCode = normalizePriceCode(rawCode || `${rule.shortLabel.toUpperCase()}-${importedCount + 1}`);
       const safeId = `PLI-${sector}-${finalCode.replace(/[^A-Z0-9_-]/g, '_')}-${importedCount + 1}`;
+      const fabricMeters = colMap.mts !== undefined ? parseSheetNumber(row[colMap.mts]) : undefined;
+      const fabricPricePerMeter = colMap.pxTela !== undefined ? parseSheetNumber(row[colMap.pxTela]) : undefined;
+      const sewingCost = colMap.sewing !== undefined ? parseSheetNumber(row[colMap.sewing]) : undefined;
+      const hasFormulaInputs =
+        costo > 0 ||
+        usdCost > 0 ||
+        (sector === 'MAIPU' && Boolean(fabricMeters) && Boolean(fabricPricePerMeter));
 
       const item: PriceListItem = recalculatePriceListItem(
         {
@@ -1391,16 +1532,18 @@ export function parseWorkbookToPriceListItems(
           supplierId: findSupplierId(supName),
           supplierName: supName,
           costo,
+          ...(parsedCostDate ? { costUpdatedAt: parsedCostDate } : {}),
           publico,
           lista,
+          ...(trabajo > 0 ? { trabajo } : {}),
           lista1,
           empresa,
           empSinIva,
           mayorSinIva,
-          useAutoFormula: costo > 0 && lista === 0,
-          fabricMeters: colMap.mts !== undefined ? parseSheetNumber(row[colMap.mts]) : undefined,
-          fabricPricePerMeter: colMap.pxTela !== undefined ? parseSheetNumber(row[colMap.pxTela]) : undefined,
-          sewingCost: colMap.sewing !== undefined ? parseSheetNumber(row[colMap.sewing]) : undefined,
+          useAutoFormula: hasFormulaInputs && !rule.isLiquidacion,
+          fabricMeters,
+          fabricPricePerMeter,
+          sewingCost,
           talleresExtraCost: sector === 'MAIPU' ? 650 : undefined,
           usdCost: usdCost || undefined,
           usdLt250: colMap.usdLt250 !== undefined ? parseSheetNumber(row[colMap.usdLt250]) : undefined,
@@ -1629,12 +1772,14 @@ export function exportPriceListToExcel(
         COSTO: Math.round(r.costo || 0),
         PUBLICO: Math.round(r.publico || 0),
         LISTA: Math.round(r.lista || 0),
+        ...(r.trabajo ? { TRABAJO: Math.round(r.trabajo) } : {}),
         'LISTA 1 (+8%)': Math.round(r.lista1 || 0),
         EMPRESA: Math.round(r.empresa || 0),
         'EMP S/IVA': Math.round(r.empSinIva || 0),
         'MAYOR S/IVA': Math.round(r.mayorSinIva || 0),
         ...(r.discountPct ? { '% DESC': r.discountPct, 'PRECIO PROMO': Math.round(r.promoLista || 0) } : {}),
         ...(r.stockQty !== undefined ? { STOCK: r.stockQty } : {}),
+        'ULT. COSTO': r.costUpdatedAt ? r.costUpdatedAt.slice(0, 10) : '',
       }));
       const ws = XLSX.utils.json_to_sheet(sheetRows);
       const safeName = sector.slice(0, 31).replace(/[:\\/?*\[\]]/g, '_');

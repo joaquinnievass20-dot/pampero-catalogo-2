@@ -344,6 +344,8 @@ export function buildDirectCostAllocation(params: {
   supplierName?: string;
   sector?: PriceSectorKey;
   products?: DirectCostProductAllocation[];
+  linkedPurchaseInvoiceId?: string;
+  linkedPurchaseInvoiceLabel?: string;
   totalUnits: number;
   excludeVat21?: boolean;
 }): DirectCostAllocation {
@@ -356,6 +358,7 @@ export function buildDirectCostAllocation(params: {
             code: p.code,
             name: p.name,
             units: Number(p.units) || 0,
+            ...(typeof p.unitPrice === 'number' && !isNaN(p.unitPrice) ? { unitPrice: p.unitPrice } : {}),
           }))
       : undefined;
 
@@ -389,6 +392,12 @@ export function buildDirectCostAllocation(params: {
   }
   if (params.scope === 'products' && cleanProducts) {
     allocation.products = cleanProducts;
+  }
+  if (params.linkedPurchaseInvoiceId && params.linkedPurchaseInvoiceId.trim()) {
+    allocation.linkedPurchaseInvoiceId = params.linkedPurchaseInvoiceId.trim();
+  }
+  if (params.linkedPurchaseInvoiceLabel && params.linkedPurchaseInvoiceLabel.trim()) {
+    allocation.linkedPurchaseInvoiceLabel = params.linkedPurchaseInvoiceLabel.trim();
   }
 
   return allocation;
@@ -507,6 +516,11 @@ export function collectEffectiveCostEntries(
     }
   });
 
+  const invoicesById = new Map<string, ExpenseInvoiceRecord>();
+  invoices.forEach((inv) => {
+    if (inv.id) invoicesById.set(inv.id, inv);
+  });
+
   invoices.forEach((inv) => {
     if (inv.status === 'anulada') {
       ignoredAnnulledInvoicesCount += 1;
@@ -527,7 +541,42 @@ export function collectEffectiveCostEntries(
     const nature = resolveExpenseCostNature(inv);
 
     if (nature === 'directo') {
-      const alloc = inv.directAllocation;
+      const linkedPurchase = inv.linkedPurchaseInvoiceId
+        ? invoicesById.get(inv.linkedPurchaseInvoiceId)
+        : undefined;
+      const linkedProducts =
+        linkedPurchase && Array.isArray(linkedPurchase.purchasedItems) && linkedPurchase.purchasedItems.length > 0
+          ? linkedPurchase.purchasedItems.filter((p) => Number(p.units) > 0)
+          : undefined;
+      const alloc = inv.directAllocation
+        ? linkedProducts
+          ? {
+              ...inv.directAllocation,
+              scope: 'products' as const,
+              products: linkedProducts,
+              totalUnits: linkedProducts.reduce((acc, p) => acc + (Number(p.units) || 0), 0),
+              linkedPurchaseInvoiceId: linkedPurchase!.id,
+              linkedPurchaseInvoiceLabel:
+                inv.directAllocation.linkedPurchaseInvoiceLabel ||
+                inv.linkedPurchaseInvoiceLabel ||
+                `${linkedPurchase!.invoiceType} #${linkedPurchase!.invoiceNumber} · ${linkedPurchase!.supplierOrEntity}`,
+            }
+          : inv.directAllocation
+        : linkedProducts
+        ? buildDirectCostAllocation({
+            amount: signedAmount,
+            scope: 'products',
+            transportOrConcept: inv.supplierOrEntity || 'Transporte / Flete',
+            products: linkedProducts,
+            linkedPurchaseInvoiceId: linkedPurchase!.id,
+            linkedPurchaseInvoiceLabel:
+              inv.linkedPurchaseInvoiceLabel ||
+              `${linkedPurchase!.invoiceType} #${linkedPurchase!.invoiceNumber} · ${linkedPurchase!.supplierOrEntity}`,
+            totalUnits: linkedProducts.reduce((acc, p) => acc + (Number(p.units) || 0), 0),
+            excludeVat21: inv.invoiceType === 'Factura A',
+          })
+        : undefined;
+
       const math = alloc
         ? computeDirectAllocationMath({
             amount: signedAmount,
@@ -628,7 +677,9 @@ export function resolveAdditiveProductDirectCosts(
         if (matchedProduct && Number(matchedProduct.units) > 0) {
           matches = true;
           weightUnits = Number(matchedProduct.units) || 1;
-          targetLabel = `Producto puntual (${matchedProduct.units} u.)`;
+          targetLabel = alloc.linkedPurchaseInvoiceLabel
+            ? `Flete de ${alloc.linkedPurchaseInvoiceLabel} (${matchedProduct.units} u.)`
+            : `Producto puntual (${matchedProduct.units} u.)`;
         }
       } else if (alloc.scope === 'supplier') {
         const allocSupNorm = normalizeMatchText(alloc.supplierName || '');

@@ -96,7 +96,9 @@ test('filterActiveOnlinePresence drops stale sessions and sorts by role priority
 
 test('resolvePresenceViewLabel and formatPresenceRelativeTime return Spanish labels', () => {
   assert.equal(resolvePresenceViewLabel('sales'), 'Módulo Venta');
-  assert.equal(resolvePresenceViewLabel('costs'), 'Costos & Finanzas');
+  assert.equal(resolvePresenceViewLabel('costs'), 'Módulo Costos');
+  assert.equal(resolvePresenceViewLabel('finance'), 'Módulo Finanzas');
+  assert.equal(resolvePresenceViewLabel('accounting'), 'Módulo Contabilidad');
   assert.equal(formatPresenceRelativeTime(100_000, 115_000), 'Activo ahora');
   assert.equal(formatPresenceRelativeTime(100_000, 165_000), 'Hace 1 min');
 });

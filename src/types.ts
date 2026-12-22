@@ -56,6 +56,10 @@ export interface UserSession {
   salesTabsConfigured?: boolean;
   pricingTabs?: PricingTabPermissionKey[];
   pricingTabsConfigured?: boolean;
+  costsTabs?: CostsTabPermissionKey[];
+  costsTabsConfigured?: boolean;
+  financeTabs?: FinanceTabPermissionKey[];
+  financeTabsConfigured?: boolean;
   panelTabsConfigured?: boolean;
   rrhhConfigured?: boolean;
   canManageRRHH?: boolean;
@@ -92,6 +96,15 @@ export type PricingTabPermissionKey =
   | 'reglas'
   | 'editar_precios';
 
+export type CostsTabPermissionKey = 'invoices' | 'costs' | 'margins';
+
+export type FinanceTabPermissionKey =
+  | 'overview'
+  | 'cc_suppliers'
+  | 'cc_clients'
+  | 'cards_mp'
+  | 'treasury';
+
 export type DashboardHubSectionKey =
   | 'resumen'
   | 'ventas'
@@ -107,12 +120,16 @@ export interface EmployeeAccount {
   email: string;
   password?: string;
   role: 'employee';
-  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin', 'sales', 'pricing', 'contacts', 'dashboards']
+  allowedTabs: string[]; // e.g. ['promos', 'mass_images', 'prices', 'coupons', 'variants', 'products', 'branches', 'quotes', 'users', 'analytics', 'crm', 'rrhh', 'rrhh_admin', 'sales', 'pricing', 'contacts', 'dashboards', 'costs', 'finance', 'accounting']
   crmTabs?: CRMTabKey[]; // CRM specific tab permissions
   salesTabs?: SalesTabPermissionKey[]; // Venta module granular tab permissions
   salesTabsConfigured?: boolean;
   pricingTabs?: PricingTabPermissionKey[]; // Precios & Cotizaciones granular tab permissions
   pricingTabsConfigured?: boolean;
+  costsTabs?: CostsTabPermissionKey[]; // Costos granular tab permissions
+  costsTabsConfigured?: boolean;
+  financeTabs?: FinanceTabPermissionKey[]; // Finanzas granular tab permissions
+  financeTabsConfigured?: boolean;
   dashboardSections?: DashboardHubSectionKey[]; // Centro de Tableros granular section permissions
   dashboardsConfigured?: boolean;
   contactsConfigured?: boolean;
@@ -133,6 +150,32 @@ export interface EmployeeAccount {
   active: boolean;
 }
 
+export type NotificationTypeKey =
+  | 'stale_prices'
+  | 'cash_withdrawals'
+  | 'cash_closings'
+  | 'quote_approvals'
+  | 'new_quotes'
+  | 'stale_orders'
+  | 'blocked_orders'
+  | 'arrived_at_branch'
+  | 'completed_orders'
+  | 'order_reminders'
+  | 'missing_order_amounts'
+  | 'tasks_overdue'
+  | 'internal_chat';
+
+export interface NotificationRoutingConfig {
+  globalEnabled: Partial<Record<NotificationTypeKey, boolean>>;
+  /** Map keyed by normalized lowercase email (or account id fallback) -> per-notification boolean override */
+  accountOverrides: Record<string, Partial<Record<NotificationTypeKey, boolean>>>;
+  staleQuoteDays: number;
+  stalePriceDays: number;
+  stalePriceSectors: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface NotificationSettings {
   staleQuoteDays: number; // default 7
   notifyNewQuotes: boolean; // default true
@@ -140,6 +183,9 @@ export interface NotificationSettings {
   notifyBlockedOrders: boolean; // default true
   notifyPendingVisits: boolean; // default true
   notifyMissingOrderAmounts?: boolean; // default true
+  notifyStalePrices?: boolean; // default true
+  stalePriceDays?: number; // default 60 (días sin actualizar costo)
+  stalePriceSectors?: string[]; // rubros monitoreados (default 1..7 + MAIPU)
 }
 
 export interface ReceivedQuote {
@@ -893,6 +939,12 @@ export interface ThemeConfig {
   dashboardsCustomButtons?: ModuleCustomButton[];
   salesCustomButtons?: ModuleCustomButton[];
   costsCustomButtons?: ModuleCustomButton[];
+  financeCustomButtons?: ModuleCustomButton[];
+  accountingCustomButtons?: ModuleCustomButton[];
+  financeHeaderBgColor?: string;
+  financeHeaderTextColor?: string;
+  accountingHeaderBgColor?: string;
+  accountingHeaderTextColor?: string;
   contactsCustomButtons?: ModuleCustomButton[];
   crmCustomButtons?: ModuleCustomButton[];
   rrhhCustomButtons?: ModuleCustomButton[];
@@ -1237,6 +1289,7 @@ export interface DirectCostProductAllocation {
   code: string;
   name: string;
   units: number;
+  unitPrice?: number;
 }
 
 export interface DirectCostAllocation {
@@ -1245,6 +1298,8 @@ export interface DirectCostAllocation {
   supplierName?: string;
   sector?: PriceSectorKey;
   products?: DirectCostProductAllocation[];
+  linkedPurchaseInvoiceId?: string;
+  linkedPurchaseInvoiceLabel?: string;
   totalUnits: number;
   excludeVat21?: boolean;
   computableAmount: number;
@@ -1259,6 +1314,7 @@ export interface CRMExpense {
   costNature?: ExpenseCostNature; // 'directo' | 'indirecto' (legacy sin campo = indirecto)
   directAllocation?: DirectCostAllocation;
   category: ExpenseCategory | string;
+  accountCode?: string;
   amount: number;
   detail: string;
   registeredBy?: string;
@@ -1271,6 +1327,7 @@ export interface CostCategoryConfig {
   name: string;
   defaultType: ExpenseType; // 'Fijo' | 'Variable'
   defaultNature?: ExpenseCostNature;
+  defaultAccountCode?: string;
   isSystem?: boolean;
   createdAt?: string;
 }
@@ -1347,6 +1404,7 @@ export interface PettyCashMovement {
 
 // --- FINANZAS: FACTURAS DE COSTOS / GASTOS CON VENCIMIENTO ---
 export type ExpenseInvoiceStatus = 'pendiente' | 'pagada' | 'anulada';
+export type ExpenseInvoiceRole = 'compra_mercaderia' | 'transporte_flete' | 'gasto_servicio';
 export type ExpenseInvoiceType =
   | 'Factura A'
   | 'Factura B'
@@ -1357,20 +1415,38 @@ export type ExpenseInvoiceType =
   | 'Nota de Débito'
   | 'Nota de Crédito';
 
+export interface InvoicePaymentRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  amount: number;
+  method: string;
+  reference?: string;
+  notes?: string;
+  registeredBy?: string;
+  createdAt: string;
+}
+
 export interface ExpenseInvoiceRecord {
   id: string;
   invoiceType: ExpenseInvoiceType | string;
   invoiceNumber: string;
+  invoiceRole?: ExpenseInvoiceRole;
   supplierOrEntity: string;
   cuit?: string;
   category: string;
   costType: ExpenseType;
   costNature?: ExpenseCostNature;
   directAllocation?: DirectCostAllocation;
+  purchasedItems?: DirectCostProductAllocation[];
+  linkedPurchaseInvoiceId?: string;
+  linkedPurchaseInvoiceLabel?: string;
+  accountCode?: string;
   branch: string;
   issueDate: string; // YYYY-MM-DD
   dueDate: string; // YYYY-MM-DD
   amount: number;
+  paidAmount?: number;
+  payments?: InvoicePaymentRecord[];
   status: ExpenseInvoiceStatus;
   notifyDaysBefore?: number;
   paidDate?: string;
@@ -1383,6 +1459,108 @@ export interface ExpenseInvoiceRecord {
   registeredBy?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+// --- FINANZAS: PARAMETRIZACIÓN DE PROVEEDORES ---
+export interface SupplierCostProfile {
+  id: string; // clave normalizada del proveedor o slug
+  supplierName: string;
+  cuit?: string;
+  defaultInvoiceRole: ExpenseInvoiceRole;
+  defaultInvoiceType?: ExpenseInvoiceType | string;
+  defaultCategory: string;
+  defaultCostType: ExpenseType;
+  defaultCostNature: ExpenseCostNature;
+  defaultBranch?: string;
+  defaultPaymentTermDays?: number;
+  defaultPaymentMethod?: string;
+  defaultAccountCode?: string;
+  defaultExcludeVat21?: boolean;
+  isRecurringMonthly?: boolean;
+  defaultMonthlyAmount?: number;
+  notes?: string;
+  updatedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// --- CONTABILIDAD: PLAN DE CUENTAS Y LIBRO / CONCILIACIÓN ---
+export type AccountingAccountType = 'activo' | 'pasivo' | 'patrimonio' | 'ingreso' | 'egreso';
+
+export interface AccountingAccount {
+  id: string;
+  code: string; // Ej: "5.1.01", "5.2.01"
+  name: string; // Ej: "Fletes y Transporte"
+  type: AccountingAccountType;
+  parentGroup: string; // Ej: "Costos Directos", "Gastos Operativos", "Disponibilidades"
+  linkedCategories?: string[];
+  active: boolean;
+  isSystem?: boolean;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type AccountingLedgerSource =
+  | 'venta'
+  | 'factura'
+  | 'pasivo_proveedor'
+  | 'pago_factura'
+  | 'gasto'
+  | 'caja_chica'
+  | 'cheque'
+  | 'cobro_tarjeta_mp'
+  | 'cobro_cliente'
+  | 'retiro_efectivo'
+  | 'asiento_manual';
+
+export interface AccountingManualEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  branch: string;
+  counterparty: string;
+  reference: string;
+  concept: string;
+  debitAccountCode: string;
+  creditAccountCode: string;
+  amount: number;
+  notes?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AccountingReconciliationRecord {
+  id: string; // coincide con movementId determinístico
+  reconciled: boolean;
+  accountCodeOverride?: string;
+  note?: string;
+  reconciledBy?: string;
+  reconciledAt?: string;
+  updatedAt: string;
+}
+
+export interface AccountingLedgerMovement {
+  id: string;
+  date: string; // YYYY-MM-DD
+  source: AccountingLedgerSource;
+  sourceLabel: string;
+  sourceRecordId: string;
+  branch: string;
+  counterparty: string;
+  reference: string;
+  concept: string;
+  category: string;
+  accountCode: string;
+  accountName: string;
+  accountType: AccountingAccountType;
+  debit: number;
+  credit: number;
+  netImpact: number; // + ingreso / entrada, - egreso / salida
+  reconciled: boolean;
+  reconciledBy?: string;
+  reconciledAt?: string;
+  reconciliationNote?: string;
 }
 
 // --- CRM TASKS KANBAN (3. TAREAS DEL EQUIPO) ---
@@ -2128,13 +2306,17 @@ export type PriceListColumnKey =
   | 'name'
   | 'sector'
   | 'supplier'
+  | 'formulaMode'
   | 'costo'
+  | 'costUpdatedAt'
   | 'maipu_mts'
+  | 'maipu_px_tela'
   | 'maipu_costura'
   | 'transnet_lt250'
   | 'transnet_gt250'
   | 'publico'
   | 'lista'
+  | 'trabajo'
   | 'lista1'
   | 'empresa'
   | 'empSinIva'
@@ -2150,6 +2332,8 @@ export type SyncablePriceColumnKey =
   | 'empSinIva'
   | 'mayorSinIva';
 
+export type LockablePriceColumnKey = SyncablePriceColumnKey | 'trabajo';
+
 export type QuoteScaleRuleType = 'A' | 'B' | 'custom';
 
 export interface PricingSectorRule {
@@ -2163,11 +2347,23 @@ export interface PricingSectorRule {
   publicoMult: number;       // Multiplicador sobre COSTO para PÚBLICO (ej: 2.1 o 2.0)
   listaMode: 'costo_mult' | 'publico_mult' | 'neto_plus_iva' | 'promo_discount';
   listaMult: number;         // Ej: 1.936 (1.6*1.21 sobre COSTO), 2.2 sobre COSTO, 1.21 o 1.1 sobre PÚBLICO, o 0.70 (-30%)
-  lista1Recargo: number;     // Default 0.08 (+8%)
+  lista1Recargo: number;     // Default 0.08 (+8%), 0 en 1-INDUSTRIA, 0.10 en TRANSNET
+  trabajoMult?: number;      // Opcional: 1.936 (1.6*1.21 sobre COSTO) en 1-INDUSTRIA y 2-RURAL
   scaleRuleType: QuoteScaleRuleType; // 'A': 10-50 (+10%), 51-119 (+5%), >=120 base. 'B': 10-20 (+36%), >=21 (+15%)
   isLiquidacion?: boolean;
   isCustom?: boolean;
   defaultDiscountPct?: number;
+}
+
+export interface PriceItemFormulaOverrides {
+  publicoMult?: number;
+  listaMult?: number;
+  lista1Recargo?: number;
+  empresaMult?: number;
+  empSinIvaMult?: number;
+  mayorSinIvaMult?: number;
+  trabajoMult?: number;
+  costSurchargePct?: number; // Ej: +10% para talles especiales (como D260 = D259*1.1 en 3-VTV)
 }
 
 export interface PriceListItem {
@@ -2179,13 +2375,17 @@ export interface PriceListItem {
   supplierId?: string;
   supplierName?: string;
   costo: number;
+  costUpdatedAt?: string;    // Fecha exclusiva de última modificación de COSTO (Columna N en Google Sheets)
   publico: number;
   lista: number;
-  lista1: number;       // +8%
+  trabajo?: number;          // Columna "trabajo" (=D*1.6*1.21 en 1-INDUSTRIA y 2-RURAL)
+  lista1: number;       // +8% (o 0% en 1-INDUSTRIA)
   empresa: number;
   empSinIva: number;
   mayorSinIva: number;
   useAutoFormula: boolean;
+  formulaOverrides?: PriceItemFormulaOverrides;
+  manualColumnLocks?: Partial<Record<LockablePriceColumnKey, boolean>>;
   hidden?: boolean;
   // Campos Taller / Confección Propia (MAIPU)
   fabricMeters?: number;     // MTS
@@ -2420,9 +2620,76 @@ export interface PricingModuleConfig {
   syncPriceColumn?: SyncablePriceColumnKey;
   quoteSizeMatrices?: QuoteSizeMatricesConfig;
   quoteSheetHeader?: QuoteSheetHeaderConfig;
+  stalePriceAlertEnabled?: boolean;
+  stalePriceAlertDays?: number;
+  stalePriceAlertSectors?: PriceSectorKey[];
   appearance: PricingModuleAppearanceConfig;
   updatedAt?: string;
 }
+
+// ============================================================================
+// FINANZAS: CUPONES DE TARJETAS BANCARIAS, MERCADO PAGO Y COSTOS DE COBRO
+// ============================================================================
+
+export type PaymentGatewayCategory =
+  | 'tarjeta_credito'
+  | 'tarjeta_debito'
+  | 'mercado_pago'
+  | 'transferencia'
+  | 'otro';
+
+export type PaymentSettlementStatus =
+  | 'pendiente'
+  | 'acreditado'
+  | 'observado'
+  | 'rechazado';
+
+export interface PaymentGatewayFeeRule {
+  id: string;
+  name: string;
+  category: PaymentGatewayCategory;
+  providerName: string;
+  installments: number;
+  commissionPct: number;
+  ivaOnCommissionPct: number;
+  taxRetentionPct: number;
+  settlementDays: number;
+  businessDaysOnly?: boolean;
+  defaultBankOrAccount?: string;
+  active: boolean;
+  isSystem?: boolean;
+  updatedAt?: string;
+}
+
+export interface PaymentSettlementRecord {
+  id: string;
+  saleDate: string;
+  expectedSettlementDate: string;
+  actualSettlementDate?: string;
+  branch: string;
+  category: PaymentGatewayCategory;
+  providerName: string;
+  cardOrBrand: string;
+  installments: number;
+  batchOrCouponNumber: string;
+  grossAmount: number;
+  commissionPct: number;
+  commissionAmount: number;
+  ivaOnCommissionAmount: number;
+  taxRetentionPct: number;
+  taxRetentionAmount: number;
+  totalFeeCost: number;
+  netAmount: number;
+  status: PaymentSettlementStatus;
+  destinationAccount?: string;
+  linkedExpenseId?: string;
+  sourceSalesKey?: string;
+  notes?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 
 
 

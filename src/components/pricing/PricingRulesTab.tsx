@@ -22,7 +22,20 @@ import {
   savePriceListItemsBatch,
   savePricingModuleConfig,
 } from '../../services/pricingFirebase';
-import { Check, Link2, RefreshCw, RotateCcw, Save, Sliders } from 'lucide-react';
+import {
+  Bell,
+  Check,
+  Clock,
+  Link2,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sliders,
+} from 'lucide-react';
+import {
+  DEFAULT_MONITORED_COST_SECTORS,
+  resolveStalePriceAlertSettings,
+} from '../../utils/pricingFormulaHelpers';
 import { QuoteTemplateAndSizesEditor } from '../admin/QuoteTemplateAndSizesEditor';
 
 interface PricingRulesTabProps {
@@ -146,6 +159,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
         defaultValidityText: DEFAULT_PRICING_MODULE_CONFIG.defaultValidityText,
         defaultConditionsText: DEFAULT_PRICING_MODULE_CONFIG.defaultConditionsText,
         syncPriceColumn: DEFAULT_PRICING_MODULE_CONFIG.syncPriceColumn,
+        stalePriceAlertEnabled: DEFAULT_PRICING_MODULE_CONFIG.stalePriceAlertEnabled,
+        stalePriceAlertDays: DEFAULT_PRICING_MODULE_CONFIG.stalePriceAlertDays,
+        stalePriceAlertSectors: DEFAULT_PRICING_MODULE_CONFIG.stalePriceAlertSectors,
         sectorRules: {
           ...DEFAULT_SECTOR_RULES,
           ...preservedCustom,
@@ -153,6 +169,18 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
       };
     });
     notify('Valores base restaurados (pendiente de guardar; pestañas propias conservadas).');
+  };
+
+  const staleSettings = resolveStalePriceAlertSettings(draft);
+
+  const toggleMonitoredSector = (sec: PriceSectorKey) => {
+    const current = new Set<string>(staleSettings.monitoredSectors);
+    if (current.has(sec)) current.delete(sec);
+    else current.add(sec);
+    setDraft((prev) => ({
+      ...prev,
+      stalePriceAlertSectors: Array.from(current) as PriceSectorKey[],
+    }));
   };
 
   return (
@@ -363,6 +391,8 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                 <th className="text-right p-2.5 text-[10px] font-black uppercase">Público (x)</th>
                 <th className="text-left p-2.5 text-[10px] font-black uppercase">Modo Lista</th>
                 <th className="text-right p-2.5 text-[10px] font-black uppercase">Lista (x)</th>
+                <th className="text-right p-2.5 text-[10px] font-black uppercase">Lista 1 (%)</th>
+                <th className="text-right p-2.5 text-[10px] font-black uppercase">Trabajo (x)</th>
                 <th className="text-left p-2.5 text-[10px] font-black uppercase">Escala F18</th>
               </tr>
             </thead>
@@ -447,6 +477,34 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
                     </td>
+                    <td className="p-2 text-right">
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={Number((((rule.lista1Recargo ?? draft.lista1Recargo ?? 0.08) * 100)).toFixed(2))}
+                        onChange={(e) =>
+                          updateSectorRule(sec, {
+                            lista1Recargo: Math.max(0, (Number(e.target.value) || 0) / 100),
+                          })
+                        }
+                        className="w-16 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
+                      />
+                    </td>
+                    <td className="p-2 text-right">
+                      <input
+                        type="number"
+                        step="0.001"
+                        placeholder="—"
+                        value={rule.trabajoMult ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          updateSectorRule(sec, {
+                            trabajoMult: raw === '' ? undefined : Number(raw) || 0,
+                          });
+                        }}
+                        className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
+                      />
+                    </td>
                     <td className="p-2">
                       <select
                         value={rule.scaleRuleType}
@@ -464,6 +522,103 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
               })}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* Alertas de Costos sin Actualizar (Solo Administrador) */}
+      <div
+        style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
+        className="border rounded-xs p-4 shadow-2xs space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-xs font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+              <Bell className="w-4 h-4 text-[#B9522F]" />
+              Alertas al Administrador: Costos Sin Actualizar
+            </h4>
+            <p className="text-[11px] text-[#6F6860]">
+              Definí a partir de cuántos días sin actualizar el costo se dispara un aviso agrupado por rubro en la campanita del Administrador.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer bg-[#FAF8F5] border border-[#DCD4C9] px-3 py-1.5 rounded-xs">
+            <input
+              type="checkbox"
+              checked={staleSettings.enabled}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, stalePriceAlertEnabled: e.target.checked }))
+              }
+              className="accent-[#18231C]"
+            />
+            <span>Alertas activas</span>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+          <div className="md:col-span-4 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-3 space-y-1.5">
+            <label className="text-[10px] font-bold uppercase text-[#6F6860] flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-[#B9522F]" />
+              Avisar después de (días)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={staleSettings.thresholdDays}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    stalePriceAlertDays: Math.max(1, Number(e.target.value) || 60),
+                  }))
+                }
+                className="w-24 px-2.5 py-1.5 bg-white border border-[#DCD4C9] rounded-xs text-xs font-mono font-black text-[#18231C]"
+              />
+              <span className="text-[11px] font-semibold text-[#4A453F]">días corridos</span>
+            </div>
+            <p className="text-[10px] text-[#6F6860]">
+              Semáforo visual: ≤30d verde · 31-60d verde suave · 61-90d amarillo · 91-120d naranja · &gt;120d rojo.
+            </p>
+          </div>
+
+          <div className="md:col-span-8 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase text-[#6F6860]">
+                Rubros Monitoreados ({staleSettings.monitoredSectors.length})
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    stalePriceAlertSectors: [...DEFAULT_MONITORED_COST_SECTORS],
+                  }))
+                }
+                className="text-[10px] font-bold text-[#B9522F] hover:underline cursor-pointer"
+              >
+                Usar rubros principales (1 a 7 + Maipú)
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {getOrderedPriceSectors(draft).map((sec) => {
+                const r = draft.sectorRules?.[sec] || DEFAULT_SECTOR_RULES[sec];
+                const active = staleSettings.monitoredSectors.includes(sec);
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => toggleMonitoredSector(sec)}
+                    className={`px-2 py-1 rounded-xs border text-[10px] font-bold uppercase cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                        : 'bg-white text-[#6F6860] border-[#DCD4C9] hover:border-[#18231C]'
+                    }`}
+                  >
+                    {r?.shortLabel || sec}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 

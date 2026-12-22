@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { UserSession, ThemeConfig } from '../types';
 import { subscribeToCRMOrders } from '../services/firebase';
-import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasSalesAccess } from '../utils/permissions';
+import { hasAdminPanelAccess, hasCRMAccess, hasRRHHAccess, hasCostsAccess, hasFinanceAccess, hasAccountingAccess, hasSalesAccess } from '../utils/permissions';
 import { 
   ShoppingBag, 
   User as UserIcon, 
@@ -19,6 +19,8 @@ import {
   Wallet,
   MessageSquare,
   TrendingUp,
+  Landmark,
+  BookOpen,
 } from 'lucide-react';
 
 interface UserNavMenuProps {
@@ -31,6 +33,8 @@ interface UserNavMenuProps {
   onOpenCRM?: () => void;
   onOpenRRHH?: () => void;
   onOpenCosts?: () => void;
+  onOpenFinance?: () => void;
+  onOpenAccounting?: () => void;
   onOpenSales?: () => void;
   onOpenHub?: () => void;
   onOpenUniformSimulator?: () => void;
@@ -55,6 +59,8 @@ export const UserNavMenu: React.FC<UserNavMenuProps> = ({
   onOpenCRM,
   onOpenRRHH,
   onOpenCosts,
+  onOpenFinance,
+  onOpenAccounting,
   onOpenSales,
   onOpenHub,
   onOpenUniformSimulator,
@@ -432,7 +438,7 @@ export const UserNavMenu: React.FC<UserNavMenuProps> = ({
                   </button>
                 )}
 
-                {/* 3C. STAFF AUTORIZADO: Acceso Directo a Costos & Finanzas */}
+                {/* 3C. STAFF AUTORIZADO: Acceso Directo a Costos */}
                 {(userSession.role === 'admin' || userSession.role === 'employee') && hasCostsAccess(userSession) && onOpenCosts && (
                   <button
                     type="button"
@@ -444,10 +450,50 @@ export const UserNavMenu: React.FC<UserNavMenuProps> = ({
                   >
                     <div className="flex items-center gap-2">
                       <Wallet className="w-4 h-4 text-[#18231C]" />
-                      <span>Costos & Finanzas</span>
+                      <span>Costos · Facturas y Gastos</span>
                     </div>
                     <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-[#FAF8F5] text-[#18231C] border border-[#DCD4C9]">
-                      Liquidez
+                      Costos
+                    </span>
+                  </button>
+                )}
+
+                {/* 3C2. STAFF AUTORIZADO: Acceso Directo a Finanzas */}
+                {(userSession.role === 'admin' || userSession.role === 'employee') && hasFinanceAccess(userSession) && onOpenFinance && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      onOpenFinance();
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 text-left text-xs font-bold text-[#18231C] hover:bg-[#FAF8F5] rounded-xs transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Landmark className="w-4 h-4 text-emerald-700" />
+                      <span>Finanzas · Ctas. Ctes. y MP</span>
+                    </div>
+                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      Caja
+                    </span>
+                  </button>
+                )}
+
+                {/* 3C3. STAFF AUTORIZADO: Acceso Directo a Contabilidad */}
+                {(userSession.role === 'admin' || userSession.role === 'employee') && hasAccountingAccess(userSession) && onOpenAccounting && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      onOpenAccounting();
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 text-left text-xs font-bold text-[#18231C] hover:bg-[#FAF8F5] rounded-xs transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <BookOpen className="w-4 h-4 text-indigo-700" />
+                      <span>Contabilidad · Conciliación</span>
+                    </div>
+                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-indigo-50 text-indigo-800 border border-indigo-200">
+                      Cuentas
                     </span>
                   </button>
                 )}

@@ -135,8 +135,8 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   hubRrhhCardText: 'RRHH',
   hubRrhhCardDesc: 'Legajos de personal, fichaje de llegada con horario y GPS exacto por local, horarios y vacaciones.',
   hubRrhhBtnText: 'Ir a RRHH',
-  hubCostsCardText: 'Costos & Finanzas',
-  hubCostsCardDesc: 'Dashboard de situación y liquidez, cheques emitidos y recibidos, caja chica por local y control de costos.',
+  hubCostsCardText: 'Costos',
+  hubCostsCardDesc: 'Facturas de compra y servicios, perfiles de proveedores, fletes, costos fijos/variables y márgenes.',
   hubCostsBtnText: 'Ir a Costos',
   hubSalesCardText: 'Venta',
   hubSalesCardDesc: 'Carga diaria Dragonfish, facturación de empresas, registro de no venta, control de cierres, cuenta corriente y tableros.',
@@ -222,9 +222,9 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
   rrhhAdminBtnText: 'Configurar en Panel',
   rrhhBackBtnText: 'Volver al Hub',
 
-  // 12. Costos & Finanzas
-  costsTitle: 'Costos & Finanzas',
-  costsSubtitle: 'Liquidez, cheques, caja chica por local y control operativo',
+  // 12. Costos
+  costsTitle: 'Costos',
+  costsSubtitle: 'Facturas, fletes, proveedores parametrizados, gastos y rentabilidad operativa',
   costsTabDashboardText: '1. Dashboard & Liquidez',
   costsTabCostsText: '1. Costos y Ventas',
   costsTabSalesSyncText: '2. Rentabilidad & Márgenes',
@@ -258,7 +258,7 @@ const DEFAULT_SITE_TEXTS: SiteTextsConfig = {
 
   // 15. Módulo Venta
   salesDashBridgeBtnText: 'Dashboard Ventas',
-  salesCostsBridgeBtnText: 'Costos & Finanzas',
+  salesCostsBridgeBtnText: 'Costos',
   salesBackBtnText: 'Volver al Hub',
 
   // 16. Centro de Tableros Unificado
@@ -439,7 +439,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
     { id: 'corporate', label: '9. Corporativo', icon: Briefcase },
     { id: 'footer', label: '10. Footer & Contacto', icon: MapPin },
     { id: 'rrhh', label: '11. RRHH', icon: Users },
-    { id: 'costs', label: '12. Costos & Finanzas', icon: Wallet },
+    { id: 'costs', label: '12. Costos', icon: Wallet },
     { id: 'chat', label: '13. Chat Interno', icon: MessageSquare },
     { id: 'contacts', label: '14. Contactos', icon: Phone },
     { id: 'sales', label: '15. Módulo Venta', icon: TrendingUp },
@@ -849,11 +849,11 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
           <div className="border-b border-[#DCD4C9] pb-3">
             <h4 className="font-bold text-xs uppercase tracking-widest text-[#18231C] flex items-center gap-2">
               <Wallet className="w-4 h-4 text-[#FDB813]" />
-              Módulo Costos & Finanzas (Dashboard, Facturas, Cheques, Caja Chica)
+              Módulo Costos (Facturas, Proveedores, Gastos y Rentabilidad)
             </h4>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {renderInput('Título cabecera Costos', 'costsTitle', 'Costos & Finanzas')}
+            {renderInput('Título cabecera Costos', 'costsTitle', 'Costos')}
             {renderInput('Botón Volver al Hub', 'costsBackBtnText', 'Volver al Hub')}
             {renderInput('Subtítulo cabecera Costos', 'costsSubtitle', DEFAULT_SITE_TEXTS.costsSubtitle || '', undefined, false, true)}
             {renderInput('Pestaña 1 (Costos y Ventas)', 'costsTabCostsText', '1. Costos y Ventas')}
@@ -923,7 +923,7 @@ export const AdminSiteTextsTab: React.FC<AdminSiteTextsTabProps> = ({
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {renderInput('Botón Acceso Dashboard Ventas', 'salesDashBridgeBtnText', 'Dashboard Ventas')}
-            {renderInput('Botón Acceso Costos & Finanzas', 'salesCostsBridgeBtnText', 'Costos & Finanzas')}
+            {renderInput('Botón Acceso Costos', 'salesCostsBridgeBtnText', 'Costos')}
             {renderInput('Botón Volver al Hub', 'salesBackBtnText', 'Volver al Hub')}
           </div>
         </div>

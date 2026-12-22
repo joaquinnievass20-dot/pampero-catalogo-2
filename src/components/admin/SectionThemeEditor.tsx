@@ -2702,25 +2702,50 @@ export const SectionThemeEditor: React.FC<SectionThemeEditorProps> = ({
                 </div>
 
                 {renderTabOrderEditor(
-                  'Orden y Visibilidad de Pestañas de Costos & Finanzas',
-                  'Definí el orden y visibilidad de las pestañas operativas en Costos.',
+                  'Orden y Visibilidad de Pestañas de Costos',
+                  'Definí el orden y visibilidad de las pestañas operativas dentro del módulo Costos.',
                   [
-                    { id: 'costs', label: siteTexts.costsTabCostsText || '1. Costos y Ventas' },
-                    { id: 'margins', label: siteTexts.costsTabSalesSyncText || '2. Rentabilidad & Márgenes' },
-                    { id: 'invoices', label: siteTexts.costsTabInvoicesText || '3. Facturas y Vencimientos' },
-                    { id: 'checks', label: siteTexts.costsTabChecksText || '4. Cheques Emitidos y Recibidos' },
-                    { id: 'petty_cash', label: siteTexts.costsTabPettyCashText || '5. Caja Chica & Retiros' },
+                    { id: 'invoices', label: siteTexts.costsTabInvoicesText || '1. Facturas y Proveedores' },
+                    { id: 'costs', label: siteTexts.costsTabCostsText || '2. Gastos y Rentabilidad' },
+                    { id: 'margins', label: siteTexts.costsTabSalesSyncText || '3. Costeo y Márgenes' },
+                    { id: 'dashboard', label: '4. Dashboard de Costos' },
                   ],
                   'costsTabOrder',
                   'costsHiddenTabs'
                 )}
 
                 {renderModuleCustomButtonsEditor(
-                  'Botones Extra en Cabecera de Costos & Finanzas',
-                  'Agregá botones rápidos en la cabecera de Costos.',
+                  'Botones Extra en Cabecera de Costos',
+                  'Agregá botones rápidos en la cabecera del módulo Costos.',
                   'costsCustomButtons',
                   theme.costsCustomButtons || []
                 )}
+
+                <div className="pt-3 border-t border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Módulo Finanzas (Tesorería, Ctas. Ctes., Tarjetas/MP y Cashflow)
+                  </span>
+                  {renderColorField('Fondo Cabecera Finanzas', 'financeHeaderBgColor', theme.financeHeaderBgColor, '#18231C')}
+                  {renderModuleCustomButtonsEditor(
+                    'Botones Extra en Cabecera de Finanzas',
+                    'Agregá accesos rápidos en la cabecera del módulo Finanzas.',
+                    'financeCustomButtons',
+                    theme.financeCustomButtons || []
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-[#DCD4C9] space-y-3">
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#6F6860] block">
+                    Módulo Contabilidad (Libro, Balance, P&L y Plan de Cuentas)
+                  </span>
+                  {renderColorField('Fondo Cabecera Contabilidad', 'accountingHeaderBgColor', theme.accountingHeaderBgColor, '#1C2820')}
+                  {renderModuleCustomButtonsEditor(
+                    'Botones Extra en Cabecera de Contabilidad',
+                    'Agregá accesos rápidos en la cabecera del módulo Contabilidad.',
+                    'accountingCustomButtons',
+                    theme.accountingCustomButtons || []
+                  )}
+                </div>
               </>
             )}
 
