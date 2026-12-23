@@ -131,7 +131,9 @@ import {
   Truck,
   CreditCard,
   BookOpen,
+  FileSearch,
 } from 'lucide-react';
+import { AdminClosingAuditorTab } from './admin/AdminClosingAuditorTab';
 import { AdminPricingFormulasTab } from './admin/AdminPricingFormulasTab';
 import { AdminSupplierCostProfilesTab } from './admin/AdminSupplierCostProfilesTab';
 import { AdminFinanceGatewaysTab } from './admin/AdminFinanceGatewaysTab';
@@ -160,6 +162,7 @@ export type AdminTabKey =
   | 'permissions'
   | 'kanban_config'
   | 'sales_studio'
+  | 'closing_auditor'
   | 'cost_categories'
   | 'supplier_cost_profiles'
   | 'finance_gateways'
@@ -1002,6 +1005,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         { key: 'quotes', label: 'Solicitudes y Cotizaciones', icon: Receipt },
         { key: 'kanban_config', label: 'Gestión & Etapas Kanban', icon: Sliders },
         { key: 'sales_studio', label: 'Venta, Tableros & Códigos', icon: BarChart3 },
+        { key: 'closing_auditor', label: 'Auditor de Cierres (Dragonfish)', icon: FileSearch },
         { key: 'branches', label: 'Sucursales Mendoza', icon: Building2 },
       ],
     },
@@ -3255,6 +3259,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {/* TAB: VENTA, TABLEROS, BOTONES & CÓDIGOS DRAGONFISH */}
           {activeTab === 'sales_studio' && (
             <AdminSalesStudioTab
+              branches={branches}
+              triggerSaveNotice={triggerSaveNotice}
+            />
+          )}
+
+          {/* TAB: AUDITOR DE CIERRES DRAGONFISH */}
+          {activeTab === 'closing_auditor' && (
+            <AdminClosingAuditorTab
               branches={branches}
               triggerSaveNotice={triggerSaveNotice}
             />

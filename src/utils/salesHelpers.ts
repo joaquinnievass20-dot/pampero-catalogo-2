@@ -1179,10 +1179,23 @@ export const parseDragonfishReport = (
         }
       }
 
-      // Si estamos dentro del bloque de pagos (Valor / Recibido) y aparece un comprobante de referencia
-      // (ej. aplicación de seña / vale / devolución) SIN fecha en columnas iniciales, NO abrir factura fantasma.
+      // Si estamos dentro del bloque de pagos (Valor / Recibido) o dentro del bloque de artículos
+      // (ej. fila "SEÑA | FCV B 0001-00007217 | -100.000,00") y aparece un comprobante de referencia
+      // SIN fecha en columnas iniciales, NO abrir factura fantasma.
       const isPaymentReferenceWithoutDate =
         Boolean(facActual?.enPagos) && dateColIdx === -1 && compColIdx >= 3;
+      const colCodRaw = String(fila[colCod] ?? '').trim();
+      const isArticleReferenceWithoutDate =
+        Boolean(facActual && !facActual.enPagos) &&
+        dateColIdx === -1 &&
+        colCodRaw !== '' &&
+        compColIdx > colCod &&
+        (compColIdx === colDesc ||
+          /^(SE[ÑN]A|VALE|ANTICIPO|DEV|DEVOL|SALDO|NC|N\/C|CR[EÉ]DITO)/i.test(colCodRaw));
+
+      if (isArticleReferenceWithoutDate) {
+        continue;
+      }
 
       if (!isPaymentReferenceWithoutDate) {
         if (dateColIdx !== -1 && dateIso) {
@@ -1393,6 +1406,12 @@ export const parseDragonfishReport = (
 
         let cant = parseArgentineNumber(fila[colCant]);
         const precioBruto = parseArgentineNumber(fila[colPrecio]);
+
+        // Filas de aplicación de seña en el detalle de artículos (ej. "SEÑA | -100.000,00") no son prendas físicas
+        if (/^SE[ÑN]A$/i.test(codStr) && precioBruto < 0) {
+          continue;
+        }
+
         let precio =
           colBruto !== -1 && cfg.useBrutoColumnForDiscount && cant !== 0
             ? Math.abs(precioBruto / cant)

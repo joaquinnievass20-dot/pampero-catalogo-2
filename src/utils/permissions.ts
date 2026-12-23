@@ -137,6 +137,7 @@ export const ADMIN_PANEL_TAB_DEFINITIONS: AdminPanelTabDefinition[] = [
   { key: 'quotes', label: 'Solicitudes y Cotizaciones', category: 'Ventas & Operaciones', description: 'Bandeja de cotizaciones web recibidas' },
   { key: 'kanban_config', label: 'Gestión & Etapas Kanban', category: 'Ventas & Operaciones', description: 'Columnas, plantillas de tareas y etiquetas' },
   { key: 'sales_studio', label: 'Venta, Tableros & Códigos', category: 'Ventas & Operaciones', description: 'Constructor de gráficos, botones, colores y reglas Dragonfish' },
+  { key: 'closing_auditor', label: 'Auditor de Cierres (Dragonfish)', category: 'Ventas & Operaciones', description: 'Subir cierre y detectar automáticamente comprobantes con diferencias de caja' },
   { key: 'branches', label: 'Sucursales Mendoza', category: 'Ventas & Operaciones', description: 'Locales, direcciones y horarios de atención' },
 
   // RRHH & Personal
