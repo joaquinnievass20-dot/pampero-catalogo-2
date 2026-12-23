@@ -59,14 +59,17 @@ import { ExcelColumnHeader } from '../sales/ExcelColumnHeader';
 import { ExcelTableFilterBar } from '../shared/ExcelTableFilterBar';
 import { ExcelColumnDef, useExcelTableFilters } from '../../utils/useExcelTableFilters';
 import {
+  branchMatches,
   formatCompactBranchLabel,
   resolveBranchSessionLocation,
 } from '../../utils/rrhhBranches';
 import {
   buildPersonalQuoteSellerOptions,
+  filterQuotesByBranchScope,
   formatQuoteBranchBadge,
   formatQuoteCollaboratorsLabel,
   parseQuoteCollaboratorList,
+  resolveQuoteBranchScope,
   validateQuoteAttribution,
 } from '../../utils/quoteAttribution';
 import { useUnifiedDirectory } from '../../utils/useUnifiedDirectory';
@@ -82,6 +85,7 @@ import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
 import {
   buildSyncedColorOptionsForLine,
   buildVerticalSpineChars,
+  computeAutoQuotePdfColWidths,
   formatCompactQuoteNumber,
   formatQuoteColorText,
   formatQuoteDateShort,
@@ -609,6 +613,40 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     [userSession, employees, configuredBranches]
   );
 
+  const quoteBranchScope = useMemo(
+    () =>
+      resolveQuoteBranchScope({
+        userSession,
+        employees,
+        branches: configuredBranches,
+      }),
+    [userSession, employees, configuredBranches]
+  );
+
+  const effectiveLockedBranch = useMemo(
+    () =>
+      quoteBranchScope.canViewAllBranches
+        ? ''
+        : quoteBranchScope.lockedBranch || resolvedSessionBranch,
+    [quoteBranchScope, resolvedSessionBranch]
+  );
+
+  const availableBranchNames = useMemo(() => {
+    if (quoteBranchScope.canViewAllBranches) return configuredBranchNames;
+    return effectiveLockedBranch ? [effectiveLockedBranch] : [];
+  }, [quoteBranchScope.canViewAllBranches, configuredBranchNames, effectiveLockedBranch]);
+
+  const scopedQuotes = useMemo(
+    () =>
+      filterQuotesByBranchScope(
+        quotes,
+        quoteBranchScope.canViewAllBranches
+          ? quoteBranchScope
+          : { canViewAllBranches: false, lockedBranch: effectiveLockedBranch }
+      ),
+    [quotes, quoteBranchScope, effectiveLockedBranch]
+  );
+
   const defaultPersonalCollaborators = useMemo(() => {
     const actor = resolveActorDisplayName(userSession, activeOperator, employees);
     return parseQuoteCollaboratorList(
@@ -629,31 +667,31 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   const pendingApprovalQuotes = useMemo(
     () =>
-      quotes
+      scopedQuotes
         .filter((q) => q.status === 'pendiente_aprobacion')
         .sort((a, b) =>
           (b.approvalRequestedAt || b.updatedAt || '').localeCompare(
             a.approvalRequestedAt || a.updatedAt || ''
           )
         ),
-    [quotes]
+    [scopedQuotes]
   );
 
   const observedQuotes = useMemo(
     () =>
-      quotes
+      scopedQuotes
         .filter((q) => q.status === 'observada')
         .sort((a, b) => (b.rejectedAt || b.updatedAt || '').localeCompare(a.rejectedAt || a.updatedAt || '')),
-    [quotes]
+    [scopedQuotes]
   );
 
   const recentlyApprovedQuotes = useMemo(
     () =>
-      quotes
+      scopedQuotes
         .filter((q) => isQuoteStatusApproved(q.status))
         .sort((a, b) => (b.approvedAt || b.updatedAt || '').localeCompare(a.approvedAt || a.updatedAt || ''))
         .slice(0, 25),
-    [quotes]
+    [scopedQuotes]
   );
 
   const nextSeq = useMemo(() => {
@@ -692,6 +730,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const [showClientPicker, setShowClientPicker] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('ALL');
+  const [historyBranchFilter, setHistoryBranchFilter] = useState<string>('ALL');
   const [historyIvaFilter, setHistoryIvaFilter] = useState<'ALL' | 'CON_IVA' | 'SIN_IVA'>('ALL');
   const [confirmDeleteQuoteId, setConfirmDeleteQuoteId] = useState<string | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
@@ -932,8 +971,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         userSession,
         activeOperator,
         branches: configuredBranches,
+        lockedBranch: effectiveLockedBranch,
       }),
-    [collaborators, employees, userSession, activeOperator, configuredBranches]
+    [collaborators, employees, userSession, activeOperator, configuredBranches, effectiveLockedBranch]
   );
 
   const selectedPersonalCollaborators = useMemo(
@@ -953,18 +993,37 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     [quote.branch, selectedPersonalCollaborators, quote.createdBySeller, employees, configuredBranches]
   );
 
-  // Al iniciar un borrador vacío, autocompletar sucursal del local y cuenta personal (nunca cuenta de sucursal)
+  // Al iniciar un borrador vacío o al operar en una sesión bloqueada a una sucursal,
+  // fijar siempre la sucursal del local y autocompletar la cuenta personal (nunca cuenta de sucursal)
   useEffect(() => {
     const isAlreadySaved = quotes.some((q) => q.id === quote.id);
-    if (isAlreadySaved) return;
-    const needsBranch = !quote.branch && Boolean(resolvedSessionBranch);
+    const mustForceLockedBranch =
+      !quoteBranchScope.canViewAllBranches &&
+      Boolean(effectiveLockedBranch) &&
+      (!quote.branch || !branchMatches(quote.branch, effectiveLockedBranch));
+
+    if (isAlreadySaved && !mustForceLockedBranch) return;
+
+    const targetBranch = effectiveLockedBranch || resolvedSessionBranch;
+    const needsBranch =
+      mustForceLockedBranch || (!isAlreadySaved && !quote.branch && Boolean(targetBranch));
     const needsPersonal =
-      selectedPersonalCollaborators.length === 0 && defaultPersonalCollaborators.length > 0;
+      !isAlreadySaved &&
+      selectedPersonalCollaborators.length === 0 &&
+      defaultPersonalCollaborators.length > 0;
     if (!needsBranch && !needsPersonal) return;
+
     setQuote((prev) => {
-      const nextBranch = prev.branch || resolvedSessionBranch;
+      const nextBranch = mustForceLockedBranch
+        ? effectiveLockedBranch
+        : prev.branch || targetBranch;
       const prevList = parseQuoteCollaboratorList(prev, employees, configuredBranches);
-      const nextList = prevList.length > 0 ? prevList : defaultPersonalCollaborators;
+      const nextList =
+        prevList.length > 0
+          ? prevList
+          : !isAlreadySaved
+            ? defaultPersonalCollaborators
+            : prevList;
       return {
         ...prev,
         branch: nextBranch,
@@ -976,6 +1035,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     quote.id,
     quote.branch,
     quotes,
+    quoteBranchScope.canViewAllBranches,
+    effectiveLockedBranch,
     resolvedSessionBranch,
     selectedPersonalCollaborators.length,
     defaultPersonalCollaborators,
@@ -1055,10 +1116,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     return hit?.logoSpec || null;
   }, [contacts, quote.companyName]);
 
+  const scopedCrmOrders = useMemo(() => {
+    if (quoteBranchScope.canViewAllBranches || !effectiveLockedBranch) return crmOrders;
+    return crmOrders.filter(
+      (o) => Boolean(o.branch) && branchMatches(o.branch, effectiveLockedBranch)
+    );
+  }, [crmOrders, quoteBranchScope.canViewAllBranches, effectiveLockedBranch]);
+
   const sortedCrmOrderOptions = useMemo(() => {
     const qKey = normalizeCompanyKey(quote.companyName);
     const normCompany = (quote.companyName || '').trim().toLowerCase();
-    return [...crmOrders].sort((a, b) => {
+    return [...scopedCrmOrders].sort((a, b) => {
       const aCanon = qKey && normalizeCompanyKey(a.clientName) === qKey ? 2 : 0;
       const bCanon = qKey && normalizeCompanyKey(b.clientName) === qKey ? 2 : 0;
       const aInc = normCompany && (a.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
@@ -1068,17 +1136,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       if (aMatch !== bMatch) return bMatch - aMatch;
       return (b.updatedAt || b.date || '').localeCompare(a.updatedAt || a.date || '');
     });
-  }, [crmOrders, quote.companyName]);
+  }, [scopedCrmOrders, quote.companyName]);
 
   useEffect(() => {
     if (!showPrintModal) return;
-    const matched = findMatchingCrmOrderForQuote(quote, crmOrders);
+    const matched = findMatchingCrmOrderForQuote(quote, scopedCrmOrders);
     if (matched) {
       setSelectedTargetCrmOrderId(matched.id);
       return;
     }
     setSelectedTargetCrmOrderId('NEW');
-  }, [showPrintModal, quote.id, quote.quoteNumber, quote.linkedCrmOrderId, quote.companyName, crmOrders]);
+  }, [showPrintModal, quote.id, quote.quoteNumber, quote.linkedCrmOrderId, quote.companyName, scopedCrmOrders]);
 
   // Si un vendedor modifica condiciones comerciales o ítems de una cotización ya aprobada,
   // se revoca la aprobación automáticamente para que vuelva a pasar por Control.
@@ -1609,7 +1677,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         config,
         userSession,
         nextSeq,
-        resolvedSessionBranch,
+        effectiveLockedBranch || resolvedSessionBranch,
         defaultPersonalCollaborators
       )
     );
@@ -1620,6 +1688,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const handleDuplicateQuote = (source: PriceQuoteRecord) => {
     setQuote({
       ...source,
+      branch:
+        !quoteBranchScope.canViewAllBranches && effectiveLockedBranch
+          ? effectiveLockedBranch
+          : source.branch,
       id: `PQ-${Date.now()}`,
       quoteNumber: String(nextSeq).padStart(6, '0'),
       dateIso: new Date().toISOString().slice(0, 10),
@@ -1768,8 +1840,15 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   const filteredHistory = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
-    return quotes.filter((item) => {
+    return scopedQuotes.filter((item) => {
       if (historyStatusFilter !== 'ALL' && item.status !== historyStatusFilter) return false;
+      if (
+        quoteBranchScope.canViewAllBranches &&
+        historyBranchFilter !== 'ALL' &&
+        !branchMatches(item.branch || '', historyBranchFilter)
+      ) {
+        return false;
+      }
       if (historyIvaFilter === 'CON_IVA' && !item.applyIva) return false;
       if (historyIvaFilter === 'SIN_IVA' && Boolean(item.applyIva)) return false;
       if (!q) return true;
@@ -1781,7 +1860,14 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         (item.branch || '').toLowerCase().includes(q)
       );
     });
-  }, [quotes, historySearch, historyStatusFilter, historyIvaFilter]);
+  }, [
+    scopedQuotes,
+    historySearch,
+    historyStatusFilter,
+    historyBranchFilter,
+    historyIvaFilter,
+    quoteBranchScope.canViewAllBranches,
+  ]);
 
   const quoteHistoryColumns = useMemo<ExcelColumnDef<PriceQuoteRecord>[]>(
     () => [
@@ -1895,7 +1981,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               }`}
             >
               <History className="w-3.5 h-3.5" />
-              <span>Historial ({quotes.length})</span>
+              <span>Historial ({scopedQuotes.length})</span>
             </button>
           </div>
 
@@ -2631,6 +2717,29 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               <option value="crm_enviada">Enviadas a Gestión</option>
               <option value="vencida">Vencidas</option>
             </select>
+            {quoteBranchScope.canViewAllBranches ? (
+              <select
+                value={historyBranchFilter}
+                onChange={(e) => setHistoryBranchFilter(e.target.value)}
+                aria-label="Filtrar presupuestos por sucursal"
+                className="px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs text-xs font-bold text-[#18231C]"
+              >
+                <option value="ALL">Todas las sucursales</option>
+                {configuredBranchNames.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            ) : effectiveLockedBranch ? (
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#18231C] text-[#FDB813] rounded-xs text-xs font-bold"
+                title="Historial filtrado automáticamente a tu sucursal"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Sucursal: {effectiveLockedBranch}</span>
+              </span>
+            ) : null}
             <select
               value={historyIvaFilter}
               onChange={(e) => setHistoryIvaFilter(e.target.value as 'ALL' | 'CON_IVA' | 'SIN_IVA')}
@@ -3080,18 +3189,41 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                    Sucursal <span className="text-red-600">*</span>
+                  <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1 flex items-center justify-between gap-1">
+                    <span>
+                      Sucursal <span className="text-red-600">*</span>
+                    </span>
+                    {!quoteBranchScope.canViewAllBranches && effectiveLockedBranch && (
+                      <span className="text-[9px] text-[#B9522F] font-bold normal-case inline-flex items-center gap-0.5">
+                        <Lock className="w-2.5 h-2.5" />
+                        Fijada por local
+                      </span>
+                    )}
                   </label>
                   <select
-                    value={quote.branch || ''}
-                    onChange={(e) => setQuote((p) => ({ ...p, branch: e.target.value }))}
-                    className={`w-full px-2.5 py-1.5 bg-[#FAF8F5] border rounded-xs text-xs font-bold text-[#18231C] ${
-                      !quote.branch ? 'border-amber-500 bg-amber-50/40' : 'border-[#DCD4C9]'
+                    aria-label="Sucursal del presupuesto"
+                    value={
+                      !quoteBranchScope.canViewAllBranches && effectiveLockedBranch
+                        ? effectiveLockedBranch
+                        : quote.branch || ''
+                    }
+                    disabled={!quoteBranchScope.canViewAllBranches && Boolean(effectiveLockedBranch)}
+                    onChange={(e) => {
+                      if (!quoteBranchScope.canViewAllBranches) return;
+                      setQuote((p) => ({ ...p, branch: e.target.value }));
+                    }}
+                    className={`w-full px-2.5 py-1.5 border rounded-xs text-xs font-bold text-[#18231C] ${
+                      !quoteBranchScope.canViewAllBranches && effectiveLockedBranch
+                        ? 'bg-[#ECE7DF] border-[#CFC6B8] cursor-not-allowed'
+                        : !quote.branch
+                          ? 'border-amber-500 bg-amber-50/40'
+                          : 'bg-[#FAF8F5] border-[#DCD4C9]'
                     }`}
                   >
-                    <option value="">Seleccionar sucursal...</option>
-                    {configuredBranchNames.map((b) => (
+                    {quoteBranchScope.canViewAllBranches && (
+                      <option value="">Seleccionar sucursal...</option>
+                    )}
+                    {availableBranchNames.map((b) => (
                       <option key={b} value={b}>
                         {b}
                       </option>
@@ -3329,7 +3461,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       branch: quote.branch || resolvedSessionBranch,
                     }}
                     actorName={resolveActorDisplayName(userSession, activeOperator, employees)}
-                    branchOptions={configuredBranches.map((b) => b.name)}
+                    branchOptions={availableBranchNames}
                     placeholder="Buscar empresa existente o crear en Contactos..."
                     onCreatedNotice={notify}
                   />
@@ -3505,7 +3637,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     <tr>
                       <th className="py-2.5 px-2.5">Código</th>
                       <th className="py-2.5 px-2.5">Descripción / Rubro</th>
-                      <th className="py-2.5 px-2.5">Color (Cód. y Nombre)</th>
+                      <th className="py-2.5 px-2.5">Color</th>
                       <th className="py-2.5 px-2.5 text-center">Curva de Talles</th>
                       <th className="py-2.5 px-2.5 text-right">Cant.</th>
                       <th className="py-2.5 px-2.5 text-right">Precio Unit. s/IVA</th>
@@ -4134,6 +4266,13 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 const ivaPct = Math.round((calculatedQuote.ivaRate ?? 0.21) * 1000) / 10;
                 const ivaLabel =
                   calculatedQuote.applyIva && ivaPct !== 21 ? `IVA (${ivaPct}%)` : 'IVA';
+                const previewContentW = 274.5;
+                const previewColsLayout = computeAutoQuotePdfColWidths({
+                  items: populatedQuoteItems,
+                  contentW: previewContentW,
+                  sizeColCount: excelSizeGrid.colCount,
+                });
+                const colPct = (mm: number) => `${((mm / previewContentW) * 100).toFixed(3)}%`;
 
                 return (
                   <div
@@ -4253,8 +4392,19 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                         </div>
                       </div>
 
-                      {/* Main Table: 4-Row Multi-Size Header + Synced Text-Only COLOR Column + ONLY Populated Body Rows */}
+                      {/* Main Table: Auto-sized columns (matching PDF) + Multi-line unwrapped descriptions + Clean Color Name Only */}
                       <table className="w-full border-collapse text-[9.5px] table-fixed">
+                        <colgroup>
+                          {previewColsLayout.colWidths.map((wMm, idx) => (
+                            <col key={`left-col-${idx}`} style={{ width: colPct(wMm) }} />
+                          ))}
+                          {excelSizeGrid.row4.map((_, idx) => (
+                            <col
+                              key={`size-col-${idx}`}
+                              style={{ width: colPct(previewColsLayout.sizeColW) }}
+                            />
+                          ))}
+                        </colgroup>
                         <thead>
                           {/* Row 1: Guantes / Chicos */}
                           <tr>
@@ -4263,12 +4413,12 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               sz ? (
                                 <th
                                   key={`r1-${idx}`}
-                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 w-[22px] text-[7.5px]"
+                                  className="bg-[#333333] text-white font-bold text-center border border-[#707070] py-0.5 px-0 text-[7.5px]"
                                 >
                                   {sz}
                                 </th>
                               ) : (
-                                <th key={`r1-${idx}`} className="bg-white border-0 p-0 w-[22px]" />
+                                <th key={`r1-${idx}`} className="bg-white border-0 p-0" />
                               )
                             )}
                           </tr>
@@ -4306,13 +4456,13 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           </tr>
                           {/* Row 4: Full solid black header */}
                           <tr className="bg-[#111111] text-white font-bold">
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[62px]">COD.</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center">COD.</th>
                             <th className="border border-[#2A2A2A] py-1 px-1.5 text-center">DESCRIPCION</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[96px]">COLOR</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[40px]">CANT.</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[70px]">PRECIO</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[46px]">LOGO</th>
-                            <th className="border border-[#2A2A2A] py-1 px-1 text-center w-[82px]">TOTAL</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center">COLOR</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center">CANT.</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center">PRECIO</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center">LOGO</th>
+                            <th className="border border-[#2A2A2A] py-1 px-1 text-center">TOTAL</th>
                             {excelSizeGrid.row4.map((sz, idx) => (
                               <th
                                 key={`r4-${idx}`}
@@ -4332,32 +4482,32 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                             const rowBg = isAlt ? 'bg-[#F4F4F4]' : 'bg-white';
                             const colorText = formatQuoteColorText(it.color).toUpperCase();
                             return (
-                              <tr key={it.id || `row-${rIdx}`} className="h-[20px]">
-                                <td className={`border-b border-[#DADADA] px-1 font-bold text-[9.5px] truncate ${rowBg}`}>
+                              <tr key={it.id || `row-${rIdx}`} className="min-h-[20px]">
+                                <td className={`border-b border-[#DADADA] px-1 py-1 font-bold text-[9px] leading-tight whitespace-normal break-words align-middle ${rowBg}`}>
                                   {it.code || ''}
                                 </td>
-                                <td className={`border-b border-[#DADADA] px-1.5 font-bold uppercase text-[9.5px] truncate ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1.5 py-1 font-bold uppercase text-[9.5px] leading-tight whitespace-normal break-words align-middle ${rowBg}`}>
                                   {it.name || ''}
                                 </td>
-                                <td className={`border-b border-[#DADADA] px-1 uppercase text-[8.5px] text-[#262626] truncate ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1 py-1 uppercase text-[8.5px] leading-tight text-[#262626] whitespace-normal break-words align-middle ${rowBg}`}>
                                   {colorText}
                                 </td>
-                                <td className={`border-b border-[#DADADA] px-1 text-center font-bold tabular-nums text-[9.5px] ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1 py-1 text-center font-bold tabular-nums text-[9.5px] align-middle ${rowBg}`}>
                                   {it.quantity}
                                 </td>
-                                <td className={`border-b border-[#DADADA] px-1.5 text-right font-bold tabular-nums text-[9px] whitespace-nowrap ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1.5 py-1 text-right font-bold tabular-nums text-[9px] whitespace-nowrap align-middle ${rowBg}`}>
                                   {formatQuoteMoneyExcel(it.unitPrice)}
                                 </td>
-                                <td className={`border-b border-[#DADADA] px-1 text-right tabular-nums text-[9px] whitespace-nowrap ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] px-1 py-1 text-right tabular-nums text-[9px] whitespace-nowrap align-middle ${rowBg}`}>
                                   {Number(it.logoUnitCost || 0) > 0 ? formatQuoteMoneyExcel(it.logoUnitCost) : ''}
                                 </td>
-                                <td className={`border-b border-[#DADADA] pr-2.5 pl-1 text-right font-bold tabular-nums text-[9px] whitespace-nowrap ${rowBg}`}>
+                                <td className={`border-b border-[#DADADA] pr-2.5 pl-1 py-1 text-right font-bold tabular-nums text-[9px] whitespace-nowrap align-middle ${rowBg}`}>
                                   {formatQuoteMoneyExcel(it.totalLine)}
                                 </td>
                                 {mappedSizes.map((qty, sIdx) => (
                                   <td
                                     key={`sz-${rIdx}-${sIdx}`}
-                                    className={`border border-[#CACACA] px-0 text-center tabular-nums text-[9.5px] ${
+                                    className={`border border-[#CACACA] px-0 py-1 text-center tabular-nums text-[9.5px] align-middle ${
                                       rIdx === 0 ? 'font-bold' : 'font-normal'
                                     } ${isAlt ? 'bg-[#E5E5E5]' : 'bg-[#F1F1F1]'}`}
                                   >

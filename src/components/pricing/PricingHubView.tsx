@@ -23,6 +23,11 @@ import {
   resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
+import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
+import {
+  filterQuotesByBranchScope,
+  resolveQuoteBranchScope,
+} from '../../utils/quoteAttribution';
 import { isColorDark } from '../../context/ThemeContext';
 import { resolveUnifiedSidebarPalette } from '../../utils/sidebarTheme';
 import { PamperoLogo } from '../PamperoLogo';
@@ -135,6 +140,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
   );
 
   const { employees, activeOperator } = useIndividualCollaborators();
+  const { branches: configuredBranches } = useConfiguredBranches();
   const operatorName = resolveActorDisplayName(userSession, activeOperator, employees);
   const canJumpToAdminPanel = hasAdminPanelAccess(userSession) && Boolean(onOpenAdminPricing);
   const isQuoteApprover = useMemo(
@@ -142,13 +148,28 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
     [userSession, activeOperator, employees]
   );
 
+  const quoteBranchScope = useMemo(
+    () =>
+      resolveQuoteBranchScope({
+        userSession,
+        employees,
+        branches: configuredBranches,
+      }),
+    [userSession, employees, configuredBranches]
+  );
+
+  const scopedQuotes = useMemo(
+    () => filterQuotesByBranchScope(quotes, quoteBranchScope),
+    [quotes, quoteBranchScope]
+  );
+
   const pendingApprovalQuotes = useMemo(
-    () => quotes.filter((q) => q.status === 'pendiente_aprobacion'),
-    [quotes]
+    () => scopedQuotes.filter((q) => q.status === 'pendiente_aprobacion'),
+    [scopedQuotes]
   );
   const observedQuotes = useMemo(
-    () => quotes.filter((q) => q.status === 'observada'),
-    [quotes]
+    () => scopedQuotes.filter((q) => q.status === 'observada'),
+    [scopedQuotes]
   );
 
   const openApprovalsInbox = () => {
@@ -180,7 +201,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
         label: lbls.cotizador || '2. Cotizador & Presupuestos',
         category: 'Presupuestos Empresas',
         icon: Calculator,
-        count: quotes.length,
+        count: scopedQuotes.length,
         alertCount: pendingApprovalQuotes.length,
       },
     ];
@@ -192,7 +213,7 @@ export const PricingHubView: React.FC<PricingHubViewProps> = ({
   }, [
     allowedSet,
     appearance.tabLabels,
-    quotes.length,
+    scopedQuotes.length,
     pendingApprovalQuotes.length,
     activePriceItemsCount,
     theme?.pricingTabOrder,

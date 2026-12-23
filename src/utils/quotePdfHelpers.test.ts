@@ -4,6 +4,7 @@ import {
   buildSyncedColorOptionsForLine,
   buildVerticalSpineChars,
   buildVerticalSpineLabel,
+  computeAutoQuotePdfColWidths,
   formatCompactQuoteNumber,
   formatQuoteColorText,
   formatQuoteDateShort,
@@ -112,10 +113,12 @@ describe('quotePdfHelpers', () => {
     assert.equal(formatQuoteHeaderMaker('Guadalupe', ''), 'GUADALUPE');
   });
 
-  it('formats synchronized colors strictly as CODE - NAME and prioritizes product colors', () => {
-    assert.equal(formatQuoteColorText('C4'), 'C4 - Azul Francia');
-    assert.equal(formatQuoteColorText('Azul Francia'), 'C4 - Azul Francia');
-    assert.equal(formatQuoteColorText('C3 · Negro'), 'C3 - Negro');
+  it('formats synchronized colors strictly as clean NAME without internal codes and prioritizes product colors', () => {
+    assert.equal(formatQuoteColorText('A1 - Beige'), 'Beige');
+    assert.equal(formatQuoteColorText('C4'), 'Azul Francia');
+    assert.equal(formatQuoteColorText('Azul Francia'), 'Azul Francia');
+    assert.equal(formatQuoteColorText('C3 · Negro'), 'Negro');
+    assert.equal(formatQuoteColorText('01 - Marino'), 'Marino');
     assert.equal(formatQuoteColorText(''), '');
 
     const options = buildSyncedColorOptionsForLine('111138002', 'CHOMBA PIQUE', [
@@ -123,19 +126,51 @@ describe('quotePdfHelpers', () => {
         id: 'p1',
         code: '111138002',
         name: 'CHOMBA PIQUE',
-        availableColors: ['C8', 'C3'],
+        availableColors: ['C8', 'C3', 'A1 - Beige'],
       } as any,
     ]);
-    assert.equal(options[0].value, 'C8 - Azul Trabajo / Marino');
+    assert.equal(options[0].value, 'Azul Trabajo / Marino');
     assert.equal(options[0].isProductColor, true);
-    assert.equal(options[1].value, 'C3 - Negro');
+    assert.equal(options[1].value, 'Negro');
     assert.equal(options[1].isProductColor, true);
-    // Global catalog colors follow without duplicating C8 or C3
-    assert.equal(options.filter((o) => o.value === 'C3 - Negro').length, 1);
-    assert.ok(options.some((o) => o.value === 'C4 - Azul Francia' && !o.isProductColor));
+    assert.equal(options[2].value, 'Beige');
+    assert.equal(options[2].isProductColor, true);
+    // Global catalog colors follow without duplicating Negro
+    assert.equal(options.filter((o) => o.value === 'Negro').length, 1);
+    assert.ok(options.some((o) => o.value === 'Azul Francia' && !o.isProductColor));
   });
 
-  it('generates a valid quote PDF with 2MCH, MMCH, 62, 64 and custom expanded size curves', () => {
+  it('auto-computes PDF column widths giving generous width to DESCRIPCION and keeping total width exact', () => {
+    const contentW = 274.5;
+    const layout = computeAutoQuotePdfColWidths({
+      items: [
+        makeLine({
+          id: 'l-long',
+          code: '111138002',
+          name: 'CAMPERA TRUCKER IMPERMEABLE ABRIGADA CON CINTA REFLECTIVA ALTA VISIBILIDAD',
+          color: 'A1 - Beige',
+          quantity: 25,
+          unitPrice: 89500,
+          logoUnitCost: 0,
+          totalLine: 2237500,
+        }),
+      ],
+      contentW,
+      sizeColCount: 17,
+    });
+    const [codeW, descW, colorW] = layout.colWidths;
+    // DESCRIPCION expands well beyond the old cramped 62.5mm fixed column
+    assert.ok(descW > 85, `Expected descW > 85mm, got ${descW}`);
+    // COLOR stays compact because "A1 -" code prefix is stripped leaving only "BEIGE"
+    assert.ok(colorW <= 18, `Expected compact colorW <= 18mm for BEIGE, got ${colorW}`);
+    assert.ok(codeW >= 14 && codeW <= 23.5, `Expected codeW in [14, 23.5], got ${codeW}`);
+    assert.ok(
+      Math.abs(layout.leftColsTotalW + layout.sizeColsTotalW - contentW) < 0.01,
+      'Total width must equal contentW'
+    );
+  });
+
+  it('generates a valid quote PDF with 2MCH, MMCH, 62, 64, long article names and custom expanded size curves', () => {
     const quote: PriceQuoteRecord = {
       id: 'q-pdf-test',
       quoteNumber: '000099',
@@ -155,7 +190,8 @@ describe('quotePdfHelpers', () => {
         makeLine({
           id: 'l-1',
           code: '111138002',
-          name: 'CHOMBA PIQUE',
+          name: 'CAMPERA TRUCKER IMPERMEABLE ABRIGADA CON CINTA REFLECTIVA ALTA VISIBILIDAD PAMPERO',
+          color: 'A1 - Beige',
           sizeMatrixType: 'letters',
           sizes: { '2MCH': 2, MMCH: 3, MCH: 4, M: 5 },
           quantity: 14,

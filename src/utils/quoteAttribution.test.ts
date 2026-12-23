@@ -2,12 +2,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildPersonalQuoteSellerOptions,
+  filterQuotesByBranchScope,
   formatQuoteCollaboratorsLabel,
   isBranchOrGenericQuoteSeller,
   parseQuoteCollaboratorList,
+  resolveQuoteBranchScope,
   validateQuoteAttribution,
 } from './quoteAttribution';
-import { BranchLocation, EmployeeAccount } from '../types';
+import { BranchLocation, EmployeeAccount, PriceQuoteRecord, UserSession } from '../types';
 
 const BRANCHES: BranchLocation[] = [
   { id: '1', name: 'Pampero Ciudad de Mendoza', address: 'San Martín 477', phone: '261 527-6713' },
@@ -50,6 +52,17 @@ const EMPLOYEES: EmployeeAccount[] = [
     active: true,
     createdAt: '',
   },
+  {
+    id: 'emp-3',
+    name: 'Martín Rotativo',
+    email: 'martin@pampero.com',
+    password: '',
+    role: 'employee',
+    allowedTabs: [],
+    branch: 'Rotativo',
+    active: true,
+    createdAt: '',
+  },
 ];
 
 describe('quoteAttribution helpers', () => {
@@ -59,13 +72,80 @@ describe('quoteAttribution helpers', () => {
     assert.equal(isBranchOrGenericQuoteSeller('Joaquín Nievas', EMPLOYEES, BRANCHES), false);
   });
 
-  it('builds strictly personal account options excluding branch accounts', () => {
-    const options = buildPersonalQuoteSellerOptions({
-      collaborators: ['Suc. Maipú', 'Laura Gómez'],
+  it('builds strictly personal account options excluding branch accounts and scopes by lockedBranch', () => {
+    const allOptions = buildPersonalQuoteSellerOptions({
+      collaborators: ['Suc. Maipú', 'Laura Gómez', 'Joaquín Nievas'],
       employees: EMPLOYEES,
       branches: BRANCHES,
     });
-    assert.deepEqual(options, ['JOAQUÍN NIEVAS', 'LAURA GÓMEZ']);
+    assert.deepEqual(allOptions, ['JOAQUÍN NIEVAS', 'LAURA GÓMEZ', 'MARTÍN ROTATIVO']);
+
+    const maipuOnlyOptions = buildPersonalQuoteSellerOptions({
+      collaborators: ['Suc. Maipú', 'Laura Gómez', 'Joaquín Nievas', 'Martín Rotativo'],
+      employees: EMPLOYEES,
+      branches: BRANCHES,
+      lockedBranch: 'Pampero Maipú',
+    });
+    assert.deepEqual(maipuOnlyOptions, ['LAURA GÓMEZ', 'MARTÍN ROTATIVO']);
+  });
+
+  it('strictly locks branch accounts and single-branch employees to their own branch quotes', () => {
+    const quotes = [
+      { id: 'q1', branch: 'Pampero Maipú' },
+      { id: 'q2', branch: 'Maipú' },
+      { id: 'q3', branch: 'Pampero Ciudad de Mendoza' },
+      { id: 'q4', branch: 'Pampero Luján de Cuyo' },
+      { id: 'q5', branch: '' },
+    ] as PriceQuoteRecord[];
+
+    const maipuBranchSession: UserSession = {
+      id: 'emp-branch',
+      name: 'Suc. Maipú',
+      email: 'maipu@pampero.com',
+      role: 'employee',
+      branch: 'Pampero Maipú',
+      isBranchAccount: true,
+    };
+    const maipuScope = resolveQuoteBranchScope({
+      userSession: maipuBranchSession,
+      employees: EMPLOYEES,
+      branches: BRANCHES,
+    });
+    assert.equal(maipuScope.canViewAllBranches, false);
+    assert.equal(maipuScope.lockedBranch, 'Pampero Maipú');
+    assert.deepEqual(
+      filterQuotesByBranchScope(quotes, maipuScope).map((q) => q.id),
+      ['q1', 'q2']
+    );
+
+    const lauraSession: UserSession = {
+      id: 'emp-2',
+      name: 'Laura Gómez',
+      email: 'laura@pampero.com',
+      role: 'employee',
+      branch: 'Pampero Maipú',
+    };
+    const lauraScope = resolveQuoteBranchScope({
+      userSession: lauraSession,
+      employees: EMPLOYEES,
+      branches: BRANCHES,
+    });
+    assert.equal(lauraScope.canViewAllBranches, false);
+    assert.equal(lauraScope.lockedBranch, 'Pampero Maipú');
+
+    const adminSession: UserSession = {
+      id: 'admin-1',
+      name: 'Joaquín Nievas',
+      email: 'joaquinnievass20@gmail.com',
+      role: 'admin',
+    };
+    const adminScope = resolveQuoteBranchScope({
+      userSession: adminSession,
+      employees: EMPLOYEES,
+      branches: BRANCHES,
+    });
+    assert.equal(adminScope.canViewAllBranches, true);
+    assert.equal(filterQuotesByBranchScope(quotes, adminScope).length, 5);
   });
 
   it('requires both a valid branch and at least one personal collaborator account', () => {

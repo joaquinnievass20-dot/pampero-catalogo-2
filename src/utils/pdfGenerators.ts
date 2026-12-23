@@ -14,6 +14,7 @@ import {
 } from './pamperoQuoteLogoAsset';
 import {
   buildVerticalSpineChars,
+  computeAutoQuotePdfColWidths,
   formatCompactQuoteNumber,
   formatQuoteColorText,
   formatQuoteDateShort,
@@ -336,27 +337,30 @@ export function generateQuoteExcelPdfDataUrl(
     doc.line(lineStartX, fy + 0.75, lineEndX, fy + 0.75);
   });
 
-  // === MAIN TABLE (SOLO FILAS CON CONTENIDO + COLUMNA COLOR SIN BLOQUES VISUALES) ===
+  // === MAIN TABLE (ANCHO AUTOMÁTICO POR CONTENIDO + MULTILÍNEA SIN RECORTES + SOLO NOMBRE DE COLOR) ===
   const tableTopY = clientY + clientH + 2.2;
-  const extraSizeCols = Math.max(0, sizeGrid.colCount - 17);
-  const descTrim = Math.min(8.5, extraSizeCols * 2.2);
-  const colorTrim = Math.min(4.0, extraSizeCols * 1.1);
-  const colWidths = [
-    17.5, // COD.
-    62.5 - descTrim, // DESCRIPCION
-    28.5 - colorTrim, // COLOR (código + nombre únicamente)
-    11.0, // CANT.
-    20.0, // PRECIO
-    12.0, // LOGO
-    24.5, // TOTAL (margen holgado antes de la grilla de talles)
-  ];
-  const leftColsTotalW = colWidths.reduce((a, b) => a + b, 0);
-  const sizeColsTotalW = contentW - leftColsTotalW;
-  const sizeColW = sizeColsTotalW / sizeGrid.colCount;
+  const populatedItems = getPopulatedQuoteItems(quote.items);
+
+  const measurePdfTextMm = (text: string, fontPt: number, bold: boolean): number => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(fontPt);
+    // Factor de seguridad (1.08) para cubrir sustituciones de fuente (Arial/DejaVu) en visores PDF
+    return doc.getTextWidth(String(text || '')) * 1.08;
+  };
+
+  const autoLayout = computeAutoQuotePdfColWidths({
+    items: populatedItems,
+    contentW,
+    sizeColCount: sizeGrid.colCount,
+    measureTextMm: measurePdfTextMm,
+  });
+
+  const colWidths = autoLayout.colWidths;
+  const leftColsTotalW = autoLayout.leftColsTotalW;
+  const sizeColW = autoLayout.sizeColW;
   const hdrRowH = 3.45;
   const sizeX0 = contentX + leftColsTotalW;
 
-  const populatedItems = getPopulatedQuoteItems(quote.items);
   const condText = resolveQuoteConditionsText(
     quote.conditionsText,
     DEFAULT_QUOTE_CONDITIONS,
@@ -384,19 +388,80 @@ export function generateQuoteExcelPdfDataUrl(
   );
 
   const rowsToRender = populatedItems;
-  const availableSinglePageBodyH = bottomLimitY - neededFooterH - totUnitsH - 2.6 - bodyStartY;
-  const preferredRowH = rowsToRender.length <= 16 ? 4.6 : rowsToRender.length <= 22 ? 4.2 : 3.85;
-  const rowH =
-    rowsToRender.length > 0 && rowsToRender.length * preferredRowH > availableSinglePageBodyH
-      ? Math.max(3.75, availableSinglePageBodyH / Math.min(rowsToRender.length, 28))
-      : preferredRowH;
+  const baseRowH = rowsToRender.length <= 14 ? 4.6 : rowsToRender.length <= 22 ? 4.2 : 3.9;
+  const linePitchMm = 2.55;
 
-  const maxRowsPage1 = Math.max(1, Math.floor((bottomLimitY - 2 - bodyStartY) / rowH));
-  const fitsSinglePage =
-    rowsToRender.length === 0 ||
-    bodyStartY + rowsToRender.length * rowH + totUnitsH + neededFooterH + 2.6 <= bottomLimitY;
+  interface PreparedBodyRow {
+    item: (typeof populatedItems)[number];
+    codeLines: string[];
+    descLines: string[];
+    colorLines: string[];
+    rowH: number;
+  }
 
-  const drawBodyRow = (item: (typeof populatedItems)[number], rIdx: number, ry: number) => {
+  const wrapCellLines = (
+    text: string,
+    maxW: number,
+    fontPt: number,
+    bold: boolean,
+    maxLines: number
+  ): string[] => {
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(fontPt);
+    const safeW = Math.max(6, maxW * 0.91);
+    const lines = (doc.splitTextToSize(clean, safeW) as string[]).filter(Boolean);
+    if (lines.length <= maxLines) return lines;
+    const kept = lines.slice(0, maxLines);
+    kept[maxLines - 1] = fitTextToWidth(doc, kept[maxLines - 1], maxW);
+    return kept;
+  };
+
+  const preparedRows: PreparedBodyRow[] = rowsToRender.map((item) => {
+    const codeLines = wrapCellLines(String(item.code || ''), colWidths[0] - 1.8, 6.2, true, 2);
+    const descLines = wrapCellLines(
+      String(item.name || '').toUpperCase(),
+      colWidths[1] - 2.2,
+      6.2,
+      true,
+      3
+    );
+    const colorText = formatQuoteColorText(item.color).toUpperCase();
+    const colorLines = colorText
+      ? wrapCellLines(colorText, colWidths[2] - 2.0, 5.7, false, 2)
+      : [];
+    const maxLineCount = Math.max(1, codeLines.length, descLines.length, colorLines.length);
+    const rowH =
+      maxLineCount <= 1 ? baseRowH : Math.max(baseRowH, 1.85 + maxLineCount * linePitchMm);
+    return { item, codeLines, descLines, colorLines, rowH };
+  });
+
+  const drawWrappedCell = (
+    lines: string[],
+    x: number,
+    ry: number,
+    rowH: number,
+    fontPt: number,
+    bold: boolean
+  ) => {
+    if (lines.length === 0) return;
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(fontPt);
+    if (lines.length === 1) {
+      const baselineY = ry + rowH * 0.5 + fontPt * 0.125;
+      doc.text(lines[0], x, baselineY);
+      return;
+    }
+    const totalTextH = (lines.length - 1) * linePitchMm;
+    const startBaselineY = ry + (rowH - totalTextH) / 2 + fontPt * 0.125;
+    lines.forEach((ln, idx) => {
+      doc.text(ln, x, startBaselineY + idx * linePitchMm);
+    });
+  };
+
+  const drawBodyRow = (prepared: PreparedBodyRow, rIdx: number, ry: number) => {
+    const { item, codeLines, descLines, colorLines, rowH } = prepared;
     const isAlt = rIdx % 2 === 1;
 
     // Fondo izquierda (7 columnas): blanco / gris ultra suave, sin divisiones verticales
@@ -415,33 +480,22 @@ export function generateQuoteExcelPdfDataUrl(
       doc.rect(sx, ry, sizeColW, rowH, 'FD');
     }
 
-    const textY = ry + rowH * 0.68;
+    const singleLineTextY = ry + rowH * 0.5 + 0.8;
     doc.setTextColor(17, 17, 17);
 
     // 0: COD.
     let colX = contentX;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.3);
-    doc.text(fitTextToWidth(doc, String(item.code || ''), colWidths[0] - 1.8), colX + 0.9, textY);
+    drawWrappedCell(codeLines, colX + 0.9, ry, rowH, 6.2, true);
     colX += colWidths[0];
 
-    // 1: DESCRIPCION
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.3);
-    doc.text(
-      fitTextToWidth(doc, String(item.name || '').toUpperCase(), colWidths[1] - 2.2),
-      colX + 1.1,
-      textY
-    );
+    // 1: DESCRIPCION (completa con salto automático de línea)
+    drawWrappedCell(descLines, colX + 1.1, ry, rowH, 6.2, true);
     colX += colWidths[1];
 
-    // 2: COLOR (solo código y nombre sincronizado, sin bloque de color)
-    const colorText = formatQuoteColorText(item.color).toUpperCase();
-    if (colorText) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(5.7);
+    // 2: COLOR (solo nombre del color, sin código interno)
+    if (colorLines.length > 0) {
       doc.setTextColor(38, 38, 38);
-      doc.text(fitTextToWidth(doc, colorText, colWidths[2] - 2.0), colX + 1.0, textY);
+      drawWrappedCell(colorLines, colX + 1.0, ry, rowH, 5.7, false);
       doc.setTextColor(17, 17, 17);
     }
     colX += colWidths[2];
@@ -449,13 +503,13 @@ export function generateQuoteExcelPdfDataUrl(
     // 3: CANT.
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.6);
-    doc.text(String(item.quantity ?? 0), colX + colWidths[3] / 2, textY, { align: 'center' });
+    doc.text(String(item.quantity ?? 0), colX + colWidths[3] / 2, singleLineTextY, { align: 'center' });
     colX += colWidths[3];
 
     // 4: PRECIO
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(5.75);
-    doc.text(formatQuoteMoneyExcel(item.unitPrice || 0), colX + colWidths[4] - 2.6, textY, {
+    doc.text(formatQuoteMoneyExcel(item.unitPrice || 0), colX + colWidths[4] - 2.4, singleLineTextY, {
       align: 'right',
     });
     colX += colWidths[4];
@@ -464,7 +518,7 @@ export function generateQuoteExcelPdfDataUrl(
     if (Number(item.logoUnitCost || 0) > 0) {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(5.75);
-      doc.text(formatQuoteMoneyExcel(item.logoUnitCost), colX + colWidths[5] - 2.0, textY, {
+      doc.text(formatQuoteMoneyExcel(item.logoUnitCost), colX + colWidths[5] - 1.8, singleLineTextY, {
         align: 'right',
       });
     }
@@ -473,7 +527,7 @@ export function generateQuoteExcelPdfDataUrl(
     // 6: TOTAL (margen derecho holgado para separar nítidamente de la grilla de talles)
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(5.75);
-    doc.text(formatQuoteMoneyExcel(item.totalLine || 0), colX + colWidths[6] - 4.0, textY, {
+    doc.text(formatQuoteMoneyExcel(item.totalLine || 0), colX + colWidths[6] - 3.6, singleLineTextY, {
       align: 'right',
     });
 
@@ -485,71 +539,99 @@ export function generateQuoteExcelPdfDataUrl(
     mappedSizes.forEach((qty, sIdx) => {
       if (qty && qty > 0) {
         const sx = sizeX0 + sIdx * sizeColW;
-        doc.text(String(qty), sx + sizeColW / 2, textY, { align: 'center' });
+        doc.text(String(qty), sx + sizeColW / 2, singleLineTextY, { align: 'center' });
       }
     });
   };
 
   let curBodyY = bodyStartY;
+  const totalBodyH = preparedRows.reduce((acc, r) => acc + r.rowH, 0);
+  const fitsSinglePage =
+    preparedRows.length === 0 ||
+    bodyStartY + totalBodyH + totUnitsH + neededFooterH + 2.6 <= bottomLimitY;
 
   if (fitsSinglePage) {
-    rowsToRender.forEach((item, idx) => {
-      drawBodyRow(item, idx, curBodyY);
-      curBodyY += rowH;
+    preparedRows.forEach((prepared, idx) => {
+      drawBodyRow(prepared, idx, curBodyY);
+      curBodyY += prepared.rowH;
     });
   } else {
-    const firstChunkCount = Math.min(rowsToRender.length, maxRowsPage1);
-    for (let i = 0; i < firstChunkCount; i++) {
-      drawBodyRow(rowsToRender[i], i, curBodyY);
-      curBodyY += rowH;
+    let idx = 0;
+    const page1RowLimitY = bottomLimitY - 2.0;
+    while (idx < preparedRows.length) {
+      const nextH = preparedRows[idx].rowH;
+      if (idx > 0 && curBodyY + nextH > page1RowLimitY) break;
+      drawBodyRow(preparedRows[idx], idx, curBodyY);
+      curBodyY += nextH;
+      idx++;
     }
 
-    drawRightVerticalSpine(
-      doc,
-      spineX,
-      topY,
-      barW,
-      bottomLimitY - topY,
-      quote.quoteNumber || '',
-      quote.companyName || ''
-    );
+    // Si todas las filas entraron en página 1 pero no quedó espacio para el pie, abrir página nueva para el pie
+    const needsNewPageForRestOrFooter =
+      idx < preparedRows.length ||
+      curBodyY + totUnitsH + neededFooterH + 2.6 > bottomLimitY;
 
-    let remainingIdx = firstChunkCount;
-    while (remainingIdx < rowsToRender.length) {
-      doc.addPage('a4', 'landscape');
-      const p2HeaderBottom = drawQuoteTableHeader(
+    if (needsNewPageForRestOrFooter) {
+      drawRightVerticalSpine(
         doc,
+        spineX,
         topY,
-        contentX,
-        colWidths,
-        sizeX0,
-        sizeColW,
-        hdrRowH,
-        sizeGrid
+        barW,
+        bottomLimitY - topY,
+        quote.quoteNumber || '',
+        quote.companyName || ''
       );
-      curBodyY = p2HeaderBottom;
-      const maxRowsThisPage = Math.max(
-        1,
-        Math.floor((bottomLimitY - neededFooterH - totUnitsH - 4 - curBodyY) / rowH)
-      );
-      let drawnOnPage = 0;
-      while (remainingIdx < rowsToRender.length && drawnOnPage < maxRowsThisPage) {
-        drawBodyRow(rowsToRender[remainingIdx], remainingIdx, curBodyY);
-        curBodyY += rowH;
-        remainingIdx++;
-        drawnOnPage++;
+
+      while (idx < preparedRows.length) {
+        doc.addPage('a4', 'landscape');
+        curBodyY = drawQuoteTableHeader(
+          doc,
+          topY,
+          contentX,
+          colWidths,
+          sizeX0,
+          sizeColW,
+          hdrRowH,
+          sizeGrid
+        );
+
+        let drawnOnPage = 0;
+        while (idx < preparedRows.length) {
+          const remainingAfterThisH = preparedRows
+            .slice(idx + 1)
+            .reduce((acc, r) => acc + r.rowH, 0);
+          const isLastRow = idx === preparedRows.length - 1;
+          const limitY =
+            isLastRow || remainingAfterThisH === 0
+              ? bottomLimitY - neededFooterH - totUnitsH - 3.2
+              : bottomLimitY - 2.0;
+          if (drawnOnPage > 0 && curBodyY + preparedRows[idx].rowH > limitY) break;
+          drawBodyRow(preparedRows[idx], idx, curBodyY);
+          curBodyY += preparedRows[idx].rowH;
+          idx++;
+          drawnOnPage++;
+        }
+
+        if (idx < preparedRows.length || curBodyY + totUnitsH + neededFooterH + 2.6 > bottomLimitY) {
+          drawRightVerticalSpine(
+            doc,
+            spineX,
+            topY,
+            barW,
+            bottomLimitY - topY,
+            quote.quoteNumber || '',
+            quote.companyName || ''
+          );
+          if (idx >= preparedRows.length) {
+            doc.addPage('a4', 'landscape');
+            curBodyY = topY + 2;
+          }
+        }
       }
 
-      if (remainingIdx < rowsToRender.length) {
-        drawRightVerticalSpine(
-          doc,
-          spineX,
-          topY,
-          barW,
-          bottomLimitY - topY,
-          quote.quoteNumber || '',
-          quote.companyName || ''
-        );
+      if (idx >= preparedRows.length && curBodyY + totUnitsH + neededFooterH + 2.6 > bottomLimitY) {
+        doc.addPage('a4', 'landscape');
+        curBodyY = topY + 2;
       }
     }
   }
