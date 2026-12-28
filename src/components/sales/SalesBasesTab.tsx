@@ -184,6 +184,7 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     extraCopyRowIds,
     duplicateRowCount,
     duplicateCopyRowCount,
+    duplicateDays,
   } = useMemo(
     () => findDuplicateInvoiceBatchIds(batches, ignoreCreditNotesInDuplicateCheck),
     [batches, ignoreCreditNotesInDuplicateCheck]
@@ -491,11 +492,11 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
     if (duplicateRowIds.size > 0) {
       setShowDuplicatesOnly(true);
       setDuplicateAlert(
-        `⚠️ ATENCIÓN: Se detectaron ${duplicateCopyRowCount} renglones repetidos (${duplicateRowCount} en total con sus originales) en ${duplicateCompositeKeys.size} comprobantes cargados más de una vez${ignoreCreditNotesInDuplicateCheck ? ' (ignorando Notas de Crédito y Devoluciones)' : ''}. Las copias repetidas están resaltadas en ROJO y las originales en amarillo suave.`
+        `⚠️ CIERRES DUPLICADOS DETECTADOS: ${duplicateDays.length} día(s) con facturas repetidas (${duplicateCompositeKeys.size} comprobantes · ${duplicateCopyRowCount} renglones sobrantes de ${duplicateRowCount} en total). Las copias sobrantes están en ROJO y las originales en amarillo suave.`
       );
     } else {
       setShowDuplicatesOnly(false);
-      setDuplicateAlert('✅ TODO LIMPIO. No hay cierres ni facturas cargadas 2 veces en la base.');
+      setDuplicateAlert('✅ TODO LIMPIO. No hay días ni cierres cargados 2 veces en la base.');
     }
   };
 
@@ -1167,45 +1168,81 @@ export const SalesBasesTab: React.FC<SalesBasesTabProps> = ({
 
       {duplicateAlert && (
         <div
-          className={`p-3 rounded-xs text-xs font-bold flex flex-wrap items-center justify-between gap-3 border ${
+          className={`p-3 rounded-xs text-xs font-bold space-y-2.5 border ${
             extraCopyRowIds.size > 0
               ? 'bg-red-50 border-red-300 text-red-900'
               : 'bg-emerald-50 border-emerald-300 text-emerald-950'
           }`}
         >
-          <span>{duplicateAlert}</span>
-          <div className="flex items-center gap-2 shrink-0">
-            {isAdmin && extraCopyRowIds.size > 0 && (
-              <button
-                type="button"
-                onClick={handleSelectExtraDuplicateCopies}
-                className="px-2.5 py-1 bg-red-700 hover:bg-red-800 text-white text-[10px] font-black uppercase rounded-xs cursor-pointer"
-              >
-                Seleccionar solo copias repetidas ({extraCopyRowIds.size})
-              </button>
-            )}
-            {showDuplicatesOnly && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDuplicatesOnly(false);
-                  setDuplicateAlert(null);
-                }}
-                className="px-2.5 py-1 bg-white border border-red-300 text-red-900 text-[10px] font-bold uppercase rounded-xs hover:bg-red-100 cursor-pointer"
-              >
-                Ver Todos
-              </button>
-            )}
-            {duplicateBatchIds.size === 0 && (
-              <button
-                type="button"
-                onClick={() => setDuplicateAlert(null)}
-                className="underline text-[11px] shrink-0 cursor-pointer"
-              >
-                Cerrar aviso
-              </button>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{duplicateAlert}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              {isAdmin && extraCopyRowIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSelectExtraDuplicateCopies}
+                  className="px-2.5 py-1 bg-red-700 hover:bg-red-800 text-white text-[10px] font-black uppercase rounded-xs cursor-pointer"
+                >
+                  Seleccionar todas las copias sobrantes ({extraCopyRowIds.size})
+                </button>
+              )}
+              {showDuplicatesOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDuplicatesOnly(false);
+                    setDuplicateAlert(null);
+                  }}
+                  className="px-2.5 py-1 bg-white border border-red-300 text-red-900 text-[10px] font-bold uppercase rounded-xs hover:bg-red-100 cursor-pointer"
+                >
+                  Ver Todos
+                </button>
+              )}
+              {duplicateBatchIds.size === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDuplicateAlert(null)}
+                  className="underline text-[11px] shrink-0 cursor-pointer"
+                >
+                  Cerrar aviso
+                </button>
+              )}
+            </div>
           </div>
+
+          {duplicateDays.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-red-200/80">
+              {duplicateDays.map((day) => (
+                <div
+                  key={day.dayKey}
+                  className="flex items-center gap-2 bg-white border border-red-200 rounded-xs px-2.5 py-1.5 text-[11px] text-red-950"
+                >
+                  <span className="font-black">
+                    {day.fechaDisplay} · {formatSalesLocalDisplay(day.local, branchDisplayNames)}
+                  </span>
+                  <span className="font-normal text-red-800">
+                    ({day.duplicateInvoiceCount}/{day.totalInvoicesOnDay} fact. duplicadas ·{' '}
+                    {day.reason === 'multiple_uploads'
+                      ? `${day.uploadCount} cargas`
+                      : 'cierre repetido en planilla'}
+                    )
+                  </span>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedIds(new Set(day.extraCopyRowIds));
+                        setConfirmBulkSelectedDelete(false);
+                      }}
+                      className="px-2 py-0.5 bg-red-100 hover:bg-red-200 text-red-900 text-[10px] font-black uppercase rounded-xs cursor-pointer"
+                    >
+                      Seleccionar copia ({day.extraCopyRowCount})
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

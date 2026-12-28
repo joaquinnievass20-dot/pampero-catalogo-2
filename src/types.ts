@@ -2274,8 +2274,11 @@ export interface SalesLiqColaboradorPayment {
   descCtaCte: number;
   descAdelantos: number;
   descCostosLaborales: number;
+  descSaldoAnterior?: number; // Saldo negativo arrastrado del mes anterior (ARS positivo descontado)
   totalDescuentos: number;
-  netoPagado: number; // Neto Pagado (ARS)
+  netoPagado: number; // Neto efectivamente transferido (0 si cerró negativo y pasó al mes siguiente)
+  carryOverNextMonth?: number; // Monto negativo (guardado en positivo) que pasa al mes siguiente como "Saldo mes anterior"
+  carryOverTargetPeriodIso?: string; // Período destino (YYYY-MM) del saldo negativo trasladado
   medioComprobante: string; // Medio / Comprobante
   registeredBy?: string;
   registeredAt: string;
@@ -2300,6 +2303,7 @@ export interface SalesLiqColaboradorProfile {
   usdRateFallback: number; // ej: 1624.52
   monthlyUsdRates: Record<string, number>; // ej: { '2026-09': 1528.86, '2026-10': 1560.34 }
   monthlyLaborCosts: Record<string, number>; // ej: { '2026-10': 0 } (fila 77 Costos Laborales)
+  monthlyPreviousBalanceOverrides?: Record<string, number>; // Override manual opcional por mes (YYYY-MM) para "Saldo mes anterior"
   clientPortfolioOverrides?: Record<string, 'Nueva' | 'Vieja'>; // Override opcional por cliente empresa
   advances: SalesLiqColaboradorAdvance[];
   paymentsHistory: SalesLiqColaboradorPayment[];

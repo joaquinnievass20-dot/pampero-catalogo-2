@@ -26,8 +26,10 @@ import {
 } from '../rrhh/RRHHScheduleCalendar';
 import { LegajoWeeklyScheduleEditor } from '../rrhh/LegajoWeeklyScheduleEditor';
 import {
+  changeLegajoAssignedBranch,
   computeWeeklyScheduleSummary,
   prepareLegajoForSave,
+  updateLegajoHabitualHours,
 } from '../../utils/rrhhLegajoSchedule';
 import {
   buildWeeklyScheduleFromBranch,
@@ -41,8 +43,7 @@ import {
   syncLegajoScheduleWithBranchHours,
 } from '../../utils/rrhhBranches';
 import {
-  DEFAULT_HALF_DAY_FRANCO_HOURS,
-  deduplicateRRHHRoster,
+  buildCanonicalRRHHRoster,
   formatCalendarShortName,
   formatFrancoBadgeLabel,
   resolveEffectiveFrancoHours,
@@ -214,127 +215,15 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
   const { branches: configuredBranches, branchNames: branchChoices } =
     useConfiguredBranches(branches);
   const [isSyncingBranchHours, setIsSyncingBranchHours] = useState(false);
+  const [confirmForceBranchSync, setConfirmForceBranchSync] = useState(false);
 
   const colorBranches = useMemo(() => [...branchChoices, 'Franco'], [branchChoices]);
 
-  // Fusiona los empleados del sistema con los legajos RRHH guardados y deduplica por persona
-  const mergedRoster: RRHHEmployeeRecord[] = useMemo(() => {
-    const result: RRHHEmployeeRecord[] = [];
-    const matchedLegajoIds = new Set<string>();
-
-    employees.forEach((emp) => {
-      if (emp.active === false || emp.isBranchAccount) return;
-      const cleanEmail = (emp.email || '').toLowerCase().trim();
-      const existing = legajos.find(
-        (l) =>
-          (l.employeeId && l.employeeId === emp.id) ||
-          (cleanEmail && (l.email || '').toLowerCase().trim() === cleanEmail)
-      );
-      const rawBranch = existing?.assignedBranch || emp.branch || branchChoices[0] || 'Pampero Maipú';
-      const resolvedBranch = resolveConfiguredBranchName(rawBranch, configuredBranches, true);
-      const branchObj = findConfiguredBranch(resolvedBranch, configuredBranches);
-      const parsedBranch = branchObj ? parseBranchOpeningHours(branchObj) : null;
-
-      const builtDefault = branchObj ? buildWeeklyScheduleFromBranch(branchObj, 'full') : null;
-
-      if (existing) {
-        matchedLegajoIds.add(existing.id);
-        result.push({
-          ...existing,
-          employeeId: existing.employeeId || emp.id,
-          fullName: existing.fullName || emp.name,
-          email: existing.email || emp.email,
-          assignedBranch: resolvedBranch,
-          scheduledStart: existing.scheduledStart || builtDefault?.scheduledStart || '08:30',
-          scheduledEnd: existing.scheduledEnd || builtDefault?.scheduledEnd || '17:30',
-          scheduledSecondStart:
-            existing.scheduledSecondStart ??
-            (!existing.scheduledStart ? builtDefault?.scheduledSecondStart : undefined),
-          scheduledSecondEnd:
-            existing.scheduledSecondEnd ??
-            (!existing.scheduledEnd ? builtDefault?.scheduledSecondEnd : undefined),
-          dailyHours: existing.dailyHours,
-          francoHours: existing.francoHours ?? DEFAULT_HALF_DAY_FRANCO_HOURS,
-          workDays:
-            Array.isArray(existing.workDays) && existing.workDays.length > 0
-              ? existing.workDays
-              : parsedBranch?.openDays || DEFAULT_WORK_DAYS,
-          customFieldValues: existing.customFieldValues || {},
-          weeklySchedule: existing.weeklySchedule || {},
-          dateSchedules: existing.dateSchedules || {},
-          vacations: Array.isArray(existing.vacations) ? existing.vacations : [],
-        });
-      } else {
-        result.push({
-          id: `legajo-${emp.id}`,
-          employeeId: emp.id,
-          fullName: emp.name,
-          email: emp.email,
-          assignedBranch: resolvedBranch,
-          scheduledStart: builtDefault?.scheduledStart || '08:30',
-          scheduledEnd: builtDefault?.scheduledEnd || '17:30',
-          scheduledSecondStart: builtDefault?.scheduledSecondStart,
-          scheduledSecondEnd: builtDefault?.scheduledSecondEnd,
-          dailyHours: builtDefault?.dailyHours,
-          francoHours: DEFAULT_HALF_DAY_FRANCO_HOURS,
-          workDays: parsedBranch?.openDays || DEFAULT_WORK_DAYS,
-          position:
-            emp.sellerRole === 'encargado'
-              ? 'Encargado General'
-              : emp.sellerRole === 'local'
-                ? 'Encargado de Local'
-                : 'Vendedor / Operador',
-          customFieldValues: {},
-          weeklySchedule: builtDefault?.weeklySchedule || {},
-          dateSchedules: {},
-          vacations: [],
-        });
-      }
-    });
-
-    // Excluir cuentas de sucursal (Suc. Maipú / Ventas Ciudad) que pudieron quedar en legajos históricos
-    const branchAccountKeys = new Set<string>();
-    employees.forEach((emp) => {
-      if (emp.isBranchAccount) {
-        if (emp.id) branchAccountKeys.add(emp.id);
-        if (emp.email) branchAccountKeys.add(emp.email.toLowerCase().trim());
-        if (emp.name) branchAccountKeys.add(emp.name.toLowerCase().trim());
-      }
-    });
-
-    legajos.forEach((l) => {
-      if (!matchedLegajoIds.has(l.id)) {
-        const lEmail = (l.email || '').toLowerCase().trim();
-        const lName = (l.fullName || '').toLowerCase().trim();
-        if (
-          (l.employeeId && branchAccountKeys.has(l.employeeId)) ||
-          (lEmail && branchAccountKeys.has(lEmail)) ||
-          (lName && branchAccountKeys.has(lName)) ||
-          /^(suc\.|sucursal|ventas\s+(ciudad|maip|luj)|operador\s+(ciudad|maip|luj))/i.test(lName)
-        ) {
-          return;
-        }
-        const resolvedBranch = resolveConfiguredBranchName(
-          l.assignedBranch,
-          configuredBranches,
-          true
-        );
-        result.push({
-          ...l,
-          assignedBranch: resolvedBranch,
-          francoHours: l.francoHours ?? DEFAULT_HALF_DAY_FRANCO_HOURS,
-          vacations: Array.isArray(l.vacations) ? l.vacations : [],
-          customFieldValues: l.customFieldValues || {},
-          weeklySchedule: l.weeklySchedule || {},
-          dateSchedules: l.dateSchedules || {},
-          workDays:
-            Array.isArray(l.workDays) && l.workDays.length > 0 ? l.workDays : DEFAULT_WORK_DAYS,
-        });
-      }
-    });
-
-    return deduplicateRRHHRoster(result, employees);
-  }, [employees, legajos, configuredBranches, branchChoices]);
+  // Fusiona los empleados del sistema con los legajos RRHH guardados y deduplica por persona (fuente única canónica)
+  const mergedRoster: RRHHEmployeeRecord[] = useMemo(
+    () => buildCanonicalRRHHRoster(legajos, employees, configuredBranches),
+    [employees, legajos, configuredBranches]
+  );
 
   useEffect(() => {
     if (mergedRoster.length > 0 && !mergedRoster.some((r) => r.id === calendarEmployeeId)) {
@@ -433,9 +322,10 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
   const handleCalendarTabLegajoUpdate = async (updated: RRHHEmployeeRecord) => {
     setSaving(true);
     try {
-      await saveRRHHLegajo(updated);
+      const normalizedToSave = prepareLegajoForSave(updated, configuredBranches);
+      await saveRRHHLegajo(normalizedToSave);
       triggerSaveNotice?.();
-      showToast(`Turno guardado en el calendario de ${updated.fullName}`);
+      showToast(`Turno guardado en el calendario de ${normalizedToSave.fullName}`);
     } finally {
       setSaving(false);
     }
@@ -1326,45 +1216,104 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={isSyncingBranchHours}
-                onClick={async () => {
-                  setIsSyncingBranchHours(true);
-                  try {
-                    let synced = 0;
-                    for (const rec of mergedRoster) {
-                      const { updated, changed } = syncLegajoScheduleWithBranchHours(
-                        rec,
-                        configuredBranches
-                      );
-                      if (changed) {
-                        await saveRRHHLegajo(updated);
-                        synced += 1;
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isSyncingBranchHours}
+                  onClick={async () => {
+                    setIsSyncingBranchHours(true);
+                    try {
+                      let synced = 0;
+                      for (const rec of mergedRoster) {
+                        const { updated, changed } = syncLegajoScheduleWithBranchHours(
+                          rec,
+                          configuredBranches
+                        );
+                        if (changed) {
+                          await saveRRHHLegajo(prepareLegajoForSave(updated, configuredBranches));
+                          synced += 1;
+                        }
                       }
+                      if (synced > 0) {
+                        showToast(
+                          `Horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} sincronizados con Sucursales.`
+                        );
+                        triggerSaveNotice?.();
+                      } else {
+                        showToast('Todos los horarios ya están sincronizados con las sucursales.');
+                      }
+                    } finally {
+                      setIsSyncingBranchHours(false);
                     }
-                    if (synced > 0) {
-                      showToast(
-                        `Horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} sincronizados con Sucursales.`
-                      );
-                      triggerSaveNotice?.();
-                    } else {
-                      showToast('Todos los horarios ya están sincronizados con las sucursales.');
-                    }
-                  } finally {
-                    setIsSyncingBranchHours(false);
-                  }
-                }}
-                title="Actualiza los horarios de todos los colaboradores tomando la configuración vigente en Panel de Control → Sucursales Mendoza"
-                className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 text-[#B9522F] ${isSyncingBranchHours ? 'animate-spin' : ''}`}
-                />
-                <span>
-                  {isSyncingBranchHours ? 'Sincronizando...' : 'Sincronizar con Sucursales'}
-                </span>
-              </button>
+                  }}
+                  title="Actualiza los horarios sincronizados de todos los colaboradores tomando la configuración vigente en Panel de Control → Sucursales Mendoza (respeta días con horario manual)"
+                  className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 text-[#B9522F] ${isSyncingBranchHours ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {isSyncingBranchHours ? 'Sincronizando...' : 'Sincronizar con Sucursales'}
+                  </span>
+                </button>
+
+                {!confirmForceBranchSync ? (
+                  <button
+                    type="button"
+                    disabled={isSyncingBranchHours}
+                    onClick={() => setConfirmForceBranchSync(true)}
+                    title="Reemplaza también horarios manuales antiguos en días laborales por los horarios vigentes de cada sucursal (mantiene francos y vacaciones)"
+                    className="px-2.5 py-1.5 bg-white hover:bg-amber-50 border border-[#DCD4C9] hover:border-amber-300 text-[#5C534A] hover:text-amber-900 rounded-xs text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
+                  >
+                    <span>Restablecer desde Sucursales</span>
+                  </button>
+                ) : (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-300 rounded-xs text-[11px]">
+                    <span className="font-bold text-amber-950">¿Restablecer todo el equipo?</span>
+                    <button
+                      type="button"
+                      disabled={isSyncingBranchHours}
+                      onClick={async () => {
+                        setConfirmForceBranchSync(false);
+                        setIsSyncingBranchHours(true);
+                        try {
+                          let synced = 0;
+                          for (const rec of mergedRoster) {
+                            const { updated, changed } = syncLegajoScheduleWithBranchHours(
+                              rec,
+                              configuredBranches,
+                              undefined,
+                              { forceOverwriteCustom: true }
+                            );
+                            if (changed) {
+                              await saveRRHHLegajo(prepareLegajoForSave(updated, configuredBranches));
+                              synced += 1;
+                            }
+                          }
+                          showToast(
+                            synced > 0
+                              ? `Se restablecieron los horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} según Sucursales Mendoza.`
+                              : 'Todo el plantel ya coincide exactamente con los horarios de Sucursales Mendoza.'
+                          );
+                          if (synced > 0) triggerSaveNotice?.();
+                        } finally {
+                          setIsSyncingBranchHours(false);
+                        }
+                      }}
+                      className="px-2 py-0.5 bg-[#18231C] text-[#FDB813] rounded-xs font-bold cursor-pointer"
+                    >
+                      Sí, aplicar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmForceBranchSync(false)}
+                      className="px-2 py-0.5 bg-white border border-amber-300 text-amber-900 rounded-xs font-semibold cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {calendarViewMode === 'team' ? (
@@ -2680,26 +2629,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             <select
                               value={editingLegajo.assignedBranch || branchChoices[0] || ''}
                               onChange={(e) => {
-                                const nextBranchName = e.target.value;
-                                const bObj = findConfiguredBranch(nextBranchName, configuredBranches);
-                                const built = bObj ? buildWeeklyScheduleFromBranch(bObj, 'full') : null;
-                                setEditingLegajo({
-                                  ...editingLegajo,
-                                  assignedBranch: nextBranchName,
-                                  ...(built
-                                    ? {
-                                        scheduledStart: built.scheduledStart,
-                                        scheduledEnd: built.scheduledEnd,
-                                        scheduledSecondStart: built.scheduledSecondStart,
-                                        scheduledSecondEnd: built.scheduledSecondEnd,
-                                        dailyHours:
-                                          editingLegajo.dailyHours && editingLegajo.dailyHours > 0
-                                            ? editingLegajo.dailyHours
-                                            : built.dailyHours,
-                                        workDays: built.workDays,
-                                      }
-                                    : {}),
-                                });
+                                setEditingLegajo(
+                                  changeLegajoAssignedBranch(
+                                    editingLegajo,
+                                    e.target.value,
+                                    configuredBranches
+                                  )
+                                );
                               }}
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-bold cursor-pointer"
                             >
@@ -2771,7 +2707,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               type="time"
                               value={editingLegajo.scheduledStart || '08:30'}
                               onChange={(e) =>
-                                setEditingLegajo({ ...editingLegajo, scheduledStart: e.target.value })
+                                setEditingLegajo(
+                                  updateLegajoHabitualHours(
+                                    editingLegajo,
+                                    { scheduledStart: e.target.value },
+                                    configuredBranches
+                                  )
+                                )
                               }
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
                             />
@@ -2784,7 +2726,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               type="time"
                               value={editingLegajo.scheduledEnd || '17:30'}
                               onChange={(e) =>
-                                setEditingLegajo({ ...editingLegajo, scheduledEnd: e.target.value })
+                                setEditingLegajo(
+                                  updateLegajoHabitualHours(
+                                    editingLegajo,
+                                    { scheduledEnd: e.target.value },
+                                    configuredBranches
+                                  )
+                                )
                               }
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
                             />
@@ -2799,21 +2747,31 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                 )}
                                 onChange={(e) => {
                                   if (e.target.checked) {
-                                    setEditingLegajo({
-                                      ...editingLegajo,
-                                      scheduledEnd:
-                                        parsedBranchHours?.morningShift?.end || editingLegajo.scheduledEnd || '12:30',
-                                      scheduledSecondStart:
-                                        parsedBranchHours?.afternoonShift?.start || '16:30',
-                                      scheduledSecondEnd:
-                                        parsedBranchHours?.afternoonShift?.end || '20:30',
-                                    });
+                                    setEditingLegajo(
+                                      updateLegajoHabitualHours(
+                                        editingLegajo,
+                                        {
+                                          isSplitShift: true,
+                                          scheduledEnd:
+                                            parsedBranchHours?.morningShift?.end ||
+                                            editingLegajo.scheduledEnd ||
+                                            '12:30',
+                                          scheduledSecondStart:
+                                            parsedBranchHours?.afternoonShift?.start || '16:30',
+                                          scheduledSecondEnd:
+                                            parsedBranchHours?.afternoonShift?.end || '20:30',
+                                        },
+                                        configuredBranches
+                                      )
+                                    );
                                   } else {
-                                    setEditingLegajo({
-                                      ...editingLegajo,
-                                      scheduledSecondStart: undefined,
-                                      scheduledSecondEnd: undefined,
-                                    });
+                                    setEditingLegajo(
+                                      updateLegajoHabitualHours(
+                                        editingLegajo,
+                                        { isSplitShift: false },
+                                        configuredBranches
+                                      )
+                                    );
                                   }
                                 }}
                                 className="accent-[#18231C]"
@@ -2826,10 +2784,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                   type="time"
                                   value={editingLegajo.scheduledSecondStart}
                                   onChange={(e) =>
-                                    setEditingLegajo({
-                                      ...editingLegajo,
-                                      scheduledSecondStart: e.target.value,
-                                    })
+                                    setEditingLegajo(
+                                      updateLegajoHabitualHours(
+                                        editingLegajo,
+                                        { scheduledSecondStart: e.target.value },
+                                        configuredBranches
+                                      )
+                                    )
                                   }
                                   aria-label="2do turno ingreso"
                                   className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
@@ -2838,10 +2799,13 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                   type="time"
                                   value={editingLegajo.scheduledSecondEnd}
                                   onChange={(e) =>
-                                    setEditingLegajo({
-                                      ...editingLegajo,
-                                      scheduledSecondEnd: e.target.value,
-                                    })
+                                    setEditingLegajo(
+                                      updateLegajoHabitualHours(
+                                        editingLegajo,
+                                        { scheduledSecondEnd: e.target.value },
+                                        configuredBranches
+                                      )
+                                    )
                                   }
                                   aria-label="2do turno salida"
                                   className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"

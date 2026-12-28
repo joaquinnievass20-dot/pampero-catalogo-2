@@ -10,8 +10,14 @@ import {
   WEEK_DAYS_ORDER,
   WeekDayKey,
 } from '../../utils/rrhhLegajoSchedule';
-import { formatCompactBranchLabel, getConfiguredBranchList } from '../../utils/rrhhBranches';
-import { Clock, Copy, RotateCcw } from 'lucide-react';
+import {
+  entryMatchesBranchSchedule,
+  findConfiguredBranch,
+  formatCompactBranchLabel,
+  getConfiguredBranchList,
+  syncLegajoScheduleWithBranchHours,
+} from '../../utils/rrhhBranches';
+import { Clock, Copy, RefreshCw, RotateCcw } from 'lucide-react';
 
 interface LegajoWeeklyScheduleEditorProps {
   legajo: RRHHEmployeeRecord;
@@ -118,6 +124,23 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
+            onClick={() => {
+              const { updated } = syncLegajoScheduleWithBranchHours(
+                legajo,
+                configuredBranches,
+                undefined,
+                { forceOverwriteCustom: true }
+              );
+              onChange?.(updated);
+            }}
+            title="Restaura los horarios de apertura actuales de cada sucursal asignada en todos los días laborales"
+            className="px-2 py-1 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] rounded-xs text-[10px] font-black flex items-center gap-1 cursor-pointer transition-colors"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Sincronizar con sucursales</span>
+          </button>
+          <button
+            type="button"
             onClick={() =>
               onChange?.(
                 copyDayScheduleToDays(legajo, 'Lun', WEEKDAYS_MON_TO_FRI, configuredBranches)
@@ -144,7 +167,7 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
       </div>
 
       <p className="px-3.5 py-2 bg-[#FAF8F5] border-b border-[#ECE5DC] text-[11px] text-[#5C534A]">
-        Editá libremente cada día si el colaborador hace horarios distintos, horario cortado o rota de sucursal según el día. Los cambios se reflejan automáticamente en su calendario y control de fichajes.
+        Al elegir la sucursal de cada día se cargan automáticamente sus horarios vigentes. Si editás una hora a mano queda como <strong>Manual</strong> y podés volver al horario de la sucursal con un clic.
       </p>
 
       {/* 7-Day Grid Rows */}
@@ -170,22 +193,22 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
             >
               <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
                 {/* Day Name + Active / ½ Franco / Franco Toggle */}
-                <div className="flex items-center justify-between lg:justify-start gap-1.5 lg:w-[220px] shrink-0">
+                <div className="flex items-center justify-between lg:justify-start gap-2 shrink-0">
                   <span
-                    className={`font-bold text-xs w-[72px] ${
+                    className={`font-bold text-xs w-[70px] shrink-0 ${
                       isOff ? 'text-[#8C827A]' : 'text-[#18231C]'
                     }`}
                   >
                     {WEEK_DAY_FULL_LABELS[dayKey]}
                   </span>
-                  <div className="inline-flex rounded-xs border border-[#DCD4C9] overflow-hidden">
+                  <div className="inline-flex shrink-0 rounded-xs border border-[#DCD4C9] overflow-hidden">
                     <button
                       type="button"
                       aria-label={`${WEEK_DAY_FULL_LABELS[dayKey]}: Trabaja`}
                       onClick={() =>
                         handleDayChange(dayKey, { isOffDay: false, isHalfDayOff: false })
                       }
-                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider cursor-pointer transition-colors ${
+                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider whitespace-nowrap cursor-pointer transition-colors ${
                         !isOff && !entry.isHalfDayOff
                           ? 'bg-[#18231C] text-[#FDB813]'
                           : 'bg-white text-[#6F6860] hover:text-[#18231C]'
@@ -206,7 +229,7 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
                           isSplitShift: false,
                         });
                       }}
-                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider border-x border-[#DCD4C9] cursor-pointer transition-colors ${
+                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider whitespace-nowrap border-x border-[#DCD4C9] cursor-pointer transition-colors ${
                         !isOff && entry.isHalfDayOff
                           ? 'bg-amber-600 text-white'
                           : 'bg-white text-[#6F6860] hover:text-amber-700'
@@ -224,7 +247,7 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
                           francoPeriod: 'completo',
                         })
                       }
-                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider cursor-pointer transition-colors ${
+                      className={`px-2 py-1 text-[10px] font-black uppercase tracking-wider whitespace-nowrap cursor-pointer transition-colors ${
                         isOff
                           ? 'bg-[#57534E] text-white'
                           : 'bg-white text-[#6F6860] hover:text-[#18231C]'
@@ -349,8 +372,41 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
                       </div>
                     )}
 
-                    {/* Effective Hours Badge */}
+                    {/* Sync Status + Effective Hours Badge */}
                     <div className="ml-auto flex items-center gap-1.5">
+                      {(() => {
+                        const dayBranchObj = findConfiguredBranch(dayBranch, configuredBranches);
+                        const isSyncedWithBranch =
+                          !entry.isHalfDayOff &&
+                          !entry.isCustom &&
+                          entryMatchesBranchSchedule(entry, dayBranchObj, dayKey);
+                        if (isSyncedWithBranch) {
+                          return (
+                            <span
+                              title="Sincronizado automáticamente con el horario configurado en Sucursales Mendoza"
+                              className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-emerald-50 border border-emerald-200 text-emerald-800"
+                            >
+                              Sucursal
+                            </span>
+                          );
+                        }
+                        if (!entry.isHalfDayOff) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDayChange(dayKey, { resetToBranchHours: true })
+                              }
+                              title={`Restaurar horario vigente de ${formatCompactBranchLabel(dayBranch)} para ${WEEK_DAY_FULL_LABELS[dayKey]}`}
+                              className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <span>Manual</span>
+                              <RotateCcw className="w-2.5 h-2.5" />
+                            </button>
+                          );
+                        }
+                        return null;
+                      })()}
                       <span className="font-mono font-bold text-[11px] tabular-nums px-2 py-0.5 rounded-xs bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C]">
                         {dayStats.hoursLabel}
                       </span>

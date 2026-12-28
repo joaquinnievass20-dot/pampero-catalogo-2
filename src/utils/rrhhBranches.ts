@@ -270,16 +270,19 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
   const norm = stripAccents(rawText);
   const openDays: string[] = [];
 
+  const sabClosed = /s[aá]b(?:ados?|\.)?\s*(?:cerrado|no\s+abre|sin\s+atenci[oó]n)/i.test(rawText);
+  const domClosed = /dom(?:ingos?|\.)?\s*(?:cerrado|no\s+abre|sin\s+atenci[oó]n)/i.test(rawText);
+
   if (norm.includes('lunes a sabado') || norm.includes('lun a sab')) {
     openDays.push('Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb');
   } else if (norm.includes('lunes a domingo') || norm.includes('lun a dom')) {
     openDays.push('Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom');
   } else {
     if (norm.includes('lunes') || norm.includes('lun')) openDays.push('Lun', 'Mar', 'Mié', 'Jue', 'Vie');
-    if (norm.includes('sabado') || norm.includes('sab')) {
+    if ((norm.includes('sabado') || norm.includes('sab')) && !sabClosed) {
       if (!openDays.includes('Sáb')) openDays.push('Sáb');
     }
-    if (norm.includes('domingo') && !norm.includes('cerrado')) {
+    if ((norm.includes('domingo') || norm.includes('dom')) && !domClosed && !norm.includes('cerrado')) {
       if (!openDays.includes('Dom')) openDays.push('Dom');
     }
   }
@@ -290,14 +293,14 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
   // Separar cláusula independiente de Sábados SOLO cuando no forma parte de "Lunes a Sábados ..."
   let weekdayPart = rawText;
   let satPart = '';
-  const separateSatRegex = /(?:[,;|/]\s*|\.\s+|\s+y\s+)(s[aá]b(?:ados?|\.)?\b[\s\S]*)$/i;
+  const separateSatRegex = /(?:[,;|/·—–-]\s*|\.\s+|\s+y\s+)(s[aá]b(?:ados?|\.)?\b[\s\S]*)$/i;
   const separateSatMatch = separateSatRegex.exec(rawText);
   if (separateSatMatch && typeof separateSatMatch.index === 'number') {
     const candidateWeekday = rawText.slice(0, separateSatMatch.index).trim();
     const candidateSat = separateSatMatch[1].trim();
-    if (extractTimeRanges(candidateWeekday).length > 0 && extractTimeRanges(candidateSat).length > 0) {
+    if (extractTimeRanges(candidateWeekday).length > 0 && (extractTimeRanges(candidateSat).length > 0 || sabClosed)) {
       weekdayPart = candidateWeekday;
-      satPart = candidateSat;
+      satPart = sabClosed ? '' : candidateSat;
     }
   } else if (!/lunes?\s+(?:a|al|-|–)\s+s[aá]b/i.test(rawText)) {
     // Fallback para textos sin coma tipo "Lun a Vie 08:30 a 13:00 Sábados 09:00 a 13:00"
@@ -305,9 +308,9 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
     if (fallbackMatch && typeof fallbackMatch.index === 'number' && fallbackMatch.index > 0) {
       const candidateWeekday = rawText.slice(0, fallbackMatch.index).trim();
       const candidateSat = rawText.slice(fallbackMatch.index).trim();
-      if (extractTimeRanges(candidateWeekday).length > 0 && extractTimeRanges(candidateSat).length > 0) {
+      if (extractTimeRanges(candidateWeekday).length > 0 && (extractTimeRanges(candidateSat).length > 0 || sabClosed)) {
         weekdayPart = candidateWeekday;
-        satPart = candidateSat;
+        satPart = sabClosed ? '' : candidateSat;
       }
     }
   }
@@ -349,7 +352,7 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
   let saturdayShift: { start: string; end: string } | undefined;
   let saturdaySecondShift: { start: string; end: string } | undefined;
 
-  if (satRanges.length >= 2) {
+  if (!sabClosed && satRanges.length >= 2) {
     const s1End = parseHHMMToMinutesSafe(satRanges[0].end);
     const s2Start = parseHHMMToMinutesSafe(satRanges[1].start);
     if (s1End !== null && s2Start !== null && s2Start > s1End) {
@@ -358,9 +361,9 @@ export function parseBranchOpeningHours(branch?: BranchLocation): ParsedBranchSc
     } else {
       saturdayShift = { start: satRanges[0].start, end: satRanges[satRanges.length - 1].end };
     }
-  } else if (satRanges.length === 1) {
+  } else if (!sabClosed && satRanges.length === 1) {
     saturdayShift = satRanges[0];
-  } else if (openDays.includes('Sáb')) {
+  } else if (!sabClosed && openDays.includes('Sáb')) {
     if (norm.includes('lunes a sabado') || norm.includes('lun a sab')) {
       // Mismo horario que lunes a viernes (incluyendo horario cortado)
       if (isSplitShift && morningShift && afternoonShift) {
@@ -475,9 +478,62 @@ export function buildWeeklyScheduleFromBranch(
 }
 
 /**
- * Sincroniza un turno con el horario real configurado en Sucursales cuando proviene de un registro
- * legado sin 2do turno que guardaba apertura-a-cierre corrido (ej. 08:30 a 20:30 = 12 hs en un local
- * con horario cortado 08:30–12:30 y 16:30–20:30 = 8 hs).
+ * Devuelve la entrada estándar de horario de una sucursal para un día de semana concreto ('Lun'..'Dom').
+ */
+export function getBranchScheduleEntryForDay(
+  branch: BranchLocation,
+  dayKey: string
+): RRHHScheduleEntry {
+  const built = buildWeeklyScheduleFromBranch(branch, 'full');
+  return (
+    built.weeklySchedule[dayKey] || {
+      branch: branch.name,
+      startTime: built.scheduledStart,
+      endTime: built.scheduledEnd,
+      ...(built.scheduledSecondStart && built.scheduledSecondEnd
+        ? {
+            secondStartTime: built.scheduledSecondStart,
+            secondEndTime: built.scheduledSecondEnd,
+          }
+        : {}),
+      isOffDay: false,
+    }
+  );
+}
+
+/**
+ * Indica si una entrada de horario coincide exactamente con el horario vigente de su sucursal
+ * para ese día de la semana (sin horas personalizadas, medio franco ni override de horas diarias).
+ */
+export function entryMatchesBranchSchedule(
+  entry: RRHHScheduleEntry,
+  branch: BranchLocation | undefined,
+  dayKey: string
+): boolean {
+  if (!branch) return false;
+  if (entry.isHalfDayOff || (typeof entry.dailyHours === 'number' && entry.dailyHours > 0)) {
+    return false;
+  }
+  const branchEntry = getBranchScheduleEntryForDay(branch, dayKey);
+  if (branchEntry.isOffDay) {
+    return Boolean(entry.isOffDay || stripAccents(entry.branch || '') === 'franco');
+  }
+  if (entry.isOffDay || stripAccents(entry.branch || '') === 'franco') {
+    return false;
+  }
+  return (
+    (entry.startTime || '') === (branchEntry.startTime || '') &&
+    (entry.endTime || '') === (branchEntry.endTime || '') &&
+    (entry.secondStartTime || '') === (branchEntry.secondStartTime || '') &&
+    (entry.secondEndTime || '') === (branchEntry.secondEndTime || '')
+  );
+}
+
+/**
+ * Sincroniza un turno en tiempo real con el horario vigente configurado en Sucursales
+ * cuando la entrada NO fue personalizada explícitamente (`!entry.isCustom`).
+ * Así, cualquier cambio en Panel de Control → Sucursales se refleja al instante
+ * en Calendario RRHH, Fichajes, Mi Legajo y Calendario de Gestión.
  */
 export function normalizeScheduleEntryWithBranch(
   entry: RRHHScheduleEntry,
@@ -488,65 +544,33 @@ export function normalizeScheduleEntryWithBranch(
   if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') {
     return entry;
   }
-  // Si el día fue personalizado explícitamente desde el legajo/calendario, respetarlo tal cual
-  if (entry.isCustom) return entry;
+  // Si el día fue personalizado explícitamente o es medio franco, respetar tal cual
+  if (entry.isCustom || entry.isHalfDayOff) return entry;
   if (!branch) return entry;
 
-  const parsed = parseBranchOpeningHours(branch);
-  if (!parsed.isSplitShift || !parsed.morningShift || !parsed.afternoonShift) {
-    return entry;
-  }
+  const effectiveDayKey = dayKey || 'Lun';
+  const branchDay = getBranchScheduleEntryForDay(branch, effectiveDayKey);
 
-  // Si ya tiene 2do turno explícito, respetamos el horario guardado
-  if (entry.secondStartTime && entry.secondEndTime) {
-    return entry;
-  }
-
-  const startMin = parseHHMMToMinutesSafe(entry.startTime);
-  const endMin = parseHHMMToMinutesSafe(entry.endTime);
-  const branchOpenMin = parseHHMMToMinutesSafe(parsed.morningShift.start);
-  const branchMorningEndMin = parseHHMMToMinutesSafe(parsed.morningShift.end);
-  const branchAfternoonStartMin = parseHHMMToMinutesSafe(parsed.afternoonShift.start);
-  const branchCloseMin = parseHHMMToMinutesSafe(parsed.afternoonShift.end);
-
-  if (
-    startMin === null ||
-    endMin === null ||
-    branchOpenMin === null ||
-    branchMorningEndMin === null ||
-    branchAfternoonStartMin === null ||
-    branchCloseMin === null
-  ) {
-    return entry;
-  }
-
-  // Detecta turno legado corrido que cruza el corte de mediodía del local (ej. 08:30–20:30)
-  const spansMiddayClosure =
-    startMin <= branchMorningEndMin &&
-    endMin >= branchAfternoonStartMin &&
-    endMin - startMin >= 570; // >= 9h 30m corrido en un local con horario cortado
-
-  if (!spansMiddayClosure) {
-    return entry;
-  }
-
-  if (dayKey === 'Sáb' && parsed.saturdayShift) {
-    return {
+  // Si la sucursal tiene horario vigente para ese día, usarlo como fuente única de verdad
+  if (!branchDay.isOffDay && branchDay.startTime && branchDay.endTime) {
+    const next: RRHHScheduleEntry = {
       ...entry,
-      startTime: parsed.saturdayShift.start,
-      endTime: parsed.saturdayShift.end,
-      secondStartTime: parsed.saturdaySecondShift?.start,
-      secondEndTime: parsed.saturdaySecondShift?.end,
+      branch: branch.name,
+      startTime: branchDay.startTime,
+      endTime: branchDay.endTime,
+      isOffDay: false,
     };
+    if (branchDay.secondStartTime && branchDay.secondEndTime) {
+      next.secondStartTime = branchDay.secondStartTime;
+      next.secondEndTime = branchDay.secondEndTime;
+    } else {
+      delete next.secondStartTime;
+      delete next.secondEndTime;
+    }
+    return next;
   }
 
-  return {
-    ...entry,
-    startTime: parsed.morningShift.start,
-    endTime: parsed.morningShift.end,
-    secondStartTime: parsed.afternoonShift.start,
-    secondEndTime: parsed.afternoonShift.end,
-  };
+  return entry;
 }
 
 /**

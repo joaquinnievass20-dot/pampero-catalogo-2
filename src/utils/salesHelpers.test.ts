@@ -1,6 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDragonfishReport } from './salesHelpers';
+import { findDuplicateInvoiceBatchIds, parseDragonfishReport } from './salesHelpers';
+import type { SalesBatchRecord, SalesGeneralRow } from '../types';
+
+const makeRow = (overrides: Partial<SalesGeneralRow> & { id: string; factura: string }): SalesGeneralRow => ({
+  id: overrides.id,
+  batchId: overrides.batchId || 'b1',
+  fecha: overrides.fecha ?? '22/12/2026',
+  dateIso: overrides.dateIso ?? '2026-12-22',
+  local: overrides.local ?? 'CIUDAD',
+  vendedor: overrides.vendedor ?? 'Dana Fernandez',
+  factura: overrides.factura,
+  tipoCliente: overrides.tipoCliente ?? 'Salón',
+  cliente: overrides.cliente ?? 'Consumidor Final',
+  codigo: overrides.codigo ?? '824116002',
+  detalle: overrides.detalle ?? 'PANCHA ULTRALIVIANA M.',
+  cantidad: overrides.cantidad ?? 1,
+  precioUnitario: overrides.precioUnitario ?? 38000,
+  efectivo: overrides.efectivo ?? 0,
+  debito: overrides.debito ?? 0,
+  credito: overrides.credito ?? 0,
+  mercadoPago: overrides.mercadoPago ?? 0,
+  modo: overrides.modo ?? 0,
+  cuentaCorriente: overrides.cuentaCorriente ?? 0,
+  cheque: overrides.cheque ?? 0,
+  tipoEmpresa: overrides.tipoEmpresa ?? '',
+  fechaPago: overrides.fechaPago ?? '',
+  mesAnioPago: overrides.mesAnioPago ?? '',
+  total: overrides.total ?? 0,
+  hora: overrides.hora ?? '12:53:41',
+  horaGraf: overrides.horaGraf ?? '12',
+  mesAnio: overrides.mesAnio ?? 'diciembre 2026',
+  dia: overrides.dia ?? '2-Martes',
+});
+
+const makeBatch = (id: string, rows: SalesGeneralRow[], createdAt = '2026-12-22T20:00:00Z'): SalesBatchRecord => ({
+  id,
+  source: id.startsWith('hist-') ? 'historico' : 'publico',
+  branch: 'CIUDAD',
+  dateIso: '2026-12-22',
+  createdAt,
+  updatedAt: createdAt,
+  createdBy: 'test',
+  rows: rows.map((r) => ({ ...r, batchId: id })),
+});
 
 test('parseDragonfishReport: dateless continuation/devolucion rows inherit lastValidDateIso instead of fallbackDateIso (today)', () => {
   const matrix: unknown[][] = [
@@ -85,4 +128,109 @@ test('parseDragonfishReport: SEÑA row inside article block with referenced comp
   assert.equal(result.totals.mp, 79500);
   assert.equal(result.totals.total, 79500);
 });
+
+test('findDuplicateInvoiceBatchIds: NEVER flags a single invoice with 2 identical articles (contiguous, separated, or manual split)', () => {
+  const batch = makeBatch('hist-100-c0', [
+    // Normal invoice 1
+    makeRow({ id: 'r1', factura: 'FCV B 0001-00007251', efectivo: 27800, total: 27800 }),
+    // Invoice 2 with 2 identical articles separated by another invoice (e.g. Excel sorted by article)
+    makeRow({ id: 'r2a', factura: 'FCV B 0001-00007254', codigo: '824116002', efectivo: 38000, total: 38000 }),
+    makeRow({ id: 'r3', factura: 'FCV B 0001-00007255', codigo: '100001', efectivo: 71600, total: 71600 }),
+    makeRow({ id: 'r2b', factura: 'FCV B 0001-00007254', codigo: '824116002', efectivo: 0, total: 0 }),
+    // Invoice 3 with 2 identical articles where BOTH rows had total filled in manually in Excel (other invoices NOT duplicated)
+    makeRow({ id: 'r4a', factura: 'FCV B 0001-00007257', codigo: '999001', efectivo: 39300, total: 39300 }),
+    makeRow({ id: 'r4b', factura: 'FCV B 0001-00007257', codigo: '999001', efectivo: 39300, total: 39300 }),
+    makeRow({ id: 'r5', factura: 'FCV B 0001-00007258', codigo: '555001', efectivo: 35000, total: 35000 }),
+  ]);
+
+  const res = findDuplicateInvoiceBatchIds([batch], true);
+  assert.equal(res.duplicateRowCount, 0);
+  assert.equal(res.duplicateCopyRowCount, 0);
+  assert.equal(res.duplicateDays.length, 0);
+});
+
+test('findDuplicateInvoiceBatchIds: detects an entire day uploaded twice across 2 batches (including multi-item, negative exchange lines, $0 changes, and DD/MM/YYYY vs ISO dates)', () => {
+  const b1 = makeBatch(
+    'hist-200-c0',
+    [
+      makeRow({ id: 'a1', factura: 'FCV B 0001-00007251', dateIso: '', fecha: '22/12/2026', credito: 27800, total: 27800 }),
+      makeRow({ id: 'a1-neg', factura: 'FCV B 0001-00007251', dateIso: '', fecha: '22/12/2026', cantidad: -1, total: 0 }),
+      makeRow({ id: 'a2', factura: 'FCV B 0001-00007252', dateIso: '', fecha: '22/12/2026', mercadoPago: 35000, total: 35000 }),
+      makeRow({ id: 'a3-zero', factura: 'FCV B 0001-00007256', dateIso: '', fecha: '22/12/2026', total: 0 }),
+    ],
+    '2026-12-22T18:00:00Z'
+  );
+  const b2 = makeBatch(
+    'pub-201',
+    [
+      makeRow({ id: 'b1', factura: 'FCV B 0001-00007251', dateIso: '2026-12-22', fecha: '22/12/2026', credito: 27800, total: 27800 }),
+      makeRow({ id: 'b1-neg', factura: 'FCV B 0001-00007251', dateIso: '2026-12-22', fecha: '22/12/2026', cantidad: -1, total: 0 }),
+      makeRow({ id: 'b2', factura: 'FCV B 0001-00007252', dateIso: '2026-12-22', fecha: '22/12/2026', mercadoPago: 35000, total: 35000 }),
+      makeRow({ id: 'b3-zero', factura: 'FCV B 0001-00007256', dateIso: '2026-12-22', fecha: '22/12/2026', total: 0 }),
+    ],
+    '2026-12-22T20:00:00Z'
+  );
+
+  const res = findDuplicateInvoiceBatchIds([b1, b2], true);
+  assert.equal(res.duplicateDays.length, 1);
+  assert.equal(res.duplicateDays[0].dateIso, '2026-12-22');
+  assert.equal(res.duplicateDays[0].duplicateInvoiceCount, 3);
+  assert.equal(res.duplicateDays[0].reason, 'multiple_uploads');
+  assert.deepEqual(
+    Array.from(res.extraCopyRowIds).sort(),
+    ['b1', 'b1-neg', 'b2', 'b3-zero'].sort(),
+    'All rows of the duplicate upload (including negative exchange line and $0 change) must be marked as extra copies'
+  );
+});
+
+test('findDuplicateInvoiceBatchIds: detects a full day pasted twice inside ONE historical Excel upload (two separate closing blocks)', () => {
+  const hist = makeBatch('hist-300-c0', [
+    // Copy 1 of 22/12/2026
+    makeRow({ id: 'c1-1', factura: 'FCV B 0001-00007251', credito: 27800, total: 27800 }),
+    makeRow({ id: 'c1-2', factura: 'FCV B 0001-00007252', mercadoPago: 35000, total: 35000 }),
+    makeRow({ id: 'c1-3', factura: 'FCV B 0001-00007254', efectivo: 38000, total: 38000 }),
+    // Copy 2 of 22/12/2026 pasted again below in the same sheet
+    makeRow({ id: 'c2-1', factura: 'FCV B 0001-00007251', credito: 27800, total: 27800 }),
+    makeRow({ id: 'c2-2', factura: 'FCV B 0001-00007252', mercadoPago: 35000, total: 35000 }),
+    makeRow({ id: 'c2-3', factura: 'FCV B 0001-00007254', efectivo: 38000, total: 38000 }),
+  ]);
+
+  const res = findDuplicateInvoiceBatchIds([hist], true);
+  assert.equal(res.duplicateDays.length, 1);
+  assert.equal(res.duplicateDays[0].reason, 'repeated_closing_in_sheet');
+  assert.equal(res.duplicateDays[0].duplicateInvoiceCount, 3);
+  assert.deepEqual(Array.from(res.extraCopyRowIds).sort(), ['c2-1', 'c2-2', 'c2-3']);
+});
+
+test('findDuplicateInvoiceBatchIds: detects a full duplicated day even when Excel was sorted by Factura (contiguous copies)', () => {
+  const hist = makeBatch('hist-400-c0', [
+    makeRow({ id: 's1a', factura: 'FCV B 0001-00007251', credito: 27800, total: 27800 }),
+    makeRow({ id: 's1b', factura: 'FCV B 0001-00007251', credito: 27800, total: 27800 }),
+    makeRow({ id: 's2a', factura: 'FCV B 0001-00007252', mercadoPago: 35000, total: 35000 }),
+    makeRow({ id: 's2b', factura: 'FCV B 0001-00007252', mercadoPago: 35000, total: 35000 }),
+    makeRow({ id: 's3a', factura: 'FCV B 0001-00007254', efectivo: 38000, total: 38000 }),
+    makeRow({ id: 's3b', factura: 'FCV B 0001-00007254', efectivo: 38000, total: 38000 }),
+  ]);
+
+  const res = findDuplicateInvoiceBatchIds([hist], true);
+  assert.equal(res.duplicateDays.length, 1);
+  assert.equal(res.duplicateDays[0].duplicateInvoiceCount, 3);
+  assert.deepEqual(Array.from(res.extraCopyRowIds).sort(), ['s1b', 's2b', 's3b']);
+});
+
+test('findDuplicateInvoiceBatchIds: two non-overlapping partial uploads on the same day produce 0 duplicates', () => {
+  const morning = makeBatch('pub-501', [
+    makeRow({ id: 'm1', factura: 'FCV B 0001-00007251', efectivo: 27800, total: 27800 }),
+    makeRow({ id: 'm2', factura: 'FCV B 0001-00007252', efectivo: 35000, total: 35000 }),
+  ]);
+  const afternoon = makeBatch('pub-502', [
+    makeRow({ id: 't1', factura: 'FCV B 0001-00007253', efectivo: 79500, total: 79500 }),
+    makeRow({ id: 't2', factura: 'FCV B 0001-00007254', efectivo: 38000, total: 38000 }),
+  ]);
+
+  const res = findDuplicateInvoiceBatchIds([morning, afternoon], true);
+  assert.equal(res.duplicateRowCount, 0);
+  assert.equal(res.duplicateDays.length, 0);
+});
+
 

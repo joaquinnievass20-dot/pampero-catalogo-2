@@ -2,11 +2,14 @@ import { BranchLocation, RRHHEmployeeRecord, RRHHScheduleEntry } from '../types'
 import {
   buildWeeklyScheduleFromBranch,
   calcScheduleEntryMinutes,
+  entryMatchesBranchSchedule,
   findConfiguredBranch,
   formatHoursLabel,
   formatScheduleEntryTimeRange,
+  getBranchScheduleEntryForDay,
   getConfiguredBranchList,
   isRotativeBranch,
+  normalizeScheduleEntryWithBranch,
   parseBranchOpeningHours,
   resolveConfiguredBranchName,
 } from './rrhhBranches';
@@ -101,8 +104,8 @@ function cleanEntry(entry: RRHHScheduleEntry): RRHHScheduleEntry {
 
 /**
  * Construye una grilla editable completa de 7 días (Lun..Dom) para el legajo.
- * Respeta cualquier día ya guardado en `legajo.weeklySchedule` y completa los faltantes
- * desde el horario habitual del legajo (y horario de sábado de su sucursal si aplica).
+ * Respeta días personalizados (`isCustom`) y sincroniza automáticamente los días no personalizados
+ * con el horario vigente de su sucursal en Panel de Control → Sucursales.
  */
 export function buildEditableWeeklySchedule(
   legajo: RRHHEmployeeRecord,
@@ -119,7 +122,7 @@ export function buildEditableWeeklySchedule(
   const activeWorkDays =
     Array.isArray(legajo.workDays) && legajo.workDays.length > 0
       ? legajo.workDays
-      : DEFAULT_ACTIVE_DAYS;
+      : parsedBranch?.openDays || DEFAULT_ACTIVE_DAYS;
 
   const existing = legajo.weeklySchedule || {};
   const result = {} as Record<WeekDayKey, RRHHScheduleEntry>;
@@ -131,19 +134,24 @@ export function buildEditableWeeklySchedule(
         result[dayKey] = cleanEntry({
           branch: 'Franco',
           isOffDay: true,
+          francoHours: saved.francoHours,
+          francoPeriod: saved.francoPeriod,
           isCustom: saved.isCustom,
           note: saved.note,
         });
       } else {
         const resolvedBr =
           resolveConfiguredBranchName(saved.branch, configured, true) || defaultBranchName;
-        result[dayKey] = cleanEntry({
+        const dayBranchObj = findConfiguredBranch(resolvedBr, configured);
+        const rawEntry: RRHHScheduleEntry = {
           ...saved,
           branch: resolvedBr,
           startTime: saved.startTime || legajo.scheduledStart || '08:30',
           endTime: saved.endTime || legajo.scheduledEnd || '17:30',
           isOffDay: false,
-        });
+        };
+        const liveNormalized = normalizeScheduleEntryWithBranch(rawEntry, dayBranchObj, dayKey);
+        result[dayKey] = cleanEntry(liveNormalized);
       }
       return;
     }
@@ -154,23 +162,44 @@ export function buildEditableWeeklySchedule(
       return;
     }
 
-    if (dayKey === 'Sáb' && branchBuilt?.['Sáb'] && !branchBuilt['Sáb'].isOffDay) {
+    const branchDay = branchBuilt?.[dayKey];
+    if (dayKey === 'Sáb' && branchDay && !branchDay.isOffDay) {
       result[dayKey] = cleanEntry({
-        ...branchBuilt['Sáb'],
+        ...branchDay,
         branch: defaultBranchName,
         isOffDay: false,
       });
       return;
     }
 
-    result[dayKey] = cleanEntry({
+    if (branchDay && !branchDay.isOffDay && !legajo.scheduledStart) {
+      result[dayKey] = cleanEntry({
+        ...branchDay,
+        branch: defaultBranchName,
+        isOffDay: false,
+      });
+      return;
+    }
+
+    const fallbackEntry: RRHHScheduleEntry = {
       branch: defaultBranchName,
-      startTime: legajo.scheduledStart || parsedBranch?.morningShift?.start || '08:30',
-      endTime: legajo.scheduledEnd || parsedBranch?.morningShift?.end || '17:30',
-      secondStartTime: legajo.scheduledSecondStart,
-      secondEndTime: legajo.scheduledSecondEnd,
+      startTime: legajo.scheduledStart || branchDay?.startTime || parsedBranch?.morningShift?.start || '08:30',
+      endTime: legajo.scheduledEnd || branchDay?.endTime || parsedBranch?.morningShift?.end || '17:30',
+      secondStartTime:
+        legajo.scheduledSecondStart ??
+        (!legajo.scheduledStart ? branchDay?.secondStartTime : undefined),
+      secondEndTime:
+        legajo.scheduledSecondEnd ??
+        (!legajo.scheduledEnd ? branchDay?.secondEndTime : undefined),
       isOffDay: false,
-    });
+    };
+
+    const matchesBranch = entryMatchesBranchSchedule(fallbackEntry, defaultBranchObj, dayKey);
+    result[dayKey] = cleanEntry(
+      matchesBranch
+        ? { ...fallbackEntry, isCustom: false }
+        : normalizeScheduleEntryWithBranch(fallbackEntry, defaultBranchObj, dayKey)
+    );
   });
 
   return result;
@@ -202,11 +231,14 @@ export interface DaySchedulePatch {
   secondStartTime?: string;
   secondEndTime?: string;
   note?: string;
+  resetToBranchHours?: boolean;
 }
 
 /**
- * Actualiza un día específico (Lun..Dom) dentro del legajo, marcándolo como `isCustom: true`
- * y sincronizando automáticamente `workDays`.
+ * Actualiza un día específico (Lun..Dom) dentro del legajo.
+ * - Si se cambia de sucursal sin especificar horas manuales, adopta automáticamente el horario
+ *   vigente de la nueva sucursal para ese día (cortado/corrido/sábado) y lo mantiene sincronizado (`isCustom: false`).
+ * - Solo marca `isCustom: true` cuando el horario o estado difiere del horario vigente de esa sucursal.
  */
 export function updateLegajoDaySchedule(
   legajo: RRHHEmployeeRecord,
@@ -223,78 +255,134 @@ export function updateLegajoDaySchedule(
 
   let nextEntry: RRHHScheduleEntry;
   if (nextIsOff) {
+    const prevBranchObj = findConfiguredBranch(
+      !isEntryOffDay(prev) ? prev.branch : defaultBranchName,
+      configured
+    );
+    const branchDay = prevBranchObj ? getBranchScheduleEntryForDay(prevBranchObj, dayKey) : null;
+    // Si la sucursal ya está cerrada ese día (ej. Domingo), no hace falta marcar isCustom
+    const offIsCustom = branchDay ? !branchDay.isOffDay : dayKey !== 'Dom';
+
     nextEntry = cleanEntry({
       branch: 'Franco',
       isOffDay: true,
       francoHours: patch.francoHours ?? prev.francoHours ?? legajo.francoHours,
       francoPeriod: patch.francoPeriod ?? 'completo',
-      isCustom: true,
+      isCustom: offIsCustom,
       note: patch.note !== undefined ? patch.note : prev.note,
     });
   } else {
     const prevWasOff = isEntryOffDay(prev);
     const chosenBranch =
       patch.branch && patch.branch !== 'Franco'
-        ? patch.branch
+        ? resolveConfiguredBranchName(patch.branch, configured, true)
         : !prevWasOff && prev.branch && prev.branch !== 'Franco'
-        ? prev.branch
-        : defaultBranchName;
+          ? resolveConfiguredBranchName(prev.branch, configured, true)
+          : defaultBranchName;
 
     const branchObj = findConfiguredBranch(chosenBranch, configured);
     const parsedBranch = branchObj ? parseBranchOpeningHours(branchObj) : null;
+    const branchDayEntry = branchObj ? getBranchScheduleEntryForDay(branchObj, dayKey) : null;
 
-    const baseStart = prevWasOff
-      ? legajo.scheduledStart || parsedBranch?.morningShift?.start || '08:30'
-      : prev.startTime || legajo.scheduledStart || '08:30';
-    const baseEnd = prevWasOff
-      ? legajo.scheduledEnd || parsedBranch?.morningShift?.end || '17:30'
-      : prev.endTime || legajo.scheduledEnd || '17:30';
+    const branchChanged =
+      Boolean(patch.branch) &&
+      !prevWasOff &&
+      resolveConfiguredBranchName(prev.branch, configured, true).toLowerCase() !==
+        chosenBranch.toLowerCase();
 
-    let nextStart = patch.startTime !== undefined ? patch.startTime : baseStart;
-    let nextEnd = patch.endTime !== undefined ? patch.endTime : baseEnd;
+    const explicitTimeEdit =
+      patch.startTime !== undefined ||
+      patch.endTime !== undefined ||
+      patch.isSplitShift !== undefined ||
+      patch.secondStartTime !== undefined ||
+      patch.secondEndTime !== undefined;
 
-    const prevWasSplit = Boolean(!prevWasOff && prev.secondStartTime && prev.secondEndTime);
-    let nextSecondStart = prevWasOff ? legajo.scheduledSecondStart : prev.secondStartTime;
-    let nextSecondEnd = prevWasOff ? legajo.scheduledSecondEnd : prev.secondEndTime;
+    const shouldAdoptBranchHours =
+      Boolean(patch.resetToBranchHours) ||
+      (branchChanged && !explicitTimeEdit && !patch.isHalfDayOff) ||
+      (prevWasOff && !explicitTimeEdit && !patch.isHalfDayOff && Boolean(branchDayEntry && !branchDayEntry.isOffDay));
 
-    if (patch.isSplitShift === true) {
-      nextEnd = patch.endTime ?? (prevWasSplit ? nextEnd : parsedBranch?.morningShift?.end || '12:30');
-      nextSecondStart =
-        patch.secondStartTime ||
-        nextSecondStart ||
-        legajo.scheduledSecondStart ||
-        parsedBranch?.afternoonShift?.start ||
-        '16:30';
-      nextSecondEnd =
-        patch.secondEndTime ||
-        nextSecondEnd ||
-        legajo.scheduledSecondEnd ||
-        parsedBranch?.afternoonShift?.end ||
-        '20:30';
-    } else if (patch.isSplitShift === false) {
-      nextSecondStart = undefined;
-      nextSecondEnd = undefined;
+    let nextStart: string;
+    let nextEnd: string;
+    let nextSecondStart: string | undefined;
+    let nextSecondEnd: string | undefined;
+
+    if (shouldAdoptBranchHours && branchDayEntry && !branchDayEntry.isOffDay) {
+      nextStart = branchDayEntry.startTime || '08:30';
+      nextEnd = branchDayEntry.endTime || '17:30';
+      nextSecondStart = branchDayEntry.secondStartTime;
+      nextSecondEnd = branchDayEntry.secondEndTime;
     } else {
-      if (patch.secondStartTime !== undefined) nextSecondStart = patch.secondStartTime || undefined;
-      if (patch.secondEndTime !== undefined) nextSecondEnd = patch.secondEndTime || undefined;
+      const baseStart = prevWasOff
+        ? branchDayEntry?.startTime || legajo.scheduledStart || parsedBranch?.morningShift?.start || '08:30'
+        : prev.startTime || branchDayEntry?.startTime || legajo.scheduledStart || '08:30';
+      const baseEnd = prevWasOff
+        ? branchDayEntry?.endTime || legajo.scheduledEnd || parsedBranch?.morningShift?.end || '17:30'
+        : prev.endTime || branchDayEntry?.endTime || legajo.scheduledEnd || '17:30';
+
+      nextStart = patch.startTime !== undefined ? patch.startTime : baseStart;
+      nextEnd = patch.endTime !== undefined ? patch.endTime : baseEnd;
+
+      const prevWasSplit = Boolean(!prevWasOff && prev.secondStartTime && prev.secondEndTime);
+      nextSecondStart = prevWasOff
+        ? branchDayEntry?.secondStartTime ?? legajo.scheduledSecondStart
+        : prev.secondStartTime;
+      nextSecondEnd = prevWasOff
+        ? branchDayEntry?.secondEndTime ?? legajo.scheduledSecondEnd
+        : prev.secondEndTime;
+
+      if (patch.isSplitShift === true) {
+        nextEnd = patch.endTime ?? (prevWasSplit ? nextEnd : parsedBranch?.morningShift?.end || '12:30');
+        nextSecondStart =
+          patch.secondStartTime ||
+          nextSecondStart ||
+          legajo.scheduledSecondStart ||
+          parsedBranch?.afternoonShift?.start ||
+          '16:30';
+        nextSecondEnd =
+          patch.secondEndTime ||
+          nextSecondEnd ||
+          legajo.scheduledSecondEnd ||
+          parsedBranch?.afternoonShift?.end ||
+          '20:30';
+      } else if (patch.isSplitShift === false) {
+        nextSecondStart = undefined;
+        nextSecondEnd = undefined;
+      } else {
+        if (patch.secondStartTime !== undefined) nextSecondStart = patch.secondStartTime || undefined;
+        if (patch.secondEndTime !== undefined) nextSecondEnd = patch.secondEndTime || undefined;
+      }
     }
 
     const nextIsHalf =
-      patch.isHalfDayOff !== undefined ? patch.isHalfDayOff : Boolean(prev.isHalfDayOff);
+      patch.resetToBranchHours
+        ? false
+        : patch.isHalfDayOff !== undefined
+          ? patch.isHalfDayOff
+          : Boolean(prev.isHalfDayOff);
 
-    nextEntry = cleanEntry({
+    const candidateEntry: RRHHScheduleEntry = {
       branch: chosenBranch,
       startTime: nextStart,
       endTime: nextEnd,
       secondStartTime: nextSecondStart,
       secondEndTime: nextSecondEnd,
-      dailyHours: patch.dailyHours !== undefined ? patch.dailyHours : prev.dailyHours,
+      dailyHours: patch.resetToBranchHours
+        ? undefined
+        : patch.dailyHours !== undefined
+          ? patch.dailyHours
+          : prev.dailyHours,
       isOffDay: false,
       isHalfDayOff: nextIsHalf,
       francoHours: nextIsHalf ? (patch.francoHours ?? prev.francoHours ?? legajo.francoHours ?? 4) : undefined,
       francoPeriod: nextIsHalf ? (patch.francoPeriod ?? prev.francoPeriod ?? 'tarde') : undefined,
-      isCustom: true,
       note: patch.note !== undefined ? patch.note : prev.note,
+    };
+
+    const matchesBranch = entryMatchesBranchSchedule(candidateEntry, branchObj, dayKey);
+    nextEntry = cleanEntry({
+      ...candidateEntry,
+      isCustom: patch.resetToBranchHours ? false : !matchesBranch,
     });
   }
 
@@ -311,6 +399,152 @@ export function updateLegajoDaySchedule(
 }
 
 /**
+ * Cambia la sucursal base asignada de un legajo y sincroniza automáticamente
+ * los horarios base + los días laborales no personalizados (o que estaban en la sucursal anterior)
+ * dentro de `weeklySchedule`, para que el cambio se refleje de inmediato en el calendario.
+ */
+export function changeLegajoAssignedBranch(
+  legajo: RRHHEmployeeRecord,
+  nextBranchName: string,
+  branches?: BranchLocation[]
+): RRHHEmployeeRecord {
+  const configured = getConfiguredBranchList(branches);
+  const resolvedNext = resolveConfiguredBranchName(nextBranchName, configured, true);
+  const bObj = findConfiguredBranch(resolvedNext, configured);
+
+  if (!bObj) {
+    return {
+      ...legajo,
+      assignedBranch: resolvedNext,
+    };
+  }
+
+  const built = buildWeeklyScheduleFromBranch(bObj, 'full');
+  const prevBaseResolved = resolveConfiguredBranchName(legajo.assignedBranch, configured, true);
+  const currentWeekly = legajo.weeklySchedule || {};
+  const hasExistingWeekly = Object.keys(currentWeekly).length > 0;
+
+  let nextWeekly: Record<string, RRHHScheduleEntry>;
+  if (!hasExistingWeekly) {
+    nextWeekly = { ...built.weeklySchedule };
+  } else {
+    nextWeekly = {};
+    WEEK_DAYS_ORDER.forEach((dayKey) => {
+      const prevEntry = currentWeekly[dayKey];
+      const branchDay = built.weeklySchedule[dayKey] || { branch: 'Franco', isOffDay: true };
+      if (!prevEntry) {
+        nextWeekly[dayKey] = { ...branchDay };
+        return;
+      }
+      // Respetar días francos o medios francos configurados manualmente
+      if (prevEntry.isOffDay || prevEntry.isHalfDayOff) {
+        nextWeekly[dayKey] = cleanEntry(prevEntry);
+        return;
+      }
+      // Respetar días con horario personalizado explícito o asignados a OTRA sucursal fija
+      const prevDayBranch = resolveConfiguredBranchName(prevEntry.branch, configured, true);
+      const belongsToOldBase =
+        !prevDayBranch ||
+        isRotativeBranch(prevDayBranch) ||
+        prevDayBranch.toLowerCase() === prevBaseResolved.toLowerCase();
+
+      if (prevEntry.isCustom && !belongsToOldBase) {
+        nextWeekly[dayKey] = cleanEntry(prevEntry);
+        return;
+      }
+      if (prevEntry.isCustom) {
+        // Si tenía horario personalizado en el local anterior, actualiza el local pero mantiene su horario custom
+        nextWeekly[dayKey] = cleanEntry({
+          ...prevEntry,
+          branch: bObj.name,
+        });
+        return;
+      }
+      // Día sincronizado con sucursal: actualiza a la nueva sucursal y su horario vigente
+      nextWeekly[dayKey] = branchDay.isOffDay
+        ? { branch: 'Franco', isOffDay: true }
+        : cleanEntry({
+            ...branchDay,
+            branch: bObj.name,
+            isCustom: false,
+            note: prevEntry.note,
+          });
+    });
+  }
+
+  return {
+    ...legajo,
+    assignedBranch: bObj.name,
+    scheduledStart: built.scheduledStart,
+    scheduledEnd: built.scheduledEnd,
+    scheduledSecondStart: built.scheduledSecondStart,
+    scheduledSecondEnd: built.scheduledSecondEnd,
+    dailyHours: built.dailyHours,
+    weeklySchedule: nextWeekly,
+    workDays: deriveWorkDaysFromWeeklySchedule(nextWeekly),
+  };
+}
+
+/**
+ * Actualiza el horario habitual del legajo (1er / 2do turno) y propaga el cambio a los días
+ * hábiles (Lun–Vie) no personalizados de `weeklySchedule` para mantener Legajo y Calendario sincronizados.
+ */
+export function updateLegajoHabitualHours(
+  legajo: RRHHEmployeeRecord,
+  patch: {
+    scheduledStart?: string;
+    scheduledEnd?: string;
+    scheduledSecondStart?: string | undefined;
+    scheduledSecondEnd?: string | undefined;
+    isSplitShift?: boolean;
+  },
+  branches?: BranchLocation[]
+): RRHHEmployeeRecord {
+  const configured = getConfiguredBranchList(branches);
+  const { isSplitShift, ...restPatch } = patch;
+  const nextLegajo: RRHHEmployeeRecord = {
+    ...legajo,
+    ...restPatch,
+    ...(isSplitShift === false
+      ? { scheduledSecondStart: undefined, scheduledSecondEnd: undefined }
+      : {}),
+  };
+  const fullWeekly = buildEditableWeeklySchedule(legajo, configured);
+  const nextWeekly: Record<WeekDayKey, RRHHScheduleEntry> = { ...fullWeekly };
+  const baseBranchResolved = resolveConfiguredBranchName(nextLegajo.assignedBranch, configured, true);
+
+  (['Lun', 'Mar', 'Mié', 'Jue', 'Vie'] as const).forEach((dayKey) => {
+    const curr = fullWeekly[dayKey];
+    if (isEntryOffDay(curr) || curr.isHalfDayOff || curr.isCustom) return;
+    const dayBranchName =
+      curr.branch && curr.branch !== 'Franco'
+        ? resolveConfiguredBranchName(curr.branch, configured, true)
+        : baseBranchResolved;
+    const dayBranchObj = findConfiguredBranch(dayBranchName, configured);
+    const candidate: RRHHScheduleEntry = {
+      ...curr,
+      branch: dayBranchName,
+      startTime: nextLegajo.scheduledStart || curr.startTime || '08:30',
+      endTime: nextLegajo.scheduledEnd || curr.endTime || '17:30',
+      secondStartTime: nextLegajo.scheduledSecondStart,
+      secondEndTime: nextLegajo.scheduledSecondEnd,
+      isOffDay: false,
+    };
+    const matchesBranch = entryMatchesBranchSchedule(candidate, dayBranchObj, dayKey);
+    nextWeekly[dayKey] = cleanEntry({
+      ...candidate,
+      isCustom: !matchesBranch,
+    });
+  });
+
+  return {
+    ...nextLegajo,
+    weeklySchedule: nextWeekly,
+    workDays: deriveWorkDaysFromWeeklySchedule(nextWeekly),
+  };
+}
+
+/**
  * Copia la configuración horaria de un día (ej: Lun) hacia varios días destino (ej: Mar..Vie).
  */
 export function copyDayScheduleToDays(
@@ -319,14 +553,19 @@ export function copyDayScheduleToDays(
   targetDays: readonly WeekDayKey[],
   branches?: BranchLocation[]
 ): RRHHEmployeeRecord {
-  const fullWeekly = buildEditableWeeklySchedule(legajo, branches);
+  const configured = getConfiguredBranchList(branches);
+  const fullWeekly = buildEditableWeeklySchedule(legajo, configured);
   const src = fullWeekly[sourceDay];
   const nextWeekly: Record<WeekDayKey, RRHHScheduleEntry> = { ...fullWeekly };
 
   targetDays.forEach((dayKey) => {
+    const dayBranchObj = !isEntryOffDay(src)
+      ? findConfiguredBranch(src.branch, configured)
+      : undefined;
+    const matchesBranch = !isEntryOffDay(src) && entryMatchesBranchSchedule(src, dayBranchObj, dayKey);
     nextWeekly[dayKey] = cleanEntry({
       ...src,
-      isCustom: true,
+      isCustom: matchesBranch ? false : Boolean(src.isCustom ?? true),
     });
   });
 
@@ -353,15 +592,21 @@ export function applyHabitualHoursToActiveDays(
   WEEK_DAYS_ORDER.forEach((dayKey) => {
     const curr = fullWeekly[dayKey];
     if (isEntryOffDay(curr)) return;
-    nextWeekly[dayKey] = cleanEntry({
-      branch: curr.branch && curr.branch !== 'Franco' ? curr.branch : defaultBranchName,
+    const targetBranch = curr.branch && curr.branch !== 'Franco' ? curr.branch : defaultBranchName;
+    const targetBranchObj = findConfiguredBranch(targetBranch, configured);
+    const candidate: RRHHScheduleEntry = {
+      branch: targetBranch,
       startTime: legajo.scheduledStart || '08:30',
       endTime: legajo.scheduledEnd || '17:30',
       secondStartTime: legajo.scheduledSecondStart,
       secondEndTime: legajo.scheduledSecondEnd,
       isOffDay: false,
-      isCustom: true,
       note: curr.note,
+    };
+    const matchesBranch = entryMatchesBranchSchedule(candidate, targetBranchObj, dayKey);
+    nextWeekly[dayKey] = cleanEntry({
+      ...candidate,
+      isCustom: !matchesBranch,
     });
   });
 

@@ -143,4 +143,64 @@ describe('syncLegajoScheduleWithBranchHours', () => {
     assert.equal(updated.weeklySchedule?.Lun?.endTime, '18:00');
     assert.equal(updated.weeklySchedule?.Lun?.secondStartTime, undefined);
   });
+
+  it('handles "Sábados cerrado" and middle-dot separators cleanly', () => {
+    const branchClosedSat: BranchLocation = {
+      id: 'mza-closed-sat',
+      name: 'Pampero Depósito',
+      address: 'Ruta 40',
+      phone: '261 000',
+      openingHours: 'Lun a Vie 08:30 a 17:30 · Sábados cerrado',
+    };
+    const parsed = parseBranchOpeningHours(branchClosedSat);
+    assert.equal(parsed.isSplitShift, false);
+    assert.deepEqual(parsed.fullShift, { start: '08:30', end: '17:30' });
+    assert.equal(parsed.saturdayShift, undefined);
+    assert.deepEqual(parsed.openDays, ['Lun', 'Mar', 'Mié', 'Jue', 'Vie']);
+  });
+
+  it('supports forceOverwriteCustom to reset legacy stuck manual schedules back to branch hours', () => {
+    const legajo: RRHHEmployeeRecord = {
+      id: 'leg-stuck',
+      fullName: 'Carlos Test',
+      email: 'carlos@test.com',
+      assignedBranch: 'Pampero Ciudad de Mendoza',
+      scheduledStart: '08:00',
+      scheduledEnd: '16:00',
+      vacations: [],
+      weeklySchedule: {
+        Lun: {
+          branch: 'Pampero Ciudad de Mendoza',
+          startTime: '08:00',
+          endTime: '16:00',
+          isOffDay: false,
+          isCustom: true,
+        },
+        Mié: { branch: 'Franco', isOffDay: true, isCustom: true },
+      },
+    };
+
+    const { updated: normalUpdated } = syncLegajoScheduleWithBranchHours(
+      legajo,
+      SAMPLE_BRANCHES
+    );
+    // Normal sync respects custom Monday
+    assert.equal(normalUpdated.weeklySchedule?.Lun?.startTime, '08:00');
+
+    const { updated: forcedUpdated, changed } = syncLegajoScheduleWithBranchHours(
+      legajo,
+      SAMPLE_BRANCHES,
+      undefined,
+      { forceOverwriteCustom: true }
+    );
+    assert.equal(changed, true);
+    assert.equal(forcedUpdated.weeklySchedule?.Lun?.startTime, '09:00');
+    assert.equal(forcedUpdated.weeklySchedule?.Lun?.endTime, '13:00');
+    assert.equal(forcedUpdated.weeklySchedule?.Lun?.secondStartTime, '16:30');
+    assert.equal(forcedUpdated.weeklySchedule?.Lun?.secondEndTime, '20:30');
+    assert.equal(Boolean(forcedUpdated.weeklySchedule?.Lun?.isCustom), false);
+    // Still preserves explicit Franco days!
+    assert.equal(forcedUpdated.weeklySchedule?.Mié?.isOffDay, true);
+  });
 });
+

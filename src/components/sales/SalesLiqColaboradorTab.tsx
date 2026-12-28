@@ -24,11 +24,19 @@ import {
 } from '../../utils/salesHelpers';
 import { planSettleCuentaCorrientePayments } from '../../utils/cuentaCorrienteHelpers';
 import {
+  buildLiqColaboradorPaymentRecord,
+  computeMonthlyCarryOverChain,
+  extractPaymentCarryOverAmount,
+  getNextMonthIso,
+} from '../../utils/liqColaboradorCarryOver';
+import {
   ensureBranchOperatorSession,
   resolveActorDisplayName,
   useIndividualCollaborators,
 } from '../../utils/staffHelpers';
 import {
+  AlertTriangle,
+  ArrowRight,
   BadgeDollarSign,
   Building2,
   Calendar,
@@ -265,6 +273,8 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
   const [showNewProfileModal, setShowNewProfileModal] = useState(false);
   const [editingUsdMonth, setEditingUsdMonth] = useState<string | null>(null);
   const [editingUsdDraft, setEditingUsdDraft] = useState<string>('');
+  const [editingPrevBal, setEditingPrevBal] = useState(false);
+  const [prevBalDraft, setPrevBalDraft] = useState<string>('');
   const [confirmDeleteAdvanceId, setConfirmDeleteAdvanceId] = useState<string | null>(null);
   const [confirmDeletePaymentId, setConfirmDeletePaymentId] = useState<string | null>(null);
   const [confirmDeleteProfile, setConfirmDeleteProfile] = useState(false);
@@ -308,6 +318,10 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
     const val = Number(activeProfile.monthlyLaborCosts?.[selectedMonth] || 0);
     setLaborCostDraft(val > 0 ? String(val) : '');
   }, [activeProfile.monthlyLaborCosts, selectedMonth]);
+
+  useEffect(() => {
+    setEditingPrevBal(false);
+  }, [activeProfile.id, selectedMonth]);
 
   const notify = (msg: string) => {
     setToastMsg(msg);
@@ -619,8 +633,96 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
   );
 
   // ========================================================
-  // SECCIÓN 5: RESUMEN MENSUAL A LIQUIDAR (B70:C79)
+  // SECCIÓN 5: RESUMEN MENSUAL A LIQUIDAR (B70:C79) + SALDO MES ANTERIOR
   // ========================================================
+  const paymentsHistory = useMemo(
+    () =>
+      [...(activeProfile.paymentsHistory || [])].sort((a, b) =>
+        (b.paidAtIso || b.registeredAt || '').localeCompare(a.paidAtIso || a.registeredAt || '')
+      ),
+    [activeProfile.paymentsHistory]
+  );
+
+  const existingPaymentForSelectedMonth = useMemo(
+    () => paymentsHistory.find((p) => p.periodIso === selectedMonth),
+    [paymentsHistory, selectedMonth]
+  );
+
+  const scheduleByMonth = useMemo(() => {
+    const map = new Map<string, number>();
+    scheduleRows.forEach((r) => map.set(r.ym, r.liquidacionArs));
+    return map;
+  }, [scheduleRows]);
+
+  const corporateCommissionsByMonth = useMemo(() => {
+    const byMonthClient = new Map<string, Map<string, number>>();
+    allRows.forEach((r) => {
+      if (normalizeSalesLocal(r.local) !== normalizedTargetBranch) return;
+      if (r.tipoCliente !== 'Empresa') return;
+      if (!matchesAnyToken(r.vendedor, activeProfile.sellerMatch)) return;
+
+      const payYm =
+        extractYearMonth(r.mesAnioPago) ||
+        extractYearMonth(r.paymentDateIso) ||
+        extractYearMonth(r.fechaPago);
+      if (!payYm) return;
+
+      const clientKey = normalizeMatchText(String(r.cliente || 'Empresa sin nombre').trim());
+      let monthMap = byMonthClient.get(payYm);
+      if (!monthMap) {
+        monthMap = new Map<string, number>();
+        byMonthClient.set(payYm, monthMap);
+      }
+      monthMap.set(clientKey, (monthMap.get(clientKey) || 0) + (Number(r.total) || 0));
+    });
+
+    const totals = new Map<string, number>();
+    byMonthClient.forEach((clientMap, ym) => {
+      let sum = 0;
+      clientMap.forEach((totalBruto, clientKey) => {
+        const ventaNetaSinIva = totalBruto / ivaDivisor;
+        const override = activeProfile.clientPortfolioOverrides?.[clientKey];
+        const detected = clientPortfolioFromBase.get(clientKey) || 'Vieja';
+        const tipoCartera: 'Nueva' | 'Vieja' = override || detected;
+        const pctComision =
+          tipoCartera === 'Nueva'
+            ? Number(activeProfile.comisionNuevaPct ?? 0.04)
+            : Number(activeProfile.comisionViejaPct ?? 0.01);
+        sum += ventaNetaSinIva * pctComision;
+      });
+      totals.set(ym, sum);
+    });
+    return totals;
+  }, [
+    allRows,
+    normalizedTargetBranch,
+    activeProfile.sellerMatch,
+    activeProfile.clientPortfolioOverrides,
+    activeProfile.comisionNuevaPct,
+    activeProfile.comisionViejaPct,
+    ivaDivisor,
+    clientPortfolioFromBase,
+  ]);
+
+  const ctaCteUnpaidByMonth = useMemo(() => {
+    const map = new Map<string, number>();
+    ctaCteAllUnpaidForCollab.forEach((c) => {
+      const ym = extractYearMonth(c.fechaFacturaIso) || extractYearMonth(c.fechaFactura);
+      if (!ym) return;
+      map.set(ym, (map.get(ym) || 0) + (Number(c.montoDeuda) || 0));
+    });
+    return map;
+  }, [ctaCteAllUnpaidForCollab]);
+
+  const advancesByMonth = useMemo(() => {
+    const map = new Map<string, number>();
+    allAdvances.forEach((a) => {
+      if (!a.monthIso) return;
+      map.set(a.monthIso, (map.get(a.monthIso) || 0) + (Number(a.amount) || 0));
+    });
+    return map;
+  }, [allAdvances]);
+
   const costosLaboralesFromCosts = useMemo(() => {
     const matching = crmExpenses.filter((exp) => {
       if (extractYearMonth(exp.date) !== selectedMonth) return false;
@@ -651,21 +753,54 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
   const comisionesMesArs = corporateCommissions.totalComisiones;
   const subtotalALiquidar = rentabilidadMesArs + comisionesMesArs;
   const costosLaboralesMes = Number(activeProfile.monthlyLaborCosts?.[selectedMonth] || 0);
-  const subtotalADescontar = totalCtaCteDescontar + totalAdelantosMes + costosLaboralesMes;
+
+  const carryOverResolution = useMemo(() => {
+    return computeMonthlyCarryOverChain({
+      monthsList,
+      selectedMonth,
+      paymentsHistory,
+      monthlyPreviousBalanceOverrides: activeProfile.monthlyPreviousBalanceOverrides,
+      excludeUnregisteredCtaCteInLiveChain: includeOtherMonthsCtaCte,
+      getRawFiguresForMonth: (ym) => {
+        const rent = scheduleByMonth.get(ym) || 0;
+        const com =
+          ym === selectedMonth ? comisionesMesArs : (corporateCommissionsByMonth.get(ym) || 0);
+        const ctaCte =
+          ym === selectedMonth ? totalCtaCteDescontar : (ctaCteUnpaidByMonth.get(ym) || 0);
+        const adelantos =
+          ym === selectedMonth ? totalAdelantosMes : (advancesByMonth.get(ym) || 0);
+        const costosLab = Number(activeProfile.monthlyLaborCosts?.[ym] || 0);
+        return {
+          subtotalALiquidar: rent + com,
+          ctaCte,
+          adelantos,
+          costosLaborales: costosLab,
+        };
+      },
+    });
+  }, [
+    monthsList,
+    selectedMonth,
+    paymentsHistory,
+    activeProfile.monthlyPreviousBalanceOverrides,
+    activeProfile.monthlyLaborCosts,
+    includeOtherMonthsCtaCte,
+    scheduleByMonth,
+    comisionesMesArs,
+    corporateCommissionsByMonth,
+    totalCtaCteDescontar,
+    ctaCteUnpaidByMonth,
+    totalAdelantosMes,
+    advancesByMonth,
+  ]);
+
+  const saldoMesAnterior = carryOverResolution.saldoMesAnterior;
+  const subtotalADescontar =
+    totalCtaCteDescontar + totalAdelantosMes + costosLaboralesMes + saldoMesAnterior;
   const totalNetoATransferir = subtotalALiquidar - subtotalADescontar;
-
-  const paymentsHistory = useMemo(
-    () =>
-      [...(activeProfile.paymentsHistory || [])].sort((a, b) =>
-        (b.paidAtIso || b.registeredAt || '').localeCompare(a.paidAtIso || a.registeredAt || '')
-      ),
-    [activeProfile.paymentsHistory]
-  );
-
-  const existingPaymentForSelectedMonth = useMemo(
-    () => paymentsHistory.find((p) => p.periodIso === selectedMonth),
-    [paymentsHistory, selectedMonth]
-  );
+  const carryOverToNextMonth =
+    totalNetoATransferir < 0 ? Math.round(Math.abs(totalNetoATransferir)) : 0;
+  const nextMonthIso = carryOverResolution.nextPeriodIso || getNextMonthIso(selectedMonth);
 
   // ========================================================
   // HANDLERS
@@ -775,35 +910,50 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
     );
   };
 
+  const handleSavePrevBalanceOverride = async (overrideValue: number | null) => {
+    const nextOverrides = { ...(activeProfile.monthlyPreviousBalanceOverrides || {}) };
+    if (overrideValue === null) {
+      delete nextOverrides[selectedMonth];
+    } else {
+      nextOverrides[selectedMonth] = Math.max(0, Math.round(overrideValue));
+    }
+    setEditingPrevBal(false);
+    await persistProfile(
+      { ...activeProfile, monthlyPreviousBalanceOverrides: nextOverrides },
+      overrideValue === null
+        ? `Saldo mes anterior de ${formatMonthLabel(selectedMonth)} restaurado a cálculo automático.`
+        : `Saldo mes anterior de ${formatMonthLabel(selectedMonth)} ajustado a ${fmtArs(Math.max(0, Math.round(overrideValue)))}.`
+    );
+  };
+
   const handleConfirmRegisterPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!payMedio.trim()) {
-      notify('Ingresá el medio de pago o N° de comprobante / transferencia.');
+      notify('Ingresá el medio de pago o N° de comprobante / referencia de cierre.');
       return;
     }
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
-      'Validá tu usuario para registrar este pago en el Historial.'
+      'Validá tu usuario para registrar esta liquidación en el Historial.'
     );
     if (!auth.ok) return;
     const actorName = auth.operatorName || resolveActorDisplayName(userSession, activeOperator, employees);
 
-    const newPayment: SalesLiqColaboradorPayment = {
+    const newPayment: SalesLiqColaboradorPayment = buildLiqColaboradorPaymentRecord({
       id: `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       paidAtIso: payDateIso || new Date().toISOString().slice(0, 10),
       periodIso: selectedMonth,
       periodLabel: formatMonthLabel(selectedMonth),
-      bruto: Math.round(subtotalALiquidar),
-      descCtaCte: Math.round(totalCtaCteDescontar),
-      descAdelantos: Math.round(totalAdelantosMes),
-      descCostosLaborales: Math.round(costosLaboralesMes),
-      totalDescuentos: Math.round(subtotalADescontar),
-      netoPagado: Math.round(totalNetoATransferir),
+      subtotalALiquidar,
+      descCtaCte: totalCtaCteDescontar,
+      descAdelantos: totalAdelantosMes,
+      descCostosLaborales: costosLaboralesMes,
+      descSaldoAnterior: saldoMesAnterior,
       medioComprobante: payMedio.trim(),
       registeredBy: actorName,
       registeredAt: new Date().toISOString(),
-    };
+    });
 
     const nextProfile: SalesLiqColaboradorProfile = {
       ...activeProfile,
@@ -846,7 +996,7 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
       );
     }
 
-    // 2. Sincronización automática con Costos y Finanzas (egreso de comisiones/rentabilidad)
+    // 2. Sincronización automática con Costos y Finanzas (solo si hubo transferencia positiva)
     if (syncPayToCosts && newPayment.netoPagado > 0) {
       await saveCRMExpense({
         id: `exp-liq-${newPayment.id}`,
@@ -863,10 +1013,11 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
 
     setShowPaymentModal(false);
     setPayMedio('');
-    await persistProfile(
-      nextProfile,
-      `Pago de ${newPayment.periodLabel} por ${fmtArs(newPayment.netoPagado)} registrado${syncNotes.length > 0 ? ` (${syncNotes.join(' + ')})` : ''}.`
-    );
+    const successMsg =
+      newPayment.carryOverNextMonth && newPayment.carryOverNextMonth > 0
+        ? `Cierre de ${newPayment.periodLabel} registrado: saldo negativo de ${fmtArs(newPayment.carryOverNextMonth)} trasladado a ${formatMonthLabel(newPayment.carryOverTargetPeriodIso || nextMonthIso)} como "Saldo mes anterior"${syncNotes.length > 0 ? ` (${syncNotes.join(' + ')})` : ''}.`
+        : `Pago de ${newPayment.periodLabel} por ${fmtArs(newPayment.netoPagado)} registrado${syncNotes.length > 0 ? ` (${syncNotes.join(' + ')})` : ''}.`;
+    await persistProfile(nextProfile, successMsg);
   };
 
   const handleDeletePayment = async (payId: string) => {
@@ -986,8 +1137,12 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
       `Facturas Cuenta Corriente;${Math.round(totalCtaCteDescontar)}`,
       `Adelantos del Mes;${Math.round(totalAdelantosMes)}`,
       `Costos Laborales;${Math.round(costosLaboralesMes)}`,
+      `Saldo Mes Anterior (${formatMonthLabel(carryOverResolution.fromPeriodIso)});${Math.round(saldoMesAnterior)}`,
       `Subtotal a Descontar;${Math.round(subtotalADescontar)}`,
       `TOTAL NETO A TRANSFERIR;${Math.round(totalNetoATransferir)}`,
+      ...(carryOverToNextMonth > 0
+        ? [`Saldo Negativo a Mes Siguiente (${formatMonthLabel(nextMonthIso)});${carryOverToNextMonth}`]
+        : []),
     ];
 
     const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -1002,7 +1157,7 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
   };
 
   const totalPaymentsHistoryNeto = useMemo(
-    () => paymentsHistory.reduce((s, p) => s + (Number(p.netoPagado) || 0), 0),
+    () => paymentsHistory.reduce((s, p) => s + Math.max(0, Number(p.netoPagado) || 0), 0),
     [paymentsHistory]
   );
 
@@ -1493,11 +1648,25 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
           >
             {fmtArs(totalNetoATransferir)}
           </div>
-          <div className="text-[11px] text-[#DCD4C9] flex items-center justify-between">
-            <span>Descuentos: -{fmtArs(subtotalADescontar)}</span>
+          <div className="text-[11px] text-[#DCD4C9] flex flex-wrap items-center justify-between gap-1">
+            <span>
+              {totalNetoATransferir < 0
+                ? `Pasa a ${formatMonthLabel(nextMonthIso)}: -${fmtArs(carryOverToNextMonth)}`
+                : `Descuentos: -${fmtArs(subtotalADescontar)}`}
+            </span>
             {existingPaymentForSelectedMonth && (
-              <span className="px-1.5 py-0.5 bg-emerald-600 text-white rounded-xs text-[9px] font-black uppercase">
-                Pagado
+              <span
+                className={`px-1.5 py-0.5 rounded-xs text-[9px] font-black uppercase ${
+                  extractPaymentCarryOverAmount(existingPaymentForSelectedMonth) > 0
+                    ? 'bg-amber-500 text-[#18231C]'
+                    : 'bg-emerald-600 text-white'
+                }`}
+              >
+                {extractPaymentCarryOverAmount(existingPaymentForSelectedMonth) > 0
+                  ? `Saldo → ${formatMonthLabel(
+                      existingPaymentForSelectedMonth.carryOverTargetPeriodIso || nextMonthIso
+                    )}`
+                  : 'Pagado'}
               </span>
             )}
           </div>
@@ -2123,6 +2292,112 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
               </span>
             </div>
 
+            {/* SALDO MES ANTERIOR (arrastre automático de meses negativos) */}
+            <div
+              data-testid="liq-saldo-mes-anterior-row"
+              className={`flex items-center justify-between gap-2 py-1.5 rounded-xs border ${
+                saldoMesAnterior > 0
+                  ? 'px-2 bg-amber-50/80 border-amber-300'
+                  : 'px-0 bg-transparent border-transparent'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[#4A453F] font-semibold">(-) Saldo mes anterior</span>
+                  {carryOverResolution.source === 'registered' && (
+                    <span className="px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[9px] font-black uppercase">
+                      de {formatMonthLabel(carryOverResolution.fromPeriodIso)}
+                    </span>
+                  )}
+                  {carryOverResolution.source === 'live_unregistered' && (
+                    <span className="px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[9px] font-black uppercase">
+                      en vivo {formatMonthLabel(carryOverResolution.fromPeriodIso)}
+                    </span>
+                  )}
+                  {carryOverResolution.source === 'manual' && (
+                    <span className="px-1.5 py-0.5 bg-neutral-200 border border-neutral-300 text-[#18231C] rounded-xs text-[9px] font-black uppercase">
+                      manual
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 mt-0.5 print:hidden">
+                  <span className="text-[10px] text-[#6F6860]">
+                    {carryOverResolution.source === 'registered'
+                      ? `Saldo negativo cerrado en ${formatMonthLabel(carryOverResolution.fromPeriodIso)}`
+                      : carryOverResolution.source === 'live_unregistered'
+                      ? `Arrastre automático desde ${formatMonthLabel(carryOverResolution.fromPeriodIso)} (aún sin cerrar)`
+                      : carryOverResolution.source === 'manual'
+                      ? 'Monto editado manualmente'
+                      : `Sin saldo negativo pendiente de ${formatMonthLabel(carryOverResolution.fromPeriodIso)}`}
+                  </span>
+                  {!editingPrevBal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrevBalDraft(saldoMesAnterior > 0 ? String(Math.round(saldoMesAnterior)) : '');
+                        setEditingPrevBal(true);
+                      }}
+                      className="text-[10px] font-bold text-[#B9522F] hover:underline cursor-pointer shrink-0"
+                    >
+                      Ajustar
+                    </button>
+                  )}
+                  {carryOverResolution.source === 'manual' && !editingPrevBal && (
+                    <button
+                      type="button"
+                      onClick={() => handleSavePrevBalanceOverride(null)}
+                      disabled={saving}
+                      className="text-[10px] font-bold text-[#6F6860] hover:text-[#18231C] underline cursor-pointer shrink-0"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {editingPrevBal ? (
+                <div className="flex items-center gap-1 print:hidden shrink-0">
+                  <input
+                    type="number"
+                    min={0}
+                    value={prevBalDraft}
+                    onChange={(e) => setPrevBalDraft(e.target.value)}
+                    placeholder="0"
+                    autoFocus
+                    className="w-24 px-2 py-1 bg-white border border-[#18231C] rounded-xs text-right font-mono font-bold text-red-700"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = Number(String(prevBalDraft).replace(',', '.'));
+                      handleSavePrevBalanceOverride(Number.isFinite(val) ? val : 0);
+                    }}
+                    disabled={saving}
+                    className="px-2 py-1 bg-[#18231C] text-[#FDB813] rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                    title="Guardar ajuste manual de saldo mes anterior"
+                  >
+                    OK
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingPrevBal(false)}
+                    className="p-1 bg-neutral-200 text-[#18231C] rounded-xs cursor-pointer"
+                    title="Cancelar"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <span
+                  className={`font-mono font-bold tabular-nums shrink-0 ${
+                    saldoMesAnterior > 0 ? 'text-red-700' : 'text-[#6F6860]'
+                  }`}
+                >
+                  {fmtArs(saldoMesAnterior)}
+                </span>
+              )}
+            </div>
+
             <div className="flex items-center justify-between py-2 border-y border-[#DCD4C9] bg-red-50/60 px-2.5 rounded-xs">
               <span className="font-black uppercase text-red-900">Subtotal a Descontar</span>
               <span className="font-mono font-black text-sm text-red-700 tabular-nums">
@@ -2134,19 +2409,61 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
               <span className="font-black uppercase tracking-wider text-[#FDB813]">
                 TOTAL A TRANSFERIR
               </span>
-              <span className="font-mono font-black text-xl tabular-nums">
+              <span
+                className={`font-mono font-black text-xl tabular-nums ${
+                  totalNetoATransferir < 0 ? 'text-red-400' : 'text-white'
+                }`}
+              >
                 {fmtArs(totalNetoATransferir)}
               </span>
             </div>
+
+            {totalNetoATransferir < 0 && (
+              <div
+                data-testid="liq-negative-carryover-banner"
+                className="p-2.5 bg-amber-50 border border-amber-400 rounded-xs text-[11px] text-amber-950 space-y-1"
+              >
+                <div className="flex items-center gap-1.5 font-black uppercase text-amber-900">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  <span>Saldo negativo — se descuenta el mes siguiente</span>
+                </div>
+                <p className="leading-snug">
+                  Este mes corresponde transferir <strong>{fmtArs(0)}</strong>. Al cerrar el período,
+                  el saldo negativo de <strong className="font-mono text-red-700">-{fmtArs(carryOverToNextMonth)}</strong>{' '}
+                  se restará automáticamente en <strong>{formatMonthLabel(nextMonthIso)}</strong> como{' '}
+                  <strong>"Saldo mes anterior"</strong>.
+                </p>
+              </div>
+            )}
 
             <div className="pt-2 print:hidden space-y-2">
               {existingPaymentForSelectedMonth && (
                 <div className="p-2 bg-emerald-50 border border-emerald-300 rounded-xs text-[11px] text-emerald-900 flex items-center gap-1.5 font-semibold">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                   <span>
-                    Ya registraste un pago para {formatMonthLabel(selectedMonth)} el{' '}
-                    {existingPaymentForSelectedMonth.paidAtIso} por{' '}
-                    {fmtArs(existingPaymentForSelectedMonth.netoPagado)}.
+                    {extractPaymentCarryOverAmount(existingPaymentForSelectedMonth) > 0 ? (
+                      <>
+                        Ya cerraste {formatMonthLabel(selectedMonth)} el{' '}
+                        {existingPaymentForSelectedMonth.paidAtIso}: {fmtArs(0)} transferido · saldo
+                        negativo de{' '}
+                        <strong>
+                          {fmtArs(extractPaymentCarryOverAmount(existingPaymentForSelectedMonth))}
+                        </strong>{' '}
+                        trasladado a{' '}
+                        <strong>
+                          {formatMonthLabel(
+                            existingPaymentForSelectedMonth.carryOverTargetPeriodIso || nextMonthIso
+                          )}
+                        </strong>
+                        .
+                      </>
+                    ) : (
+                      <>
+                        Ya registraste un pago para {formatMonthLabel(selectedMonth)} el{' '}
+                        {existingPaymentForSelectedMonth.paidAtIso} por{' '}
+                        {fmtArs(existingPaymentForSelectedMonth.netoPagado)}.
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -2155,13 +2472,30 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
                 type="button"
                 onClick={() => {
                   setPayDateIso(new Date().toISOString().slice(0, 10));
-                  setPayMedio('');
+                  setPayMedio(
+                    totalNetoATransferir < 0
+                      ? `Saldo negativo trasladado a ${formatMonthLabel(nextMonthIso)}`
+                      : ''
+                  );
                   setShowPaymentModal(true);
                 }}
-                className="w-full py-2.5 px-4 bg-[#FDB813] hover:brightness-105 text-[#18231C] rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-2xs"
+                className={`w-full py-2.5 px-4 rounded-xs text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-2xs ${
+                  totalNetoATransferir < 0
+                    ? 'bg-amber-500 hover:bg-amber-600 text-[#18231C]'
+                    : 'bg-[#FDB813] hover:brightness-105 text-[#18231C]'
+                }`}
               >
-                <Wallet className="w-4 h-4" />
-                Registrar Pago en Historial ({formatMonthLabel(selectedMonth)})
+                {totalNetoATransferir < 0 ? (
+                  <>
+                    <ArrowRight className="w-4 h-4" />
+                    Cerrar Mes y Pasar Saldo a {formatMonthLabel(nextMonthIso)}
+                  </>
+                ) : (
+                  <>
+                    <Wallet className="w-4 h-4" />
+                    Registrar Pago en Historial ({formatMonthLabel(selectedMonth)})
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -2203,29 +2537,46 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECE5DC]">
-                  {paymentsHistory.map((p) => (
-                    <tr key={p.id} className="hover:bg-[#FAF8F5]">
-                      <td className="py-2 px-2.5 font-mono text-[#6F6860] tabular-nums whitespace-nowrap">
-                        {p.paidAtIso}
-                      </td>
-                      <td className="py-2 px-2.5 font-mono font-black uppercase text-[#18231C] whitespace-nowrap">
-                        {p.periodLabel}
-                      </td>
-                      <td className="py-2 px-2.5 text-right font-mono tabular-nums">
-                        {fmtArs(p.bruto)}
-                      </td>
-                      <td className="py-2 px-2.5 text-right font-mono text-red-700 tabular-nums">
-                        -{fmtArs(p.totalDescuentos)}
-                      </td>
-                      <td className="py-2 px-2.5 text-right font-mono font-black text-emerald-800 tabular-nums">
-                        {fmtArs(p.netoPagado)}
-                      </td>
-                      <td className="py-2 px-2.5 text-[#18231C]">
-                        <div className="font-semibold">{p.medioComprobante}</div>
-                        {p.registeredBy && (
-                          <div className="text-[10px] text-[#6F6860]">Por: {p.registeredBy}</div>
-                        )}
-                      </td>
+                  {paymentsHistory.map((p) => {
+                    const carryAmt = extractPaymentCarryOverAmount(p);
+                    const carryTarget = p.carryOverTargetPeriodIso || getNextMonthIso(p.periodIso);
+                    return (
+                      <tr key={p.id} className="hover:bg-[#FAF8F5]">
+                        <td className="py-2 px-2.5 font-mono text-[#6F6860] tabular-nums whitespace-nowrap">
+                          {p.paidAtIso}
+                        </td>
+                        <td className="py-2 px-2.5 font-mono font-black uppercase text-[#18231C] whitespace-nowrap">
+                          {p.periodLabel}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono tabular-nums">
+                          {fmtArs(p.bruto)}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono text-red-700 tabular-nums">
+                          <div>-{fmtArs(p.totalDescuentos)}</div>
+                          {p.descSaldoAnterior && p.descSaldoAnterior > 0 && (
+                            <div className="text-[9px] font-semibold text-amber-800 whitespace-nowrap">
+                              Incl. saldo ant. {fmtArs(p.descSaldoAnterior)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono font-black tabular-nums">
+                          {carryAmt > 0 ? (
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span className="text-[#6F6860]">{fmtArs(0)}</span>
+                              <span className="inline-block px-1.5 py-0.5 bg-amber-100 border border-amber-300 text-amber-900 rounded-xs text-[9px] font-black whitespace-nowrap">
+                                → Saldo {formatMonthLabel(carryTarget)}: -{fmtArs(carryAmt)}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-emerald-800">{fmtArs(p.netoPagado)}</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-2.5 text-[#18231C]">
+                          <div className="font-semibold">{p.medioComprobante}</div>
+                          {p.registeredBy && (
+                            <div className="text-[10px] text-[#6F6860]">Por: {p.registeredBy}</div>
+                          )}
+                        </td>
                       <td className="py-2 px-2 text-center">
                         {confirmDeletePaymentId === p.id ? (
                           <span className="inline-flex items-center gap-1">
@@ -2256,7 +2607,8 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2273,7 +2625,9 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
           >
             <div className="px-4 py-3 bg-[#18231C] text-white flex items-center justify-between">
               <span className="text-xs font-black uppercase tracking-wider text-[#FDB813]">
-                Confirmar Registro de Pago — {activeProfile.collaboratorName}
+                {totalNetoATransferir < 0
+                  ? `Confirmar Cierre con Saldo Negativo — ${activeProfile.collaboratorName}`
+                  : `Confirmar Registro de Pago — ${activeProfile.collaboratorName}`}
               </span>
               <button
                 type="button"
@@ -2298,21 +2652,48 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
                     {fmtArs(subtotalALiquidar)}
                   </span>
                 </div>
+                {saldoMesAnterior > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-amber-900 font-semibold">
+                      (-) Saldo mes anterior ({formatMonthLabel(carryOverResolution.fromPeriodIso)}):
+                    </span>
+                    <span className="font-mono font-bold text-red-700">
+                      -{fmtArs(saldoMesAnterior)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
-                  <span className="text-[#6F6860] font-semibold">Total Descuentos (Cta. Cte. + Adel. + Lab.):</span>
+                  <span className="text-[#6F6860] font-semibold">
+                    Total Descuentos {saldoMesAnterior > 0 ? '(incl. saldo ant.)' : '(Cta. Cte. + Adel. + Lab.)'}:
+                  </span>
                   <span className="font-mono font-bold text-red-700">
                     -{fmtArs(subtotalADescontar)}
                   </span>
                 </div>
-                <div className="pt-1.5 mt-1 border-t border-[#DCD4C9] flex justify-between text-sm font-black">
-                  <span className="text-[#18231C] uppercase">Neto a Transferir:</span>
-                  <span className="font-mono text-emerald-800">{fmtArs(totalNetoATransferir)}</span>
-                </div>
+                {totalNetoATransferir < 0 ? (
+                  <>
+                    <div className="pt-1.5 mt-1 border-t border-[#DCD4C9] flex justify-between text-sm font-black">
+                      <span className="text-[#18231C] uppercase">Neto a Transferir ahora:</span>
+                      <span className="font-mono text-[#18231C]">{fmtArs(0)}</span>
+                    </div>
+                    <div className="flex justify-between text-xs font-black text-red-700">
+                      <span className="uppercase">
+                        Saldo a {formatMonthLabel(nextMonthIso)} (Saldo mes anterior):
+                      </span>
+                      <span className="font-mono">-{fmtArs(carryOverToNextMonth)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="pt-1.5 mt-1 border-t border-[#DCD4C9] flex justify-between text-sm font-black">
+                    <span className="text-[#18231C] uppercase">Neto a Transferir:</span>
+                    <span className="font-mono text-emerald-800">{fmtArs(totalNetoATransferir)}</span>
+                  </div>
+                )}
               </div>
 
               <div>
                 <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Fecha de Pago
+                  {totalNetoATransferir < 0 ? 'Fecha de Cierre' : 'Fecha de Pago'}
                 </label>
                 <input
                   type="date"
@@ -2325,13 +2706,19 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
 
               <div>
                 <label className="block text-[10px] font-black uppercase text-[#6F6860] mb-1">
-                  Medio de Pago / N° de Transferencia o Comprobante *
+                  {totalNetoATransferir < 0
+                    ? 'Referencia / Motivo del Cierre *'
+                    : 'Medio de Pago / N° de Transferencia o Comprobante *'}
                 </label>
                 <input
                   type="text"
                   value={payMedio}
                   onChange={(e) => setPayMedio(e.target.value)}
-                  placeholder="Ej: Transferencia Banco Galicia #94821 / Efectivo"
+                  placeholder={
+                    totalNetoATransferir < 0
+                      ? `Ej: Saldo negativo trasladado a ${formatMonthLabel(nextMonthIso)}`
+                      : 'Ej: Transferencia Banco Galicia #94821 / Efectivo'
+                  }
                   required
                   autoFocus
                   className="w-full px-3 py-2 bg-white border border-[#18231C] rounded-xs font-semibold"
@@ -2342,6 +2729,15 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
                 <span className="block text-[10px] font-black uppercase tracking-wider text-[#6F6860]">
                   Sincronización Automática al Confirmar
                 </span>
+                {totalNetoATransferir < 0 && (
+                  <div className="p-2 bg-amber-50 border border-amber-300 rounded-xs text-[11px] text-amber-950 leading-snug">
+                    Se cerrará <strong>{formatMonthLabel(selectedMonth)}</strong> con{' '}
+                    <strong>{fmtArs(0)}</strong> transferido y el saldo de{' '}
+                    <strong className="font-mono text-red-700">-{fmtArs(carryOverToNextMonth)}</strong>{' '}
+                    aparecerá automáticamente en <strong>{formatMonthLabel(nextMonthIso)}</strong> bajo{' '}
+                    <strong>"(-) Saldo mes anterior"</strong> (no genera egreso negativo en Costos).
+                  </div>
+                )}
                 {ctaCteRows.length > 0 && (
                   <label className="flex items-start gap-2 text-[11px] text-[#18231C] cursor-pointer">
                     <input

@@ -8,9 +8,11 @@ import {
 import {
   buildWeeklyScheduleFromBranch,
   calcScheduleEntryMinutes,
+  entryMatchesBranchSchedule,
   findConfiguredBranch,
   formatHoursLabel,
   formatScheduleEntryTimeRange,
+  getBranchScheduleEntryForDay,
   getConfiguredBranchList,
   normalizeScheduleEntryWithBranch,
   parseBranchOpeningHours,
@@ -713,17 +715,34 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   ) => {
     if (!editable || !onUpdateLegajo) return;
     const currentWeekly = { ...(legajo.weeklySchedule || {}) };
+    const builtEntry = buildEditedEntry(
+      branchVal,
+      startVal,
+      endVal,
+      isSplitVal,
+      secondStartVal,
+      secondEndVal,
+      dailyHoursVal
+    );
+    let computedIsCustom = true;
+    if (builtEntry.isOffDay || builtEntry.branch === 'Franco') {
+      const assignedBranchObj = findConfiguredBranch(legajo.assignedBranch, configuredBranches);
+      const branchDay = assignedBranchObj
+        ? getBranchScheduleEntryForDay(assignedBranchObj, dayKey)
+        : null;
+      computedIsCustom = branchDay ? !branchDay.isOffDay : dayKey !== 'Dom';
+    } else if (builtEntry.isHalfDayOff) {
+      computedIsCustom = true;
+    } else {
+      const entryBranchObj = findConfiguredBranch(builtEntry.branch, configuredBranches);
+      computedIsCustom = entryBranchObj
+        ? !entryMatchesBranchSchedule(builtEntry, entryBranchObj, dayKey)
+        : true;
+    }
+
     currentWeekly[dayKey] = {
-      ...buildEditedEntry(
-        branchVal,
-        startVal,
-        endVal,
-        isSplitVal,
-        secondStartVal,
-        secondEndVal,
-        dailyHoursVal
-      ),
-      isCustom: true,
+      ...builtEntry,
+      isCustom: computedIsCustom,
     };
 
     const nextWorkDays = WEEKDAY_MON_FIRST.filter((d) => {
@@ -751,7 +770,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
       scheduledEnd: built.scheduledEnd,
       scheduledSecondStart: built.scheduledSecondStart,
       scheduledSecondEnd: built.scheduledSecondEnd,
-      dailyHours: legajo.dailyHours && legajo.dailyHours > 0 ? legajo.dailyHours : built.dailyHours,
+      dailyHours: built.dailyHours,
       workDays: built.workDays,
       weeklySchedule: built.weeklySchedule,
     });
@@ -1904,9 +1923,9 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                 nextB,
                                 parsed.saturdayShift.start,
                                 parsed.saturdayShift.end,
-                                false,
-                                '',
-                                '',
+                                Boolean(parsed.isSaturdaySplitShift && parsed.saturdaySecondShift),
+                                parsed.saturdaySecondShift?.start || '',
+                                parsed.saturdaySecondShift?.end || '',
                                 undefined
                               );
                             } else if (parsed?.isSplitShift && parsed.morningShift && parsed.afternoonShift) {

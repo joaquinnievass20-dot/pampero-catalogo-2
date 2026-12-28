@@ -6291,14 +6291,32 @@ export function subscribeToRRHHLegajos(onUpdate: (records: RRHHEmployeeRecord[])
   );
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    });
+    return out as T;
+  }
+  return value;
+}
+
 export async function saveRRHHLegajo(record: RRHHEmployeeRecord): Promise<{ success: boolean; error?: string }> {
   const docId = record.id || `legajo-${Date.now()}`;
-  const payload: RRHHEmployeeRecord = {
+  const payload: RRHHEmployeeRecord = stripUndefinedDeep({
     ...record,
     id: docId,
     vacations: Array.isArray(record.vacations) ? record.vacations : [],
+    weeklySchedule: record.weeklySchedule || {},
+    dateSchedules: record.dateSchedules || {},
     updatedAt: new Date().toISOString(),
-  };
+  });
 
   try {
     const local: RRHHEmployeeRecord[] = JSON.parse(localStorage.getItem(RRHH_LEGAJOS_LS_KEY) || '[]');
@@ -6310,8 +6328,10 @@ export async function saveRRHHLegajo(record: RRHHEmployeeRecord): Promise<{ succ
   if (!firestoreDb) return { success: true };
 
   try {
-    const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
-    await setDoc(doc(firestoreDb, 'rrhh_legajos', docId), cleaned, { merge: true });
+    // Reemplazo completo del documento (sin merge:true) para que al limpiar excepciones de `dateSchedules`
+    // o quitar un 2do turno (`secondStartTime`/`secondEndTime`), Firestore elimine efectivamente las claves borradas.
+    const cleaned = JSON.parse(JSON.stringify(payload));
+    await setDoc(doc(firestoreDb, 'rrhh_legajos', docId), cleaned);
     recordAuditLog({
       module: 'RRHH',
       action: record.id ? 'Actualizar Legajo' : 'Crear Legajo',
@@ -6345,7 +6365,8 @@ export async function deleteRRHHLegajo(id: string): Promise<void> {
 
 export async function syncRRHHLegajosWithBranches(
   branches: BranchLocation[],
-  targetBranchName?: string
+  targetBranchName?: string,
+  options?: { forceOverwriteCustom?: boolean }
 ): Promise<number> {
   if (!Array.isArray(branches) || branches.length === 0) return 0;
   const { syncLegajoScheduleWithBranchHours } = await import('../utils/rrhhBranches');
@@ -6377,7 +6398,12 @@ export async function syncRRHHLegajosWithBranches(
 
   let updatedCount = 0;
   for (const rec of records) {
-    const { updated, changed } = syncLegajoScheduleWithBranchHours(rec, branches, targetBranchName);
+    const { updated, changed } = syncLegajoScheduleWithBranchHours(
+      rec,
+      branches,
+      targetBranchName,
+      options
+    );
     if (changed) {
       await saveRRHHLegajo(updated);
       updatedCount += 1;
@@ -9326,7 +9352,7 @@ export async function saveSalesLiqColaborador(
 
   try {
     const cleaned = JSON.parse(JSON.stringify(payload, (_k, v) => (v === undefined ? null : v)));
-    await setDoc(doc(firestoreDb, 'sales_liq_colaborador', payload.id), cleaned, { merge: true });
+    await setDoc(doc(firestoreDb, 'sales_liq_colaborador', payload.id), cleaned);
     recordAuditLog({
       module: 'Módulo Venta',
       action: 'Actualizar Liq. Colaborador',

@@ -4,10 +4,12 @@ import { BranchLocation, RRHHEmployeeRecord } from '../types';
 import {
   applyHabitualHoursToActiveDays,
   buildEditableWeeklySchedule,
+  changeLegajoAssignedBranch,
   computeWeeklyScheduleSummary,
   copyDayScheduleToDays,
   prepareLegajoForSave,
   updateLegajoDaySchedule,
+  updateLegajoHabitualHours,
 } from './rrhhLegajoSchedule';
 import { syncLegajoScheduleWithBranchHours } from './rrhhBranches';
 
@@ -199,3 +201,60 @@ test('syncLegajoScheduleWithBranchHours preserves per-day custom schedules saved
   assert.equal(updated.weeklySchedule?.['Lun'].secondStartTime, '16:30');
   assert.equal(updated.weeklySchedule?.['Lun'].secondEndTime, '20:30');
 });
+
+test('switching a day branch adopts the new branch opening hours and stays live-synced (isCustom: false)', () => {
+  let leg = makeLegajo();
+  // Switch Tuesday from Maipú (09-13 / 17-21) to Ciudad (08:30-12:30 / 16:30-20:30)
+  leg = updateLegajoDaySchedule(leg, 'Mar', { branch: 'Pampero Ciudad de Mendoza' }, branches);
+
+  assert.equal(leg.weeklySchedule?.['Mar'].branch, 'Pampero Ciudad de Mendoza');
+  assert.equal(leg.weeklySchedule?.['Mar'].startTime, '08:30');
+  assert.equal(leg.weeklySchedule?.['Mar'].endTime, '12:30');
+  assert.equal(leg.weeklySchedule?.['Mar'].secondStartTime, '16:30');
+  assert.equal(leg.weeklySchedule?.['Mar'].secondEndTime, '20:30');
+  assert.equal(Boolean(leg.weeklySchedule?.['Mar'].isCustom), false);
+
+  // Edit manually -> becomes isCustom: true, then resetToBranchHours restores live sync
+  leg = updateLegajoDaySchedule(leg, 'Mar', { startTime: '09:15' }, branches);
+  assert.equal(leg.weeklySchedule?.['Mar'].isCustom, true);
+
+  leg = updateLegajoDaySchedule(leg, 'Mar', { resetToBranchHours: true }, branches);
+  assert.equal(leg.weeklySchedule?.['Mar'].startTime, '08:30');
+  assert.equal(Boolean(leg.weeklySchedule?.['Mar'].isCustom), false);
+});
+
+test('changeLegajoAssignedBranch and updateLegajoHabitualHours propagate immediately into weeklySchedule', () => {
+  let leg = makeLegajo();
+  // Make Wednesday a Franco and Thursday a custom shift
+  leg = updateLegajoDaySchedule(leg, 'Mié', { isOffDay: true }, branches);
+  leg = updateLegajoDaySchedule(
+    leg,
+    'Jue',
+    { branch: 'Pampero Maipú', startTime: '10:00', endTime: '15:00', isSplitShift: false },
+    branches
+  );
+
+  // Change assigned branch to Ciudad -> non-custom days switch to Ciudad + Ciudad hours; Franco preserved
+  leg = changeLegajoAssignedBranch(leg, 'Pampero Ciudad de Mendoza', branches);
+  assert.equal(leg.assignedBranch, 'Pampero Ciudad de Mendoza');
+  assert.equal(leg.weeklySchedule?.['Lun'].branch, 'Pampero Ciudad de Mendoza');
+  assert.equal(leg.weeklySchedule?.['Lun'].startTime, '08:30');
+  assert.equal(Boolean(leg.weeklySchedule?.['Lun'].isCustom), false);
+  assert.equal(leg.weeklySchedule?.['Mié'].isOffDay, true);
+  // Custom Thursday preserved
+  assert.equal(leg.weeklySchedule?.['Jue'].startTime, '10:00');
+
+  // Updating habitual hours propagates to working weekday entries
+  leg = updateLegajoHabitualHours(
+    leg,
+    { scheduledStart: '09:30', scheduledEnd: '17:30', isSplitShift: false },
+    branches
+  );
+  assert.equal(leg.scheduledStart, '09:30');
+  assert.equal(leg.scheduledEnd, '17:30');
+  assert.equal(leg.scheduledSecondStart, undefined);
+  assert.equal(leg.weeklySchedule?.['Lun'].startTime, '09:30');
+  assert.equal(leg.weeklySchedule?.['Lun'].endTime, '17:30');
+  assert.equal(leg.weeklySchedule?.['Mié'].isOffDay, true);
+});
+

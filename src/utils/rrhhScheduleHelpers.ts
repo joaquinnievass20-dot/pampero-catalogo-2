@@ -6,12 +6,16 @@ import {
   RRHHVacationEntry,
 } from '../types';
 import {
+  buildWeeklyScheduleFromBranch,
   calcHHMMDurationMinutes,
   findConfiguredBranch,
+  getConfiguredBranchList,
   parseBranchOpeningHours,
+  resolveConfiguredBranchName,
 } from './rrhhBranches';
 
 export const DEFAULT_HALF_DAY_FRANCO_HOURS = 4;
+const DEFAULT_WORK_DAYS_LIST = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 function normalizeKey(raw?: string): string {
   return String(raw || '')
@@ -398,3 +402,148 @@ export function getWeekDatesFromCells(
   const filtered = includeSunday ? slice : slice.slice(0, 6);
   return filtered.map((c) => c.dateStr);
 }
+
+/**
+ * Construye el plantel canónico y deduplicado de RRHH combinando cuentas activas individuales
+ * (`employees`) y legajos guardados en Firestore (`legajos`), resolviendo sucursales reales
+ * y excluyendo cuentas genéricas de sucursal o usuarios inactivos.
+ */
+export function buildCanonicalRRHHRoster(
+  legajos: RRHHEmployeeRecord[],
+  employees: EmployeeAccount[],
+  branches?: BranchLocation[]
+): RRHHEmployeeRecord[] {
+  const configuredBranches = getConfiguredBranchList(branches);
+  const defaultBranchName = configuredBranches[0]?.name || 'Pampero Maipú';
+  const result: RRHHEmployeeRecord[] = [];
+  const matchedLegajoIds = new Set<string>();
+
+  const branchAccountKeys = new Set<string>();
+  (employees || []).forEach((emp) => {
+    if (emp.isBranchAccount) {
+      if (emp.id) branchAccountKeys.add(emp.id);
+      const em = normalizeKey(emp.email);
+      if (em) branchAccountKeys.add(em);
+      const nm = normalizeKey(emp.name);
+      if (nm) branchAccountKeys.add(nm);
+    }
+  });
+
+  // Primero deduplicamos los legajos guardados para evitar elegir un duplicado viejo al cruzar con employees
+  const cleanSavedLegajos = deduplicateRRHHRoster(legajos || [], employees);
+
+  (employees || []).forEach((emp) => {
+    if (emp.active === false || emp.isBranchAccount) return;
+    const cleanEmail = normalizeKey(emp.email);
+    const cleanName = normalizeKey(emp.name);
+    const existing = cleanSavedLegajos.find(
+      (l) =>
+        (l.employeeId && l.employeeId === emp.id) ||
+        (cleanEmail && normalizeKey(l.email) === cleanEmail) ||
+        (!cleanEmail && cleanName && normalizeKey(l.fullName || l.name) === cleanName)
+    );
+
+    const rawBranch = existing?.assignedBranch || emp.branch || defaultBranchName;
+    const resolvedBranch = resolveConfiguredBranchName(rawBranch, configuredBranches, true);
+    const branchObj = findConfiguredBranch(resolvedBranch, configuredBranches);
+    const parsedBranch = branchObj ? parseBranchOpeningHours(branchObj) : null;
+    const builtDefault = branchObj ? buildWeeklyScheduleFromBranch(branchObj, 'full') : null;
+
+    if (existing) {
+      matchedLegajoIds.add(existing.id);
+      result.push({
+        ...existing,
+        employeeId: existing.employeeId || emp.id,
+        fullName: existing.fullName || emp.name,
+        email: existing.email || emp.email,
+        assignedBranch: resolvedBranch,
+        scheduledStart: existing.scheduledStart || builtDefault?.scheduledStart || '08:30',
+        scheduledEnd: existing.scheduledEnd || builtDefault?.scheduledEnd || '17:30',
+        scheduledSecondStart:
+          existing.scheduledSecondStart ??
+          (!existing.scheduledStart ? builtDefault?.scheduledSecondStart : undefined),
+        scheduledSecondEnd:
+          existing.scheduledSecondEnd ??
+          (!existing.scheduledEnd ? builtDefault?.scheduledSecondEnd : undefined),
+        dailyHours: existing.dailyHours,
+        francoHours: existing.francoHours ?? DEFAULT_HALF_DAY_FRANCO_HOURS,
+        workDays:
+          Array.isArray(existing.workDays) && existing.workDays.length > 0
+            ? existing.workDays
+            : parsedBranch?.openDays || DEFAULT_WORK_DAYS_LIST,
+        customFieldValues: existing.customFieldValues || {},
+        weeklySchedule:
+          existing.weeklySchedule && Object.keys(existing.weeklySchedule).length > 0
+            ? existing.weeklySchedule
+            : builtDefault?.weeklySchedule || {},
+        dateSchedules: existing.dateSchedules || {},
+        vacations: Array.isArray(existing.vacations) ? existing.vacations : [],
+      });
+    } else {
+      result.push({
+        id: `legajo-${emp.id}`,
+        employeeId: emp.id,
+        fullName: emp.name,
+        email: emp.email,
+        assignedBranch: resolvedBranch,
+        scheduledStart: builtDefault?.scheduledStart || '08:30',
+        scheduledEnd: builtDefault?.scheduledEnd || '17:30',
+        scheduledSecondStart: builtDefault?.scheduledSecondStart,
+        scheduledSecondEnd: builtDefault?.scheduledSecondEnd,
+        dailyHours: builtDefault?.dailyHours,
+        francoHours: DEFAULT_HALF_DAY_FRANCO_HOURS,
+        workDays: parsedBranch?.openDays || DEFAULT_WORK_DAYS_LIST,
+        position:
+          emp.sellerRole === 'encargado'
+            ? 'Encargado General'
+            : emp.sellerRole === 'local'
+              ? 'Encargado de Local'
+              : 'Vendedor / Operador',
+        customFieldValues: {},
+        weeklySchedule: builtDefault?.weeklySchedule || {},
+        dateSchedules: {},
+        vacations: [],
+      });
+    }
+  });
+
+  cleanSavedLegajos.forEach((l) => {
+    if (matchedLegajoIds.has(l.id)) return;
+    const lEmail = normalizeKey(l.email);
+    const lName = normalizeKey(l.fullName || l.name);
+    if (
+      (l.employeeId && branchAccountKeys.has(l.employeeId)) ||
+      (lEmail && branchAccountKeys.has(lEmail)) ||
+      (lName && branchAccountKeys.has(lName)) ||
+      /^(suc\.|sucursal|ventas\s+(ciudad|maip|luj)|operador\s+(ciudad|maip|luj))/i.test(lName)
+    ) {
+      return;
+    }
+    const resolvedBranch = resolveConfiguredBranchName(
+      l.assignedBranch,
+      configuredBranches,
+      true
+    );
+    const branchObj = findConfiguredBranch(resolvedBranch, configuredBranches);
+    const builtDefault = branchObj ? buildWeeklyScheduleFromBranch(branchObj, 'full') : null;
+    result.push({
+      ...l,
+      assignedBranch: resolvedBranch,
+      francoHours: l.francoHours ?? DEFAULT_HALF_DAY_FRANCO_HOURS,
+      vacations: Array.isArray(l.vacations) ? l.vacations : [],
+      customFieldValues: l.customFieldValues || {},
+      weeklySchedule:
+        l.weeklySchedule && Object.keys(l.weeklySchedule).length > 0
+          ? l.weeklySchedule
+          : builtDefault?.weeklySchedule || {},
+      dateSchedules: l.dateSchedules || {},
+      workDays:
+        Array.isArray(l.workDays) && l.workDays.length > 0
+          ? l.workDays
+          : builtDefault?.workDays || DEFAULT_WORK_DAYS_LIST,
+    });
+  });
+
+  return deduplicateRRHHRoster(result, employees);
+}
+

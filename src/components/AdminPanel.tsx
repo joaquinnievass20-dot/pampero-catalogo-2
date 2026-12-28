@@ -43,6 +43,7 @@ import { SystemUpdatesModal } from './SystemUpdatesModal';
 import { filterAdminSidebarCategories } from '../utils/adminSidebarSearch';
 import { getEmployeePanelTabs } from '../utils/permissions';
 import { resolveHeadquartersBranch, setHeadquartersBranch } from '../utils/headquartersHelpers';
+import { parseBranchOpeningHours } from '../utils/rrhhBranches';
 import { compressImage } from '../utils/imageCompressor';
 import { parseImageFileName } from '../utils/imageNamingParser';
 import { fetchImageUrlAsFile } from '../utils/productBackgroundRemover';
@@ -3062,6 +3063,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         onChange={(e) => setBranchForm({ ...branchForm, openingHours: e.target.value })}
                         className="w-full px-3 py-2 border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] focus:outline-none focus:border-[#FDB813]"
                       />
+                      {(() => {
+                        const parsedPreview = parseBranchOpeningHours({
+                          id: branchForm.id || 'preview',
+                          name: branchForm.name || 'Sucursal',
+                          address: branchForm.address || '',
+                          phone: branchForm.phone || '',
+                          openingHours: branchForm.openingHours || '',
+                        } as BranchLocation);
+                        const weekdayText =
+                          parsedPreview.isSplitShift &&
+                          parsedPreview.morningShift &&
+                          parsedPreview.afternoonShift
+                            ? `${parsedPreview.morningShift.start}–${parsedPreview.morningShift.end} y ${parsedPreview.afternoonShift.start}–${parsedPreview.afternoonShift.end} (cortado)`
+                            : `${parsedPreview.fullShift.start}–${parsedPreview.fullShift.end} (corrido)`;
+                        const satText = parsedPreview.saturdayShift
+                          ? parsedPreview.isSaturdaySplitShift && parsedPreview.saturdaySecondShift
+                            ? `${parsedPreview.saturdayShift.start}–${parsedPreview.saturdayShift.end} y ${parsedPreview.saturdaySecondShift.start}–${parsedPreview.saturdaySecondShift.end}`
+                            : `${parsedPreview.saturdayShift.start}–${parsedPreview.saturdayShift.end}`
+                          : 'Cerrado';
+                        return (
+                          <div
+                            data-testid="branch-hours-sync-preview"
+                            className="mt-2 px-3 py-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[11px] text-[#4A453F] flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                              <span className="font-bold text-[#18231C] uppercase text-[10px] tracking-wider">
+                                Sincronización RRHH:
+                              </span>
+                              <span>
+                                <strong>Lun–Vie:</strong>{' '}
+                                <span className="font-mono text-[#18231C]">{weekdayText}</span>
+                              </span>
+                              <span>
+                                <strong>Sáb:</strong>{' '}
+                                <span className="font-mono text-[#18231C]">{satText}</span>
+                              </span>
+                              <span className="font-mono font-bold text-[#B9522F]">
+                                {parsedPreview.effectiveWeekdayHours} hs/día
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-[#6F6860]">
+                              Al guardar se actualizan automáticamente los turnos y calendarios RRHH.
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="md:col-span-2">

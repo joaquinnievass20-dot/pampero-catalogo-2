@@ -36,6 +36,7 @@ import {
   formatScheduleEntryTimeRange,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
+import { buildCanonicalRRHHRoster } from '../../utils/rrhhScheduleHelpers';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   ArrowLeft,
@@ -232,13 +233,18 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
     userSession.email?.split('@')[0] ||
     'Colaborador Pampero';
 
+  const canonicalRoster = useMemo(
+    () => buildCanonicalRRHHRoster(legajos, employees, configuredBranches),
+    [legajos, employees, configuredBranches]
+  );
+
   const myLegajo = useMemo(() => {
-    return legajos.find(
+    return canonicalRoster.find(
       (l) =>
         (userSession.id && l.employeeId === userSession.id) ||
         (cleanEmail && (l.email || '').toLowerCase().trim() === cleanEmail)
     );
-  }, [legajos, userSession.id, cleanEmail]);
+  }, [canonicalRoster, userSession.id, cleanEmail]);
 
   const effectiveLegajo: RRHHEmployeeRecord = useMemo(() => {
     if (myLegajo) {

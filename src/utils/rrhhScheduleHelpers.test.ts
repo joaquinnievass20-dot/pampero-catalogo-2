@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { BranchLocation, EmployeeAccount, RRHHEmployeeRecord } from '../types';
 import {
   applyScheduleEntryToDates,
+  buildCanonicalRRHHRoster,
   buildFrancoScheduleEntry,
   deduplicateRRHHRoster,
   formatCalendarShortName,
@@ -166,3 +167,70 @@ test('applyScheduleEntryToDates and getWeekDatesFromCells batch-assign an entire
   assert.equal(updated.dateSchedules?.['2026-12-10']?.branch, 'Pampero Maipú');
   assert.equal(updated.dateSchedules?.['2026-12-13'], undefined);
 });
+
+test('buildCanonicalRRHHRoster merges active staff with saved legajos, filters branch accounts and inactive users, and hydrates defaults', () => {
+  const employees: EmployeeAccount[] = [
+    {
+      id: 'emp-1',
+      name: 'Dana Fernandez',
+      email: 'dana@pampero.com',
+      role: 'employee',
+      branch: 'Pampero Maipú',
+      active: true,
+      allowedTabs: [],
+      createdAt: '2026-01-01',
+    },
+    {
+      id: 'emp-branch',
+      name: 'Operador Maipú',
+      email: 'ventas.maipu@pampero.com',
+      role: 'employee',
+      branch: 'Pampero Maipú',
+      isBranchAccount: true,
+      active: true,
+      allowedTabs: [],
+      createdAt: '2026-01-01',
+    },
+    {
+      id: 'emp-inactive',
+      name: 'Ex Colaborador',
+      email: 'ex@pampero.com',
+      role: 'employee',
+      branch: 'Pampero Maipú',
+      active: false,
+      allowedTabs: [],
+      createdAt: '2026-01-01',
+    },
+  ];
+
+  const savedLegajos: RRHHEmployeeRecord[] = [
+    makeLegajo({
+      id: 'leg-old-dana',
+      fullName: 'Dana Fernandez',
+      email: 'dana@pampero.com',
+      updatedAt: '2026-01-01T10:00:00Z',
+    }),
+    makeLegajo({
+      id: 'leg-new-dana',
+      employeeId: 'emp-1',
+      fullName: 'Dana Fernandez',
+      email: 'dana@pampero.com',
+      updatedAt: '2026-12-01T10:00:00Z',
+      dateSchedules: { '2026-12-15': { branch: 'Franco', isOffDay: true } },
+    }),
+    makeLegajo({
+      id: 'leg-branch-legacy',
+      employeeId: 'emp-branch',
+      fullName: 'Operador Maipú',
+      email: 'ventas.maipu@pampero.com',
+    }),
+  ];
+
+  const roster = buildCanonicalRRHHRoster(savedLegajos, employees, BRANCHES);
+  assert.equal(roster.length, 1);
+  assert.equal(roster[0].fullName, 'Dana Fernandez');
+  assert.equal(roster[0].id, 'leg-new-dana');
+  assert.equal(roster[0].dateSchedules?.['2026-12-15']?.isOffDay, true);
+  assert.equal(roster[0].weeklySchedule?.Lun?.startTime, '09:00');
+});
+
