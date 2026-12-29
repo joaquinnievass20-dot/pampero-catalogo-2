@@ -142,7 +142,7 @@ import {
   XCircle,
   SlidersHorizontal,
 } from 'lucide-react';
-import { ActionDropdownMenu } from '../shared/ActionDropdownMenu';
+import { ActionDropdownItem, ActionDropdownMenu } from '../shared/ActionDropdownMenu';
 import { EditableZone } from '../shared/VisualEditorContext';
 
 export type QuoteSubViewKey = 'builder' | 'approvals' | 'history';
@@ -734,11 +734,11 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const [historyBranchFilter, setHistoryBranchFilter] = useState<string>('ALL');
   const [historyIvaFilter, setHistoryIvaFilter] = useState<'ALL' | 'CON_IVA' | 'SIN_IVA'>('ALL');
   const [confirmDeleteQuoteId, setConfirmDeleteQuoteId] = useState<string | null>(null);
+  const [selectedHistoryQuoteId, setSelectedHistoryQuoteId] = useState<string | null>(null);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [printTargetQuote, setPrintTargetQuote] = useState<PriceQuoteRecord | null>(null);
   const [saving, setSaving] = useState(false);
   const [sendingToCrm, setSendingToCrm] = useState(false);
-  const [sendingHistoryQuoteId, setSendingHistoryQuoteId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showBuilderRevisions, setShowBuilderRevisions] = useState(false);
   const [revisionReasonNote, setRevisionReasonNote] = useState('');
@@ -1813,7 +1813,6 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       return;
     }
     setSendingToCrm(true);
-    setSendingHistoryQuoteId(sourceQuote.id);
     try {
       const actorName = resolveActorDisplayName(userSession, activeOperator, employees);
       const ensured = await ensureCompanyInContacts(sourceQuote, actorName);
@@ -1871,7 +1870,6 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       }
     } finally {
       setSendingToCrm(false);
-      setSendingHistoryQuoteId(null);
     }
   };
 
@@ -1965,8 +1963,256 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
 
   const quoteHistoryTable = useExcelTableFilters(filteredHistory, quoteHistoryColumns, {
     variant: 'dark',
-    defaultThClassName: 'py-3 px-3',
+    defaultThClassName: 'py-2.5 px-2',
   });
+
+  const selectedHistoryQuote = useMemo(() => {
+    if (!selectedHistoryQuoteId) return null;
+    return filteredHistory.find((q) => q.id === selectedHistoryQuoteId) || null;
+  }, [filteredHistory, selectedHistoryQuoteId]);
+
+  const commandTargetQuote = useMemo<PriceQuoteRecord | null>(() => {
+    if (subView === 'builder') return calculatedQuote;
+    if (subView === 'history') {
+      return selectedHistoryQuote
+        ? recalculateQuoteTotals(selectedHistoryQuote, config.sectorRules)
+        : null;
+    }
+    if (subView === 'approvals') {
+      return selectedControlQuote
+        ? recalculateQuoteTotals(selectedControlQuote, config.sectorRules)
+        : null;
+    }
+    return calculatedQuote;
+  }, [subView, calculatedQuote, selectedHistoryQuote, selectedControlQuote, config.sectorRules]);
+
+  const isCommandTargetApproved = commandTargetQuote
+    ? isQuoteStatusApproved(commandTargetQuote.status)
+    : false;
+
+  const commandActionItems = useMemo<ActionDropdownItem[]>(() => {
+    if (subView === 'builder') {
+      return [
+        {
+          id: 'new-quote',
+          label: 'Nueva Cotización en Blanco',
+          icon: <FilePlus2 className="w-3.5 h-3.5" />,
+          onClick: handleNewQuote,
+        },
+        ...(!isQuoteApproved && isApprover
+          ? [
+              {
+                id: 'approve-direct',
+                label: 'Aprobar Ahora (Directo)',
+                icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                tone: 'success' as const,
+                disabled:
+                  processingApproval ||
+                  calculatedQuote.items.length === 0 ||
+                  !calculatedQuote.companyName.trim(),
+                onClick: () =>
+                  handleApproveQuote(calculatedQuote, 'Aprobación directa desde Cotizador'),
+                title: 'Aprobar inmediatamente (solo Admin / Encargado)',
+              },
+            ]
+          : []),
+        {
+          id: 'copy-whatsapp',
+          label: isQuoteApproved ? 'Copiar Resumen WhatsApp' : 'WhatsApp (Requiere Aprobación)',
+          icon: isQuoteApproved ? <Copy className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+          tone: isQuoteApproved ? 'success' : 'default',
+          disabled: !isQuoteApproved,
+          dividerBefore: true,
+          onClick: () => handleCopyWhatsApp(),
+          title: isQuoteApproved
+            ? 'Copiar resumen para WhatsApp'
+            : 'Bloqueado hasta aprobación de Admin o Encargado',
+        },
+        {
+          id: 'print-pdf',
+          label: isQuoteApproved ? 'PDF / Imprimir Planilla' : 'PDF / Imprimir (Requiere Aprobación)',
+          icon: isQuoteApproved ? <Printer className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+          disabled: !isQuoteApproved,
+          onClick: () => openPrintModalForQuote(),
+          title: isQuoteApproved
+            ? 'Abrir planilla oficial Excel para imprimir o descargar PDF'
+            : 'Bloqueado hasta aprobación de Admin o Encargado',
+        },
+        ...(isQuoteApproved
+          ? [
+              {
+                id: 'download-pdf-direct',
+                label: 'Descargar PDF Directo',
+                icon: <Download className="w-3.5 h-3.5" />,
+                onClick: () => handleDownloadExcelPdf(),
+                title: 'Descargar directamente el PDF de esta cotización',
+              },
+            ]
+          : []),
+        {
+          id: 'send-crm',
+          label: sendingToCrm
+            ? 'Enviando a Gestión...'
+            : isQuoteApproved
+              ? calculatedQuote.linkedCrmOrderId
+                ? 'Actualizar en Gestión Empresas'
+                : 'Enviar a Gestión Empresas'
+              : 'Enviar a Gestión (Requiere Aprobación)',
+          icon: isQuoteApproved ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
+          tone: isQuoteApproved ? 'accent' : 'default',
+          disabled: sendingToCrm || !isQuoteApproved,
+          onClick: () => handleSendToCRM(),
+          title: isQuoteApproved
+            ? 'Subir cotización aprobada a Gestión Empresas'
+            : 'Bloqueado hasta aprobación de Admin o Encargado',
+        },
+      ];
+    }
+
+    // Historial / Control: mostrar únicamente las acciones permitidas según el presupuesto seleccionado
+    if (!commandTargetQuote) {
+      return [
+        {
+          id: 'select-hint',
+          label: 'Seleccioná un presupuesto primero',
+          icon: <Lock className="w-3.5 h-3.5" />,
+          disabled: true,
+          onClick: () => {},
+          title: 'Hacé clic en una fila del historial para habilitar sus acciones disponibles',
+        },
+        {
+          id: 'new-quote',
+          label: 'Nueva Cotización en Blanco',
+          icon: <FilePlus2 className="w-3.5 h-3.5" />,
+          dividerBefore: true,
+          onClick: handleNewQuote,
+        },
+      ];
+    }
+
+    const items: ActionDropdownItem[] = [];
+
+    if (isCommandTargetApproved) {
+      items.push(
+        {
+          id: 'selected-print-pdf',
+          label: 'PDF / Imprimir Planilla',
+          icon: <Printer className="w-3.5 h-3.5" />,
+          onClick: () => openPrintModalForQuote(commandTargetQuote),
+          title: 'Abrir planilla oficial para imprimir, descargar PDF o elegir ficha de Gestión',
+        },
+        {
+          id: 'selected-download-pdf',
+          label: 'Descargar PDF Directo',
+          icon: <Download className="w-3.5 h-3.5" />,
+          onClick: () => handleDownloadExcelPdf(commandTargetQuote),
+          title: 'Descargar directamente el archivo PDF',
+        },
+        {
+          id: 'selected-send-crm',
+          label: sendingToCrm
+            ? 'Enviando a Gestión...'
+            : commandTargetQuote.linkedCrmOrderId
+              ? 'Actualizar en Gestión Empresas'
+              : 'Enviar a Gestión Empresas',
+          icon: <Send className="w-3.5 h-3.5" />,
+          tone: 'accent',
+          disabled: sendingToCrm,
+          onClick: () => handleSendToCRM(commandTargetQuote),
+          title: commandTargetQuote.linkedCrmOrderId
+            ? 'Actualizar PDF y datos en la ficha vinculada de Gestión Empresas'
+            : 'Subir presupuesto aprobado a Gestión Empresas',
+        },
+        {
+          id: 'selected-copy-whatsapp',
+          label: 'Copiar Resumen WhatsApp',
+          icon: <Copy className="w-3.5 h-3.5" />,
+          tone: 'success',
+          onClick: () => handleCopyWhatsApp(commandTargetQuote),
+          title: 'Copiar resumen del presupuesto para enviar por WhatsApp',
+        }
+      );
+    } else {
+      if (commandTargetQuote.status === 'pendiente_aprobacion' && isApprover && subView === 'history') {
+        items.push({
+          id: 'selected-go-control',
+          label: 'Revisar en Control',
+          icon: <ShieldCheck className="w-3.5 h-3.5" />,
+          tone: 'accent',
+          onClick: () => {
+            setSelectedControlQuoteId(commandTargetQuote.id);
+            setApprovalsFilter('pending');
+            setSubView('approvals');
+          },
+        });
+      }
+      if (isApprover) {
+        items.push({
+          id: 'selected-approve-direct',
+          label: 'Aprobar Ahora (Directo)',
+          icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+          tone: 'success',
+          disabled:
+            processingApproval ||
+            commandTargetQuote.items.length === 0 ||
+            !commandTargetQuote.companyName.trim(),
+          onClick: () =>
+            handleApproveQuote(
+              commandTargetQuote,
+              subView === 'history'
+                ? 'Aprobación directa desde Historial'
+                : 'Aprobación directa desde Control'
+            ),
+          title: 'Aprobar inmediatamente (solo Admin / Encargado)',
+        });
+      }
+      items.push({
+        id: 'selected-outbound-locked',
+        label: 'Imprimir / Gestión (Requiere Aprobación)',
+        icon: <Lock className="w-3.5 h-3.5" />,
+        disabled: true,
+        onClick: () => {},
+        title: 'Estas acciones se habilitan cuando el presupuesto esté aprobado',
+      });
+    }
+
+    items.push(
+      {
+        id: 'selected-edit',
+        label: 'Editar en Cotizador',
+        icon: <Edit3 className="w-3.5 h-3.5" />,
+        dividerBefore: true,
+        onClick: () => {
+          setQuote(commandTargetQuote);
+          setSubView('builder');
+        },
+      },
+      {
+        id: 'selected-duplicate',
+        label: 'Duplicar Presupuesto',
+        icon: <FilePlus2 className="w-3.5 h-3.5" />,
+        onClick: () => handleDuplicateQuote(commandTargetQuote),
+      },
+      {
+        id: 'new-quote',
+        label: 'Nueva Cotización en Blanco',
+        icon: <FilePlus2 className="w-3.5 h-3.5" />,
+        dividerBefore: true,
+        onClick: handleNewQuote,
+      }
+    );
+
+    return items;
+  }, [
+    subView,
+    isQuoteApproved,
+    isApprover,
+    processingApproval,
+    calculatedQuote,
+    sendingToCrm,
+    commandTargetQuote,
+    isCommandTargetApproved,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -2041,8 +2287,34 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Paso 1 Obligatorio: Enviar a Control */}
-            {!isQuoteApproved && (
+            {/* En Historial: indicador claro del presupuesto seleccionado */}
+            {subView === 'history' && (
+              commandTargetQuote ? (
+                <span
+                  data-testid="selected-history-quote-pill"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-50 border border-amber-400 text-[#18231C] rounded-xs text-[11px] font-bold max-w-[300px]"
+                >
+                  <span className="font-mono font-black shrink-0">#{commandTargetQuote.quoteNumber}</span>
+                  <span className="truncate">{commandTargetQuote.companyName || 'Sin empresa'}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHistoryQuoteId(null)}
+                    className="ml-0.5 text-[#6F6860] hover:text-[#18231C] cursor-pointer shrink-0"
+                    title="Quitar selección"
+                    aria-label="Quitar selección de presupuesto"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </span>
+              ) : (
+                <span className="text-[11px] font-semibold text-[#6F6860] hidden sm:inline">
+                  Seleccioná un presupuesto para ver sus acciones
+                </span>
+              )
+            )}
+
+            {/* Paso 1 Obligatorio: Enviar a Control (solo en modo Cotizador) */}
+            {subView === 'builder' && !isQuoteApproved && (
               <button
                 type="button"
                 disabled={saving}
@@ -2062,80 +2334,23 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             <ActionDropdownMenu
               label="Acciones"
               icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
-              items={[
-                {
-                  id: 'new-quote',
-                  label: 'Nueva Cotización en Blanco',
-                  icon: <FilePlus2 className="w-3.5 h-3.5" />,
-                  onClick: handleNewQuote,
-                },
-                ...(!isQuoteApproved && isApprover
-                  ? [
-                      {
-                        id: 'approve-direct',
-                        label: 'Aprobar Ahora (Directo)',
-                        icon: <CheckCircle2 className="w-3.5 h-3.5" />,
-                        tone: 'success' as const,
-                        disabled:
-                          processingApproval ||
-                          calculatedQuote.items.length === 0 ||
-                          !calculatedQuote.companyName.trim(),
-                        onClick: () =>
-                          handleApproveQuote(calculatedQuote, 'Aprobación directa desde Cotizador'),
-                        title: 'Aprobar inmediatamente (solo Admin / Encargado)',
-                      },
-                    ]
-                  : []),
-                {
-                  id: 'copy-whatsapp',
-                  label: isQuoteApproved ? 'Copiar Resumen WhatsApp' : 'WhatsApp (Requiere Aprobación)',
-                  icon: isQuoteApproved ? <Copy className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
-                  tone: isQuoteApproved ? 'success' : 'default',
-                  disabled: !isQuoteApproved,
-                  dividerBefore: true,
-                  onClick: () => handleCopyWhatsApp(),
-                  title: isQuoteApproved
-                    ? 'Copiar resumen para WhatsApp'
-                    : 'Bloqueado hasta aprobación de Admin o Encargado',
-                },
-                {
-                  id: 'print-pdf',
-                  label: isQuoteApproved ? 'PDF / Imprimir Planilla' : 'PDF / Imprimir (Requiere Aprobación)',
-                  icon: isQuoteApproved ? <Printer className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
-                  disabled: !isQuoteApproved,
-                  onClick: () => openPrintModalForQuote(),
-                  title: isQuoteApproved
-                    ? 'Abrir planilla oficial Excel para imprimir o descargar PDF'
-                    : 'Bloqueado hasta aprobación de Admin o Encargado',
-                },
-                {
-                  id: 'send-crm',
-                  label: sendingToCrm
-                    ? 'Enviando a Gestión...'
-                    : isQuoteApproved
-                      ? 'Enviar a Gestión Empresas'
-                      : 'Enviar a Gestión (Requiere Aprobación)',
-                  icon: isQuoteApproved ? <Send className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />,
-                  tone: isQuoteApproved ? 'accent' : 'default',
-                  disabled: sendingToCrm || !isQuoteApproved,
-                  onClick: () => handleSendToCRM(),
-                  title: isQuoteApproved
-                    ? 'Subir cotización aprobada a Gestión Empresas'
-                    : 'Bloqueado hasta aprobación de Admin o Encargado',
-                },
-              ]}
+              badge={subView !== 'builder' && commandTargetQuote ? `#${commandTargetQuote.quoteNumber}` : undefined}
+              variant={subView !== 'builder' && commandTargetQuote ? 'dark' : 'neutral'}
+              items={commandActionItems}
             />
 
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSaveQuote()}
-              style={{ backgroundColor: appearance.buttonBgColor, color: appearance.buttonTextColor }}
-              className="px-3.5 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer hover:brightness-110 disabled:opacity-50"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{saving ? 'Guardando...' : 'Guardar'}</span>
-            </button>
+            {subView === 'builder' && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSaveQuote()}
+                style={{ backgroundColor: appearance.buttonBgColor, color: appearance.buttonTextColor }}
+                className="px-3.5 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer hover:brightness-110 disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? 'Guardando...' : 'Guardar'}</span>
+              </button>
+            )}
           </div>
         </div>
       </EditableZone>
@@ -2366,70 +2581,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 justify-end">
-                      {isQuoteStatusApproved(selectedControlQuote.status) && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openPrintModalForQuote(selectedControlQuote)}
-                            className="px-3 py-1.5 bg-[#FDB813] hover:brightness-105 text-[#18231C] rounded-xs text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer"
-                            title="Abrir planilla oficial para imprimir o subir a una ficha de Gestión"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                            Imprimir / PDF
-                          </button>
-                          <button
-                            type="button"
-                            disabled={sendingToCrm}
-                            onClick={() => handleSendToCRM(selectedControlQuote)}
-                            className={`px-3 py-1.5 rounded-xs text-[11px] font-black uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
-                              selectedControlQuote.linkedCrmOrderId || selectedControlQuote.status === 'crm_enviada'
-                                ? 'bg-indigo-700 hover:bg-indigo-800 text-white'
-                                : 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                            }`}
-                            title="Enviar o actualizar este presupuesto en Gestión Empresas"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            {sendingToCrm && sendingHistoryQuoteId === selectedControlQuote.id
-                              ? 'Enviando...'
-                              : selectedControlQuote.linkedCrmOrderId
-                                ? 'Actualizar Gestión'
-                                : 'A Gestión'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadExcelPdf(selectedControlQuote)}
-                            className="px-2.5 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
-                            title="Descargar PDF directo"
-                            aria-label={`Descargar PDF de presupuesto #${selectedControlQuote.quoteNumber}`}
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            PDF
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyWhatsApp(selectedControlQuote)}
-                            className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-xs text-[11px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
-                            title="Copiar resumen para WhatsApp"
-                            aria-label={`Copiar resumen WhatsApp de presupuesto #${selectedControlQuote.quoteNumber}`}
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            WhatsApp
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuote(selectedControlQuote);
-                          setSubView('builder');
-                        }}
-                        className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-neutral-200 border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Editar en Cotizador
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuote(selectedControlQuote);
+                        setSubView('builder');
+                      }}
+                      className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-neutral-200 border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Editar en Cotizador
+                    </button>
                   </div>
 
                   {/* Automatic Audit Alerts */}
@@ -2878,6 +3040,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#18231C] text-[#F5F2EC] uppercase tracking-wider text-[10px]">
                     <tr>
+                      <th className="py-2.5 px-2 w-9 text-center" aria-label="Seleccionar">
+                        Sel.
+                      </th>
                       <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('quoteNumber')} />
                       <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('dateIso')} />
                       <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('companyName')} />
@@ -2886,7 +3051,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('iva')} />
                       <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('total')} />
                       <ExcelColumnHeader {...quoteHistoryTable.getHeaderProps('status')} />
-                      <th className="py-2.5 px-2 text-right">Acciones</th>
+                      <th className="py-2.5 px-2 text-right">Gestión</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#DCD4C9]">
@@ -2896,10 +3061,40 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     const itemRevCount = Array.isArray(item.revisionHistory) ? item.revisionHistory.length : 0;
                     const itemVer = Math.max(1, Number(item.revisionNumber) || 1);
                     const isRevOpen = expandedHistoryRevQuoteId === item.id;
-                    const isItemApproved = isQuoteStatusApproved(item.status);
+                    const isSelectedRow = selectedHistoryQuote?.id === item.id;
                     return (
                       <React.Fragment key={item.id}>
-                        <tr className="hover:bg-[#FAF8F5]">
+                        <tr
+                          data-testid="history-quote-row"
+                          data-selected={isSelectedRow ? 'true' : 'false'}
+                          onClick={() =>
+                            setSelectedHistoryQuoteId((prev) => (prev === item.id ? null : item.id))
+                          }
+                          className={`cursor-pointer transition-colors ${
+                            isSelectedRow
+                              ? 'bg-amber-50/90 border-l-4 border-l-[#18231C]'
+                              : 'hover:bg-[#FAF8F5]'
+                          }`}
+                        >
+                          <td
+                            className="py-2 px-2 text-center"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="radio"
+                              name="selected-history-quote"
+                              checked={isSelectedRow}
+                              onChange={() => setSelectedHistoryQuoteId(item.id)}
+                              onClick={(e) => {
+                                if (isSelectedRow) {
+                                  e.preventDefault();
+                                  setSelectedHistoryQuoteId(null);
+                                }
+                              }}
+                              aria-label={`Seleccionar presupuesto #${item.quoteNumber}`}
+                              className="w-3.5 h-3.5 accent-[#18231C] cursor-pointer align-middle"
+                            />
+                          </td>
                           <td className="py-2 px-2 font-mono font-black text-[#18231C] whitespace-nowrap">
                             <div className="flex items-center gap-1">
                               <span>#{item.quoteNumber}</span>
@@ -2911,7 +3106,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           <td className="py-2 px-2 font-mono text-[11px] text-[#6F6860] tabular-nums whitespace-nowrap">
                             {item.dateIso}
                           </td>
-                          <td className="py-2 px-2 max-w-[175px]">
+                          <td className="py-2 px-2 max-w-[185px]">
                             <div className="font-bold text-[#18231C] leading-tight break-words">
                               {item.companyName || 'Sin empresa'}
                             </div>
@@ -2931,7 +3126,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               );
                             })()}
                           </td>
-                          <td className="py-2 px-2 max-w-[160px]">
+                          <td className="py-2 px-2 max-w-[165px]">
                             {item.branch && (
                               <span className="inline-block mb-0.5 px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] text-[9px] font-black uppercase tracking-wider whitespace-nowrap">
                                 {formatQuoteBranchBadge(item.branch)}
@@ -2974,157 +3169,80 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="py-2 px-2 text-right whitespace-nowrap">
-                            <div className="inline-flex flex-col items-end gap-1">
-                              {isItemApproved && (
-                                <div className="inline-flex items-center gap-1 justify-end">
-                                  <button
-                                    type="button"
-                                    data-testid="history-quote-print-btn"
-                                    onClick={() => openPrintModalForQuote(item)}
-                                    aria-label={`Imprimir o ver PDF del presupuesto #${item.quoteNumber}`}
-                                    title="Abrir planilla oficial para imprimir, descargar PDF o subir a una ficha de Gestión"
-                                    className="px-2 py-1 bg-[#FDB813] hover:brightness-105 text-[#18231C] rounded-xs text-[10px] font-black uppercase inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Printer className="w-3 h-3" />
-                                    <span>Imprimir</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid="history-quote-crm-btn"
-                                    disabled={sendingToCrm}
-                                    onClick={() => handleSendToCRM(item)}
-                                    aria-label={`Enviar presupuesto #${item.quoteNumber} a Gestión Empresas`}
-                                    title={
-                                      item.linkedCrmOrderId
-                                        ? 'Actualizar PDF y datos en la ficha vinculada de Gestión Empresas'
-                                        : 'Subir presupuesto directamente a Gestión Empresas'
-                                    }
-                                    className={`px-2 py-1 rounded-xs text-[10px] font-black uppercase inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
-                                      item.linkedCrmOrderId || item.status === 'crm_enviada'
-                                        ? 'bg-indigo-700 hover:bg-indigo-800 text-white'
-                                        : 'bg-emerald-700 hover:bg-emerald-800 text-white'
-                                    }`}
-                                  >
-                                    <Send className="w-3 h-3" />
-                                    <span>
-                                      {sendingToCrm && sendingHistoryQuoteId === item.id
-                                        ? 'Enviando...'
-                                        : item.linkedCrmOrderId
-                                          ? 'Act. Gestión'
-                                          : 'A Gestión'}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid="history-quote-download-btn"
-                                    onClick={() => handleDownloadExcelPdf(item)}
-                                    aria-label={`Descargar PDF del presupuesto #${item.quoteNumber}`}
-                                    title="Descargar PDF directo"
-                                    className="p-1 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs cursor-pointer"
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    data-testid="history-quote-whatsapp-btn"
-                                    onClick={() => handleCopyWhatsApp(item)}
-                                    aria-label={`Copiar resumen de WhatsApp del presupuesto #${item.quoteNumber}`}
-                                    title="Copiar resumen para WhatsApp"
-                                    className="p-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 rounded-xs cursor-pointer"
-                                  >
-                                    <Copy className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              )}
-                              <div className="inline-flex items-center gap-1 justify-end">
-                                {item.status === 'pendiente_aprobacion' && isApprover && (
+                          <td
+                            className="py-2 px-2 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="inline-flex items-center gap-1 justify-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedHistoryRevQuoteId((prev) => (prev === item.id ? null : item.id))
+                                }
+                                className={`px-1.5 py-1 border rounded-xs text-[10px] font-bold uppercase cursor-pointer inline-flex items-center gap-1 ${
+                                  isRevOpen
+                                    ? 'bg-indigo-700 text-white border-indigo-700'
+                                    : itemRevCount > 0
+                                      ? 'bg-indigo-50 text-indigo-900 border-indigo-300 hover:bg-indigo-100'
+                                      : 'bg-white text-[#6F6860] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                                }`}
+                                title={`Ver historial de modificaciones (${itemRevCount})`}
+                                aria-label={`Ver cambios del presupuesto #${item.quoteNumber} (${itemRevCount})`}
+                              >
+                                <History className="w-3 h-3" />
+                                <span>{itemRevCount}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuote(item);
+                                  setSubView('builder');
+                                }}
+                                className="px-2 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                Editar
+                              </button>
+                              {confirmDeleteQuoteId === item.id ? (
+                                <span className="inline-flex items-center gap-1">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setSelectedControlQuoteId(item.id);
-                                      setApprovalsFilter('pending');
-                                      setSubView('approvals');
+                                      deletePriceQuote(item.id);
+                                      setConfirmDeleteQuoteId(null);
+                                      if (selectedHistoryQuoteId === item.id) {
+                                        setSelectedHistoryQuoteId(null);
+                                      }
                                     }}
-                                    className="px-2 py-1 bg-[#FDB813] text-[#18231C] rounded-xs text-[10px] font-black uppercase cursor-pointer"
+                                    className="px-1.5 py-1 bg-red-600 text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
                                   >
-                                    Controlar
+                                    Sí
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setQuote(item);
-                                    setSubView('builder');
-                                  }}
-                                  className="px-2 py-1 bg-[#18231C] text-white rounded-xs text-[10px] font-bold uppercase inline-flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Edit3 className="w-3 h-3" />
-                                  Editar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDuplicateQuote(item)}
-                                  className="px-2 py-1 bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                                >
-                                  Duplicar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedHistoryRevQuoteId((prev) => (prev === item.id ? null : item.id))
-                                  }
-                                  className={`px-1.5 py-1 border rounded-xs text-[10px] font-bold uppercase cursor-pointer inline-flex items-center gap-1 ${
-                                    isRevOpen
-                                      ? 'bg-indigo-700 text-white border-indigo-700'
-                                      : itemRevCount > 0
-                                        ? 'bg-indigo-50 text-indigo-900 border-indigo-300 hover:bg-indigo-100'
-                                        : 'bg-white text-[#6F6860] border-[#DCD4C9] hover:bg-[#FAF8F5]'
-                                  }`}
-                                  title={`Ver historial de modificaciones (${itemRevCount})`}
-                                  aria-label={`Ver cambios del presupuesto #${item.quoteNumber} (${itemRevCount})`}
-                                >
-                                  <History className="w-3 h-3" />
-                                  <span>{itemRevCount}</span>
-                                </button>
-                                {confirmDeleteQuoteId === item.id ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        deletePriceQuote(item.id);
-                                        setConfirmDeleteQuoteId(null);
-                                      }}
-                                      className="px-1.5 py-1 bg-red-600 text-white rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                                    >
-                                      Sí
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteQuoteId(null)}
-                                      className="px-1.5 py-1 bg-neutral-200 text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
-                                    >
-                                      No
-                                    </button>
-                                  </span>
-                                ) : (
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmDeleteQuoteId(item.id)}
-                                    className="p-1 text-red-600 hover:text-red-800 cursor-pointer"
-                                    title="Eliminar"
-                                    aria-label={`Eliminar presupuesto #${item.quoteNumber}`}
+                                    onClick={() => setConfirmDeleteQuoteId(null)}
+                                    className="px-1.5 py-1 bg-neutral-200 text-[#18231C] rounded-xs text-[10px] font-bold uppercase cursor-pointer"
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    No
                                   </button>
-                                )}
-                              </div>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteQuoteId(item.id)}
+                                  className="p-1 text-red-600 hover:text-red-800 cursor-pointer"
+                                  title="Eliminar"
+                                  aria-label={`Eliminar presupuesto #${item.quoteNumber}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
                         {isRevOpen && (
                           <tr className="bg-indigo-50/40">
-                            <td colSpan={9} className="p-3 border-t border-indigo-200">
+                            <td colSpan={10} className="p-3 border-t border-indigo-200">
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between text-[11px]">
                                   <span className="font-black uppercase tracking-wider text-indigo-950">
