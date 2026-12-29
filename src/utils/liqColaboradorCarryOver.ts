@@ -1,4 +1,4 @@
-import { SalesLiqColaboradorPayment } from '../types';
+import { SalesGeneralRow, SalesLiqColaboradorPayment } from '../types';
 
 export interface MonthlyLiqRawFigures {
   subtotalALiquidar: number;
@@ -20,6 +20,244 @@ export interface MonthlyCarryOverResolution {
   totalNeto: number; // Puede ser negativo
   amountToTransferCash: number; // >= 0
   carryOverToNextMonth: number; // Monto positivo (ARS) que pasará al mes siguiente si totalNeto < 0
+}
+
+const MONTH_ABBR_ES = [
+  'ene',
+  'feb',
+  'mar',
+  'abr',
+  'may',
+  'jun',
+  'jul',
+  'ago',
+  'sep',
+  'oct',
+  'nov',
+  'dic',
+];
+
+export function normalizeLiqMatchText(str?: string): string {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim();
+}
+
+export function matchesLiqToken(value: string, patternSpec: string): boolean {
+  const normVal = normalizeLiqMatchText(value);
+  if (!normVal) return false;
+  const tokens = String(patternSpec || '')
+    .split(/[|,;]/)
+    .map((t) => normalizeLiqMatchText(t))
+    .filter(Boolean);
+  if (tokens.length === 0) return false;
+  return tokens.some((tok) => normVal === tok || normVal.includes(tok));
+}
+
+export function extractLiqYearMonth(raw?: string): string {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const isoMatch = str.match(/^(\d{4})-(\d{1,2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}`;
+  const dmyMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2].padStart(2, '0')}`;
+  const myMatch = str.match(/^(\d{1,2})\/(\d{4})$/);
+  if (myMatch) return `${myMatch[2]}-${myMatch[1].padStart(2, '0')}`;
+  const lower = str.toLowerCase();
+  const yrMatch = lower.match(/(\d{4})/);
+  if (yrMatch) {
+    const mIdx = MONTH_ABBR_ES.findIndex((abbr) => lower.includes(abbr));
+    if (mIdx >= 0) return `${yrMatch[1]}-${String(mIdx + 1).padStart(2, '0')}`;
+  }
+  return '';
+}
+
+/**
+ * Clasifica el tipo de cartera corporativa a partir de `tipoEmpresa`.
+ * Soporta tanto "EMPRESA NUEVA" (formato estándar de Base_General) como "Nueva".
+ */
+export function detectCorporatePortfolioType(tipoEmpresa?: string): 'Nueva' | 'Vieja' | null {
+  const norm = normalizeLiqMatchText(tipoEmpresa);
+  if (!norm) return null;
+  if (norm.includes('NUEV')) return 'Nueva';
+  if (norm.includes('HIST') || norm.includes('VIEJ')) return 'Vieja';
+  return null;
+}
+
+export interface CorporateCommissionRow {
+  clientKey: string;
+  clientName: string;
+  branches: string[];
+  maxPayDateIso: string;
+  maxPayDateDisplay: string;
+  totalBruto: number;
+  invoicesCount: number;
+  ventaNetaSinIva: number;
+  tipoCartera: 'Nueva' | 'Vieja';
+  hasOverride: boolean;
+  pctComision: number;
+  comisionArs: number;
+}
+
+export interface CorporateCommissionsMonthSummary {
+  rows: CorporateCommissionRow[];
+  totalVentaNeta: number;
+  totalComisiones: number;
+}
+
+/**
+ * Calcula las comisiones por ventas corporativas (gestión externa) agrupadas por mes de cobro.
+ * IMPORTANTE: Las comisiones corporativas corresponden al vendedor (`sellerMatch`) sin restringir
+ * por sucursal de facturación, porque una venta corporativa de un colaborador asignado a Maipú
+ * puede facturarse desde Ciudad de Mendoza, Maipú o Luján de Cuyo.
+ */
+export function computeCorporateCommissionsByMonth(params: {
+  allRows: SalesGeneralRow[];
+  sellerMatch: string;
+  ivaDivisor: number;
+  comisionNuevaPct: number;
+  comisionViejaPct: number;
+  clientPortfolioOverrides?: Record<string, 'Nueva' | 'Vieja'>;
+}): Map<string, CorporateCommissionsMonthSummary> {
+  const {
+    allRows,
+    sellerMatch,
+    ivaDivisor,
+    comisionNuevaPct,
+    comisionViejaPct,
+    clientPortfolioOverrides = {},
+  } = params;
+
+  const safeDivisor = ivaDivisor > 0 ? ivaDivisor : 1.21;
+
+  // 1. Detectar cartera histórica desde Base_General ("EMPRESA NUEVA" / "Nueva" -> 'Nueva')
+  const clientPortfolioFromBase = new Map<string, 'Nueva' | 'Vieja'>();
+  allRows.forEach((r) => {
+    if (normalizeLiqMatchText(r.tipoCliente) !== 'EMPRESA') return;
+    const key = normalizeLiqMatchText(r.cliente);
+    if (!key) return;
+    const detected = detectCorporatePortfolioType(r.tipoEmpresa);
+    if (detected === 'Nueva') {
+      clientPortfolioFromBase.set(key, 'Nueva');
+    } else if (!clientPortfolioFromBase.has(key)) {
+      clientPortfolioFromBase.set(key, 'Vieja');
+    }
+  });
+
+  // 2. Agrupar ventas corporativas cobradas del vendedor por mes de pago y cliente
+  const byMonth = new Map<
+    string,
+    Map<
+      string,
+      {
+        clientKey: string;
+        clientName: string;
+        branchSet: Set<string>;
+        maxPayDateIso: string;
+        maxPayDateDisplay: string;
+        totalBruto: number;
+        invoicesCount: number;
+      }
+    >
+  >();
+
+  allRows.forEach((r) => {
+    if (normalizeLiqMatchText(r.tipoCliente) !== 'EMPRESA') return;
+    if (!matchesLiqToken(r.vendedor, sellerMatch)) return;
+
+    const explicitPayYm =
+      extractLiqYearMonth(r.mesAnioPago) ||
+      extractLiqYearMonth(r.paymentDateIso) ||
+      extractLiqYearMonth(r.fechaPago);
+
+    // Fallback seguro para ventas cobradas al contado/cheque/tarjeta sin cuentaCorriente pendiente cuyo campo fechaPago quedó vacío
+    const paidMeansTotal =
+      (Number(r.efectivo) || 0) +
+      (Number(r.debito) || 0) +
+      (Number(r.credito) || 0) +
+      (Number(r.mercadoPago) || 0) +
+      (Number(r.modo) || 0) +
+      (Number(r.cheque) || 0);
+    const hasPendingCtaCte = (Number(r.cuentaCorriente) || 0) > 0.01;
+    const fallbackPayYm =
+      !explicitPayYm && !hasPendingCtaCte && paidMeansTotal > 0
+        ? extractLiqYearMonth(r.dateIso) || extractLiqYearMonth(r.fecha) || extractLiqYearMonth(r.mesAnio)
+        : '';
+
+    const payYm = explicitPayYm || fallbackPayYm;
+    if (!payYm) return;
+
+    const clientName = String(r.cliente || 'Empresa sin nombre').trim();
+    const clientKey = normalizeLiqMatchText(clientName);
+    const payIso = r.paymentDateIso || r.dateIso || '';
+    const payDisplay = r.fechaPago || r.fecha || payIso;
+    const branchLabel = String(r.local || '').trim();
+
+    let monthClients = byMonth.get(payYm);
+    if (!monthClients) {
+      monthClients = new Map();
+      byMonth.set(payYm, monthClients);
+    }
+
+    const existing = monthClients.get(clientKey);
+    if (!existing) {
+      const branchSet = new Set<string>();
+      if (branchLabel) branchSet.add(branchLabel);
+      monthClients.set(clientKey, {
+        clientKey,
+        clientName,
+        branchSet,
+        maxPayDateIso: payIso,
+        maxPayDateDisplay: payDisplay,
+        totalBruto: Number(r.total) || 0,
+        invoicesCount: 1,
+      });
+    } else {
+      existing.totalBruto += Number(r.total) || 0;
+      existing.invoicesCount += 1;
+      if (branchLabel) existing.branchSet.add(branchLabel);
+      if (payIso > existing.maxPayDateIso) {
+        existing.maxPayDateIso = payIso;
+        existing.maxPayDateDisplay = payDisplay;
+      }
+    }
+  });
+
+  // 3. Calcular neto sin IVA y comisión según cartera
+  const result = new Map<string, CorporateCommissionsMonthSummary>();
+  byMonth.forEach((clientsMap, ym) => {
+    const rows: CorporateCommissionRow[] = Array.from(clientsMap.values()).map((g) => {
+      const ventaNetaSinIva = g.totalBruto / safeDivisor;
+      const override = clientPortfolioOverrides[g.clientKey];
+      const detected = clientPortfolioFromBase.get(g.clientKey) || 'Vieja';
+      const tipoCartera: 'Nueva' | 'Vieja' = override || detected;
+      const pctComision = tipoCartera === 'Nueva' ? comisionNuevaPct : comisionViejaPct;
+      const comisionArs = ventaNetaSinIva * pctComision;
+      return {
+        clientKey: g.clientKey,
+        clientName: g.clientName,
+        branches: Array.from(g.branchSet),
+        maxPayDateIso: g.maxPayDateIso,
+        maxPayDateDisplay: g.maxPayDateDisplay,
+        totalBruto: g.totalBruto,
+        invoicesCount: g.invoicesCount,
+        ventaNetaSinIva,
+        tipoCartera,
+        hasOverride: Boolean(override),
+        pctComision,
+        comisionArs,
+      };
+    });
+
+    rows.sort((a, b) => b.comisionArs - a.comisionArs);
+    const totalVentaNeta = rows.reduce((s, r) => s + r.ventaNetaSinIva, 0);
+    const totalComisiones = rows.reduce((s, r) => s + r.comisionArs, 0);
+    result.set(ym, { rows, totalVentaNeta, totalComisiones });
+  });
+
+  return result;
 }
 
 export function getNextMonthIso(ym: string): string {

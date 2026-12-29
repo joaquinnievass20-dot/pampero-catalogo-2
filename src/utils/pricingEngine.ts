@@ -943,14 +943,35 @@ export function recalculatePriceListItem(
  *     10..20 u. -> EMP S/IVA * 1.36
  *     >= 21 u. -> EMP S/IVA * 1.15
  */
+/**
+ * Determina si un renglón del cotizador es manual / personalizado (sin precios base de catálogo/lista).
+ * Permite editar su precio unitario libremente incluso cuando el presupuesto usa modo automático o de lista.
+ */
+export function isManualQuoteLine(line: {
+  priceItemId?: string;
+  code?: string;
+  baseEmpSinIva?: number;
+  basePublico?: number;
+  baseLista?: number;
+}): boolean {
+  const hasCatalogBase =
+    Number(line.baseEmpSinIva || 0) > 0 ||
+    Number(line.basePublico || 0) > 0 ||
+    Number(line.baseLista || 0) > 0;
+  return !hasCatalogBase;
+}
+
 export function resolveQuoteUnitPrice(
   line: {
+    priceItemId?: string;
+    code?: string;
     sector: PriceSectorKey;
     sectorCode: number;
     baseEmpSinIva: number;
     basePublico: number;
     baseLista: number;
     manualUnitPrice?: number;
+    unitPrice?: number;
   },
   totalUnits: number,
   priceMode: PriceQuotePriceMode,
@@ -959,6 +980,13 @@ export function resolveQuoteUnitPrice(
 ): number {
   if (priceMode === 'manual') {
     return Math.max(0, Math.round(Number(line.manualUnitPrice ?? line.baseEmpSinIva ?? 0)));
+  }
+
+  // Renglones manuales (sin precios base de lista): respetan siempre el precio unitario cargado
+  // sin obligar a cambiar todo el presupuesto a modo "Edición Manual por Ítem".
+  if (isManualQuoteLine(line)) {
+    const manual = Number(line.manualUnitPrice ?? line.unitPrice ?? 0);
+    return Number.isFinite(manual) ? Math.max(0, Math.round(manual)) : 0;
   }
 
   const empSinIva = Number(line.baseEmpSinIva || 0);

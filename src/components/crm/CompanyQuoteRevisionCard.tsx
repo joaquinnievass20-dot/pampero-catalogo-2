@@ -34,6 +34,7 @@ import {
 } from '../../utils/paymentMethodHelpers';
 import {
   inferSizeMatrixForSector,
+  isManualQuoteLine,
   recalculateQuoteTotals,
   resolveQuoteSizeMatrices,
 } from '../../utils/pricingEngine';
@@ -509,7 +510,7 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
                 >
                   <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      {it.code === 'MANUAL' ? (
+                      {isManualQuoteLine(it) ? (
                         <div className="flex items-center gap-1.5">
                           <input
                             type="text"
@@ -524,17 +525,19 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
                           <input
                             type="number"
                             min={0}
-                            value={it.manualUnitPrice ?? it.unitPrice}
+                            placeholder="0"
+                            value={(it.manualUnitPrice ?? it.unitPrice) === 0 ? '' : (it.manualUnitPrice ?? it.unitPrice)}
                             onChange={(e) => {
-                              const p = Math.max(0, Number(e.target.value) || 0);
+                              const raw = e.target.value;
+                              const p = raw === '' ? 0 : Math.max(0, Number(raw) || 0);
                               setDraftItems((prev) =>
                                 prev.map((x) =>
                                   x.id === it.id ? { ...x, manualUnitPrice: p, unitPrice: p } : x
                                 )
                               );
                             }}
-                            className="w-20 px-1.5 py-0.5 text-[11px] font-mono bg-white border border-[#DCD4C9] rounded-xs"
-                            title="Precio unitario manual"
+                            className="w-24 px-1.5 py-0.5 text-[11px] font-mono bg-white border border-amber-400 rounded-xs text-right font-bold"
+                            title="Precio unitario manual s/IVA"
                           />
                         </div>
                       ) : (

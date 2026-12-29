@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLiqColaboradorPaymentRecord,
+  computeCorporateCommissionsByMonth,
   computeMonthlyCarryOverChain,
+  detectCorporatePortfolioType,
   getNextMonthIso,
   getPreviousMonthIso,
   MonthlyLiqRawFigures,
 } from './liqColaboradorCarryOver';
-import { SalesLiqColaboradorPayment } from '../types';
+import { SalesGeneralRow, SalesLiqColaboradorPayment } from '../types';
 
 const MONTHS = ['2026-10', '2026-11', '2026-12', '2027-01'];
 
@@ -148,4 +150,106 @@ test('avoids double-counting unpaid Cta. Cte. when excludeUnregisteredCtaCteInLi
   // Oct unpaid Cta. Cte. is already included in Nov's "includeOtherMonthsCtaCte", so Oct live carry is 0
   assert.equal(res.saldoMesAnterior, 0);
   assert.equal(res.totalNeto, 50000);
+});
+
+test('computeCorporateCommissionsByMonth includes seller sales across all branches and detects EMPRESA NUEVA (4%) vs EMPRESA HISTÓRICA (1%)', () => {
+  assert.equal(detectCorporatePortfolioType('EMPRESA NUEVA'), 'Nueva');
+  assert.equal(detectCorporatePortfolioType('EMPRESA HISTÓRICA'), 'Vieja');
+  assert.equal(detectCorporatePortfolioType('Nueva'), 'Nueva');
+
+  const makeRow = (overrides: Partial<SalesGeneralRow>): SalesGeneralRow => ({
+    id: 'row-1',
+    batchId: 'b-1',
+    fecha: '16/12/2026',
+    dateIso: '2026-12-16',
+    local: 'Pampero Ciudad de Mendoza',
+    vendedor: 'GUSTAVO SANCHEZ',
+    factura: 'FA 00001-00000130',
+    tipoCliente: 'Empresa',
+    cliente: 'FRENOS OESTE',
+    codigo: '32170002M',
+    detalle: 'PANTALON CARGO RIPSTOP',
+    cantidad: 20,
+    precioUnitario: 57101.28,
+    efectivo: 0,
+    debito: 0,
+    credito: 0,
+    mercadoPago: 0,
+    modo: 0,
+    cuentaCorriente: 0,
+    cheque: 1142025.6,
+    tipoEmpresa: 'EMPRESA NUEVA',
+    fechaPago: '16/12/2026',
+    paymentDateIso: '2026-12-16',
+    mesAnioPago: '2026-12',
+    mesAnio: 'diciembre 2026',
+    dia: '3-Miércoles',
+    total: 1142025.6,
+    hora: '-',
+    horaGraf: '',
+    ...overrides,
+  });
+
+  const rows: SalesGeneralRow[] = [
+    // Exact 5 rows from Gustavo Sanchez / FRENOS OESTE billed in Ciudad de Mendoza
+    makeRow({ id: 'r1', total: 1142025.6, cheque: 1142025.6 }),
+    makeRow({ id: 'r2', total: 704692.48, cheque: 704692.48 }),
+    makeRow({ id: 'r3', total: 1169166.0, cheque: 1169166.0 }),
+    makeRow({ id: 'r4', total: 207152.92, cheque: 207152.92 }),
+    makeRow({ id: 'r5', total: 819472.5, cheque: 819472.5 }),
+    // Historical client billed in Maipú -> 1%
+    makeRow({
+      id: 'r6',
+      local: 'MAIPU',
+      cliente: 'BODEGA VIEJA SA',
+      tipoEmpresa: 'EMPRESA HISTÓRICA',
+      total: 121000,
+      efectivo: 121000,
+      cheque: 0,
+    }),
+    // Unpaid Cta. Cte. -> must NOT appear until paid
+    makeRow({
+      id: 'r7',
+      cliente: 'EMPRESA IMPAGA',
+      cuentaCorriente: 500000,
+      cheque: 0,
+      fechaPago: '',
+      paymentDateIso: '',
+      mesAnioPago: '',
+      total: 500000,
+    }),
+    // Another seller -> must NOT appear for Gustavo
+    makeRow({
+      id: 'r8',
+      vendedor: 'RAMIRO ANGELINO',
+      cliente: 'OTRO CLIENTE',
+      total: 242000,
+    }),
+  ];
+
+  const byMonth = computeCorporateCommissionsByMonth({
+    allRows: rows,
+    sellerMatch: 'GUSTAVO',
+    ivaDivisor: 1.21,
+    comisionNuevaPct: 0.04,
+    comisionViejaPct: 0.01,
+  });
+
+  const dec = byMonth.get('2026-12');
+  assert.ok(dec, 'Expected 2026-12 corporate commissions summary');
+  assert.equal(dec.rows.length, 2);
+
+  const frenos = dec.rows.find((r) => r.clientKey === 'FRENOS OESTE');
+  assert.ok(frenos, 'FRENOS OESTE must be included even when billed in Ciudad de Mendoza');
+  assert.equal(frenos.invoicesCount, 5);
+  assert.equal(frenos.tipoCartera, 'Nueva');
+  assert.equal(frenos.pctComision, 0.04);
+  assert.equal(Math.round(frenos.ventaNetaSinIva), Math.round(4042509.5 / 1.21));
+  assert.equal(Math.round(frenos.comisionArs), Math.round((4042509.5 / 1.21) * 0.04));
+
+  const bodega = dec.rows.find((r) => r.clientKey === 'BODEGA VIEJA SA');
+  assert.ok(bodega);
+  assert.equal(bodega.tipoCartera, 'Vieja');
+  assert.equal(bodega.pctComision, 0.01);
+  assert.equal(Math.round(bodega.comisionArs), 1000);
 });

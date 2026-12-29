@@ -25,6 +25,7 @@ import {
 import { planSettleCuentaCorrientePayments } from '../../utils/cuentaCorrienteHelpers';
 import {
   buildLiqColaboradorPaymentRecord,
+  computeCorporateCommissionsByMonth,
   computeMonthlyCarryOverChain,
   extractPaymentCarryOverAmount,
   getNextMonthIso,
@@ -479,105 +480,35 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
   // ========================================================
   // SECCIÓN 2: COMISIONES POR VENTAS CORPORATIVAS (B21:H37)
   // ========================================================
-  const clientPortfolioFromBase = useMemo(() => {
-    const map = new Map<string, 'Nueva' | 'Vieja'>();
-    allRows.forEach((r) => {
-      if (r.tipoCliente !== 'Empresa') return;
-      const key = normalizeMatchText(r.cliente);
-      if (!key) return;
-      if (normalizeMatchText(r.tipoEmpresa) === 'NUEVA') {
-        map.set(key, 'Nueva');
-      } else if (!map.has(key)) {
-        map.set(key, 'Vieja');
-      }
+  // Las comisiones corporativas (gestión externa) corresponden al vendedor sin restringir
+  // por sucursal de facturación (una venta de un colaborador de Maipú puede facturarse en Ciudad o Luján).
+  const corporateCommissionsByMonthSummary = useMemo(() => {
+    return computeCorporateCommissionsByMonth({
+      allRows,
+      sellerMatch: activeProfile.sellerMatch,
+      ivaDivisor,
+      comisionNuevaPct: Number(activeProfile.comisionNuevaPct ?? 0.04),
+      comisionViejaPct: Number(activeProfile.comisionViejaPct ?? 0.01),
+      clientPortfolioOverrides: activeProfile.clientPortfolioOverrides,
     });
-    return map;
-  }, [allRows]);
-
-  const corporateCommissions = useMemo(() => {
-    const grouped = new Map<
-      string,
-      {
-        clientKey: string;
-        clientName: string;
-        maxPayDateIso: string;
-        maxPayDateDisplay: string;
-        totalBruto: number;
-        invoicesCount: number;
-      }
-    >();
-
-    allRows.forEach((r) => {
-      if (normalizeSalesLocal(r.local) !== normalizedTargetBranch) return;
-      if (r.tipoCliente !== 'Empresa') return;
-      if (!matchesAnyToken(r.vendedor, activeProfile.sellerMatch)) return;
-
-      const payYm =
-        extractYearMonth(r.mesAnioPago) ||
-        extractYearMonth(r.paymentDateIso) ||
-        extractYearMonth(r.fechaPago);
-      if (payYm !== selectedMonth) return;
-
-      const clientName = String(r.cliente || 'Empresa sin nombre').trim();
-      const clientKey = normalizeMatchText(clientName);
-      const payIso = r.paymentDateIso || r.dateIso || '';
-      const existing = grouped.get(clientKey);
-      if (!existing) {
-        grouped.set(clientKey, {
-          clientKey,
-          clientName,
-          maxPayDateIso: payIso,
-          maxPayDateDisplay: r.fechaPago || payIso,
-          totalBruto: Number(r.total) || 0,
-          invoicesCount: 1,
-        });
-      } else {
-        existing.totalBruto += Number(r.total) || 0;
-        existing.invoicesCount += 1;
-        if (payIso > existing.maxPayDateIso) {
-          existing.maxPayDateIso = payIso;
-          existing.maxPayDateDisplay = r.fechaPago || payIso;
-        }
-      }
-    });
-
-    const rows = Array.from(grouped.values()).map((g) => {
-      const ventaNetaSinIva = g.totalBruto / ivaDivisor;
-      const override = activeProfile.clientPortfolioOverrides?.[g.clientKey];
-      const detected = clientPortfolioFromBase.get(g.clientKey) || 'Vieja';
-      const tipoCartera: 'Nueva' | 'Vieja' = override || detected;
-      const pctComision =
-        tipoCartera === 'Nueva'
-          ? Number(activeProfile.comisionNuevaPct ?? 0.04)
-          : Number(activeProfile.comisionViejaPct ?? 0.01);
-      const comisionArs = ventaNetaSinIva * pctComision;
-      return {
-        ...g,
-        ventaNetaSinIva,
-        tipoCartera,
-        hasOverride: Boolean(override),
-        pctComision,
-        comisionArs,
-      };
-    });
-
-    rows.sort((a, b) => b.comisionArs - a.comisionArs);
-
-    const totalVentaNeta = rows.reduce((s, r) => s + r.ventaNetaSinIva, 0);
-    const totalComisiones = rows.reduce((s, r) => s + r.comisionArs, 0);
-
-    return { rows, totalVentaNeta, totalComisiones };
   }, [
     allRows,
-    normalizedTargetBranch,
     activeProfile.sellerMatch,
     activeProfile.clientPortfolioOverrides,
     activeProfile.comisionNuevaPct,
     activeProfile.comisionViejaPct,
-    selectedMonth,
     ivaDivisor,
-    clientPortfolioFromBase,
   ]);
+
+  const corporateCommissions = useMemo(() => {
+    return (
+      corporateCommissionsByMonthSummary.get(selectedMonth) || {
+        rows: [],
+        totalVentaNeta: 0,
+        totalComisiones: 0,
+      }
+    );
+  }, [corporateCommissionsByMonthSummary, selectedMonth]);
 
   // ========================================================
   // SECCIÓN 3: DESCUENTOS CUENTA CORRIENTE (B40:E52)
@@ -655,54 +586,12 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
   }, [scheduleRows]);
 
   const corporateCommissionsByMonth = useMemo(() => {
-    const byMonthClient = new Map<string, Map<string, number>>();
-    allRows.forEach((r) => {
-      if (normalizeSalesLocal(r.local) !== normalizedTargetBranch) return;
-      if (r.tipoCliente !== 'Empresa') return;
-      if (!matchesAnyToken(r.vendedor, activeProfile.sellerMatch)) return;
-
-      const payYm =
-        extractYearMonth(r.mesAnioPago) ||
-        extractYearMonth(r.paymentDateIso) ||
-        extractYearMonth(r.fechaPago);
-      if (!payYm) return;
-
-      const clientKey = normalizeMatchText(String(r.cliente || 'Empresa sin nombre').trim());
-      let monthMap = byMonthClient.get(payYm);
-      if (!monthMap) {
-        monthMap = new Map<string, number>();
-        byMonthClient.set(payYm, monthMap);
-      }
-      monthMap.set(clientKey, (monthMap.get(clientKey) || 0) + (Number(r.total) || 0));
-    });
-
     const totals = new Map<string, number>();
-    byMonthClient.forEach((clientMap, ym) => {
-      let sum = 0;
-      clientMap.forEach((totalBruto, clientKey) => {
-        const ventaNetaSinIva = totalBruto / ivaDivisor;
-        const override = activeProfile.clientPortfolioOverrides?.[clientKey];
-        const detected = clientPortfolioFromBase.get(clientKey) || 'Vieja';
-        const tipoCartera: 'Nueva' | 'Vieja' = override || detected;
-        const pctComision =
-          tipoCartera === 'Nueva'
-            ? Number(activeProfile.comisionNuevaPct ?? 0.04)
-            : Number(activeProfile.comisionViejaPct ?? 0.01);
-        sum += ventaNetaSinIva * pctComision;
-      });
-      totals.set(ym, sum);
+    corporateCommissionsByMonthSummary.forEach((summary, ym) => {
+      totals.set(ym, summary.totalComisiones);
     });
     return totals;
-  }, [
-    allRows,
-    normalizedTargetBranch,
-    activeProfile.sellerMatch,
-    activeProfile.clientPortfolioOverrides,
-    activeProfile.comisionNuevaPct,
-    activeProfile.comisionViejaPct,
-    ivaDivisor,
-    clientPortfolioFromBase,
-  ]);
+  }, [corporateCommissionsByMonthSummary]);
 
   const ctaCteUnpaidByMonth = useMemo(() => {
     const map = new Map<string, number>();
@@ -1860,7 +1749,7 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
             </h3>
           </div>
           <span className="text-[10px] text-[#DCD4C9]">
-            Filtro: {activeProfile.branch} · Empresa · Vendedor "{activeProfile.sellerMatch}" · Mes Pago {selectedMonth}
+            Filtro: Todas las sucursales · Empresa · Vendedor "{activeProfile.sellerMatch}" · Mes Pago {selectedMonth}
           </span>
         </div>
 
@@ -1870,7 +1759,7 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
             <strong>{formatMonthLabel(selectedMonth)}</strong>.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" data-testid="liq-corporate-commissions-table">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#FAF8F5] border-b border-[#DCD4C9] text-[10px] font-black uppercase tracking-wider text-[#6F6860]">
                 <tr>
@@ -1889,10 +1778,15 @@ export const SalesLiqColaboradorTab: React.FC<SalesLiqColaboradorTabProps> = ({
                       {c.maxPayDateDisplay}
                     </td>
                     <td className="py-2 px-3 font-bold text-[#18231C]">
-                      {c.clientName}
+                      <span>{c.clientName}</span>
                       <span className="ml-1.5 text-[10px] font-normal text-[#6F6860]">
                         ({c.invoicesCount} mov.)
                       </span>
+                      {c.branches.length > 0 && (
+                        <span className="ml-1.5 px-1.5 py-0.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[9px] font-bold uppercase text-[#6F6860]">
+                          {c.branches.map((b) => normalizeSalesLocal(b)).join(' / ')}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2 px-3 text-right font-mono font-bold tabular-nums">
                       {fmtArs(c.ventaNetaSinIva)}

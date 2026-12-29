@@ -6,6 +6,7 @@ import {
   DEFAULT_SECTOR_RULES,
   buildExcelQuoteSizeRows,
   insertQuoteSize,
+  isManualQuoteLine,
   mapQuoteLineSizesToCols,
   moveQuoteSize,
   recalculatePriceListItem,
@@ -350,6 +351,86 @@ test('recalculatePriceListItem supports exact Google Sheets TRANSNET USD formula
   assert.equal(calc.empSinIva, 300000);
   assert.equal(calc.lista, 363000);
   assert.equal(calc.lista1, 399300);
+});
+
+test('manual quote lines preserve manualUnitPrice across auto_escala, lista_final, and other non-manual price modes', () => {
+  const manualLine = {
+    id: 'ql-manual-1',
+    code: 'BORDADO-ESP', // even after renaming code from MANUAL
+    name: 'Servicio de bordado especial',
+    sector: '1-INDUSTRIA' as const,
+    sectorCode: 1,
+    sizeMatrixType: 'none' as const,
+    sizes: {},
+    quantity: 12,
+    unitPrice: 0,
+    logoUnitCost: 0,
+    totalLine: 0,
+    baseEmpSinIva: 0,
+    basePublico: 0,
+    baseLista: 0,
+    manualUnitPrice: 4500,
+  };
+
+  const catalogLine = {
+    id: 'ql-cat-1',
+    priceItemId: 'pi-1',
+    code: '11111001Q',
+    name: 'Camisa Trabajo',
+    sector: '1-INDUSTRIA' as const,
+    sectorCode: 1,
+    sizeMatrixType: 'letters' as const,
+    sizes: { M: 10 },
+    quantity: 10,
+    unitPrice: 0,
+    logoUnitCost: 0,
+    totalLine: 0,
+    baseEmpSinIva: 40000,
+    basePublico: 55000,
+    baseLista: 65000,
+  };
+
+  assert.equal(isManualQuoteLine(manualLine), true);
+  assert.equal(isManualQuoteLine(catalogLine), false);
+
+  assert.equal(resolveQuoteUnitPrice(manualLine, 22, 'auto_escala'), 4500);
+  assert.equal(resolveQuoteUnitPrice(manualLine, 22, 'lista_final'), 4500);
+  assert.equal(resolveQuoteUnitPrice(manualLine, 22, 'lista_menos_10'), 4500);
+  assert.equal(resolveQuoteUnitPrice(manualLine, 22, 'empresa_base'), 4500);
+
+  const mixedQuote: PriceQuoteRecord = {
+    id: 'q-mixed',
+    quoteNumber: '000099',
+    dateIso: '2026-12-29',
+    companyName: 'Cliente Mixto SA',
+    createdBySeller: 'Joaquín',
+    branch: 'Maipú',
+    validityText: '15 DÍAS',
+    priceMode: 'auto_escala',
+    applyIva: true,
+    ivaRate: 0.21,
+    advancePct: 0.5,
+    defaultLogoUnitCost: 0,
+    conditionsText: 'Condiciones estándar',
+    status: 'borrador',
+    items: [catalogLine, manualLine],
+    totalUnits: 0,
+    subtotal: 0,
+    ivaAmount: 0,
+    total: 0,
+    advanceAmount: 0,
+    balanceAmount: 0,
+    createdAt: '2026-12-29T10:00:00Z',
+    updatedAt: '2026-12-29T10:00:00Z',
+  };
+
+  const calc = recalculateQuoteTotals(mixedQuote);
+  // 22 total units -> catalogLine (1-INDUSTRIA) = 40000 * 1.10 = 44000; manualLine = 4500
+  assert.equal(calc.items[0].unitPrice, 44000);
+  assert.equal(calc.items[0].totalLine, 440000);
+  assert.equal(calc.items[1].unitPrice, 4500);
+  assert.equal(calc.items[1].totalLine, 54000);
+  assert.equal(calc.subtotal, 494000);
 });
 
 

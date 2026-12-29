@@ -24,6 +24,7 @@ import {
   formatArs,
   inferSectorFromCatalogProduct,
   inferSizeMatrixForSector,
+  isManualQuoteLine,
   KNOWN_QUOTE_SELLERS,
   mapQuoteLineSizesToCols,
   recalculateQuoteTotals,
@@ -1210,7 +1211,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       sectorCode: 1,
       sizeMatrixType: 'none',
       sizes: {},
-      quantity: 0,
+      quantity: 1,
       unitPrice: 0,
       logoUnitCost: 0,
       totalLine: 0,
@@ -3764,15 +3765,37 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                               )}
                             </td>
                             <td className="py-2 px-2.5 text-right">
-                              {quote.priceMode === 'manual' ? (
-                                <input
-                                  type="number"
-                                  value={line.manualUnitPrice ?? line.unitPrice}
-                                  onChange={(e) =>
-                                    patchLine(line.id, { manualUnitPrice: Number(e.target.value) })
-                                  }
-                                  className="w-24 px-2 py-1 bg-white border border-amber-400 rounded-xs text-right font-mono font-bold tabular-nums"
-                                />
+                              {quote.priceMode === 'manual' || isManualQuoteLine(line) ? (
+                                <div className="inline-flex flex-col items-end gap-0.5">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    step="any"
+                                    data-testid="quote-manual-price-input"
+                                    aria-label={`Precio unitario s/IVA para ${line.name || line.code || 'artículo'}`}
+                                    placeholder="0"
+                                    value={
+                                      (line.manualUnitPrice ?? line.unitPrice) === 0
+                                        ? ''
+                                        : (line.manualUnitPrice ?? line.unitPrice)
+                                    }
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      const parsed =
+                                        raw === '' ? 0 : Math.max(0, Number(raw) || 0);
+                                      patchLine(line.id, {
+                                        manualUnitPrice: parsed,
+                                        unitPrice: parsed,
+                                      });
+                                    }}
+                                    className="w-28 px-2 py-1 bg-white border border-amber-400 focus:border-[#18231C] rounded-xs text-right font-mono font-bold tabular-nums outline-none"
+                                  />
+                                  {quote.priceMode !== 'manual' && (
+                                    <span className="text-[9px] font-bold uppercase tracking-wider text-amber-800">
+                                      Manual s/IVA
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 <span className="font-mono font-bold text-[#18231C] tabular-nums">
                                   {formatArs(line.unitPrice)}
