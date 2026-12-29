@@ -27,6 +27,7 @@ import {
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
   BranchCashFloorConfig,
+  SalesPendingAfipInvoice,
 } from '../../types';
 import {
   subscribeToCRMExpenses,
@@ -58,6 +59,8 @@ import {
   DEFAULT_COMPANY_COLUMNS,
   KanbanColumnConfig,
   subscribeToBranchCashFloorConfig,
+  subscribeToSupplierPendingAfipInvoices,
+  saveSupplierPendingAfipInvoices,
 } from '../../services/firebase';
 import {
   DEFAULT_BRANCH_CASH_FLOOR_CONFIG,
@@ -167,6 +170,14 @@ import { SupplierCostProfilesPanel } from './SupplierCostProfilesPanel';
 import { SupplierCuentaCorrientePanel } from './SupplierCuentaCorrientePanel';
 import { BulkInvoicesExcelModal } from './BulkInvoicesExcelModal';
 import { MonthlyFixedBillsModal } from './MonthlyFixedBillsModal';
+import { SalesAfipPendingModal } from '../sales/SalesAfipPendingModal';
+import {
+  buildSupplierAfipMatchKey,
+  formatAfipInvoiceNumberOnly,
+  getAfipInvoiceMatchKey,
+  mapAfipTipoToExpenseInvoiceType,
+  removeLoadedAfipInvoiceFromPending,
+} from '../../utils/afipPendingInvoices';
 import {
   applySupplierProfileDefaults,
   buildFreightAllocationFromPurchaseInvoice,
@@ -290,6 +301,9 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   const [invoicesSubView, setInvoicesSubView] = useState<'list' | 'cuenta_corriente' | 'profiles'>('list');
   const [showBulkExcelModal, setShowBulkExcelModal] = useState(false);
   const [showMonthlyFixedModal, setShowMonthlyFixedModal] = useState(false);
+  const [showSupplierAfipModal, setShowSupplierAfipModal] = useState(false);
+  const [supplierAfipInvoices, setSupplierAfipInvoices] = useState<SalesPendingAfipInvoice[]>([]);
+  const [selectedSupplierAfipId, setSelectedSupplierAfipId] = useState<string>('');
   const [allowDuplicateInvoiceOverride, setAllowDuplicateInvoiceOverride] = useState(false);
   const [consumedInitialEditId, setConsumedInitialEditId] = useState<string | null>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -481,6 +495,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     const unsubCashFloor = subscribeToBranchCashFloorConfig((cfg) => {
       if (cfg) setCashFloorConfig(normalizeBranchCashFloorConfig(cfg));
     });
+    const unsubSupplierAfip = subscribeToSupplierPendingAfipInvoices(setSupplierAfipInvoices);
     return () => {
       unsubExp();
       unsubSales();
@@ -499,6 +514,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       unsubPriceItems();
       unsubPricingCfg();
       unsubCashFloor();
+      unsubSupplierAfip();
     };
   }, [notifUserKey]);
 
@@ -1044,11 +1060,50 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     return true;
   };
 
+  const loadedSupplierAfipKeys = useMemo(() => {
+    const keys = new Set<string>();
+    invoices.forEach((inv) => {
+      if (inv.status === 'anulada') return;
+      const withCuit = buildSupplierAfipMatchKey({
+        cuit: inv.cuit,
+        comprobanteOrNumber: inv.invoiceNumber,
+      });
+      if (withCuit) keys.add(withCuit);
+      if (!inv.cuit) {
+        const noCuit = buildSupplierAfipMatchKey({
+          comprobanteOrNumber: inv.invoiceNumber,
+        });
+        if (noCuit) keys.add(noCuit);
+      }
+    });
+    return keys;
+  }, [invoices]);
+
+  const pendingSupplierAfipOptions = useMemo(() => {
+    return supplierAfipInvoices
+      .filter((inv) => {
+        if (inv.status !== 'pendiente') return false;
+        const matchKey = getAfipInvoiceMatchKey(inv, 'recibidos');
+        if (matchKey && loadedSupplierAfipKeys.has(matchKey)) return false;
+        const noCuitKey = buildSupplierAfipMatchKey({ comprobanteOrNumber: inv.comprobante });
+        if (noCuitKey && loadedSupplierAfipKeys.has(noCuitKey)) return false;
+        return true;
+      })
+      .sort((a, b) => (b.fechaIso || '').localeCompare(a.fechaIso || ''));
+  }, [supplierAfipInvoices, loadedSupplierAfipKeys]);
+
+  const selectedSupplierAfipInvoice = useMemo(
+    () => supplierAfipInvoices.find((x) => x.id === selectedSupplierAfipId) || null,
+    [supplierAfipInvoices, selectedSupplierAfipId]
+  );
+
   // --- INVOICE HANDLERS ---
   const openNewInvoiceModal = (
     preset?: 'compra_mercaderia' | 'transporte_flete' | 'gasto_fijo'
   ) => {
     setEditingInvoice(null);
+    setSelectedSupplierAfipId('');
+    setAllowDuplicateInvoiceOverride(false);
     setInvNumber('');
     setInvSupplier('');
     setInvCuit('');
@@ -1082,8 +1137,60 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     setShowInvoiceModal(true);
   };
 
+  const openNewInvoiceFromAfipPending = (afipInv: SalesPendingAfipInvoice) => {
+    setEditingInvoice(null);
+    setSelectedSupplierAfipId(afipInv.id);
+    setAllowDuplicateInvoiceOverride(false);
+    setInvPurchasedItems([]);
+    setInvPurchasedSearch('');
+    setInvLinkedPurchaseId('');
+    setInvSaveAsSupplierProfile(false);
+    setScanFeedback(null);
+    setInvStatus('pendiente');
+    setInvNotifyDays('5');
+    setInvPaidDate(todayIso);
+    setInvAttachmentUrl('');
+    setInvAttachmentName('');
+    setInvSyncExpense(true);
+    setInvSyncCalendar(true);
+
+    const issueDateIso = afipInv.fechaIso || todayIso;
+    const cuitDisplay = afipInv.cuitFormatted || afipInv.cuitRaw || '';
+
+    // Aplicar parámetros guardados del proveedor si existen; si no, preset por defecto de compra de mercadería
+    const matchedProfile = applySupplierProfileToInvoiceForm(
+      afipInv.razonSocial,
+      cuitDisplay,
+      issueDateIso
+    );
+    if (!matchedProfile) {
+      applyInvoiceRolePreset('compra_mercaderia');
+      setInvBranch(branchOptions[0] || 'Pampero Maipú');
+      setInvDueDate(issueDateIso);
+      setInvPaymentMethod('Transferencia');
+    }
+
+    // Sobrescribir siempre con los datos exactos del comprobante de AFIP / ARCA
+    setInvType(mapAfipTipoToExpenseInvoiceType(afipInv.tipoComprobanteRaw, afipInv.tipoCodigo));
+    setInvNumber(formatAfipInvoiceNumberOnly(afipInv.puntoVenta, afipInv.numeroDesde));
+    setInvSupplier(afipInv.razonSocial || '');
+    setInvCuit(cuitDisplay);
+    setInvIssueDate(issueDateIso);
+    setInvAmount(String(afipInv.impTotal || ''));
+
+    const afipSummaryParts = [
+      `Pre-carga ARCA/AFIP (${afipInv.comprobante})`,
+      afipInv.netoGravadoTotal ? `Neto: ${formatARS(afipInv.netoGravadoTotal)}` : '',
+      afipInv.totalIva ? `IVA: ${formatARS(afipInv.totalIva)}` : '',
+      afipInv.cae ? `CAE: ${afipInv.cae}` : '',
+    ].filter(Boolean);
+    setInvNotes(afipSummaryParts.join(' · '));
+    setShowInvoiceModal(true);
+  };
+
   const openEditInvoiceModal = (inv: ExpenseInvoiceRecord) => {
     setEditingInvoice(inv);
+    setSelectedSupplierAfipId('');
     const inferredRole: ExpenseInvoiceRole =
       inv.invoiceRole ||
       (inv.linkedPurchaseInvoiceId ||
@@ -1473,6 +1580,20 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
       setInvoices((prev) => [record, ...prev.filter((x) => x.id !== record.id)]);
       await saveExpenseInvoice(record);
       await upsertInvoiceDueCalendarEvent(record, actorName, userSession.email);
+
+      // Si el comprobante estaba en la pre-carga ARCA/AFIP de proveedores, quitarlo automáticamente
+      const { remaining: remainingSupplierAfip, removedCount } =
+        removeLoadedAfipInvoiceFromPending(supplierAfipInvoices, {
+          selectedId: selectedSupplierAfipId,
+          comprobanteOrNumber: invNumber.trim(),
+          cuit: invCuit.trim(),
+          mode: 'recibidos',
+        });
+      if (removedCount > 0) {
+        setSupplierAfipInvoices(remainingSupplierAfip);
+        await saveSupplierPendingAfipInvoices(remainingSupplierAfip);
+      }
+      setSelectedSupplierAfipId('');
 
       // Si el usuario tildó guardar esta configuración como parámetro fijo del proveedor
       if (invSaveAsSupplierProfile && invSupplier.trim()) {
@@ -3146,6 +3267,68 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
 
             {invoicesSubView === 'list' && (
               <>
+            {/* Pre-carga ARCA / AFIP — Mis Comprobantes Recibidos (Proveedores) */}
+            <div className="bg-white border border-[#DCD4C9] rounded-xs p-3.5 shadow-xs space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-2 rounded-xs bg-[#18231C] text-[#FDB813] shrink-0">
+                    <FileSpreadsheet className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-[#18231C]">
+                        Pre-carga Facturas Proveedores (ARCA / AFIP)
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-xs border tabular-nums ${
+                          pendingSupplierAfipOptions.length > 0
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        {pendingSupplierAfipOptions.length} pendiente{pendingSupplierAfipOptions.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#6F6860]">
+                      Elegí un comprobante pendiente para precargar proveedor, CUIT, número, fecha e importe. Al guardarlo sale de la lista.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSupplierAfipModal(true)}
+                  className="px-3.5 py-2 bg-[#18231C] hover:bg-black text-[#FDB813] text-[11px] font-black uppercase tracking-wider rounded-xs inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Subir Excel / Pegar ARCA</span>
+                </button>
+              </div>
+
+              <select
+                aria-label="Seleccionar factura de proveedor pendiente AFIP / ARCA"
+                value=""
+                onChange={(e) => {
+                  const pickedId = e.target.value;
+                  if (!pickedId) return;
+                  const found = pendingSupplierAfipOptions.find((x) => x.id === pickedId);
+                  if (found) openNewInvoiceFromAfipPending(found);
+                }}
+                className="w-full bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-3 py-2 text-xs font-medium text-[#18231C] focus:outline-none focus:border-[#18231C]"
+              >
+                <option value="">
+                  {pendingSupplierAfipOptions.length > 0
+                    ? `— Seleccionar factura pendiente para cargar (${pendingSupplierAfipOptions.length}) —`
+                    : '— Sin facturas pendientes en pre-carga (subí el Excel de ARCA) —'}
+                </option>
+                {pendingSupplierAfipOptions.map((inv) => (
+                  <option key={inv.id} value={inv.id}>
+                    {inv.fechaDisplay} · {inv.comprobante} · {inv.razonSocial} · {formatARS(inv.impTotal)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Summary KPI Strip */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-[#DCD4C9] rounded-xs p-4 space-y-1">
@@ -4270,6 +4453,40 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveInvoice} className="p-5 space-y-3.5 text-xs overflow-y-auto">
+              {/* BANNER REFERENCIA PRE-CARGA AFIP/ARCA */}
+              {selectedSupplierAfipInvoice && !editingInvoice && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[10px] font-black uppercase tracking-wider bg-[#18231C] text-[#FDB813] px-2 py-0.5 rounded-xs">
+                        Pre-carga ARCA / AFIP
+                      </span>
+                      <span className="font-mono font-bold text-[#18231C]">
+                        {selectedSupplierAfipInvoice.comprobante}
+                      </span>
+                      <span className="text-[11px] text-[#6F6860]">
+                        · Fecha {selectedSupplierAfipInvoice.fechaDisplay}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#18231C] font-medium flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
+                      <span>Neto: <strong>{formatARS(selectedSupplierAfipInvoice.netoGravadoTotal)}</strong></span>
+                      <span>IVA: <strong>{formatARS(selectedSupplierAfipInvoice.totalIva)}</strong></span>
+                      <span>Total AFIP: <strong>{formatARS(selectedSupplierAfipInvoice.impTotal)}</strong></span>
+                    </div>
+                    <p className="text-[10px] text-amber-800">
+                      Al guardar esta factura saldrá automáticamente de la lista de pendientes.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSupplierAfipId('')}
+                    className="text-[10px] font-bold uppercase text-amber-800 hover:text-[#18231C] underline self-start sm:self-center cursor-pointer shrink-0"
+                  >
+                    Desvincular
+                  </button>
+                </div>
+              )}
+
               {/* ESCÁNER IA DE FACTURA (PDF O FOTO) */}
               <div className="p-3.5 bg-[#f4f7f5] border border-[#c7d9cc] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5">
@@ -5179,6 +5396,25 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
         defaultBranch={defaultBranch}
         operatorName={activeOperatorName}
         onImportInvoices={handleBulkImportInvoices}
+      />
+
+      {/* Modal Pre-carga ARCA / AFIP — Mis Comprobantes Recibidos (Proveedores) */}
+      <SalesAfipPendingModal
+        mode="recibidos"
+        isOpen={showSupplierAfipModal}
+        onClose={() => setShowSupplierAfipModal(false)}
+        existingInvoices={supplierAfipInvoices}
+        loadedComprobanteKeys={loadedSupplierAfipKeys}
+        actorName={activeOperatorName}
+        onSaveInvoices={async (nextList) => {
+          setSupplierAfipInvoices(nextList);
+          await saveSupplierPendingAfipInvoices(nextList);
+          showToast(`Pre-carga de proveedores actualizada (${nextList.length} pendiente${nextList.length === 1 ? '' : 's'})`);
+        }}
+        onSelectInvoice={(inv) => {
+          setShowSupplierAfipModal(false);
+          openNewInvoiceFromAfipPending(inv);
+        }}
       />
 
       {/* Modal Generador de Gastos Fijos del Mes */}

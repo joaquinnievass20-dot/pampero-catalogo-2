@@ -21,6 +21,7 @@ import {
   deleteLegajoSchedulePeriod,
   findMatchingSchedulePeriod,
   getMonthBoundsFromIso,
+  getPreviousPeriodScheduleForCopy,
   upsertLegajoSchedulePeriod,
 } from '../../utils/rrhhClockEvaluator';
 import { Calendar, Clock, Copy, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
@@ -70,6 +71,11 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
 
   const matchedPeriod = useMemo(
     () => findMatchingSchedulePeriod(legajo, periodBounds.startDate),
+    [legajo, periodBounds.startDate]
+  );
+
+  const previousPeriodForCopy = useMemo(
+    () => getPreviousPeriodScheduleForCopy(legajo, periodBounds.startDate),
     [legajo, periodBounds.startDate]
   );
 
@@ -140,25 +146,15 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
 
   const commitScopedChange = (mutated: RRHHEmployeeRecord) => {
     if (!onChange) return;
-    const persisted = upsertLegajoSchedulePeriod(
-      {
-        ...legajo,
-        scheduledStart: mutated.scheduledStart,
-        scheduledEnd: mutated.scheduledEnd,
-        scheduledSecondStart: mutated.scheduledSecondStart,
-        scheduledSecondEnd: mutated.scheduledSecondEnd,
-        dailyHours: mutated.dailyHours,
-      },
-      {
-        startDate: periodBounds.startDate,
-        endDate: periodBounds.endDate,
-        label: periodBounds.label,
-        weeklySchedule: mutated.weeklySchedule || editableSchedule,
-        assignedBranch: mutated.assignedBranch || legajo.assignedBranch,
-        dailyHours: mutated.dailyHours ?? legajo.dailyHours,
-        francoHours: mutated.francoHours ?? legajo.francoHours,
-      }
-    );
+    const persisted = upsertLegajoSchedulePeriod(legajo, {
+      startDate: periodBounds.startDate,
+      endDate: periodBounds.endDate,
+      label: periodBounds.label,
+      weeklySchedule: mutated.weeklySchedule || editableSchedule,
+      assignedBranch: mutated.assignedBranch || legajo.assignedBranch,
+      dailyHours: mutated.dailyHours ?? legajo.dailyHours,
+      francoHours: mutated.francoHours ?? legajo.francoHours,
+    });
     onChange(persisted);
   };
 
@@ -233,12 +229,12 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
         </div>
       </div>
 
-      {/* Period Selector Bar (Non-retroactive) */}
+      {/* Period Selector Bar (Strictly scoped — never modifies past or future months) */}
       <div className="px-3.5 py-2.5 bg-amber-50/75 border-b border-amber-200 space-y-2 text-[11px]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-bold text-[#18231C]">
             <Calendar className="w-3.5 h-3.5 text-[#B9522F]" />
-            <span>Vigencia del horario (no altera meses anteriores):</span>
+            <span>Vigencia del horario (solo modifica este mes/período):</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="inline-flex rounded-xs border border-[#DCD4C9] overflow-hidden bg-white">
@@ -298,6 +294,36 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
           </div>
         </div>
 
+        {!matchedPeriod && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 bg-white border border-amber-300 rounded-xs text-[11px] text-amber-950">
+            <span>
+              <strong>{periodBounds.label}</strong> aún no tiene esquema guardado. Cualquier cambio se guarda solo para <strong>{periodBounds.label}</strong> (otros meses quedan intactos).
+            </span>
+            {previousPeriodForCopy && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!onChange) return;
+                  const copied = upsertLegajoSchedulePeriod(legajo, {
+                    startDate: periodBounds.startDate,
+                    endDate: periodBounds.endDate,
+                    label: periodBounds.label,
+                    weeklySchedule: previousPeriodForCopy.weeklySchedule,
+                    assignedBranch: previousPeriodForCopy.assignedBranch,
+                    dailyHours: previousPeriodForCopy.dailyHours,
+                    francoHours: previousPeriodForCopy.francoHours,
+                  });
+                  onChange(copied);
+                }}
+                className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Copy className="w-3 h-3" />
+                <span>Copiar {previousPeriodForCopy.label} a {periodBounds.label}</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {Array.isArray(legajo.schedulePeriods) && legajo.schedulePeriods.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-amber-200/70">
             <span className="text-[10px] font-bold uppercase text-[#6F6860]">
@@ -318,9 +344,16 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
                   <button
                     type="button"
                     onClick={() => {
-                      setPeriodMode('custom');
-                      setCustomStartDate(p.startDate);
-                      setCustomEndDate(p.endDate);
+                      const monthCandidate = p.startDate.slice(0, 7);
+                      const fullBounds = getMonthBoundsFromIso(monthCandidate);
+                      if (p.startDate === fullBounds.startDate && p.endDate === fullBounds.endDate) {
+                        setPeriodMode('month');
+                        setSelectedMonthIso(monthCandidate);
+                      } else {
+                        setPeriodMode('custom');
+                        setCustomStartDate(p.startDate);
+                        setCustomEndDate(p.endDate);
+                      }
                     }}
                     className="cursor-pointer hover:underline"
                   >
@@ -342,7 +375,7 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
       </div>
 
       <p className="px-3.5 py-2 bg-[#FAF8F5] border-b border-[#ECE5DC] text-[11px] text-[#5C534A]">
-        Al editar cualquier día se guarda únicamente para <strong>{periodBounds.label}</strong> ({periodBounds.startDate} al {periodBounds.endDate}), sin afectar estadísticas ni calendarios de meses anteriores.
+        <strong>Protección de liquidación:</strong> al editar cualquier día se modifica únicamente <strong>{periodBounds.label}</strong> ({periodBounds.startDate} al {periodBounds.endDate}). Meses anteriores y posteriores permanecen intactos.
       </p>
 
       {/* 7-Day Grid Rows */}

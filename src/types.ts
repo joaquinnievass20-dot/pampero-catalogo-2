@@ -2100,6 +2100,42 @@ export interface SalesBaseProductoItem {
   updatedAt?: string;
 }
 
+export interface SalesPendingAfipInvoice {
+  id: string;
+  fechaIso: string; // YYYY-MM-DD
+  fechaDisplay: string; // DD/MM/YYYY
+  tipoComprobanteRaw: string; // ej: "1 - Factura A", "3 - Nota de Crédito A"
+  tipoCodigo: string; // FA, FB, FC, NCA, NCB, NCC, NDA, etc.
+  isCreditNote: boolean;
+  puntoVenta: number;
+  numeroDesde: number;
+  numeroHasta: number;
+  comprobante: string; // ej: "FA 00001-00000132"
+  cae?: string;
+  tipoDocReceptor?: string;
+  cuitRaw: string;
+  cuitFormatted: string;
+  razonSocial: string;
+  moneda: string;
+  tipoCambio: number;
+  netoGravadoTotal: number;
+  netoNoGravado: number;
+  opExentas: number;
+  otrosTributos: number;
+  iva21: number;
+  neto21: number;
+  iva105: number;
+  neto105: number;
+  totalIva: number;
+  impTotal: number;
+  suggestedCondicionIva: '21%' | '10,5%' | 'IVA Exento';
+  status: 'pendiente' | 'cargada' | 'descartada';
+  uploadedAt: string;
+  uploadedBy?: string;
+  loadedAt?: string;
+  loadedBy?: string;
+}
+
 export type CashWithdrawalStatus = 'pendiente_entrega' | 'entregado' | 'confirmado';
 
 export type CashWithdrawalEditorRole = 'Local' | 'Encargado' | 'Administrador';

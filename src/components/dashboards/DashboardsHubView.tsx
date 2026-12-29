@@ -278,6 +278,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     (activeSection === 'cotizaciones' && allowedSet.has('cotizaciones')) ||
     (activeSection === 'costos' && allowedSet.has('costos')) ||
     (activeSection === 'ventas' && allowedSet.has('ventas')) ||
+    (activeSection === 'rrhh' && allowedSet.has('rrhh')) ||
     (activeSection === 'resumen' && allowedSet.has('resumen'));
   const needsCostsData =
     (activeSection === 'costos' && allowedSet.has('costos')) ||
@@ -410,14 +411,18 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     };
   }, [needsCrmData]);
 
-  // Shared CRM tasks listener (needed by both CRM dashboard and RRHH shift analytics)
+  // Shared CRM tasks & visits listeners (needed by both CRM dashboard and RRHH shift analytics)
   const needsTasksData = needsCrmData || needsRrhhData;
   useEffect(() => {
     if (!needsTasksData) return;
-    const unsub = subscribeToCRMTasks(setTasks);
+    const unsubTasks = subscribeToCRMTasks(setTasks);
+    const unsubVisits = subscribeToLeadVisits((list) => setVisits(list.map(normalizeLeadVisit)));
     return () => {
       try {
-        unsub();
+        unsubTasks();
+      } catch {}
+      try {
+        unsubVisits();
       } catch {}
     };
   }, [needsTasksData]);
@@ -1994,6 +1999,8 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               salesRows={allSalesRows}
               noVentas={salesNoVentas}
               tasks={tasks}
+              priceQuotes={priceQuotes}
+              leadVisits={visits}
               taskColumns={taskColumns}
               rrhhConfig={rrhhConfig}
               branches={liveBranches}

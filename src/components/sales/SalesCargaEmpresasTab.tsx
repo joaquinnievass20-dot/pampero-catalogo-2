@@ -6,6 +6,7 @@ import {
   SalesCuentaCorrienteRecord,
   SalesGeneralRow,
   SalesModuleAppearanceConfig,
+  SalesPendingAfipInvoice,
   SyncablePriceColumnKey,
   UserSession,
 } from '../../types';
@@ -13,9 +14,17 @@ import {
   saveCRMOrder,
   saveSalesBatch,
   saveSalesCuentaCorrienteBulk,
+  saveSalesPendingAfipInvoices,
   subscribeToCRMOrders,
+  subscribeToSalesPendingAfipInvoices,
 } from '../../services/firebase';
 import { generateSalesInvoicePdfDataUrl } from '../../utils/pdfGenerators';
+import {
+  normalizeAfipComprobanteKey,
+  removeLoadedAfipInvoiceFromPending,
+} from '../../utils/afipPendingInvoices';
+import { normalizeCompanyKey, normalizeCuitDigits } from '../../utils/companyDirectorySync';
+import { SalesAfipPendingModal } from './SalesAfipPendingModal';
 import {
   countCustomSyncPriceSectors,
   DEFAULT_SYNC_PRICE_COLUMN,
@@ -47,6 +56,7 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  FileSpreadsheet,
   FileText,
   HelpCircle,
   Link2,
@@ -62,6 +72,7 @@ interface SalesCargaEmpresasTabProps {
   syncPriceColumn?: SyncPriceColumnSource;
   userSession: UserSession;
   appearanceConfig?: SalesModuleAppearanceConfig;
+  allRows?: SalesGeneralRow[];
 }
 
 interface InvoiceLineDraft {
@@ -103,6 +114,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
   syncPriceColumn = DEFAULT_SYNC_PRICE_COLUMN,
   userSession,
   appearanceConfig,
+  allRows = [],
 }) => {
   const syncSourceDisplayLabel = useMemo(() => {
     if (
@@ -147,10 +159,69 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
   const [invoicePdfUrl, setInvoicePdfUrl] = useState<string | undefined>(undefined);
   const [invoicePdfName, setInvoicePdfName] = useState<string | undefined>(undefined);
 
+  // Listado compartido de Facturas Pendientes (AFIP / ARCA)
+  const [afipInvoices, setAfipInvoices] = useState<SalesPendingAfipInvoice[]>([]);
+  const [selectedAfipInvoiceId, setSelectedAfipInvoiceId] = useState<string>('');
+  const [showAfipModal, setShowAfipModal] = useState<boolean>(false);
+
   useEffect(() => {
     const unsub = subscribeToCRMOrders((list) => setCrmOrders(list));
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    const unsub = subscribeToSalesPendingAfipInvoices((list) => setAfipInvoices(list));
+    return () => unsub();
+  }, []);
+
+  const loadedComprobanteKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of allRows) {
+      const k = normalizeAfipComprobanteKey(r.comprobante);
+      if (k) set.add(k);
+    }
+    return set;
+  }, [allRows]);
+
+  const pendingAfipOptions = useMemo(() => {
+    return afipInvoices.filter((inv) => {
+      if (inv.status !== 'pendiente') return false;
+      const k = normalizeAfipComprobanteKey(inv.comprobante);
+      if (k && loadedComprobanteKeys.has(k)) return false;
+      return true;
+    });
+  }, [afipInvoices, loadedComprobanteKeys]);
+
+  const selectedAfipInvoice = useMemo(
+    () => afipInvoices.find((inv) => inv.id === selectedAfipInvoiceId) || null,
+    [afipInvoices, selectedAfipInvoiceId]
+  );
+
+  const handleSelectPendingAfipInvoice = (invoiceId: string) => {
+    setSelectedAfipInvoiceId(invoiceId);
+    if (!invoiceId) return;
+    const inv = afipInvoices.find((x) => x.id === invoiceId);
+    if (!inv) return;
+
+    setFechaIso(inv.fechaIso);
+    setComprobante(inv.comprobante);
+    setRazonSocial(inv.razonSocial);
+    setCuit(inv.cuitFormatted || inv.cuitRaw);
+    setCondicionIva(inv.suggestedCondicionIva || '21%');
+    setErrorMsg(null);
+
+    // Detectar automáticamente si es empresa histórica (ya facturada previamente en Base General)
+    const invCuitDigits = normalizeCuitDigits(inv.cuitRaw || inv.cuitFormatted);
+    const invCompanyKey = normalizeCompanyKey(inv.razonSocial);
+    const alreadyInvoicedBefore = allRows.some((r) => {
+      if (r.tipoCliente !== 'Empresa') return false;
+      const rCuit = normalizeCuitDigits(r.cuit);
+      if (invCuitDigits.length >= 8 && rCuit === invCuitDigits) return true;
+      const rKey = normalizeCompanyKey(r.cliente);
+      return Boolean(invCompanyKey && rKey && rKey === invCompanyKey);
+    });
+    setTipoEmpresa(alreadyInvoicedBefore ? 'EMPRESA HISTÓRICA' : 'EMPRESA NUEVA');
+  };
 
   const activeCompanyOrders = useMemo(() => {
     const normCompany = razonSocial.trim().toLowerCase();
@@ -600,6 +671,20 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
         }`;
       }
 
+      // Si la factura cargada estaba en la pre-carga AFIP/ARCA, sacarla inmediatamente de la pre-carga
+      const { remaining: remainingAfip, removedCount } = removeLoadedAfipInvoiceFromPending(
+        afipInvoices,
+        {
+          selectedId: selectedAfipInvoiceId,
+          comprobanteOrNumber: comprobante,
+          mode: 'emitidos',
+        }
+      );
+      if (removedCount > 0) {
+        setAfipInvoices(remainingAfip);
+        await saveSalesPendingAfipInvoices(remainingAfip);
+      }
+
       setSuccessModal(
         `✅ Factura ${comprobante.trim()} cargada con éxito.\n\nTotal con IVA: ${formatARS(totalFactura)}` +
           (totalCC > 0
@@ -609,6 +694,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
       );
 
       // Limpiar cabecera y filas igual que el script
+      setSelectedAfipInvoiceId('');
       setLocal('');
       setComprobante('');
       setRazonSocial('');
@@ -628,6 +714,124 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
 
   return (
     <form onSubmit={handleRegistrarFactura} className="space-y-4">
+      {/* Barra superior: Desplegable de Facturas Pendientes AFIP / ARCA */}
+      <div className="bg-white rounded-xs border-2 border-[#18231C] shadow-2xs overflow-hidden">
+        <div className="px-4 py-2.5 bg-[#18231C] text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileSpreadsheet className="w-4 h-4 text-[#FDB813] shrink-0" />
+            <span className="text-xs font-black uppercase tracking-wider text-[#FDB813]">
+              Facturas Pendientes (AFIP / ARCA)
+            </span>
+            <span className="px-2 py-0.5 bg-white/10 text-white text-[10px] font-mono font-bold rounded-xs">
+              {pendingAfipOptions.length} pendiente{pendingAfipOptions.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAfipModal(true)}
+            className="px-3 py-1.5 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] text-[11px] font-black uppercase tracking-wider rounded-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Subir Excel / Pegar ARCA</span>
+          </button>
+        </div>
+
+        <div className="p-3.5 bg-[#FAF8F5] space-y-2.5">
+          <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+            <label
+              htmlFor="sales-afip-pending-select"
+              className="text-[11px] font-black uppercase text-[#18231C] whitespace-nowrap"
+            >
+              Seleccionar factura a cargar:
+            </label>
+            <select
+              id="sales-afip-pending-select"
+              aria-label="Seleccionar factura pendiente AFIP / ARCA"
+              value={selectedAfipInvoiceId}
+              onChange={(e) => handleSelectPendingAfipInvoice(e.target.value)}
+              className="flex-1 px-3 py-2 bg-white border border-[#18231C]/40 rounded-xs text-xs font-bold text-[#18231C] outline-none cursor-pointer focus:border-[#18231C]"
+            >
+              <option value="">
+                {pendingAfipOptions.length > 0
+                  ? `— Elegir entre ${pendingAfipOptions.length} comprobante(s) pendiente(s) para autocompletar —`
+                  : '— Sin comprobantes pendientes cargados (usá "Subir Excel / Pegar ARCA") —'}
+              </option>
+              {pendingAfipOptions.map((inv) => (
+                <option key={inv.id} value={inv.id}>
+                  {inv.fechaDisplay} · {inv.comprobante}
+                  {inv.isCreditNote ? ' [NOTA DE CRÉDITO]' : ''} · {inv.razonSocial} · Total{' '}
+                  {formatARS(inv.impTotal)}
+                </option>
+              ))}
+            </select>
+            {selectedAfipInvoice && (
+              <button
+                type="button"
+                onClick={() => setSelectedAfipInvoiceId('')}
+                className="px-2.5 py-2 bg-white hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#5C534A] text-[11px] font-bold rounded-xs cursor-pointer whitespace-nowrap"
+              >
+                Quitar selección
+              </button>
+            )}
+          </div>
+
+          {selectedAfipInvoice && (() => {
+            const diff = Math.round((totals.totalConIva - selectedAfipInvoice.impTotal) * 100) / 100;
+            const isExactMatch = Math.abs(diff) <= 1;
+            return (
+              <div className="p-2.5 bg-white border border-[#DCD4C9] rounded-xs flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#18231C]">
+                  <span>
+                    <strong className="uppercase text-[10px] text-[#6F6860] mr-1">Neto AFIP:</strong>
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatARS(selectedAfipInvoice.netoGravadoTotal)}
+                    </span>
+                  </span>
+                  <span>
+                    <strong className="uppercase text-[10px] text-[#6F6860] mr-1">IVA AFIP:</strong>
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatARS(selectedAfipInvoice.totalIva)}
+                    </span>
+                  </span>
+                  <span>
+                    <strong className="uppercase text-[10px] text-[#6F6860] mr-1">Total AFIP:</strong>
+                    <span className="font-mono font-black tabular-nums text-[#18231C]">
+                      {formatARS(selectedAfipInvoice.impTotal)}
+                    </span>
+                  </span>
+                  {selectedAfipInvoice.cae && (
+                    <span className="text-[10px] font-mono text-[#6F6860]">
+                      CAE: {selectedAfipInvoice.cae}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {selectedAfipInvoice.isCreditNote && (
+                    <span className="px-2 py-0.5 bg-amber-100 border border-amber-300 text-amber-950 font-bold text-[10px] rounded-xs">
+                      Nota de Crédito AFIP
+                    </span>
+                  )}
+                  {isExactMatch ? (
+                    <span className="px-2 py-0.5 bg-emerald-50 border border-emerald-300 text-emerald-800 font-black text-[10px] rounded-xs">
+                      ✓ Coincide con Total AFIP
+                    </span>
+                  ) : diff < 0 ? (
+                    <span className="px-2 py-0.5 bg-amber-50 border border-amber-300 text-amber-900 font-bold text-[10px] rounded-xs tabular-nums">
+                      Faltan cargar {formatARS(Math.abs(diff))} en artículos
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 bg-red-50 border border-red-300 text-red-800 font-bold text-[10px] rounded-xs tabular-nums">
+                      Excede Total AFIP en {formatARS(diff)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Cabecera + Totales (izq + centro, estilo planilla Carga_Empresas) */}
         <div className="xl:col-span-2 bg-white rounded-xs border border-[#DCD4C9] shadow-2xs p-4 sm:p-5 space-y-4">
@@ -1151,6 +1355,21 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
           </div>
         </div>
       )}
+      <SalesAfipPendingModal
+        isOpen={showAfipModal}
+        onClose={() => setShowAfipModal(false)}
+        existingInvoices={afipInvoices}
+        loadedComprobanteKeys={loadedComprobanteKeys}
+        actorName={resolveActorDisplayName(userSession, activeOperator)}
+        onSaveInvoices={async (nextList) => {
+          const res = await saveSalesPendingAfipInvoices(nextList);
+          if (!res.success) {
+            throw new Error(res.error || 'No se pudo guardar el listado AFIP.');
+          }
+          setAfipInvoices(nextList);
+        }}
+        onSelectInvoice={(inv) => handleSelectPendingAfipInvoice(inv.id)}
+      />
     </form>
   );
 };

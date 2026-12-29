@@ -742,6 +742,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
                 syncPriceColumn={pricingConfig}
                 userSession={userSession}
                 appearanceConfig={appearanceConfig}
+                allRows={allRows}
               />
             )}
 

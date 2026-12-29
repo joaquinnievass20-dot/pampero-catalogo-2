@@ -96,6 +96,7 @@ import {
   SalesCuentaCorrienteRecord,
   SalesHistorialCobroRecord,
   SalesBaseProductoItem,
+  SalesPendingAfipInvoice,
   SalesCashWithdrawalRecord,
   BranchCashFloorConfig,
   CustomSalesChartConfig,
@@ -8177,6 +8178,8 @@ const SALES_NO_VENTAS_LS_KEY = 'pampero_sales_no_ventas_v1';
 const SALES_CC_LS_KEY = 'pampero_sales_cc_v1';
 const SALES_HISTORIAL_CC_LS_KEY = 'pampero_sales_historial_cc_v1';
 const SALES_PRODUCT_BASE_LS_KEY = 'pampero_sales_product_base_v1';
+const SALES_PENDING_AFIP_LS_KEY = 'pampero_sales_pending_afip_v1';
+const COST_PENDING_AFIP_LS_KEY = 'pampero_cost_pending_afip_v1';
 
 export function subscribeToSalesBatches(
   onUpdate: (batches: SalesBatchRecord[]) => void
@@ -8876,6 +8879,138 @@ export async function saveSalesBaseProducto(
       });
     }
     await wb.commit();
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export function subscribeToSalesPendingAfipInvoices(
+  onUpdate: (items: SalesPendingAfipInvoice[]) => void
+): () => void {
+  return subscribeShared<SalesPendingAfipInvoice[]>(
+    'firestore:sales_pending_afip_invoices',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(SALES_PENDING_AFIP_LS_KEY);
+        if (raw && raw.length <= 400_000) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) emit(parsed);
+        }
+      } catch {}
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        return onSnapshot(
+          doc(firestoreDb, 'store_config', 'sales_pending_afip_invoices'),
+          (snap) => {
+            const data = snap.exists() ? (snap.data() as any) : null;
+            const list: SalesPendingAfipInvoice[] = Array.isArray(data?.items)
+              ? data.items.filter((it: any) => it && it.id && it.comprobante)
+              : [];
+            scheduleSafeLocalStorageWrite(SALES_PENDING_AFIP_LS_KEY, list, 350_000, 800);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE VENTA] Pending AFIP listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
+      }
+    },
+    onUpdate
+  );
+}
+
+export async function saveSalesPendingAfipInvoices(
+  items: SalesPendingAfipInvoice[]
+): Promise<{ success: boolean; error?: string }> {
+  const cleaned: SalesPendingAfipInvoice[] = JSON.parse(
+    JSON.stringify(
+      items.map((it) => sanitizeObjectEncoding(it)),
+      (_k, v) => (v === undefined ? null : v)
+    )
+  );
+
+  try {
+    localStorage.setItem(SALES_PENDING_AFIP_LS_KEY, JSON.stringify(cleaned));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await setDoc(doc(firestoreDb, 'store_config', 'sales_pending_afip_invoices'), {
+      items: cleaned,
+      updatedAt: new Date().toISOString(),
+    });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) };
+  }
+}
+
+export function subscribeToSupplierPendingAfipInvoices(
+  onUpdate: (items: SalesPendingAfipInvoice[]) => void
+): () => void {
+  return subscribeShared<SalesPendingAfipInvoice[]>(
+    'firestore:cost_pending_afip_invoices',
+    (emit) => {
+      try {
+        const raw = localStorage.getItem(COST_PENDING_AFIP_LS_KEY);
+        if (raw && raw.length <= 400_000) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) emit(parsed);
+        }
+      } catch {}
+
+      const firestoreDb = db || getFirebaseDb();
+      if (!firestoreDb) return () => {};
+
+      try {
+        return onSnapshot(
+          doc(firestoreDb, 'store_config', 'cost_pending_afip_invoices'),
+          (snap) => {
+            const data = snap.exists() ? (snap.data() as any) : null;
+            const list: SalesPendingAfipInvoice[] = Array.isArray(data?.items)
+              ? data.items.filter((it: any) => it && it.id && it.comprobante)
+              : [];
+            scheduleSafeLocalStorageWrite(COST_PENDING_AFIP_LS_KEY, list, 350_000, 800);
+            emit(list);
+          },
+          (err) => console.warn('[FIREBASE COSTOS] Pending supplier AFIP listener notice:', err?.message || err)
+        );
+      } catch {
+        return () => {};
+      }
+    },
+    onUpdate
+  );
+}
+
+export async function saveSupplierPendingAfipInvoices(
+  items: SalesPendingAfipInvoice[]
+): Promise<{ success: boolean; error?: string }> {
+  const cleaned: SalesPendingAfipInvoice[] = JSON.parse(
+    JSON.stringify(
+      items.map((it) => sanitizeObjectEncoding(it)),
+      (_k, v) => (v === undefined ? null : v)
+    )
+  );
+
+  try {
+    localStorage.setItem(COST_PENDING_AFIP_LS_KEY, JSON.stringify(cleaned));
+  } catch {}
+
+  const firestoreDb = db || getFirebaseDb();
+  if (!firestoreDb) return { success: true };
+
+  try {
+    await setDoc(doc(firestoreDb, 'store_config', 'cost_pending_afip_invoices'), {
+      items: cleaned,
+      updatedAt: new Date().toISOString(),
+    });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) };

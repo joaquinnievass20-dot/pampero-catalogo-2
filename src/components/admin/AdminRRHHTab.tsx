@@ -49,7 +49,13 @@ import {
   formatFrancoBadgeLabel,
   resolveEffectiveFrancoHours,
 } from '../../utils/rrhhScheduleHelpers';
-import { normalizeCheckInWithSchedule } from '../../utils/rrhhClockEvaluator';
+import {
+  findMatchingSchedulePeriod,
+  getMonthBoundsFromIso,
+  normalizeCheckInWithSchedule,
+  preserveLegacyScheduleBeforeMutation,
+  upsertLegajoSchedulePeriod,
+} from '../../utils/rrhhClockEvaluator';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   Users,
@@ -1226,102 +1232,121 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
               )}
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={isSyncingBranchHours}
-                  onClick={async () => {
+                {(() => {
+                  const targetMonthIso = `${teamMonthDate.getFullYear()}-${String(
+                    teamMonthDate.getMonth() + 1
+                  ).padStart(2, '0')}`;
+                  const targetMonthBounds = getMonthBoundsFromIso(targetMonthIso);
+                  const runScopedTeamBranchSync = async (forceOverwriteCustom: boolean) => {
                     setIsSyncingBranchHours(true);
                     try {
                       let synced = 0;
                       for (const rec of mergedRoster) {
-                        const { updated, changed } = syncLegajoScheduleWithBranchHours(
+                        const existingPeriod = findMatchingSchedulePeriod(
                           rec,
-                          configuredBranches
+                          targetMonthBounds.startDate
                         );
-                        if (changed) {
-                          await saveRRHHLegajo(prepareLegajoForSave(updated, configuredBranches));
+                        const scopedInput = existingPeriod
+                          ? {
+                              ...rec,
+                              assignedBranch: existingPeriod.assignedBranch || rec.assignedBranch,
+                              weeklySchedule: existingPeriod.weeklySchedule,
+                            }
+                          : rec;
+                        const { updated, changed } = syncLegajoScheduleWithBranchHours(
+                          scopedInput,
+                          configuredBranches,
+                          undefined,
+                          forceOverwriteCustom ? { forceOverwriteCustom: true } : undefined
+                        );
+                        if (changed || !existingPeriod) {
+                          const persisted = upsertLegajoSchedulePeriod(rec, {
+                            startDate: targetMonthBounds.startDate,
+                            endDate: targetMonthBounds.endDate,
+                            label: targetMonthBounds.label,
+                            weeklySchedule: updated.weeklySchedule || rec.weeklySchedule || {},
+                            assignedBranch: updated.assignedBranch || rec.assignedBranch,
+                            dailyHours: updated.dailyHours ?? rec.dailyHours,
+                            francoHours: rec.francoHours,
+                          });
+                          await saveRRHHLegajo(prepareLegajoForSave(persisted, configuredBranches));
                           synced += 1;
                         }
                       }
                       if (synced > 0) {
                         showToast(
-                          `Horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} sincronizados con Sucursales.`
+                          forceOverwriteCustom
+                            ? `Se restablecieron los horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} solo para ${targetMonthBounds.label} (otros meses intactos).`
+                            : `Horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} sincronizados solo para ${targetMonthBounds.label} (otros meses intactos).`
                         );
                         triggerSaveNotice?.();
                       } else {
-                        showToast('Todos los horarios ya están sincronizados con las sucursales.');
+                        showToast(
+                          `Todos los horarios de ${targetMonthBounds.label} ya están sincronizados con las sucursales.`
+                        );
                       }
                     } finally {
                       setIsSyncingBranchHours(false);
                     }
-                  }}
-                  title="Actualiza los horarios sincronizados de todos los colaboradores tomando la configuración vigente en Panel de Control → Sucursales Mendoza (respeta días con horario manual)"
-                  className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 text-[#B9522F] ${isSyncingBranchHours ? 'animate-spin' : ''}`}
-                  />
-                  <span>
-                    {isSyncingBranchHours ? 'Sincronizando...' : 'Sincronizar con Sucursales'}
-                  </span>
-                </button>
+                  };
 
-                {!confirmForceBranchSync ? (
-                  <button
-                    type="button"
-                    disabled={isSyncingBranchHours}
-                    onClick={() => setConfirmForceBranchSync(true)}
-                    title="Reemplaza también horarios manuales antiguos en días laborales por los horarios vigentes de cada sucursal (mantiene francos y vacaciones)"
-                    className="px-2.5 py-1.5 bg-white hover:bg-amber-50 border border-[#DCD4C9] hover:border-amber-300 text-[#5C534A] hover:text-amber-900 rounded-xs text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
-                  >
-                    <span>Restablecer desde Sucursales</span>
-                  </button>
-                ) : (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-300 rounded-xs text-[11px]">
-                    <span className="font-bold text-amber-950">¿Restablecer todo el equipo?</span>
-                    <button
-                      type="button"
-                      disabled={isSyncingBranchHours}
-                      onClick={async () => {
-                        setConfirmForceBranchSync(false);
-                        setIsSyncingBranchHours(true);
-                        try {
-                          let synced = 0;
-                          for (const rec of mergedRoster) {
-                            const { updated, changed } = syncLegajoScheduleWithBranchHours(
-                              rec,
-                              configuredBranches,
-                              undefined,
-                              { forceOverwriteCustom: true }
-                            );
-                            if (changed) {
-                              await saveRRHHLegajo(prepareLegajoForSave(updated, configuredBranches));
-                              synced += 1;
-                            }
-                          }
-                          showToast(
-                            synced > 0
-                              ? `Se restablecieron los horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} según Sucursales Mendoza.`
-                              : 'Todo el plantel ya coincide exactamente con los horarios de Sucursales Mendoza.'
-                          );
-                          if (synced > 0) triggerSaveNotice?.();
-                        } finally {
-                          setIsSyncingBranchHours(false);
-                        }
-                      }}
-                      className="px-2 py-0.5 bg-[#18231C] text-[#FDB813] rounded-xs font-bold cursor-pointer"
-                    >
-                      Sí, aplicar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmForceBranchSync(false)}
-                      className="px-2 py-0.5 bg-white border border-amber-300 text-amber-900 rounded-xs font-semibold cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                )}
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isSyncingBranchHours}
+                        onClick={() => runScopedTeamBranchSync(false)}
+                        title={`Actualiza los horarios de todos los colaboradores únicamente para ${targetMonthBounds.label} según Sucursales Mendoza (no modifica meses anteriores ni posteriores)`}
+                        className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 text-[#B9522F] ${isSyncingBranchHours ? 'animate-spin' : ''}`}
+                        />
+                        <span>
+                          {isSyncingBranchHours
+                            ? 'Sincronizando...'
+                            : `Sincronizar ${targetMonthBounds.label}`}
+                        </span>
+                      </button>
+
+                      {!confirmForceBranchSync ? (
+                        <button
+                          type="button"
+                          disabled={isSyncingBranchHours}
+                          onClick={() => setConfirmForceBranchSync(true)}
+                          title={`Reemplaza también horarios manuales en días laborales únicamente para ${targetMonthBounds.label} (mantiene francos, vacaciones y todos los demás meses intactos)`}
+                          className="px-2.5 py-1.5 bg-white hover:bg-amber-50 border border-[#DCD4C9] hover:border-amber-300 text-[#5C534A] hover:text-amber-900 rounded-xs text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
+                        >
+                          <span>Restablecer {targetMonthBounds.label}</span>
+                        </button>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-300 rounded-xs text-[11px]">
+                          <span className="font-bold text-amber-950">
+                            ¿Restablecer solo {targetMonthBounds.label}?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isSyncingBranchHours}
+                            onClick={async () => {
+                              setConfirmForceBranchSync(false);
+                              await runScopedTeamBranchSync(true);
+                            }}
+                            className="px-2 py-0.5 bg-[#18231C] text-[#FDB813] rounded-xs font-bold cursor-pointer"
+                          >
+                            Sí, aplicar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmForceBranchSync(false)}
+                            className="px-2 py-0.5 bg-white border border-amber-300 text-amber-900 rounded-xs font-semibold cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
@@ -2656,9 +2681,16 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             <select
                               value={editingLegajo.assignedBranch || branchChoices[0] || ''}
                               onChange={(e) => {
+                                const nowMonthStart = `${new Date().getFullYear()}-${String(
+                                  new Date().getMonth() + 1
+                                ).padStart(2, '0')}-01`;
+                                const safeBase = preserveLegacyScheduleBeforeMutation(
+                                  editingLegajo,
+                                  nowMonthStart
+                                );
                                 setEditingLegajo(
                                   changeLegajoAssignedBranch(
-                                    editingLegajo,
+                                    safeBase,
                                     e.target.value,
                                     configuredBranches
                                   )

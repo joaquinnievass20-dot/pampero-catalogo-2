@@ -1,6 +1,8 @@
 import {
   BranchLocation,
   CRMTask,
+  LeadVisit,
+  PriceQuoteRecord,
   RRHHCheckInRecord,
   RRHHEmployeeRecord,
   RRHHModuleConfig,
@@ -31,6 +33,8 @@ export interface CollaboratorBranchSplit {
   days: number;
   hoursWorked: number;
   salesAmount: number;
+  directSalesAmount: number;
+  branchShiftSalesAmount: number;
   ticketsCount: number;
   noVentasCount: number;
   tasksExecuted: number;
@@ -54,7 +58,10 @@ export interface DailyShiftAnalyticsRow {
   punchesCount: number;
   salesAmount: number;
   directSalesAmount: number;
+  directTicketsCount: number;
   sharedSalonSalesAmount: number;
+  branchShiftSalesAmount: number;
+  branchShiftTicketsCount: number;
   ticketsCount: number;
   unitsCount: number;
   noVentasCount: number;
@@ -90,7 +97,11 @@ export interface CollaboratorAnalyticsRow {
   // Commercial & Operational in shift
   salesAmount: number;
   directSalesAmount: number;
+  directTicketsCount: number;
   sharedSalonSalesAmount: number;
+  branchShiftSalesAmount: number;
+  branchShiftTicketsCount: number;
+  directShareOfBranchShiftPct: number | null;
   ticketsCount: number;
   unitsCount: number;
   avgTicket: number;
@@ -99,7 +110,15 @@ export interface CollaboratorAnalyticsRow {
   conversionPct: number | null;
   tasksExecutedCount: number;
   tasksCompletedCount: number;
+  tasksPendingCount: number;
   taskActionsCount: number;
+  avgTaskResolutionHours: number | null;
+  resolvedTasksWithDurationCount: number;
+  quotesCount: number;
+  quotesApprovedCount: number;
+  quotesTotalAmount: number;
+  quotesApprovalPct: number | null;
+  visitsCount: number;
 }
 
 export interface ShiftCategorySummaryRow {
@@ -147,6 +166,9 @@ export interface RRHHAnalyticsSummary {
   totalWorkedHours: number;
   totalScheduledHours: number;
   totalSalesAmount: number;
+  totalDirectSalesAmount: number;
+  totalSharedSalonSalesAmount: number;
+  totalBranchShiftSalesAmount: number;
   totalTicketsCount: number;
   totalUnitsCount: number;
   globalSalesPerHour: number;
@@ -155,6 +177,11 @@ export interface RRHHAnalyticsSummary {
   totalTasksExecuted: number;
   totalTasksCompleted: number;
   totalTaskActions: number;
+  avgTaskResolutionHours: number | null;
+  totalQuotesCount: number;
+  totalQuotesApprovedCount: number;
+  totalQuotesAmount: number;
+  totalVisitsCount: number;
 }
 
 export interface RRHHPerformanceAnalyticsResult {
@@ -175,6 +202,8 @@ export interface BuildRRHHPerformanceAnalyticsParams {
   salesRows: SalesGeneralRow[];
   noVentas: SalesNoVentaRecord[];
   tasks: CRMTask[];
+  priceQuotes?: PriceQuoteRecord[];
+  leadVisits?: LeadVisit[];
   taskColumns?: KanbanColumnConfig[];
   branches: BranchLocation[];
   rrhhConfig?: RRHHModuleConfig | null;
@@ -183,6 +212,19 @@ export interface BuildRRHHPerformanceAnalyticsParams {
   branchFilter?: string; // 'todas' | branch name
   employeeFilter?: string; // 'todos' | employeeKey or name
   shiftFilter?: RRHHShiftFilter;
+}
+
+export function formatDurationHoursEs(hours: number | null | undefined): string {
+  if (hours === null || hours === undefined || !Number.isFinite(hours) || hours < 0) return '—';
+  if (hours < 1) {
+    const mins = Math.max(1, Math.round(hours * 60));
+    return `${mins} min`;
+  }
+  if (hours < 48) {
+    return `${hours.toFixed(1).replace('.', ',')} hs`;
+  }
+  const days = hours / 24;
+  return `${days.toFixed(1).replace('.', ',')} días`;
 }
 
 export const SHIFT_CATEGORY_LABELS: Record<RRHHShiftCategory, string> = {
@@ -356,6 +398,70 @@ function isFinalTaskCol(colId?: string, taskColumns?: KanbanColumnConfig[]): boo
   return false;
 }
 
+function parseFlexibleIsoMs(raw?: string, preferUtcSuffix = false): number | null {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(s);
+  const normalized = !hasTz && preferUtcSuffix && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s) ? `${s}Z` : s;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function computeTaskResolutionHours(
+  task: CRMTask,
+  taskColumns: KanbanColumnConfig[]
+): number | null {
+  const startRaw = task.createdAt || '';
+  const startHasUtc = /Z$/i.test(startRaw.trim());
+  const startMs = parseFlexibleIsoMs(startRaw, false);
+  if (startMs === null) return null;
+
+  const candidateEnds: string[] = [];
+  (task.activityLog || []).forEach((act) => {
+    if (!act?.createdAt) return;
+    const summaryNorm = normPersonName(act.summary);
+    if (
+      act.action === 'moved' &&
+      (summaryNorm.includes('complet') ||
+        summaryNorm.includes('finaliz') ||
+        summaryNorm.includes('hech') ||
+        summaryNorm.includes('100'))
+    ) {
+      candidateEnds.push(act.createdAt);
+    }
+  });
+  (task.advanceLogs || []).forEach((adv) => {
+    if (adv?.createdAt && Number(adv.progressPercent || 0) >= 100) {
+      candidateEnds.push(adv.createdAt);
+    }
+  });
+
+  const isDone = isFinalTaskCol(task.columnId, taskColumns) || Number(task.progressPercent || 0) >= 100;
+  if (candidateEnds.length === 0 && isDone) {
+    if (task.archivedAt) candidateEnds.push(task.archivedAt);
+    if (task.updatedAt) candidateEnds.push(task.updatedAt);
+  }
+  if (candidateEnds.length === 0) return null;
+
+  let bestEndMs: number | null = null;
+  for (const raw of candidateEnds) {
+    let ms = parseFlexibleIsoMs(raw, startHasUtc);
+    if (ms !== null && ms < startMs && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw.trim())) {
+      const alt = parseFlexibleIsoMs(raw, !startHasUtc);
+      if (alt !== null && alt >= startMs) ms = alt;
+    }
+    if (ms !== null && ms >= startMs) {
+      if (bestEndMs === null || ms > bestEndMs) bestEndMs = ms;
+    }
+  }
+
+  if (bestEndMs === null) return null;
+  const hours = (bestEndMs - startMs) / 3_600_000;
+  if (!Number.isFinite(hours) || hours < 0 || hours > 24 * 365) return null;
+  return Math.round(hours * 100) / 100;
+}
+
 export function buildRRHHPerformanceAnalytics(
   params: BuildRRHHPerformanceAnalyticsParams
 ): RRHHPerformanceAnalyticsResult {
@@ -365,6 +471,8 @@ export function buildRRHHPerformanceAnalytics(
     salesRows,
     noVentas,
     tasks,
+    priceQuotes = [],
+    leadVisits = [],
     taskColumns = [],
     branches,
     rrhhConfig = null,
@@ -501,13 +609,17 @@ export function buildRRHHPerformanceAnalytics(
     earlyLeaveMinutes: number;
     salesAmount: number;
     directSalesAmount: number;
+    directInvoiceSet: Set<string>;
     sharedSalonSalesAmount: number;
+    branchShiftSalesAmount: number;
+    branchShiftInvoiceSet: Set<string>;
     invoiceSet: Set<string>;
     unitsCount: number;
     noVentasCount: number;
     noVentaReasons: Record<string, number>;
     tasksExecutedSet: Set<string>;
     tasksCompletedSet: Set<string>;
+    taskDurationsMap: Map<string, number>;
     taskTitlesMap: Map<string, string>;
     taskActionsCount: number;
   }
@@ -626,13 +738,17 @@ export function buildRRHHPerformanceAnalytics(
         earlyLeaveMinutes,
         salesAmount: 0,
         directSalesAmount: 0,
+        directInvoiceSet: new Set<string>(),
         sharedSalonSalesAmount: 0,
+        branchShiftSalesAmount: 0,
+        branchShiftInvoiceSet: new Set<string>(),
         invoiceSet: new Set<string>(),
         unitsCount: 0,
         noVentasCount: 0,
         noVentaReasons: {},
         tasksExecutedSet: new Set<string>(),
         tasksCompletedSet: new Set<string>(),
+        taskDurationsMap: new Map<string, number>(),
         taskTitlesMap: new Map<string, string>(),
         taskActionsCount: 0,
       });
@@ -670,13 +786,17 @@ export function buildRRHHPerformanceAnalytics(
       earlyLeaveMinutes: 0,
       salesAmount: 0,
       directSalesAmount: 0,
+      directInvoiceSet: new Set<string>(),
       sharedSalonSalesAmount: 0,
+      branchShiftSalesAmount: 0,
+      branchShiftInvoiceSet: new Set<string>(),
       invoiceSet: new Set<string>(),
       unitsCount: 0,
       noVentasCount: 0,
       noVentaReasons: {},
       tasksExecutedSet: new Set<string>(),
       tasksCompletedSet: new Set<string>(),
+      taskDurationsMap: new Map<string, number>(),
       taskTitlesMap: new Map<string, string>(),
       taskActionsCount: 0,
     };
@@ -684,7 +804,7 @@ export function buildRRHHPerformanceAnalytics(
     return created;
   };
 
-  // 4. Cruzar VENTAS con cada turno/colaborador (respetando horario y locales rotativos)
+  // 4. Cruzar VENTAS con cada turno/colaborador (respetando horario, ventas propias vs ventas totales del local en su turno)
   rangeSales.forEach((row) => {
     const dateIso = row.dateIso;
     const amt = Number(row.total) || 0;
@@ -693,21 +813,40 @@ export function buildRRHHPerformanceAnalytics(
     const saleMins = parseIsoTimeToMinutes(row.hora);
     const saleBranchNorm = normalizeSalesLocal(row.local);
 
+    // 4A. Ventas totales del local durante los turnos activos en esa sucursal y horario
+    const branchShifts = shiftsByDateBranch.get(`${dateIso}::${saleBranchNorm}`) || [];
+    const scheduledOrPunchedShifts = branchShifts.filter((s) => s.windows.length > 0);
+    const activeBranchShifts = scheduledOrPunchedShifts.filter((s) =>
+      isMinuteWithinWindows(saleMins, s.windows, 15)
+    );
+    const branchCreditedIds = new Set<string>();
+    activeBranchShifts.forEach((s) => {
+      s.branchShiftSalesAmount += amt;
+      if (invoiceKey) s.branchShiftInvoiceSet.add(invoiceKey);
+      branchCreditedIds.add(s.id);
+    });
+
+    // 4B. Venta directa (atribuida nominalmente a un vendedor)
     const directCollab = resolveCollabByNameOrEmail(row.vendedor);
     if (directCollab) {
       const shift = getOrCreateAdHocShift(directCollab, dateIso, row.local);
-      // Si la venta tiene hora y el colaborador tiene ventanas de horario ese día, solo exigimos cercanía si el branch difiere;
-      // si la venta lleva explícitamente su nombre de vendedor en ese día, siempre le pertenece en su desempeño del día/turno.
       shift.salesAmount += amt;
       shift.directSalesAmount += amt;
       shift.unitsCount += units;
-      if (invoiceKey) shift.invoiceSet.add(invoiceKey);
+      if (invoiceKey) {
+        shift.invoiceSet.add(invoiceKey);
+        shift.directInvoiceSet.add(invoiceKey);
+      }
+      // Garantizar que sus ventas propias siempre sumen al total del local en su turno (aunque la factura no tuviera hora o fuera ad-hoc)
+      if (!branchCreditedIds.has(shift.id)) {
+        shift.branchShiftSalesAmount += amt;
+        if (invoiceKey) shift.branchShiftInvoiceSet.add(invoiceKey);
+      }
       return;
     }
 
-    // Venta de salón "General" -> cruzar por sucursal + franja horaria exacta con quienes estaban de turno!
+    // 4C. Venta de salón "General" -> cruzar por sucursal + franja horaria exacta con quienes estaban de turno
     if (isGeneralSellerLabel(row.vendedor)) {
-      const branchShifts = shiftsByDateBranch.get(`${dateIso}::${saleBranchNorm}`) || [];
       const activeAtHour = branchShifts.filter((s) =>
         isMinuteWithinWindows(saleMins, s.windows, 30)
       );
@@ -720,6 +859,10 @@ export function buildRRHHPerformanceAnalytics(
           s.sharedSalonSalesAmount += shareAmt;
           s.unitsCount += shareUnits;
           if (invoiceKey) s.invoiceSet.add(invoiceKey);
+          if (!branchCreditedIds.has(s.id)) {
+            s.branchShiftSalesAmount += amt;
+            if (invoiceKey) s.branchShiftInvoiceSet.add(invoiceKey);
+          }
         });
       }
     }
@@ -754,11 +897,37 @@ export function buildRRHHPerformanceAnalytics(
     }
   });
 
-  // 6. Cruzar TAREAS EJECUTADAS (activityLog, advanceLogs y tareas completadas en el período)
+  // 6. Cruzar TAREAS EJECUTADAS (activityLog, advanceLogs, tareas completadas y demora de resolución)
+  const pendingTasksByCollabKey = new Map<string, Set<string>>();
+
   tasks.forEach((task) => {
     const taskTitle = fixUtf8Encoding(task.title || 'Tarea').trim();
     const isTaskDone =
       isFinalTaskCol(task.columnId, taskColumns) || Number(task.progressPercent || 0) >= 100;
+    const resolutionHours = computeTaskResolutionHours(task, taskColumns);
+
+    // Contar tareas abiertas/pendientes actualmente asignadas (respetando filtro de sucursal si aplica)
+    if (!isTaskDone && !task.archivedToHistory) {
+      const taskMatchesBranch =
+        branchFilter === 'todas' || !task.branch || branchMatches(task.branch, branchFilter);
+      if (taskMatchesBranch) {
+        const assignees = Array.from(
+          new Set(
+            [
+              task.assignedTo,
+              ...(Array.isArray(task.assignedToList) ? task.assignedToList : []),
+            ].filter(Boolean)
+          )
+        );
+        assignees.forEach((person) => {
+          const collab = resolveCollabByNameOrEmail(person);
+          if (!collab) return;
+          const set = pendingTasksByCollabKey.get(collab.key) || new Set<string>();
+          set.add(task.id);
+          pendingTasksByCollabKey.set(collab.key, set);
+        });
+      }
+    }
 
     let matchedFromLogInRange = false;
 
@@ -772,7 +941,6 @@ export function buildRRHHPerformanceAnalytics(
 
       const shift = getOrCreateAdHocShift(collab, d, act.branch || task.branch);
       const actMins = parseIsoTimeToMinutes(act.createdAt);
-      // Si el turno tiene ventanas horarias y la actividad ocurrió ese día (dentro del turno o durante la jornada), sumarla
       if (shift.windows.length === 0 || isMinuteWithinWindows(actMins, shift.windows, 90)) {
         matchedFromLogInRange = true;
         shift.tasksExecutedSet.add(task.id);
@@ -787,6 +955,7 @@ export function buildRRHHPerformanceAnalytics(
             summaryNorm.includes('100'))
         ) {
           shift.tasksCompletedSet.add(task.id);
+          if (resolutionHours !== null) shift.taskDurationsMap.set(task.id, resolutionHours);
         }
       }
     });
@@ -805,6 +974,7 @@ export function buildRRHHPerformanceAnalytics(
       shift.taskActionsCount += 1;
       if (Number(adv.progressPercent || 0) >= 100) {
         shift.tasksCompletedSet.add(task.id);
+        if (resolutionHours !== null) shift.taskDurationsMap.set(task.id, resolutionHours);
       }
     });
 
@@ -828,6 +998,7 @@ export function buildRRHHPerformanceAnalytics(
             shift.tasksExecutedSet.add(task.id);
             shift.tasksCompletedSet.add(task.id);
             shift.taskTitlesMap.set(task.id, taskTitle);
+            if (resolutionHours !== null) shift.taskDurationsMap.set(task.id, resolutionHours);
             if (!matchedFromLogInRange) shift.taskActionsCount += 1;
           }
         });
@@ -884,7 +1055,10 @@ export function buildRRHHPerformanceAnalytics(
         punchesCount: s.punches.length,
         salesAmount: Math.round(s.salesAmount * 100) / 100,
         directSalesAmount: Math.round(s.directSalesAmount * 100) / 100,
+        directTicketsCount: s.directInvoiceSet.size,
         sharedSalonSalesAmount: Math.round(s.sharedSalonSalesAmount * 100) / 100,
+        branchShiftSalesAmount: Math.round(s.branchShiftSalesAmount * 100) / 100,
+        branchShiftTicketsCount: s.branchShiftInvoiceSet.size,
         ticketsCount: tickets,
         unitsCount: Math.round(s.unitsCount * 10) / 10,
         noVentasCount: s.noVentasCount,
@@ -901,6 +1075,92 @@ export function buildRRHHPerformanceAnalytics(
       return a.employeeName.localeCompare(b.employeeName);
     });
 
+  // 8B. Cruzar COTIZACIONES y VISITAS COMERCIALES en el período por colaborador
+  const quotesByCollab = new Map<
+    string,
+    { count: number; approved: number; amount: number; ids: Set<string> }
+  >();
+  const globalQuoteIds = new Set<string>();
+  let globalQuotesCount = 0;
+  let globalQuotesApprovedCount = 0;
+  let globalQuotesAmount = 0;
+
+  priceQuotes.forEach((q) => {
+    const qDate = (q.dateIso || q.createdAt || '').slice(0, 10);
+    if (!qDate || qDate < cleanFrom || qDate > cleanTo) return;
+    if (branchFilter !== 'todas' && q.branch && !branchMatches(q.branch, branchFilter)) return;
+
+    const rawActors =
+      Array.isArray(q.quotedByCollaborators) && q.quotedByCollaborators.length > 0
+        ? q.quotedByCollaborators
+        : [q.createdBySeller, q.createdBy].filter(Boolean);
+
+    const matchedCollabs = new Map<string, CollabIdentity>();
+    rawActors.forEach((actor) => {
+      const c = resolveCollabByNameOrEmail(actor);
+      if (c) matchedCollabs.set(c.key, c);
+    });
+
+    const isApproved = q.status === 'aprobada' || q.status === 'crm_enviada';
+    const qTotal = Number(q.total) || 0;
+
+    let anyPassedEmployeeFilter = false;
+    matchedCollabs.forEach((c) => {
+      if (empFilterNorm && c.key !== empFilterNorm && !personNameMatches(c.name, employeeFilter)) {
+        return;
+      }
+      anyPassedEmployeeFilter = true;
+      const cur = quotesByCollab.get(c.key) || {
+        count: 0,
+        approved: 0,
+        amount: 0,
+        ids: new Set<string>(),
+      };
+      if (!cur.ids.has(q.id)) {
+        cur.ids.add(q.id);
+        cur.count += 1;
+        if (isApproved) cur.approved += 1;
+        cur.amount += qTotal;
+        quotesByCollab.set(c.key, cur);
+      }
+    });
+
+    if (
+      !globalQuoteIds.has(q.id) &&
+      (!empFilterNorm || anyPassedEmployeeFilter)
+    ) {
+      globalQuoteIds.add(q.id);
+      globalQuotesCount += 1;
+      if (isApproved) globalQuotesApprovedCount += 1;
+      globalQuotesAmount += qTotal;
+    }
+  });
+
+  const visitsByCollab = new Map<string, Set<string>>();
+  const globalVisitIds = new Set<string>();
+  leadVisits.forEach((v) => {
+    const vDate = (v.date || v.createdAt || '').slice(0, 10);
+    if (!vDate || vDate < cleanFrom || vDate > cleanTo) return;
+    if (branchFilter !== 'todas' && v.branch && !branchMatches(v.branch, branchFilter)) return;
+
+    const actors = [v.seller, v.secondaryCollaborator].filter(Boolean);
+    let anyPassed = false;
+    actors.forEach((actor) => {
+      const c = resolveCollabByNameOrEmail(actor);
+      if (!c) return;
+      if (empFilterNorm && c.key !== empFilterNorm && !personNameMatches(c.name, employeeFilter)) {
+        return;
+      }
+      anyPassed = true;
+      const set = visitsByCollab.get(c.key) || new Set<string>();
+      set.add(v.id);
+      visitsByCollab.set(c.key, set);
+    });
+    if (!empFilterNorm || anyPassed) {
+      globalVisitIds.add(v.id);
+    }
+  });
+
   // 9. Agregar por Colaborador (con desglose por local para rotativos)
   const collabAggMap = new Map<
     string,
@@ -911,28 +1171,42 @@ export function buildRRHHPerformanceAnalytics(
       shiftTypeCount: Map<RRHHShiftCategory, number>;
       tasksExecutedSet: Set<string>;
       tasksCompletedSet: Set<string>;
+      taskDurationsMap: Map<string, number>;
     }
   >();
 
+  const ensureCollabAgg = (collab: CollabIdentity) => {
+    let agg = collabAggMap.get(collab.key);
+    if (!agg) {
+      agg = {
+        collab,
+        shifts: [],
+        branchMap: new Map<string, CollaboratorBranchSplit>(),
+        shiftTypeCount: new Map<RRHHShiftCategory, number>(),
+        tasksExecutedSet: new Set<string>(),
+        tasksCompletedSet: new Set<string>(),
+        taskDurationsMap: new Map<string, number>(),
+      };
+      collabAggMap.set(collab.key, agg);
+    }
+    return agg;
+  };
+
   filteredInternalShifts.forEach((s) => {
-    const agg = collabAggMap.get(s.collab.key) || {
-      collab: s.collab,
-      shifts: [],
-      branchMap: new Map<string, CollaboratorBranchSplit>(),
-      shiftTypeCount: new Map<RRHHShiftCategory, number>(),
-      tasksExecutedSet: new Set<string>(),
-      tasksCompletedSet: new Set<string>(),
-    };
+    const agg = ensureCollabAgg(s.collab);
     agg.shifts.push(s);
     agg.shiftTypeCount.set(s.shiftCategory, (agg.shiftTypeCount.get(s.shiftCategory) || 0) + 1);
     s.tasksExecutedSet.forEach((tid) => agg.tasksExecutedSet.add(tid));
     s.tasksCompletedSet.forEach((tid) => agg.tasksCompletedSet.add(tid));
+    s.taskDurationsMap.forEach((hrs, tid) => agg.taskDurationsMap.set(tid, hrs));
 
     const bSplit = agg.branchMap.get(s.branch) || {
       branch: s.branch,
       days: 0,
       hoursWorked: 0,
       salesAmount: 0,
+      directSalesAmount: 0,
+      branchShiftSalesAmount: 0,
       ticketsCount: 0,
       noVentasCount: 0,
       tasksExecuted: 0,
@@ -940,13 +1214,32 @@ export function buildRRHHPerformanceAnalytics(
     bSplit.days += 1;
     bSplit.hoursWorked += s.workedHours > 0 ? s.workedHours : s.scheduledHours;
     bSplit.salesAmount += s.salesAmount;
+    bSplit.directSalesAmount += s.directSalesAmount;
+    bSplit.branchShiftSalesAmount += s.branchShiftSalesAmount;
     bSplit.ticketsCount += s.invoiceSet.size;
     bSplit.noVentasCount += s.noVentasCount;
     bSplit.tasksExecuted += s.tasksExecutedSet.size;
     agg.branchMap.set(s.branch, bSplit);
-
-    collabAggMap.set(s.collab.key, agg);
   });
+
+  // Asegurar que colaboradores con cotizaciones o visitas en el período aparezcan incluso si no ficharon (cuando shiftFilter === 'todos')
+  if (shiftFilter === 'todos') {
+    const extraKeys = new Set<string>([
+      ...Array.from(quotesByCollab.keys()),
+      ...Array.from(visitsByCollab.keys()),
+    ]);
+    extraKeys.forEach((ck) => {
+      if (collabAggMap.has(ck)) return;
+      const c = collabMap.get(ck);
+      if (!c) return;
+      if (empFilterNorm && c.key !== empFilterNorm && !personNameMatches(c.name, employeeFilter)) {
+        return;
+      }
+      ensureCollabAgg(c);
+    });
+  }
+
+  const allGlobalTaskDurations = new Map<string, number>();
 
   const collaborators: CollaboratorAnalyticsRow[] = Array.from(collabAggMap.values())
     .map((agg) => {
@@ -963,7 +1256,10 @@ export function buildRRHHPerformanceAnalytics(
       let unscheduledPunches = 0;
       let salesAmount = 0;
       let directSalesAmount = 0;
+      let directTicketsCount = 0;
       let sharedSalonSalesAmount = 0;
+      let branchShiftSalesAmount = 0;
+      let branchShiftTicketsCount = 0;
       let ticketsCount = 0;
       let unitsCount = 0;
       let noVentasCount = 0;
@@ -978,7 +1274,10 @@ export function buildRRHHPerformanceAnalytics(
         workedHours += s.workedHours;
         salesAmount += s.salesAmount;
         directSalesAmount += s.directSalesAmount;
+        directTicketsCount += s.directInvoiceSet.size;
         sharedSalonSalesAmount += s.sharedSalonSalesAmount;
+        branchShiftSalesAmount += s.branchShiftSalesAmount;
+        branchShiftTicketsCount += s.branchShiftInvoiceSet.size;
         ticketsCount += s.invoiceSet.size;
         unitsCount += s.unitsCount;
         noVentasCount += s.noVentasCount;
@@ -1012,6 +1311,8 @@ export function buildRRHHPerformanceAnalytics(
           ...b,
           hoursWorked: Math.round(b.hoursWorked * 10) / 10,
           salesAmount: Math.round(b.salesAmount * 100) / 100,
+          directSalesAmount: Math.round(b.directSalesAmount * 100) / 100,
+          branchShiftSalesAmount: Math.round(b.branchShiftSalesAmount * 100) / 100,
         }))
         .sort((a, b) => b.salesAmount - a.salesAmount || b.days - a.days);
 
@@ -1023,6 +1324,26 @@ export function buildRRHHPerformanceAnalytics(
           dominantShift = cat;
         }
       });
+
+      const durations = Array.from(agg.taskDurationsMap.values());
+      agg.taskDurationsMap.forEach((hrs, tid) => allGlobalTaskDurations.set(tid, hrs));
+      const avgTaskResolutionHours =
+        durations.length > 0
+          ? Math.round((durations.reduce((a, b) => a + b, 0) / durations.length) * 10) / 10
+          : null;
+
+      const qStat = quotesByCollab.get(agg.collab.key);
+      const quotesCount = qStat?.count || 0;
+      const quotesApprovedCount = qStat?.approved || 0;
+      const quotesTotalAmount = Math.round((qStat?.amount || 0) * 100) / 100;
+      const quotesApprovalPct =
+        quotesCount > 0 ? Math.round((quotesApprovedCount / quotesCount) * 1000) / 10 : null;
+      const visitsCount = visitsByCollab.get(agg.collab.key)?.size || 0;
+      const tasksPendingCount = pendingTasksByCollabKey.get(agg.collab.key)?.size || 0;
+      const directShareOfBranchShiftPct =
+        branchShiftSalesAmount > 0
+          ? Math.min(100, Math.round((directSalesAmount / branchShiftSalesAmount) * 1000) / 10)
+          : null;
 
       return {
         employeeKey: agg.collab.key,
@@ -1048,7 +1369,11 @@ export function buildRRHHPerformanceAnalytics(
           evaluatedEntries > 0 ? Math.round((onTimeEntries / evaluatedEntries) * 1000) / 10 : null,
         salesAmount: Math.round(salesAmount * 100) / 100,
         directSalesAmount: Math.round(directSalesAmount * 100) / 100,
+        directTicketsCount,
         sharedSalonSalesAmount: Math.round(sharedSalonSalesAmount * 100) / 100,
+        branchShiftSalesAmount: Math.round(branchShiftSalesAmount * 100) / 100,
+        branchShiftTicketsCount,
+        directShareOfBranchShiftPct,
         ticketsCount,
         unitsCount: Math.round(unitsCount * 10) / 10,
         avgTicket: ticketsCount > 0 ? Math.round(salesAmount / ticketsCount) : 0,
@@ -1057,10 +1382,24 @@ export function buildRRHHPerformanceAnalytics(
         conversionPct: denomConv > 0 ? Math.round((ticketsCount / denomConv) * 1000) / 10 : null,
         tasksExecutedCount: agg.tasksExecutedSet.size,
         tasksCompletedCount: agg.tasksCompletedSet.size,
+        tasksPendingCount,
         taskActionsCount,
+        avgTaskResolutionHours,
+        resolvedTasksWithDurationCount: durations.length,
+        quotesCount,
+        quotesApprovedCount,
+        quotesTotalAmount,
+        quotesApprovalPct,
+        visitsCount,
       };
     })
-    .sort((a, b) => b.salesAmount - a.salesAmount || b.workedHours - a.workedHours || a.employeeName.localeCompare(b.employeeName));
+    .sort(
+      (a, b) =>
+        b.salesAmount - a.salesAmount ||
+        b.quotesCount - a.quotesCount ||
+        b.workedHours - a.workedHours ||
+        a.employeeName.localeCompare(b.employeeName)
+    );
 
   // 10. Resumen por Tipo de Turno (Cortado vs Corrido vs Mañana vs Tarde)
   const shiftCatAgg = new Map<
@@ -1226,12 +1565,31 @@ export function buildRRHHPerformanceAnalytics(
   const totalScheduledHours = filteredInternalShifts.reduce((acc, s) => acc + s.scheduledHours, 0);
   const totalEffectiveHours = totalWorkedHours > 0 ? totalWorkedHours : totalScheduledHours;
   const totalSalesAmount = filteredInternalShifts.reduce((acc, s) => acc + s.salesAmount, 0);
+  const totalDirectSalesAmount = filteredInternalShifts.reduce(
+    (acc, s) => acc + s.directSalesAmount,
+    0
+  );
+  const totalSharedSalonSalesAmount = filteredInternalShifts.reduce(
+    (acc, s) => acc + s.sharedSalonSalesAmount,
+    0
+  );
+  const totalBranchShiftSalesAmount = filteredInternalShifts.reduce(
+    (acc, s) => acc + s.branchShiftSalesAmount,
+    0
+  );
   const totalTicketsCount = filteredInternalShifts.reduce((acc, s) => acc + s.invoiceSet.size, 0);
   const totalUnitsCount = filteredInternalShifts.reduce((acc, s) => acc + s.unitsCount, 0);
   const totalTasksExecuted = filteredInternalShifts.reduce((acc, s) => acc + s.tasksExecutedSet.size, 0);
   const totalTasksCompleted = filteredInternalShifts.reduce((acc, s) => acc + s.tasksCompletedSet.size, 0);
   const totalTaskActions = filteredInternalShifts.reduce((acc, s) => acc + s.taskActionsCount, 0);
   const globalDenom = totalTicketsCount + totalFilteredNoVentas;
+  const globalDurationsArr = Array.from(allGlobalTaskDurations.values());
+  const avgTaskResolutionHours =
+    globalDurationsArr.length > 0
+      ? Math.round(
+          (globalDurationsArr.reduce((a, b) => a + b, 0) / globalDurationsArr.length) * 10
+        ) / 10
+      : null;
 
   const summary: RRHHAnalyticsSummary = {
     totalCheckIns: filteredNormalizedCheckIns.length,
@@ -1247,6 +1605,9 @@ export function buildRRHHPerformanceAnalytics(
     totalWorkedHours: Math.round(totalWorkedHours * 10) / 10,
     totalScheduledHours: Math.round(totalScheduledHours * 10) / 10,
     totalSalesAmount: Math.round(totalSalesAmount * 100) / 100,
+    totalDirectSalesAmount: Math.round(totalDirectSalesAmount * 100) / 100,
+    totalSharedSalonSalesAmount: Math.round(totalSharedSalonSalesAmount * 100) / 100,
+    totalBranchShiftSalesAmount: Math.round(totalBranchShiftSalesAmount * 100) / 100,
     totalTicketsCount,
     totalUnitsCount: Math.round(totalUnitsCount * 10) / 10,
     globalSalesPerHour: totalEffectiveHours > 0 ? Math.round(totalSalesAmount / totalEffectiveHours) : 0,
@@ -1255,6 +1616,11 @@ export function buildRRHHPerformanceAnalytics(
     totalTasksExecuted,
     totalTasksCompleted,
     totalTaskActions,
+    avgTaskResolutionHours,
+    totalQuotesCount: globalQuotesCount,
+    totalQuotesApprovedCount: globalQuotesApprovedCount,
+    totalQuotesAmount: Math.round(globalQuotesAmount * 100) / 100,
+    totalVisitsCount: globalVisitIds.size,
   };
 
   // 14. Mapa de cobertura semanal sincronizado con el período seleccionado (promedio de personas programadas por día de semana en [dateFrom..dateTo])

@@ -691,26 +691,15 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     const bObj = findConfiguredBranch(branchName, configuredBranches);
     if (!bObj) return;
     const built = buildWeeklyScheduleFromBranch(bObj, 'full');
-    const updated = upsertLegajoSchedulePeriod(
-      {
-        ...legajo,
-        assignedBranch: bObj.name,
-        scheduledStart: built.scheduledStart,
-        scheduledEnd: built.scheduledEnd,
-        scheduledSecondStart: built.scheduledSecondStart,
-        scheduledSecondEnd: built.scheduledSecondEnd,
-        dailyHours: built.dailyHours,
-      },
-      {
-        startDate: activePeriodStart,
-        endDate: activePeriodEnd,
-        label: activePeriodLabel,
-        weeklySchedule: built.weeklySchedule,
-        assignedBranch: bObj.name,
-        dailyHours: built.dailyHours,
-        francoHours: legajo.francoHours,
-      }
-    );
+    const updated = upsertLegajoSchedulePeriod(legajo, {
+      startDate: activePeriodStart,
+      endDate: activePeriodEnd,
+      label: activePeriodLabel,
+      weeklySchedule: built.weeklySchedule,
+      assignedBranch: bObj.name,
+      dailyHours: built.dailyHours,
+      francoHours: legajo.francoHours,
+    });
     onUpdateLegajo(updated);
     setEditBranch(bObj.name);
     setEditStart(built.scheduledStart);

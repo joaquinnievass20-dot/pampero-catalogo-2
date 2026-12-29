@@ -4,6 +4,7 @@ import {
   buildCanonicalCompanyContactPayload,
   buildCrmOrderPayloadFromQuote,
   buildDeduplicatedCompanyCandidates,
+  filterMatchingCrmOrdersForCompany,
   findExactCompanyCandidate,
   findLikelyDuplicateCompany,
   findMatchingCrmOrderForQuote,
@@ -213,5 +214,99 @@ describe('companyDirectorySync', () => {
     assert.equal(newPayload.expectedPaymentNotes, '30/60 días');
     assert.equal(newPayload.paymentMethod, 'Cheque diferido');
   });
+
+  it('filterMatchingCrmOrdersForCompany returns ONLY active orders matching the quote company name', () => {
+    const orders: CRMOrder[] = [
+      {
+        id: 'ORD-ILREP-1',
+        orderNumber: 'P-001',
+        date: '2026-12-01',
+        clientName: 'ILREP S.A.',
+        clientType: 'empresa',
+        channel: 'Web',
+        status: 'cotizacion',
+        seller: 'Guada',
+        branch: 'Pampero Ciudad',
+        items: [],
+        totalUnits: 10,
+        totalEstimated: 100000,
+        updatedAt: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: 'ORD-ILREP-2',
+        orderNumber: 'P-002',
+        date: '2026-12-10',
+        clientName: 'ilrep',
+        clientType: 'empresa',
+        channel: 'Web',
+        status: 'cotizacion',
+        seller: 'Guada',
+        branch: 'Pampero Ciudad',
+        items: [],
+        totalUnits: 5,
+        totalEstimated: 50000,
+        updatedAt: '2026-12-10T10:00:00Z',
+      },
+      {
+        id: 'ORD-OTHER',
+        orderNumber: 'P-003',
+        date: '2026-12-12',
+        clientName: 'Bodegas Norton S.A.',
+        clientType: 'empresa',
+        channel: 'Web',
+        status: 'cotizacion',
+        seller: 'Guada',
+        branch: 'Pampero Ciudad',
+        items: [],
+        totalUnits: 20,
+        totalEstimated: 300000,
+        updatedAt: '2026-12-12T10:00:00Z',
+      },
+      {
+        id: 'ORD-ARCHIVED',
+        orderNumber: 'P-004',
+        date: '2026-10-01',
+        clientName: 'ILREP S.A.',
+        clientType: 'empresa',
+        channel: 'Web',
+        status: 'entregado',
+        archivedToHistory: true,
+        seller: 'Guada',
+        branch: 'Pampero Ciudad',
+        items: [],
+        totalUnits: 5,
+        totalEstimated: 50000,
+        updatedAt: '2026-10-01T10:00:00Z',
+      },
+      {
+        id: 'ORD-CANCELLED',
+        orderNumber: 'P-005',
+        date: '2026-11-01',
+        clientName: 'ILREP S.A.',
+        clientType: 'empresa',
+        channel: 'Web',
+        status: 'cancelado',
+        seller: 'Guada',
+        branch: 'Pampero Ciudad',
+        items: [],
+        totalUnits: 5,
+        totalEstimated: 50000,
+        updatedAt: '2026-11-01T10:00:00Z',
+      },
+    ];
+
+    const filtered = filterMatchingCrmOrdersForCompany(orders, 'ILREP S.R.L.');
+    assert.deepEqual(
+      filtered.map((o) => o.id),
+      ['ORD-ILREP-2', 'ORD-ILREP-1']
+    );
+
+    const noMatches = filterMatchingCrmOrdersForCompany(orders, 'Empresa Sin Fichas S.A.');
+    assert.deepEqual(noMatches, []);
+
+    const emptyName = filterMatchingCrmOrdersForCompany(orders, '');
+    assert.deepEqual(emptyName, []);
+  });
 });
+
 

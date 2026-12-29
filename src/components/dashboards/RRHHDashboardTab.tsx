@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   BranchLocation,
   CRMTask,
+  LeadVisit,
+  PriceQuoteRecord,
   RRHHCheckInRecord,
   RRHHEmployeeRecord,
   RRHHModuleConfig,
@@ -21,6 +23,7 @@ import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import { getMonthBoundsFromIso } from '../../utils/rrhhClockEvaluator';
 import {
   buildRRHHPerformanceAnalytics,
+  formatDurationHoursEs,
   RRHHShiftFilter,
   SHIFT_CATEGORY_LABELS,
 } from '../../utils/rrhhPerformanceAnalytics';
@@ -34,7 +37,9 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  FileText,
   Filter,
+  HelpCircle,
   Palmtree,
   Repeat,
   ShoppingBag,
@@ -49,6 +54,8 @@ interface RRHHDashboardTabProps {
   salesRows: SalesGeneralRow[];
   noVentas?: SalesNoVentaRecord[];
   tasks?: CRMTask[];
+  priceQuotes?: PriceQuoteRecord[];
+  leadVisits?: LeadVisit[];
   taskColumns?: KanbanColumnConfig[];
   rrhhConfig?: RRHHModuleConfig | null;
   branches: BranchLocation[];
@@ -84,6 +91,8 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
   salesRows,
   noVentas = [],
   tasks = [],
+  priceQuotes = [],
+  leadVisits = [],
   taskColumns = [],
   rrhhConfig = null,
   branches,
@@ -162,7 +171,7 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [legajos, checkIns]);
 
-  // Motor analítico sincronizado con horarios por período, horario cortado, ventas, no-ventas y tareas
+  // Motor analítico sincronizado con horarios por período, horario cortado, ventas propias vs local, no-ventas, cotizaciones, visitas y tareas
   const analytics = useMemo(
     () =>
       buildRRHHPerformanceAnalytics({
@@ -171,6 +180,8 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
         salesRows,
         noVentas,
         tasks,
+        priceQuotes,
+        leadVisits,
         taskColumns,
         branches,
         rrhhConfig,
@@ -186,6 +197,8 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
       salesRows,
       noVentas,
       tasks,
+      priceQuotes,
+      leadVisits,
       taskColumns,
       branches,
       rrhhConfig,
@@ -420,8 +433,8 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
         </div>
       </div>
 
-      {/* 5 Scorecards Sincronizadas */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+      {/* 6 Scorecards Sincronizadas de Rendimiento Integral */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
             <span>Puntualidad Real</span>
@@ -450,63 +463,89 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
             {summary.totalWorkedHours.toFixed(1)} hs
           </p>
           <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            Prog.: {summary.totalScheduledHours.toFixed(1)} hs · Demora prom.:{' '}
+            Prog.: {summary.totalScheduledHours.toFixed(1)} hs · Demora:{' '}
             <strong className="text-amber-400">{summary.avgLateMinutes}m</strong>
           </p>
         </div>
 
-        <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
+        <div
+          className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0"
+          title="Ventas propias atribuibles a cada vendedor vs ventas compartidas de salón General durante sus turnos"
+        >
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>Ventas en Horario</span>
+            <span>Ventas Propias / Turno</span>
             <TrendingUp className="w-3.5 h-3.5 text-[#FDB813]" />
           </div>
           <p className="text-lg font-black text-[#FDB813] tabular-nums mt-1">
-            {fmtMoneyCompact(summary.totalSalesAmount)}
+            {fmtMoneyCompact(summary.totalDirectSalesAmount)}
           </p>
           <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            {summary.totalTicketsCount} tickets ·{' '}
-            <strong className="text-white">{fmtMoneyCompact(summary.globalSalesPerHour)}/h</strong>
+            Total atr.: <strong className="text-white">{fmtMoneyCompact(summary.totalSalesAmount)}</strong> ·{' '}
+            {fmtMoneyCompact(summary.globalSalesPerHour)}/h
           </p>
         </div>
 
-        <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
+        <div
+          className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0"
+          title="Conv. % = Ventas cerradas ÷ (Ventas cerradas + No Ventas registradas). Mide qué porcentaje de las atenciones del turno terminaron en venta."
+        >
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>No Ventas &amp; Conversión</span>
+            <span className="inline-flex items-center gap-1">
+              No Ventas &amp; Conv. %
+              <HelpCircle className="w-3 h-3 text-neutral-500" />
+            </span>
             <TrendingDown className="w-3.5 h-3.5 text-rose-400" />
           </div>
           <p className="text-lg font-black text-white tabular-nums mt-1">
-            {summary.totalNoVentasCount} <span className="text-xs font-bold text-neutral-400">NV</span>
+            {summary.globalConversionPct !== null ? `${summary.globalConversionPct.toFixed(1)}%` : '—'}{' '}
+            <span className="text-xs font-bold text-rose-300">{summary.totalNoVentasCount} NV</span>
           </p>
-          <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            Conversión salón:{' '}
-            <strong
-              className={
-                summary.globalConversionPct === null
-                  ? 'text-neutral-300'
-                  : summary.globalConversionPct >= 75
-                    ? 'text-emerald-400'
-                    : summary.globalConversionPct >= 50
-                      ? 'text-amber-300'
-                      : 'text-rose-400'
-              }
-            >
-              {summary.globalConversionPct !== null ? `${summary.globalConversionPct.toFixed(1)}%` : '—'}
-            </strong>
+          <p className="text-[10px] text-neutral-400 mt-0.5 leading-snug">
+            Cierre de atención: {summary.totalTicketsCount} vtas / {summary.totalTicketsCount + summary.totalNoVentasCount} consultas
           </p>
         </div>
 
         <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>Tareas Ejecutadas</span>
+            <span>Cotizaciones &amp; Visitas</span>
+            <FileText className="w-3.5 h-3.5 text-emerald-400" />
+          </div>
+          <p className="text-lg font-black text-emerald-300 tabular-nums mt-1">
+            {summary.totalQuotesCount}{' '}
+            <span className="text-xs font-bold text-neutral-400">
+              ({summary.totalQuotesApprovedCount} aprob.)
+            </span>
+          </p>
+          <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
+            {fmtMoneyCompact(summary.totalQuotesAmount)} ·{' '}
+            <strong className="text-white">{summary.totalVisitsCount}</strong> visitas
+          </p>
+        </div>
+
+        <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
+            <span>Tareas &amp; Demora Prom.</span>
             <CheckSquare className="w-3.5 h-3.5 text-sky-400" />
           </div>
           <p className="text-lg font-black text-sky-400 tabular-nums mt-1">
-            {summary.totalTasksExecuted}
+            {formatDurationHoursEs(summary.avgTaskResolutionHours)}
           </p>
           <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            {summary.totalTasksCompleted} completadas · {summary.totalTaskActions} acciones en turno
+            {summary.totalTasksCompleted} comp. / {summary.totalTasksExecuted} trabaj. ({summary.totalTaskActions} mov.)
           </p>
         </div>
+      </div>
+
+      {/* Leyenda clara de indicadores (responde Conv.% y Ventas Local vs Propias) */}
+      <div className="bg-[#222222] border border-white/10 rounded-xs px-3.5 py-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-neutral-300">
+        <span className="inline-flex items-center gap-1.5">
+          <HelpCircle className="w-3.5 h-3.5 text-[#FDB813] shrink-0" />
+          <strong className="text-white">Conv. % (Conversión de atención):</strong> Ventas ÷ (Ventas + No Ventas). Ej: 8 ventas y 2 No Ventas = 80% de cierre.
+        </span>
+        <span>
+          <strong className="text-[#FDB813]">Vendido en su Horario</strong> = total facturado por el local durante su turno vs{' '}
+          <strong className="text-emerald-300">Él Solo</strong> = ventas directas a su nombre.
+        </span>
       </div>
 
       {/* PANEL PRINCIPAL: RENDIMIENTO POR HORARIO (3 Vistas) */}
@@ -559,84 +598,91 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
           </div>
         </div>
 
-        {/* SUB-TAB 1: POR COLABORADOR (CON ROTACIÓN DESPLEGABLE) */}
+        {/* SUB-TAB 1: POR COLABORADOR (CON COMPARATIVA LOCAL VS PROPIO, COTIZACIONES Y DEMORA DE TAREAS) */}
         {activeSubTab === 'collaborators' && (
-          <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 sticky top-0 z-10">
-                <tr>
-                  <th className="py-2 px-2.5 text-left">Colaborador &amp; Local(es)</th>
-                  <th className="py-2 px-2 text-left">Turno</th>
-                  <th className="py-2 px-2 text-right">Horas</th>
-                  <th className="py-2 px-2 text-right">Puntualidad</th>
-                  <th className="py-2 px-2 text-right">Ventas</th>
-                  <th className="py-2 px-2 text-right">$/Hora</th>
-                  <th className="py-2 px-2 text-right">No Ventas</th>
-                  <th className="py-2 px-2 text-right">Conv. %</th>
-                  <th className="py-2 px-2.5 text-right">Tareas</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {analytics.collaborators.map((c) => {
-                  const isExpanded = expandedCollabKey === c.employeeKey;
-                  const canExpand = c.branchBreakdown.length > 0;
-                  return (
-                    <React.Fragment key={c.employeeKey}>
-                      <tr
-                        onClick={() =>
-                          canExpand &&
-                          setExpandedCollabKey(isExpanded ? null : c.employeeKey)
-                        }
-                        className={`hover:bg-white/5 transition-colors ${
-                          canExpand ? 'cursor-pointer' : ''
-                        }`}
-                      >
-                        <td className="py-2.5 px-2.5 min-w-[180px]">
-                          <div className="flex items-center gap-1.5">
-                            {canExpand && (
-                              <span className="text-neutral-400">
-                                {isExpanded ? (
-                                  <ChevronUp className="w-3.5 h-3.5" />
-                                ) : (
-                                  <ChevronDown className="w-3.5 h-3.5" />
-                                )}
-                              </span>
-                            )}
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-bold text-white">{c.employeeName}</span>
-                                {c.isRotative && (
-                                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 inline-flex items-center gap-0.5">
-                                    <Repeat className="w-2.5 h-2.5" /> Rotativo
-                                  </span>
-                                )}
+          <div className="space-y-4">
+            <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 sticky top-0 z-10">
+                  <tr>
+                    <th className="py-2 px-2.5 text-left">Colaborador &amp; Local(es)</th>
+                    <th className="py-2 px-2 text-right">Horas / Punt.</th>
+                    <th
+                      className="py-2 px-2 text-right"
+                      title="Total vendido por el local completo durante las franjas horarias en las que estuvo de turno"
+                    >
+                      Local en su Horario
+                    </th>
+                    <th
+                      className="py-2 px-2 text-right"
+                      title="Ventas cerradas directamente a nombre de este colaborador (y % sobre lo vendido en su horario)"
+                    >
+                      Vendió Él Solo
+                    </th>
+                    <th className="py-2 px-2 text-right">$/Hora</th>
+                    <th
+                      className="py-2 px-2 text-right"
+                      title="Porcentaje de atenciones convertidas en venta: Ventas ÷ (Ventas + No Ventas)"
+                    >
+                      NV / Conv. %
+                    </th>
+                    <th className="py-2 px-2 text-right">Cotizaciones</th>
+                    <th className="py-2 px-2 text-right">Tareas &amp; Demora</th>
+                    <th className="py-2 px-2.5 text-right">Visitas</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {analytics.collaborators.map((c) => {
+                    const isExpanded = expandedCollabKey === c.employeeKey;
+                    const canExpand = c.branchBreakdown.length > 0;
+                    return (
+                      <React.Fragment key={c.employeeKey}>
+                        <tr
+                          onClick={() =>
+                            canExpand &&
+                            setExpandedCollabKey(isExpanded ? null : c.employeeKey)
+                          }
+                          className={`hover:bg-white/5 transition-colors ${
+                            canExpand ? 'cursor-pointer' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-2.5 min-w-[175px]">
+                            <div className="flex items-center gap-1.5">
+                              {canExpand && (
+                                <span className="text-neutral-400">
+                                  {isExpanded ? (
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  )}
+                                </span>
+                              )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-white">{c.employeeName}</span>
+                                  {c.isRotative && (
+                                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 inline-flex items-center gap-0.5">
+                                      <Repeat className="w-2.5 h-2.5" /> Rotativo
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10px] text-neutral-400 block truncate">
+                                  {SHIFT_CATEGORY_LABELS[c.dominantShift]} ·{' '}
+                                  {c.branchesWorked.length > 0
+                                    ? c.branchesWorked.join(' · ')
+                                    : c.assignedBranch}
+                                </span>
                               </div>
-                              <span className="text-[10px] text-neutral-400 block truncate">
-                                {c.branchesWorked.length > 0
-                                  ? c.branchesWorked.join(' · ')
-                                  : c.assignedBranch}
-                              </span>
                             </div>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-2 text-neutral-300 whitespace-nowrap">
-                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-white/5 border border-white/10">
-                            {SHIFT_CATEGORY_LABELS[c.dominantShift]}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                          <span className="text-[#FDB813] font-bold">
-                            {c.workedHours.toFixed(1)}h
-                          </span>
-                          <span className="text-[10px] text-neutral-500 block">
-                            prog {c.scheduledHours.toFixed(1)}h ({c.daysWorked}d)
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                          {c.punctualityPct !== null ? (
-                            <>
+                          </td>
+
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span className="text-[#FDB813] font-bold">
+                              {c.workedHours.toFixed(1)}h
+                            </span>
+                            {c.punctualityPct !== null ? (
                               <span
-                                className={`font-black ${
+                                className={`text-[10px] font-black block ${
                                   c.punctualityPct >= 90
                                     ? 'text-emerald-400'
                                     : c.punctualityPct >= 75
@@ -644,112 +690,232 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
                                       : 'text-rose-400'
                                 }`}
                               >
-                                {c.punctualityPct.toFixed(0)}%
+                                {c.punctualityPct.toFixed(0)}% punt. ({c.lateEntries}t)
                               </span>
-                              <span className="text-[10px] text-neutral-400 block">
-                                {c.onTimeEntries} ok · {c.lateEntries} tard
-                                {c.lateMinutesTotal > 0 ? ` (${c.lateMinutesTotal}m)` : ''}
+                            ) : (
+                              <span className="text-[10px] text-neutral-500 block">
+                                prog {c.scheduledHours.toFixed(1)}h
                               </span>
-                            </>
-                          ) : (
-                            <span className="text-[10px] text-neutral-500">Sin evaluar</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                          <span className="font-black text-white">
-                            {formatARSCompact(c.salesAmount)}
-                          </span>
-                          <span className="text-[10px] text-neutral-400 block">
-                            {c.ticketsCount} tkt · prom {formatARSCompact(c.avgTicket)}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-[#FDB813] whitespace-nowrap">
-                          {c.salesPerHour > 0 ? `${formatARSCompact(c.salesPerHour)}/h` : '—'}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                          <span
-                            className={
-                              c.noVentasCount > 0 ? 'font-bold text-rose-300' : 'text-neutral-500'
-                            }
-                          >
-                            {c.noVentasCount}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
-                          {c.conversionPct !== null ? (
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span className="font-black text-[#FDB813]">
+                              {c.branchShiftSalesAmount > 0
+                                ? formatARSCompact(c.branchShiftSalesAmount)
+                                : '—'}
+                            </span>
+                            <span className="text-[10px] text-neutral-400 block">
+                              {c.branchShiftTicketsCount} tkt local
+                            </span>
+                          </td>
+
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span className="font-black text-emerald-300">
+                              {c.directSalesAmount > 0 ? formatARSCompact(c.directSalesAmount) : '$ 0'}
+                            </span>
+                            <span className="text-[10px] text-neutral-400 block">
+                              {c.directTicketsCount} tkt
+                              {c.directShareOfBranchShiftPct !== null
+                                ? ` · ${c.directShareOfBranchShiftPct.toFixed(0)}% del turno`
+                                : ''}
+                            </span>
+                          </td>
+
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-white whitespace-nowrap">
+                            {c.salesPerHour > 0 ? `${formatARSCompact(c.salesPerHour)}/h` : '—'}
+                            {c.avgTicket > 0 && (
+                              <span className="text-[10px] text-neutral-500 font-normal block">
+                                tkt {formatARSCompact(c.avgTicket)}
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            {c.conversionPct !== null ? (
+                              <span
+                                className={`font-black ${
+                                  c.conversionPct >= 75
+                                    ? 'text-emerald-400'
+                                    : c.conversionPct >= 50
+                                      ? 'text-amber-300'
+                                      : 'text-rose-400'
+                                }`}
+                              >
+                                {c.conversionPct.toFixed(0)}%
+                              </span>
+                            ) : (
+                              <span className="text-neutral-500">—</span>
+                            )}
                             <span
-                              className={`font-black ${
-                                c.conversionPct >= 75
-                                  ? 'text-emerald-400'
-                                  : c.conversionPct >= 50
-                                    ? 'text-amber-300'
-                                    : 'text-rose-400'
+                              className={`text-[10px] block ${
+                                c.noVentasCount > 0 ? 'text-rose-300' : 'text-neutral-500'
                               }`}
                             >
-                              {c.conversionPct.toFixed(0)}%
+                              {c.noVentasCount} NV
                             </span>
-                          ) : (
-                            <span className="text-neutral-500">—</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                          <span className="font-bold text-sky-400">{c.tasksExecutedCount}</span>
-                          <span className="text-[10px] text-neutral-400 block">
-                            {c.tasksCompletedCount} comp. · {c.taskActionsCount} mov.
-                          </span>
-                        </td>
-                      </tr>
+                          </td>
 
-                      {/* Desglose por sucursal (especialmente útil para rotativos) */}
-                      {isExpanded && c.branchBreakdown.length > 0 && (
-                        <tr className="bg-[#181818]">
-                          <td colSpan={9} className="px-4 py-2.5 border-t border-white/5">
-                            <div className="space-y-1.5">
-                              <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1">
-                                <Building2 className="w-3 h-3 text-[#FDB813]" />
-                                Desglose por Sucursal ({c.employeeName})
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span
+                              className={`font-black ${
+                                c.quotesCount > 0 ? 'text-emerald-300' : 'text-neutral-500'
+                              }`}
+                            >
+                              {c.quotesCount}
+                            </span>
+                            {c.quotesCount > 0 ? (
+                              <span className="text-[10px] text-neutral-400 block">
+                                {c.quotesApprovedCount} aprob. · {formatARSCompact(c.quotesTotalAmount)}
                               </span>
-                              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                                {c.branchBreakdown.map((b) => (
-                                  <div
-                                    key={b.branch}
-                                    className="bg-[#232323] border border-white/10 rounded-xs p-2.5 flex items-center justify-between gap-2 text-[11px]"
-                                  >
-                                    <div className="min-w-0">
-                                      <span className="font-bold text-white block truncate">
-                                        {b.branch}
-                                      </span>
-                                      <span className="text-[10px] text-neutral-400 font-mono">
-                                        {b.days} día(s) · {b.hoursWorked.toFixed(1)} hs
-                                      </span>
-                                    </div>
-                                    <div className="text-right font-mono tabular-nums shrink-0">
-                                      <span className="font-black text-[#FDB813] block">
-                                        {formatARSCompact(b.salesAmount)}
-                                      </span>
-                                      <span className="text-[10px] text-neutral-400">
-                                        {b.ticketsCount} tkt · {b.noVentasCount} NV · {b.tasksExecuted} tar.
-                                      </span>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
+                            ) : (
+                              <span className="text-[10px] text-neutral-600 block">sin cotiz.</span>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span className="font-bold text-sky-400">
+                              {c.tasksCompletedCount} comp.
+                            </span>
+                            <span className="text-[10px] text-neutral-300 block">
+                              demora:{' '}
+                              <strong className="text-white">
+                                {formatDurationHoursEs(c.avgTaskResolutionHours)}
+                              </strong>
+                              {c.tasksPendingCount > 0 ? ` · ${c.tasksPendingCount} ab.` : ''}
+                            </span>
+                          </td>
+
+                          <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                            <span
+                              className={
+                                c.visitsCount > 0 ? 'font-bold text-amber-300' : 'text-neutral-500'
+                              }
+                            >
+                              {c.visitsCount}
+                            </span>
                           </td>
                         </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-                {analytics.collaborators.length === 0 && (
-                  <tr>
-                    <td colSpan={9} className="py-8 text-center text-neutral-500">
-                      Sin turnos, fichajes ni actividad comercial en el período seleccionado.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+
+                        {/* Desglose por sucursal (especialmente útil para rotativos) */}
+                        {isExpanded && c.branchBreakdown.length > 0 && (
+                          <tr className="bg-[#181818]">
+                            <td colSpan={9} className="px-4 py-2.5 border-t border-white/5">
+                              <div className="space-y-1.5">
+                                <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1">
+                                  <Building2 className="w-3 h-3 text-[#FDB813]" />
+                                  Desglose por Sucursal ({c.employeeName})
+                                </span>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                  {c.branchBreakdown.map((b) => (
+                                    <div
+                                      key={b.branch}
+                                      className="bg-[#232323] border border-white/10 rounded-xs p-2.5 flex items-center justify-between gap-2 text-[11px]"
+                                    >
+                                      <div className="min-w-0">
+                                        <span className="font-bold text-white block truncate">
+                                          {b.branch}
+                                        </span>
+                                        <span className="text-[10px] text-neutral-400 font-mono">
+                                          {b.days} día(s) · {b.hoursWorked.toFixed(1)} hs
+                                        </span>
+                                      </div>
+                                      <div className="text-right font-mono tabular-nums shrink-0">
+                                        <span className="font-black text-[#FDB813] block">
+                                          Local: {formatARSCompact(b.branchShiftSalesAmount)}
+                                        </span>
+                                        <span className="text-[10px] text-emerald-300 block">
+                                          Propio: {formatARSCompact(b.directSalesAmount)}
+                                        </span>
+                                        <span className="text-[10px] text-neutral-400">
+                                          {b.ticketsCount} tkt · {b.noVentasCount} NV · {b.tasksExecuted} tar.
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                  {analytics.collaborators.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-neutral-500">
+                        Sin turnos, fichajes ni actividad comercial en el período seleccionado.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Gráfico visual comparativo: Vendido por el Local en su Horario vs Vendió Él Solo */}
+            {analytics.collaborators.some((c) => c.branchShiftSalesAmount > 0 || c.directSalesAmount > 0) && (
+              <div className="border-t border-white/10 pt-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h5 className="text-[11px] font-black uppercase tracking-wider text-neutral-200">
+                    Comparativa Visual: Vendido en su Horario (Local) vs Vendió Él Solo
+                  </h5>
+                  <div className="flex items-center gap-4 text-[10px] font-bold">
+                    <span className="inline-flex items-center gap-1.5 text-neutral-300">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-[#FDB813]/40 border border-[#FDB813]" />
+                      Total Local en su Horario
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-emerald-400" />
+                      Ventas Propias (Él Solo)
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {analytics.collaborators
+                    .filter((c) => c.branchShiftSalesAmount > 0 || c.directSalesAmount > 0)
+                    .slice(0, 10)
+                    .map((c) => {
+                      const maxRef = Math.max(
+                        1,
+                        ...analytics.collaborators.map((x) =>
+                          Math.max(x.branchShiftSalesAmount, x.directSalesAmount)
+                        )
+                      );
+                      const branchPct = Math.min(100, (c.branchShiftSalesAmount / maxRef) * 100);
+                      const directPct = Math.min(100, (c.directSalesAmount / maxRef) * 100);
+                      return (
+                        <div
+                          key={`bar_${c.employeeKey}`}
+                          className="bg-[#1B1B1B] border border-white/10 rounded-xs p-2.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="font-bold text-white truncate">{c.employeeName}</span>
+                            <span className="font-mono tabular-nums text-[10px] text-neutral-300 shrink-0">
+                              <strong className="text-emerald-300">
+                                {formatARSCompact(c.directSalesAmount)}
+                              </strong>{' '}
+                              / {formatARSCompact(c.branchShiftSalesAmount)}
+                              {c.directShareOfBranchShiftPct !== null
+                                ? ` (${c.directShareOfBranchShiftPct.toFixed(0)}%)`
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="relative w-full h-2.5 bg-black/60 rounded-xs overflow-hidden">
+                            <div
+                              className="absolute inset-y-0 left-0 bg-[#FDB813]/35 border-r border-[#FDB813]"
+                              style={{ width: `${Math.max(branchPct > 0 ? 3 : 0, branchPct)}%` }}
+                            />
+                            <div
+                              className="absolute inset-y-0 left-0 bg-emerald-400"
+                              style={{ width: `${Math.max(directPct > 0 ? 3 : 0, directPct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

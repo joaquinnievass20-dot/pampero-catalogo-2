@@ -79,6 +79,7 @@ import {
   buildCanonicalCompanyContactPayload,
   buildCrmOrderPayloadFromQuote,
   DirectoryCompanyCandidate,
+  filterMatchingCrmOrdersForCompany,
   normalizeCompanyKey,
   resolveInitialTargetOrderIdForQuote,
 } from '../../utils/companyDirectorySync';
@@ -1152,28 +1153,25 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   }, [crmOrders, quoteBranchScope.canViewAllBranches, effectiveLockedBranch]);
 
   const getSortedCrmOrderOptionsForCompany = React.useCallback(
-    (targetCompany?: string) => {
-      const qKey = normalizeCompanyKey(targetCompany);
-      const normCompany = (targetCompany || '').trim().toLowerCase();
-      return [...scopedCrmOrders]
-        .filter((o) => !o.archivedToHistory && o.status !== 'cancelado')
-        .sort((a, b) => {
-          const aCanon = qKey && normalizeCompanyKey(a.clientName) === qKey ? 2 : 0;
-          const bCanon = qKey && normalizeCompanyKey(b.clientName) === qKey ? 2 : 0;
-          const aInc = normCompany && (a.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
-          const bInc = normCompany && (b.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
-          const aMatch = Math.max(aCanon, aInc);
-          const bMatch = Math.max(bCanon, bInc);
-          if (aMatch !== bMatch) return bMatch - aMatch;
-          return (b.updatedAt || b.date || '').localeCompare(a.updatedAt || a.date || '');
-        });
-    },
+    (targetCompany?: string, linkedOrderId?: string) =>
+      filterMatchingCrmOrdersForCompany(scopedCrmOrders, targetCompany, linkedOrderId),
     [scopedCrmOrders]
   );
 
   const sortedCrmOrderOptions = useMemo(
-    () => getSortedCrmOrderOptionsForCompany(showPrintModal ? activePrintQuote.companyName : quote.companyName),
-    [getSortedCrmOrderOptionsForCompany, showPrintModal, activePrintQuote.companyName, quote.companyName]
+    () =>
+      getSortedCrmOrderOptionsForCompany(
+        showPrintModal ? activePrintQuote.companyName : quote.companyName,
+        showPrintModal ? activePrintQuote.linkedCrmOrderId : quote.linkedCrmOrderId
+      ),
+    [
+      getSortedCrmOrderOptionsForCompany,
+      showPrintModal,
+      activePrintQuote.companyName,
+      activePrintQuote.linkedCrmOrderId,
+      quote.companyName,
+      quote.linkedCrmOrderId,
+    ]
   );
 
   useEffect(() => {
@@ -2941,11 +2939,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   {isApprover ? (
                     <div className="p-3.5 bg-[#FAF8F5] border-2 border-[#18231C] rounded-xs space-y-3">
                       {(() => {
-                        const controlOptions = getSortedCrmOrderOptionsForCompany(selectedControlQuote.companyName);
-                        const qKey = normalizeCompanyKey(selectedControlQuote.companyName);
-                        const sameCompanyOrders = qKey
-                          ? controlOptions.filter((o) => normalizeCompanyKey(o.clientName) === qKey)
-                          : [];
+                        const controlOptions = getSortedCrmOrderOptionsForCompany(
+                          selectedControlQuote.companyName,
+                          selectedControlQuote.linkedCrmOrderId
+                        );
                         return (
                           <div className="p-2.5 bg-white border border-[#DCD4C9] rounded-xs space-y-1.5">
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -2956,9 +2953,13 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                 <Send className="w-3 h-3 text-[#B9522F]" />
                                 <span>Destino en Gestión Empresas (Seguimiento)</span>
                               </label>
-                              {sameCompanyOrders.length > 0 && (
+                              {controlOptions.length > 0 ? (
                                 <span className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded-xs">
-                                  {sameCompanyOrders.length} ficha{sameCompanyOrders.length === 1 ? '' : 's'} activa{sameCompanyOrders.length === 1 ? '' : 's'} de esta empresa
+                                  {controlOptions.length} ficha{controlOptions.length === 1 ? '' : 's'} activa{controlOptions.length === 1 ? '' : 's'} de esta empresa
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-[#6F6860] bg-[#FAF8F5] border border-[#DCD4C9] px-1.5 py-0.5 rounded-xs">
+                                  Sin fichas previas de esta empresa
                                 </span>
                               )}
                             </div>
@@ -2973,18 +2974,19 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                                 + Crear nueva ficha en Seguimiento ({selectedControlQuote.companyName || 'Empresa'})
                               </option>
                               {controlOptions.map((ord) => {
-                                const isSame = Boolean(qKey && normalizeCompanyKey(ord.clientName) === qKey);
                                 const isCurrentLink = ord.id === selectedControlQuote.linkedCrmOrderId;
                                 return (
                                   <option key={ord.id} value={ord.id}>
-                                    {isCurrentLink ? '★ Vinculada · ' : isSame ? '● Misma empresa · ' : ''}
+                                    {isCurrentLink ? '★ Vinculada · ' : '● '}
                                     {ord.clientName} ({ord.orderNumber || ord.id.slice(-6)}) · {ord.date} · {formatArs(Number(ord.totalEstimated) || 0)}
                                   </option>
                                 );
                               })}
                             </select>
                             <p className="text-[10px] text-[#6F6860]">
-                              Elegí una ficha existente si querés adjuntar esta cotización a un pedido en curso, o dejá <strong>Crear nueva ficha</strong> para no sobrescribir ninguna ficha previa.
+                              {controlOptions.length > 0
+                                ? <>Solo se muestran fichas activas de <strong>{selectedControlQuote.companyName}</strong>. Elegí una existente o dejá <strong>Crear nueva ficha</strong> para mantenerlas separadas.</>
+                                : <>No hay fichas activas previas de <strong>{selectedControlQuote.companyName || 'esta empresa'}</strong>; al aprobar se creará una ficha nueva en Seguimiento.</>}
                             </p>
                           </div>
                         );
@@ -5066,11 +5068,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       {/* Modal: Elegir Ficha Destino en Gestión Empresas (Aprobar / Enviar a Gestión) */}
       {crmDestinationModal && (() => {
         const modalQuote = crmDestinationModal.quote;
-        const modalOptions = getSortedCrmOrderOptionsForCompany(modalQuote.companyName);
-        const qKey = normalizeCompanyKey(modalQuote.companyName);
-        const sameCompanyOrders = qKey
-          ? modalOptions.filter((o) => normalizeCompanyKey(o.clientName) === qKey)
-          : [];
+        const modalOptions = getSortedCrmOrderOptionsForCompany(
+          modalQuote.companyName,
+          modalQuote.linkedCrmOrderId
+        );
         const isApproveMode = crmDestinationModal.mode === 'approve';
         return (
           <div
@@ -5105,17 +5106,21 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
               </div>
 
               <div className="p-5 space-y-4 text-xs">
-                {sameCompanyOrders.length > 0 && (
+                {modalOptions.length > 0 ? (
                   <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs flex items-start gap-2 text-amber-950">
                     <AlertTriangle className="w-4 h-4 text-[#B9522F] shrink-0 mt-0.5" />
                     <div>
                       <strong className="block">
-                        Esta empresa ya tiene {sameCompanyOrders.length} ficha{sameCompanyOrders.length === 1 ? '' : 's'} activa{sameCompanyOrders.length === 1 ? '' : 's'} en Seguimiento.
+                        Esta empresa ya tiene {modalOptions.length} ficha{modalOptions.length === 1 ? '' : 's'} activa{modalOptions.length === 1 ? '' : 's'} en Seguimiento.
                       </strong>
                       <span>
-                        Seleccioná debajo a qué ficha querés adjuntar esta cotización, o elegí <strong>Crear nueva ficha en Seguimiento</strong> para mantener todas separadas sin sobrescribir ninguna.
+                        Seleccioná debajo a qué ficha de <strong>{modalQuote.companyName}</strong> querés adjuntar esta cotización, o elegí <strong>Crear nueva ficha en Seguimiento</strong> para mantener todas separadas sin sobrescribir ninguna.
                       </span>
                     </div>
+                  </div>
+                ) : (
+                  <div className="p-3 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-[#5C534A]">
+                    No se encontraron fichas activas previas para <strong>{modalQuote.companyName || 'esta empresa'}</strong>. Se creará una ficha nueva en Seguimiento.
                   </div>
                 )}
 
@@ -5140,11 +5145,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                       + Crear nueva ficha en Seguimiento ({modalQuote.companyName || 'Empresa'})
                     </option>
                     {modalOptions.map((ord) => {
-                      const isSame = Boolean(qKey && normalizeCompanyKey(ord.clientName) === qKey);
                       const isCurrentLink = ord.id === modalQuote.linkedCrmOrderId;
                       return (
                         <option key={ord.id} value={ord.id}>
-                          {isCurrentLink ? '★ Vinculada · ' : isSame ? '● Misma empresa · ' : ''}
+                          {isCurrentLink ? '★ Vinculada · ' : '● '}
                           {ord.clientName} ({ord.orderNumber || ord.id.slice(-6)}) · {ord.date} · {formatArs(Number(ord.totalEstimated) || 0)}
                         </option>
                       );

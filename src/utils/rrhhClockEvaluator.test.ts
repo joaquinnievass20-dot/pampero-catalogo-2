@@ -197,4 +197,116 @@ test('upsertLegajoSchedulePeriod saves January without overwriting December', ()
   assert.equal(janDay.entry.branch, 'Pampero Ciudad de Mendoza');
   assert.equal(janDay.entry.startTime, '09:00');
   assert.equal(janDay.entry.secondStartTime, undefined);
+
+  // Febrero (2027-02-01) sigue sin horario hasta que se cargue febrero
+  const febDay = resolvePeriodAwareDaySchedule(updated, '2027-02-01', MOCK_BRANCHES);
+  assert.equal(febDay.source, 'unscheduled');
 });
+
+test('upsertLegajoSchedulePeriod freezes legacy December schedule automatically before creating January', () => {
+  const legacyDecLegajo: RRHHEmployeeRecord = {
+    id: 'leg-legacy',
+    employeeId: 'emp-2',
+    fullName: 'Marcos Gómez',
+    email: 'marcos@pampero.com',
+    assignedBranch: 'Pampero Maipú',
+    scheduledStart: '08:30',
+    scheduledEnd: '13:00',
+    scheduledSecondStart: '16:30',
+    scheduledSecondEnd: '20:30',
+    workDays: ['Lun', 'Mar', 'Mié', 'Jue', 'Vie'],
+    weeklySchedule: {
+      Lun: {
+        branch: 'Pampero Maipú',
+        startTime: '08:30',
+        endTime: '13:00',
+        secondStartTime: '16:30',
+        secondEndTime: '20:30',
+        isOffDay: false,
+      },
+    },
+    updatedAt: '2026-12-10T10:00:00.000Z',
+    vacations: [],
+  };
+
+  // Al cargar enero 2027, diciembre 2026 DEBE congelarse automáticamente y quedar intacto
+  const withJan = upsertLegajoSchedulePeriod(legacyDecLegajo, {
+    label: 'Enero 2027',
+    startDate: '2027-01-01',
+    endDate: '2027-01-31',
+    weeklySchedule: {
+      Lun: {
+        branch: 'Pampero Ciudad de Mendoza',
+        startTime: '09:00',
+        endTime: '18:00',
+        isOffDay: false,
+      },
+    },
+  });
+
+  assert.equal(withJan.schedulePeriods?.length, 2);
+  const decDay = resolvePeriodAwareDaySchedule(withJan, '2026-12-14', MOCK_BRANCHES);
+  assert.equal(decDay.source, 'period');
+  assert.equal(decDay.entry.branch, 'Pampero Maipú');
+  assert.equal(decDay.entry.secondStartTime, '16:30');
+
+  const janDay = resolvePeriodAwareDaySchedule(withJan, '2027-01-04', MOCK_BRANCHES);
+  assert.equal(janDay.source, 'period');
+  assert.equal(janDay.entry.branch, 'Pampero Ciudad de Mendoza');
+  assert.equal(janDay.entry.startTime, '09:00');
+});
+
+test('editing January inside a wider Dec-Feb period slices cleanly without modifying Dec or Feb', () => {
+  const wideLegajo: RRHHEmployeeRecord = {
+    ...splitShiftLegajo,
+    schedulePeriods: [
+      {
+        id: 'per-wide',
+        label: 'Verano',
+        startDate: '2026-12-01',
+        endDate: '2027-02-28',
+        weeklySchedule: {
+          Lun: {
+            branch: 'Pampero Maipú',
+            startTime: '08:30',
+            endTime: '13:00',
+            secondStartTime: '16:30',
+            secondEndTime: '20:30',
+            isOffDay: false,
+          },
+        },
+      },
+    ],
+  };
+
+  const edited = upsertLegajoSchedulePeriod(wideLegajo, {
+    label: 'Enero 2027',
+    startDate: '2027-01-01',
+    endDate: '2027-01-31',
+    weeklySchedule: {
+      Lun: {
+        branch: 'Pampero Ciudad de Mendoza',
+        startTime: '10:00',
+        endTime: '19:00',
+        isOffDay: false,
+        isCustom: true,
+      },
+    },
+  });
+
+  // Diciembre 2026 intacto
+  const decDay = resolvePeriodAwareDaySchedule(edited, '2026-12-14', MOCK_BRANCHES);
+  assert.equal(decDay.entry.branch, 'Pampero Maipú');
+  assert.equal(decDay.entry.startTime, '08:30');
+
+  // Enero 2027 actualizado
+  const janDay = resolvePeriodAwareDaySchedule(edited, '2027-01-04', MOCK_BRANCHES);
+  assert.equal(janDay.entry.branch, 'Pampero Ciudad de Mendoza');
+  assert.equal(janDay.entry.startTime, '10:00');
+
+  // Febrero 2027 intacto
+  const febDay = resolvePeriodAwareDaySchedule(edited, '2027-02-01', MOCK_BRANCHES);
+  assert.equal(febDay.entry.branch, 'Pampero Maipú');
+  assert.equal(febDay.entry.startTime, '08:30');
+});
+

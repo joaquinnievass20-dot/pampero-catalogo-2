@@ -125,8 +125,129 @@ export function resolveLegacyScheduleEffectiveFrom(
   return null;
 }
 
+export function addDaysIso(dateStr: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!match) return dateStr;
+  const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays));
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatPeriodRangeLabel(startDate: string, endDate: string): string {
+  if (/^\d{4}-\d{2}-01$/.test(startDate)) {
+    const bounds = getMonthBoundsFromIso(startDate.slice(0, 7));
+    if (bounds.endDate === endDate) {
+      return bounds.label;
+    }
+  }
+  return `${startDate} a ${endDate}`;
+}
+
+function cloneWeeklyScheduleMap(
+  src?: Record<string, RRHHScheduleEntry>
+): Record<string, RRHHScheduleEntry> {
+  const out: Record<string, RRHHScheduleEntry> = {};
+  if (!src) return out;
+  Object.entries(src).forEach(([k, v]) => {
+    if (v) out[k] = { ...v };
+  });
+  return out;
+}
+
 /**
- * Crea o actualiza un período de horarios en el legajo sin alterar otros meses/períodos.
+ * Busca el último período guardado inmediatamente anterior a `targetStartDate`
+ * (o el `weeklySchedule` legacy si aún no hay períodos guardados) para poder copiarlo
+ * a un mes nuevo sin tocar el mes anterior.
+ */
+export function getPreviousPeriodScheduleForCopy(
+  legajo: RRHHEmployeeRecord | undefined | null,
+  targetStartDate: string
+): {
+  label: string;
+  weeklySchedule: Record<string, RRHHScheduleEntry>;
+  assignedBranch?: string;
+  dailyHours?: number;
+  francoHours?: number;
+} | null {
+  if (!legajo) return null;
+  const periods = Array.isArray(legajo.schedulePeriods) ? legajo.schedulePeriods : [];
+  const earlier = periods
+    .filter((p) => p?.endDate && p.endDate < targetStartDate && p.weeklySchedule && Object.keys(p.weeklySchedule).length > 0)
+    .sort((a, b) => b.endDate.localeCompare(a.endDate));
+  if (earlier.length > 0) {
+    const prev = earlier[0];
+    return {
+      label: prev.label || formatPeriodRangeLabel(prev.startDate, prev.endDate),
+      weeklySchedule: cloneWeeklyScheduleMap(prev.weeklySchedule),
+      assignedBranch: prev.assignedBranch ?? legajo.assignedBranch,
+      dailyHours: prev.dailyHours ?? legajo.dailyHours,
+      francoHours: prev.francoHours ?? legajo.francoHours,
+    };
+  }
+  if (legajo.weeklySchedule && Object.keys(legajo.weeklySchedule).length > 0) {
+    const legacyStart = resolveLegacyScheduleEffectiveFrom(legajo);
+    const label = legacyStart
+      ? getMonthBoundsFromIso(legacyStart.slice(0, 7)).label
+      : 'Esquema anterior';
+    return {
+      label,
+      weeklySchedule: cloneWeeklyScheduleMap(legajo.weeklySchedule),
+      assignedBranch: legajo.assignedBranch,
+      dailyHours: legajo.dailyHours,
+      francoHours: legajo.francoHours,
+    };
+  }
+  return null;
+}
+
+/**
+ * Si un legajo todavía no tenía `schedulePeriods` pero sí un `weeklySchedule` legacy vigente
+ * desde un mes anterior al mes que se va a editar, congela automáticamente ese tramo previo
+ * en `schedulePeriods` antes de aplicar cualquier cambio global o de un mes nuevo.
+ */
+export function preserveLegacyScheduleBeforeMutation(
+  legajo: RRHHEmployeeRecord,
+  mutationStartDate: string
+): RRHHEmployeeRecord {
+  const existing = Array.isArray(legajo.schedulePeriods) ? legajo.schedulePeriods : [];
+  if (existing.length > 0) return legajo;
+  const hasLegacyWeekly =
+    Boolean(legajo.weeklySchedule) && Object.keys(legajo.weeklySchedule || {}).length > 0;
+  if (!hasLegacyWeekly) return legajo;
+
+  const legacyFrom = resolveLegacyScheduleEffectiveFrom(legajo);
+  if (!legacyFrom || legacyFrom >= mutationStartDate) return legajo;
+
+  const frozenEnd = addDaysIso(mutationStartDate, -1);
+  if (frozenEnd < legacyFrom) return legajo;
+
+  const frozenPeriod: RRHHSchedulePeriod = {
+    id: `per-legacy-${legacyFrom}-${frozenEnd}`,
+    label: formatPeriodRangeLabel(legacyFrom, frozenEnd),
+    startDate: legacyFrom,
+    endDate: frozenEnd,
+    weeklySchedule: cloneWeeklyScheduleMap(legajo.weeklySchedule),
+    assignedBranch: legajo.assignedBranch,
+    dailyHours: legajo.dailyHours,
+    francoHours: legajo.francoHours,
+    updatedAt: legajo.updatedAt || new Date().toISOString(),
+  };
+
+  return {
+    ...legajo,
+    schedulePeriods: [frozenPeriod],
+  };
+}
+
+/**
+ * Crea o actualiza un período de horarios en el legajo con aislamiento estricto:
+ * - Si el legajo era legacy (sin `schedulePeriods`) y ya tenía horarios de meses previos,
+ *   congela automáticamente ese historial previo antes de guardar el nuevo período.
+ * - Si algún período existente se solapa con `[startDate, endDate]`, recorta sus bordes
+ *   izquierdo/derecho para que NINGÚN día anterior a `startDate` ni posterior a `endDate`
+ *   se vea modificado jamás.
  */
 export function upsertLegajoSchedulePeriod(
   legajo: RRHHEmployeeRecord,
@@ -142,56 +263,97 @@ export function upsertLegajoSchedulePeriod(
     updatedBy?: string;
   }
 ): RRHHEmployeeRecord {
-  const existing = Array.isArray(legajo.schedulePeriods) ? [...legajo.schedulePeriods] : [];
   const nowIso = new Date().toISOString();
-  const cleanStart = periodInput.startDate <= periodInput.endDate ? periodInput.startDate : periodInput.endDate;
-  const cleanEnd = periodInput.startDate <= periodInput.endDate ? periodInput.endDate : periodInput.startDate;
+  const cleanStart =
+    periodInput.startDate <= periodInput.endDate ? periodInput.startDate : periodInput.endDate;
+  const cleanEnd =
+    periodInput.startDate <= periodInput.endDate ? periodInput.endDate : periodInput.startDate;
 
-  const targetIdx = existing.findIndex(
+  // 1) Preservar historial legacy si todavía no había períodos explícitos
+  const baseLegajo = preserveLegacyScheduleBeforeMutation(legajo, cleanStart);
+  const existing = Array.isArray(baseLegajo.schedulePeriods)
+    ? [...baseLegajo.schedulePeriods]
+    : [];
+
+  // 2) Identificar ID preservado si hay coincidencia exacta de rango o ID
+  const exactExisting = existing.find(
     (p) =>
       (periodInput.id && p.id === periodInput.id) ||
       (p.startDate === cleanStart && p.endDate === cleanEnd)
   );
 
+  // 3) Recortar cualquier período existente que se solape con [cleanStart, cleanEnd]
+  //    para garantizar que fechas < cleanStart y fechas > cleanEnd queden 100% intactas.
+  const carved: RRHHSchedulePeriod[] = [];
+  const dayBeforeStart = addDaysIso(cleanStart, -1);
+  const dayAfterEnd = addDaysIso(cleanEnd, 1);
+
+  for (const p of existing) {
+    if (!p?.startDate || !p?.endDate) continue;
+    if (periodInput.id && p.id === periodInput.id && p.startDate === cleanStart && p.endDate === cleanEnd) {
+      continue;
+    }
+    // Sin superposición: se conserva intacto
+    if (p.endDate < cleanStart || p.startDate > cleanEnd) {
+      carved.push(p);
+      continue;
+    }
+    // Tramo izquierdo anterior a cleanStart -> intacto
+    if (p.startDate < cleanStart && dayBeforeStart >= p.startDate) {
+      carved.push({
+        ...p,
+        id: `${p.id}-pre-${dayBeforeStart}`,
+        endDate: dayBeforeStart,
+        label: formatPeriodRangeLabel(p.startDate, dayBeforeStart),
+        weeklySchedule: cloneWeeklyScheduleMap(p.weeklySchedule),
+      });
+    }
+    // Tramo derecho posterior a cleanEnd -> intacto
+    if (p.endDate > cleanEnd && dayAfterEnd <= p.endDate) {
+      carved.push({
+        ...p,
+        id: `${p.id}-post-${dayAfterEnd}`,
+        startDate: dayAfterEnd,
+        label: formatPeriodRangeLabel(dayAfterEnd, p.endDate),
+        weeklySchedule: cloneWeeklyScheduleMap(p.weeklySchedule),
+      });
+    }
+  }
+
   const nextPeriod: RRHHSchedulePeriod = {
     id:
-      targetIdx >= 0
-        ? existing[targetIdx].id
-        : periodInput.id || `per-${cleanStart}-${cleanEnd}-${Date.now().toString(36).slice(-4)}`,
-    label: periodInput.label || `${cleanStart} a ${cleanEnd}`,
+      exactExisting?.id ||
+      periodInput.id ||
+      `per-${cleanStart}-${cleanEnd}-${Date.now().toString(36).slice(-4)}`,
+    label: periodInput.label || formatPeriodRangeLabel(cleanStart, cleanEnd),
     startDate: cleanStart,
     endDate: cleanEnd,
-    weeklySchedule: { ...periodInput.weeklySchedule },
-    assignedBranch: periodInput.assignedBranch ?? legajo.assignedBranch,
-    dailyHours: periodInput.dailyHours ?? legajo.dailyHours,
-    francoHours: periodInput.francoHours ?? legajo.francoHours,
+    weeklySchedule: cloneWeeklyScheduleMap(periodInput.weeklySchedule),
+    assignedBranch: periodInput.assignedBranch ?? baseLegajo.assignedBranch,
+    dailyHours: periodInput.dailyHours ?? baseLegajo.dailyHours,
+    francoHours: periodInput.francoHours ?? baseLegajo.francoHours,
     updatedAt: nowIso,
     updatedBy: periodInput.updatedBy,
   };
 
-  if (targetIdx >= 0) {
-    existing[targetIdx] = nextPeriod;
-  } else {
-    existing.push(nextPeriod);
-  }
-
-  existing.sort((a, b) => a.startDate.localeCompare(b.startDate));
+  carved.push(nextPeriod);
+  carved.sort((a, b) => a.startDate.localeCompare(b.startDate));
 
   // Sincronizar weeklySchedule base únicamente si este período es el más reciente
-  const isLatest = existing[existing.length - 1]?.id === nextPeriod.id;
+  const isLatest = carved[carved.length - 1]?.id === nextPeriod.id;
   const nextWorkDays = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].filter((d) => {
     const e = nextPeriod.weeklySchedule[d];
     return e && !e.isOffDay && e.branch !== 'Franco';
   });
 
   return {
-    ...legajo,
-    schedulePeriods: existing,
+    ...baseLegajo,
+    schedulePeriods: carved,
     ...(isLatest
       ? {
-          weeklySchedule: { ...nextPeriod.weeklySchedule },
-          workDays: nextWorkDays.length > 0 ? nextWorkDays : legajo.workDays,
-          scheduleEffectiveFrom: existing[0]?.startDate || cleanStart,
+          weeklySchedule: cloneWeeklyScheduleMap(nextPeriod.weeklySchedule),
+          workDays: nextWorkDays.length > 0 ? nextWorkDays : baseLegajo.workDays,
+          scheduleEffectiveFrom: carved[0]?.startDate || cleanStart,
         }
       : {}),
     updatedAt: nowIso,

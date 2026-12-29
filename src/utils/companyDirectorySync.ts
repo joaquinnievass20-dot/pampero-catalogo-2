@@ -405,6 +405,34 @@ export function resolveInitialTargetOrderIdForQuote(
 }
 
 /**
+ * Devuelve únicamente las fichas activas de Gestión Empresas (no archivadas ni canceladas)
+ * que coinciden con el nombre de empresa de la cotización (ignorando mayúsculas, tildes y siglas S.A./S.R.L./S.A.S.)
+ * o la ficha ya vinculada explícitamente a la cotización.
+ */
+export function filterMatchingCrmOrdersForCompany(
+  orders: CRMOrder[],
+  targetCompany?: string | null,
+  linkedOrderId?: string | null
+): CRMOrder[] {
+  const qKey = normalizeCompanyKey(targetCompany);
+  const active = orders.filter((o) => !o.archivedToHistory && o.status !== 'cancelado');
+  if (!qKey && !linkedOrderId) return [];
+
+  return active
+    .filter((o) => {
+      if (linkedOrderId && o.id === linkedOrderId) return true;
+      if (!qKey) return false;
+      return normalizeCompanyKey(o.clientName) === qKey;
+    })
+    .sort((a, b) => {
+      const aLinked = linkedOrderId && a.id === linkedOrderId ? 1 : 0;
+      const bLinked = linkedOrderId && b.id === linkedOrderId ? 1 : 0;
+      if (aLinked !== bLinked) return bLinked - aLinked;
+      return (b.updatedAt || b.date || '').localeCompare(a.updatedAt || a.date || '');
+    });
+}
+
+/**
  * Genera el payload de CRMOrder para vincular/crear automáticamente una ficha en Gestión Empresas
  * a partir de una cotización aprobada, usando siempre el nombre canónico de empresa.
  */

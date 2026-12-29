@@ -352,3 +352,278 @@ test('RRHH analytics syncs split-shift midday exits, excludes unscheduled past m
   assert.equal(cortadoOnly.summary.totalNoVentasCount, 1);
   assert.equal(cortadoOnly.summary.totalTasksCompleted, 1);
 });
+
+test('RRHH analytics separates branch-shift total sales from individual direct sales, calculates task resolution hours, quotes and visits', () => {
+  const twoCollabs: RRHHEmployeeRecord[] = [
+    ...legajos,
+    {
+      id: 'leg-ana',
+      employeeId: 'emp-ana',
+      name: 'Ana Morales',
+      fullName: 'Ana Morales',
+      email: 'ana@pampero.com',
+      assignedBranch: 'Pampero Maipú',
+      scheduledStart: '09:00',
+      scheduledEnd: '13:00',
+      vacations: [],
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      schedulePeriods: [
+        {
+          id: 'per-ana-dec',
+          label: 'Diciembre 2026',
+          startDate: '2026-12-01',
+          endDate: '2026-12-31',
+          weeklySchedule: {
+            Lun: {
+              branch: 'Pampero Maipú',
+              startTime: '09:00',
+              endTime: '13:00',
+            },
+          },
+          updatedAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+    },
+  ];
+
+  // Monday 2026-12-07 morning in Maipú: both Lucas & Ana are on shift (09:00-13:00)
+  // Ana sells $60k directly; Lucas sells $100k directly; General sells $40k at 11:00 -> Branch shift total = $200k for both!
+  const salesRows: SalesGeneralRow[] = [
+    {
+      id: 's-ana',
+      batchId: 'b1',
+      dateIso: '2026-12-07',
+      fecha: '7/12/2026',
+      local: 'MAIPU',
+      vendedor: 'Ana Morales',
+      factura: 'FA-101',
+      tipoCliente: 'Salón',
+      cliente: 'CF',
+      codigo: 'A1',
+      detalle: 'Camisa',
+      cantidad: 1,
+      precioUnitario: 60000,
+      efectivo: 60000,
+      debito: 0,
+      credito: 0,
+      mercadoPago: 0,
+      modo: 0,
+      cuentaCorriente: 0,
+      cheque: 0,
+      tipoEmpresa: '',
+      fechaPago: '',
+      mesAnioPago: '2026-12',
+      mesAnio: 'diciembre 2026',
+      dia: '1-Lunes',
+      total: 60000,
+      hora: '10:00:00',
+      horaGraf: '10',
+    },
+    {
+      id: 's-lucas',
+      batchId: 'b1',
+      dateIso: '2026-12-07',
+      fecha: '7/12/2026',
+      local: 'MAIPU',
+      vendedor: 'Lucas Pérez',
+      factura: 'FA-102',
+      tipoCliente: 'Salón',
+      cliente: 'CF',
+      codigo: 'A2',
+      detalle: 'Botín',
+      cantidad: 1,
+      precioUnitario: 100000,
+      efectivo: 100000,
+      debito: 0,
+      credito: 0,
+      mercadoPago: 0,
+      modo: 0,
+      cuentaCorriente: 0,
+      cheque: 0,
+      tipoEmpresa: '',
+      fechaPago: '',
+      mesAnioPago: '2026-12',
+      mesAnio: 'diciembre 2026',
+      dia: '1-Lunes',
+      total: 100000,
+      hora: '10:30:00',
+      horaGraf: '10',
+    },
+    {
+      id: 's-gen',
+      batchId: 'b1',
+      dateIso: '2026-12-07',
+      fecha: '7/12/2026',
+      local: 'MAIPU',
+      vendedor: 'General',
+      factura: 'FA-103',
+      tipoCliente: 'Salón',
+      cliente: 'CF',
+      codigo: 'A3',
+      detalle: 'Gorra',
+      cantidad: 2,
+      precioUnitario: 20000,
+      efectivo: 40000,
+      debito: 0,
+      credito: 0,
+      mercadoPago: 0,
+      modo: 0,
+      cuentaCorriente: 0,
+      cheque: 0,
+      tipoEmpresa: '',
+      fechaPago: '',
+      mesAnioPago: '2026-12',
+      mesAnio: 'diciembre 2026',
+      dia: '1-Lunes',
+      total: 40000,
+      hora: '11:00:00',
+      horaGraf: '11',
+    },
+  ];
+
+  // Two completed tasks for Ana: 2 hours and 4 hours -> average 3.0 hours; plus 1 pending task
+  const tasks: CRMTask[] = [
+    {
+      id: 't-ana-1',
+      title: 'Control stock mañana',
+      importance: 'alta',
+      columnId: 'completada',
+      branch: 'Pampero Maipú',
+      assignedTo: 'Ana Morales',
+      createdBy: 'Joaquín',
+      progressPercent: 100,
+      createdAt: '2026-12-07T09:00:00.000Z',
+      updatedAt: '2026-12-07T11:00:00.000Z',
+      activityLog: [
+        {
+          id: 'a1',
+          actor: 'Ana Morales',
+          branch: 'Pampero Maipú',
+          action: 'moved',
+          summary: 'Movió la tarea a Completada (100%)',
+          createdAt: '2026-12-07T11:00:00.000Z',
+        },
+      ],
+    },
+    {
+      id: 't-ana-2',
+      title: 'Etiquetar vidriera',
+      importance: 'media',
+      columnId: 'completada',
+      branch: 'Pampero Maipú',
+      assignedTo: 'Ana Morales',
+      createdBy: 'Joaquín',
+      progressPercent: 100,
+      createdAt: '2026-12-07T08:00:00.000Z',
+      updatedAt: '2026-12-07T12:00:00.000Z',
+      activityLog: [
+        {
+          id: 'a2',
+          actor: 'Ana Morales',
+          branch: 'Pampero Maipú',
+          action: 'moved',
+          summary: 'Movió la tarea a Completada (100%)',
+          createdAt: '2026-12-07T12:00:00.000Z',
+        },
+      ],
+    },
+    {
+      id: 't-ana-open',
+      title: 'Llamar cliente corporativo',
+      importance: 'media',
+      columnId: 'pendiente',
+      branch: 'Pampero Maipú',
+      assignedTo: 'Ana Morales',
+      createdBy: 'Joaquín',
+      progressPercent: 20,
+      createdAt: '2026-12-07T10:00:00.000Z',
+      updatedAt: '2026-12-07T10:30:00.000Z',
+    },
+  ];
+
+  const quotes: any[] = [
+    {
+      id: 'q1',
+      quoteNumber: '000001',
+      dateIso: '2026-12-07',
+      branch: 'Pampero Maipú',
+      createdBySeller: 'Ana Morales',
+      quotedByCollaborators: ['Ana Morales'],
+      companyName: 'Bodega Sur',
+      total: 350000,
+      status: 'crm_enviada',
+      createdAt: '2026-12-07T10:15:00.000Z',
+      updatedAt: '2026-12-07T10:20:00.000Z',
+    },
+    {
+      id: 'q2',
+      quoteNumber: '000002',
+      dateIso: '2026-12-07',
+      branch: 'Pampero Maipú',
+      createdBySeller: 'Ana Morales',
+      quotedByCollaborators: ['Ana Morales'],
+      companyName: 'Vialidad SA',
+      total: 150000,
+      status: 'borrador',
+      createdAt: '2026-12-07T11:30:00.000Z',
+      updatedAt: '2026-12-07T11:30:00.000Z',
+    },
+  ];
+
+  const visits: any[] = [
+    {
+      id: 'v1',
+      date: '2026-12-07',
+      companyName: 'Bodega Sur',
+      contactName: 'Juan',
+      phone: '',
+      email: '',
+      seller: 'Ana Morales',
+      branch: 'Pampero Maipú',
+      status: 'visitado',
+      objective: 'Presentar catálogo',
+      nextStep: 'Cotizar',
+      createdAt: '2026-12-07T09:30:00.000Z',
+      updatedAt: '2026-12-07T09:30:00.000Z',
+    },
+  ];
+
+  const res = buildRRHHPerformanceAnalytics({
+    legajos: twoCollabs,
+    checkIns: [],
+    salesRows,
+    noVentas: [],
+    tasks,
+    priceQuotes: quotes,
+    leadVisits: visits,
+    branches,
+    dateFrom: '2026-12-07',
+    dateTo: '2026-12-07',
+  });
+
+  const ana = res.collaborators.find((c) => c.employeeName === 'Ana Morales');
+  assert.ok(ana);
+  // Branch sold $200,000 total during Ana's 09:00-13:00 shift; Ana sold $60,000 directly (30% share) + $20k half of General = $80k attributed
+  assert.equal(ana.branchShiftSalesAmount, 200000);
+  assert.equal(ana.directSalesAmount, 60000);
+  assert.equal(ana.directShareOfBranchShiftPct, 30);
+  assert.equal(ana.salesAmount, 80000);
+  // Task resolution average: (2h + 4h) / 2 = 3.0 hs, plus 1 pending task
+  assert.equal(ana.avgTaskResolutionHours, 3);
+  assert.equal(ana.tasksCompletedCount, 2);
+  assert.equal(ana.tasksPendingCount, 1);
+  // Quotes: 2 quotes ($500,000), 1 approved (50%)
+  assert.equal(ana.quotesCount, 2);
+  assert.equal(ana.quotesApprovedCount, 1);
+  assert.equal(ana.quotesTotalAmount, 500000);
+  assert.equal(ana.quotesApprovalPct, 50);
+  // Visits: 1
+  assert.equal(ana.visitsCount, 1);
+
+  assert.equal(res.summary.totalQuotesCount, 2);
+  assert.equal(res.summary.totalQuotesApprovedCount, 1);
+  assert.equal(res.summary.totalQuotesAmount, 500000);
+  assert.equal(res.summary.totalVisitsCount, 1);
+  assert.equal(res.summary.avgTaskResolutionHours, 3);
+});
+
