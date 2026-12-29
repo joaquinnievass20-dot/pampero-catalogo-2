@@ -9,6 +9,7 @@ import {
   getSyncedItemPrice,
   getSyncPriceColumnMeta,
   resolveSyncPriceColumn,
+  resolveSyncPriceColumnForItem,
   SYNCABLE_PRICE_COLUMNS,
 } from '../../utils/pricingSyncColumn';
 import { resolvePriceColumnLabel } from '../../utils/priceListInlineHelpers';
@@ -71,14 +72,13 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const appearance = config.appearance;
-  const syncPriceColumn = resolveSyncPriceColumn(config);
-  const syncColMeta = getSyncPriceColumnMeta(syncPriceColumn);
-  const syncedPriceLabel = resolvePriceColumnLabel(
-    syncPriceColumn,
-    syncColMeta.label,
-    config.columnLabels,
-    syncPriceColumn
-  );
+  const globalSyncPriceColumn = resolveSyncPriceColumn(config);
+  const getItemSyncedColAndLabel = (item?: Pick<PriceListItem, 'sector'> | null) => {
+    const col = item ? resolveSyncPriceColumnForItem(item, config) : globalSyncPriceColumn;
+    const meta = getSyncPriceColumnMeta(col);
+    const label = resolvePriceColumnLabel(col, meta.label, config.columnLabels, col);
+    return { col, meta, label };
+  };
 
   useEffect(() => {
     try {
@@ -155,8 +155,9 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
   };
 
   const handleCopyPrice = async (item: PriceListItem) => {
-    const syncedPrice = getSyncedItemPrice(item, syncPriceColumn);
-    const text = `${item.code} - ${item.name} · ${syncedPriceLabel}: ${formatArs(syncedPrice)}`;
+    const { col, label } = getItemSyncedColAndLabel(item);
+    const syncedPrice = getSyncedItemPrice(item, col);
+    const text = `${item.code} - ${item.name} · ${label}: ${formatArs(syncedPrice)}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(item.id);
@@ -236,6 +237,7 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
               ) : (
                 suggestions.map((item, idx) => {
                   const isHighlighted = idx === highlightedIdx;
+                  const { col: itemSyncCol, label: itemSyncLabel } = getItemSyncedColAndLabel(item);
                   return (
                     <button
                       key={item.id}
@@ -262,10 +264,10 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                       </div>
                       <div className="text-right shrink-0">
                         <span className="font-mono font-black text-sm text-emerald-950 tabular-nums block">
-                          {formatArs(getSyncedItemPrice(item, syncPriceColumn))}
+                          {formatArs(getSyncedItemPrice(item, itemSyncCol))}
                         </span>
                         <span className="text-[9px] uppercase font-black text-emerald-800">
-                          {syncedPriceLabel}
+                          {itemSyncLabel}
                         </span>
                       </div>
                     </button>
@@ -330,54 +332,57 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                 </h4>
               </div>
 
-              {/* Cuadritos de precios (la columna sincronizada aparece destacada en verde) */}
+              {/* Cuadritos de precios (la columna sincronizada de la lista del artículo aparece destacada) */}
               <div className="grid grid-cols-[repeat(auto-fit,minmax(175px,1fr))] gap-2.5">
-                {[
-                  ...SYNCABLE_PRICE_COLUMNS.filter((c) => c.key === syncPriceColumn),
-                  ...SYNCABLE_PRICE_COLUMNS.filter((c) => c.key !== syncPriceColumn),
-                ].map((col) => {
-                  const isSynced = col.key === syncPriceColumn;
-                  const val = getSyncedItemPrice(selectedItem, col.key);
-                  if (!isColVisible(col.key)) return null;
-                  if (!isSynced && val <= 0) return null;
-                  return (
-                    <div
-                      key={col.key}
-                      className={
-                        isSynced
-                          ? 'p-3.5 bg-[#FAF8F5] border-2 border-[#FDB813] rounded-xs'
-                          : 'p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs'
-                      }
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span
-                          className={`text-[10px] font-black uppercase tracking-wider block ${
-                            isSynced ? 'text-[#18231C]' : 'text-[#6F6860]'
-                          }`}
-                        >
-                          {resolvePriceColumnLabel(
-                            col.key,
-                            col.label,
-                            config.columnLabels,
-                            syncPriceColumn
-                          )}
-                        </span>
-                        {isSynced && (
-                          <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C]">
-                            Catálogo
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`${
-                          isSynced ? 'text-2xl text-emerald-950' : 'text-lg text-[#18231C]'
-                        } font-mono font-black tabular-nums block mt-0.5`}
+                {(() => {
+                  const selectedSyncCol = resolveSyncPriceColumnForItem(selectedItem, config);
+                  return [
+                    ...SYNCABLE_PRICE_COLUMNS.filter((c) => c.key === selectedSyncCol),
+                    ...SYNCABLE_PRICE_COLUMNS.filter((c) => c.key !== selectedSyncCol),
+                  ].map((col) => {
+                    const isSynced = col.key === selectedSyncCol;
+                    const val = getSyncedItemPrice(selectedItem, col.key);
+                    if (!isColVisible(col.key)) return null;
+                    if (!isSynced && val <= 0) return null;
+                    return (
+                      <div
+                        key={col.key}
+                        className={
+                          isSynced
+                            ? 'p-3.5 bg-[#FAF8F5] border-2 border-[#FDB813] rounded-xs'
+                            : 'p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs'
+                        }
                       >
-                        {formatArs(val)}
-                      </span>
-                    </div>
-                  );
-                })}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className={`text-[10px] font-black uppercase tracking-wider block ${
+                              isSynced ? 'text-[#18231C]' : 'text-[#6F6860]'
+                            }`}
+                          >
+                            {resolvePriceColumnLabel(
+                              col.key,
+                              col.label,
+                              config.columnLabels,
+                              selectedSyncCol
+                            )}
+                          </span>
+                          {isSynced && (
+                            <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C]">
+                              Catálogo
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`${
+                            isSynced ? 'text-2xl text-emerald-950' : 'text-lg text-[#18231C]'
+                          } font-mono font-black tabular-nums block mt-0.5`}
+                        >
+                          {formatArs(val)}
+                        </span>
+                      </div>
+                    );
+                  });
+                })()}
 
                 {canSeeCosts && isColVisible('costo') && Number(selectedItem.costo) > 0 && (
                   <div className="p-3.5 bg-neutral-900 text-white border border-neutral-800 rounded-xs">
@@ -439,8 +444,9 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
           <div className="divide-y divide-[#ECE5DC] max-h-[460px] overflow-y-auto">
             {recentHistory.map((entry) => {
               const liveItem = itemById.get(entry.itemId);
+              const { col: entrySyncCol, label: entrySyncLabel } = getItemSyncedColAndLabel(liveItem);
               const displaySyncedPrice = liveItem
-                ? getSyncedItemPrice(liveItem, syncPriceColumn)
+                ? getSyncedItemPrice(liveItem, entrySyncCol)
                 : entry.lista;
               const isSelected = selectedItem?.id === entry.itemId;
               return (
@@ -478,7 +484,7 @@ export const QuickPriceLookupPanel: React.FC<QuickPriceLookupPanelProps> = ({
                         {formatArs(displaySyncedPrice)}
                       </span>
                       <span className="text-[9px] uppercase font-bold text-emerald-800">
-                        {syncedPriceLabel}
+                        {entrySyncLabel}
                       </span>
                     </div>
                     <button

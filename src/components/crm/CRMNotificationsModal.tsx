@@ -16,6 +16,7 @@ import {
   Sparkles,
   MapPin,
   Filter,
+  RotateCcw,
 } from 'lucide-react';
 import { AdminManagementNotifMode } from '../../utils/hubNotifications';
 
@@ -30,7 +31,9 @@ export interface CRMNotificationItem {
     | 'missing_amount'
     | 'new_quote'
     | 'arrived_branch'
-    | 'completed';
+    | 'completed'
+    | 'task_returned'
+    | 'task_blocked';
   title: string;
   subtitle: string;
   meta: string;
@@ -38,6 +41,7 @@ export interface CRMNotificationItem {
   badgeClass: string;
   order?: CRMOrder;
   visit?: LeadVisit;
+  taskId?: string;
   chatThreadId?: string;
   whatsappPhone?: string;
   whatsappText?: string;
@@ -52,6 +56,7 @@ interface CRMNotificationsModalProps {
   onMarkAllAsRead: () => void;
   onSelectOrder?: (order: CRMOrder) => void;
   onGoToVisits?: () => void;
+  onGoToTasks?: () => void;
   onOpenChat?: (threadId?: string) => void;
   theme?: ThemeConfig;
   isAdmin?: boolean;
@@ -69,6 +74,7 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
   onMarkAllAsRead,
   onSelectOrder,
   onGoToVisits,
+  onGoToTasks,
   onOpenChat,
   theme,
   isAdmin = false,
@@ -76,6 +82,7 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
   onToggleAdminMode,
   filteredOutRoutineCount = 0,
 }) => {
+  void isAdmin;
   const st = theme?.siteTexts;
   const readSet = useMemo(() => new Set(readIds), [readIds]);
   const unreadCount = useMemo(
@@ -101,7 +108,10 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
   const getIcon = (cat: CRMNotificationItem['category']) => {
     switch (cat) {
       case 'blocked':
+      case 'task_blocked':
         return <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />;
+      case 'task_returned':
+        return <RotateCcw className="w-4 h-4 text-rose-700 shrink-0" />;
       case 'delayed':
         return <Clock className="w-4 h-4 text-amber-600 shrink-0" />;
       case 'reminder':
@@ -157,15 +167,15 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
           </button>
         </div>
 
-        {/* Smart Admin Filter Bar */}
-        {isAdmin && onToggleAdminMode && (
+        {/* Smart Noise Filter Bar (for ALL roles) */}
+        {onToggleAdminMode && (
           <div className="px-4 py-2 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-1.5 text-[#18231C] min-w-0">
               <Filter className="w-3.5 h-3.5 text-[#B9522F] shrink-0" />
               <span className="truncate font-medium">
                 {adminManagementMode === 'smart'
-                  ? 'Solo demoras, llegadas a local y completas'
-                  : 'Mostrando todos los avisos de gestión'}
+                  ? 'Solo importantes (bloqueos, devueltas, demoras, recordatorios)'
+                  : 'Mostrando todos los avisos (incluye rutina)'}
               </span>
             </div>
             <button
@@ -175,7 +185,7 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
             >
               {adminManagementMode === 'smart'
                 ? filteredOutRoutineCount > 0
-                  ? `Ver todo (+${filteredOutRoutineCount})`
+                  ? `Ver rutina (+${filteredOutRoutineCount})`
                   : 'Ver todo'
                 : 'Filtrar ruido'}
             </button>
@@ -323,6 +333,20 @@ export const CRMNotificationsModal: React.FC<CRMNotificationsModalProps> = ({
                         className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-white text-[10px] font-bold uppercase tracking-wider rounded-xs inline-flex items-center gap-1 cursor-pointer"
                       >
                         <span>{item.category === 'missing_amount' ? 'Cargar Monto' : 'Abrir Ficha'}</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    {item.taskId && onGoToTasks && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isRead) onMarkAsRead(item.id);
+                          onGoToTasks();
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 bg-[#B9522F] hover:bg-[#9E3E1E] text-white text-[10px] font-bold uppercase tracking-wider rounded-xs inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Ir a Tareas</span>
                         <ArrowRight className="w-3 h-3" />
                       </button>
                     )}

@@ -908,7 +908,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
       isHalfDayOff: boolean;
       isVacation: boolean;
       francoBadge: string | null;
-      source: 'vacation' | 'override' | 'weekly' | 'default';
+      source: 'vacation' | 'override' | 'period' | 'weekly' | 'default' | 'unscheduled';
     };
 
     const map = new Map<string, RRHHDayShiftItem[]>();
@@ -935,6 +935,7 @@ export const CRMCalendarTab: React.FC<CRMCalendarTabProps> = ({
 
       rrhhRoster.forEach((rec) => {
         const resolved = resolveDayScheduleEntry(rec, dateStr, configuredBranches);
+        if (resolved.source === 'unscheduled') return;
         const isVacation = resolved.source === 'vacation';
         const isOffDay = Boolean(resolved.entry.isOffDay || resolved.entry.branch === 'Franco');
         const isHalfDayOff = Boolean(resolved.entry.isHalfDayOff && !isOffDay);

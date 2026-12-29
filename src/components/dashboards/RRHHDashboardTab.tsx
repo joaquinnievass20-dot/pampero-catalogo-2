@@ -1,27 +1,44 @@
 import React, { useMemo, useState } from 'react';
 import {
   BranchLocation,
+  CRMTask,
   RRHHCheckInRecord,
   RRHHEmployeeRecord,
+  RRHHModuleConfig,
   SalesGeneralRow,
   SalesModuleAppearanceConfig,
+  SalesNoVentaRecord,
 } from '../../types';
+import type { KanbanColumnConfig } from '../../services/firebase';
 import {
   DEFAULT_SALES_APPEARANCE_CONFIG,
   formatARS,
   formatARSCompact,
   getTodayIsoLocal,
-  normalizeSalesLocal,
 } from '../../utils/salesHelpers';
 import { branchMatches } from '../../utils/rrhhBranches';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
+import { getMonthBoundsFromIso } from '../../utils/rrhhClockEvaluator';
+import {
+  buildRRHHPerformanceAnalytics,
+  RRHHShiftFilter,
+  SHIFT_CATEGORY_LABELS,
+} from '../../utils/rrhhPerformanceAnalytics';
 import {
   AlertTriangle,
+  BarChart3,
+  Building2,
   Calendar,
   CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Filter,
   Palmtree,
+  Repeat,
+  ShoppingBag,
+  TrendingDown,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -30,29 +47,45 @@ interface RRHHDashboardTabProps {
   legajos: RRHHEmployeeRecord[];
   checkIns: RRHHCheckInRecord[];
   salesRows: SalesGeneralRow[];
+  noVentas?: SalesNoVentaRecord[];
+  tasks?: CRMTask[];
+  taskColumns?: KanbanColumnConfig[];
+  rrhhConfig?: RRHHModuleConfig | null;
   branches: BranchLocation[];
   appearanceConfig?: SalesModuleAppearanceConfig;
 }
 
-const parseTimeToMinutes = (t?: string): number | null => {
-  if (!t || !t.includes(':')) return null;
-  const [h, m] = t.split(':').map(Number);
-  if (isNaN(h) || isNaN(m)) return null;
-  return h * 60 + m;
-};
+type PeriodMode = 'today' | 'day' | 'last7' | 'month' | 'custom';
+type AnalyticsSubTab = 'collaborators' | 'daily' | 'shifts';
 
-const normName = (s?: string): string =>
-  fixUtf8Encoding(String(s || ''))
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+function shiftDaysIso(baseIso: string, deltaDays: number): string {
+  const dt = new Date(`${baseIso}T12:00:00`);
+  if (isNaN(dt.getTime())) return baseIso;
+  dt.setDate(dt.getDate() + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function formatDateShort(iso: string): string {
+  if (!iso || iso.length < 10) return iso;
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function fmtMoneyCompact(val: number): string {
+  const n = Number(val) || 0;
+  if (n === 0) return '$ 0';
+  const raw = formatARSCompact(n);
+  return raw.startsWith('$') ? raw : `$ ${raw}`;
+}
 
 export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
   legajos,
   checkIns,
   salesRows,
+  noVentas = [],
+  tasks = [],
+  taskColumns = [],
+  rrhhConfig = null,
   branches,
   appearanceConfig,
 }) => {
@@ -62,8 +95,52 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
   const primaryColor = app.primaryColor || '#FDB813';
 
   const todayIso = getTodayIsoLocal();
+  const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [monthFilter, setMonthFilter] = useState<string>(todayIso.slice(0, 7));
+  const [singleDayFilter, setSingleDayFilter] = useState<string>(todayIso);
+  const [customFrom, setCustomFrom] = useState<string>(shiftDaysIso(todayIso, -14));
+  const [customTo, setCustomTo] = useState<string>(todayIso);
+
   const [branchFilter, setBranchFilter] = useState<string>('todas');
+  const [employeeFilter, setEmployeeFilter] = useState<string>('todos');
+  const [shiftFilter, setShiftFilter] = useState<RRHHShiftFilter>('todos');
+  const [activeSubTab, setActiveSubTab] = useState<AnalyticsSubTab>('collaborators');
+  const [expandedCollabKey, setExpandedCollabKey] = useState<string | null>(null);
+
+  const { dateFrom, dateTo, periodLabel } = useMemo(() => {
+    if (periodMode === 'today') {
+      return { dateFrom: todayIso, dateTo: todayIso, periodLabel: `Hoy (${formatDateShort(todayIso)})` };
+    }
+    if (periodMode === 'day') {
+      const d = singleDayFilter || todayIso;
+      return { dateFrom: d, dateTo: d, periodLabel: `Día ${formatDateShort(d)}` };
+    }
+    if (periodMode === 'last7') {
+      const from = shiftDaysIso(todayIso, -6);
+      return {
+        dateFrom: from,
+        dateTo: todayIso,
+        periodLabel: `Últimos 7 días (${formatDateShort(from)} → ${formatDateShort(todayIso)})`,
+      };
+    }
+    if (periodMode === 'custom') {
+      const a = customFrom || todayIso;
+      const b = customTo || todayIso;
+      const start = a <= b ? a : b;
+      const end = a <= b ? b : a;
+      return {
+        dateFrom: start,
+        dateTo: end,
+        periodLabel: `${formatDateShort(start)} → ${formatDateShort(end)}`,
+      };
+    }
+    const bounds = getMonthBoundsFromIso(monthFilter);
+    return {
+      dateFrom: bounds.startDate,
+      dateTo: bounds.endDate,
+      periodLabel: bounds.label,
+    };
+  }, [periodMode, todayIso, singleDayFilter, customFrom, customTo, monthFilter]);
 
   const branchOptions = useMemo(() => {
     const names = branches.map((b) => fixUtf8Encoding(b.name || '').trim()).filter(Boolean);
@@ -72,237 +149,55 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
       : ['Pampero Ciudad de Mendoza', 'Pampero Luján de Cuyo', 'Pampero Maipú'];
   }, [branches]);
 
-  // 1. Puntualidad, Asistencia y Horas Trabajadas (emparejando entrada y salida por día)
-  const attendanceStats = useMemo(() => {
-    const filtered = checkIns.filter((c) => {
-      if (monthFilter && !(c.dateStr || '').startsWith(monthFilter)) return false;
-      if (!branchMatches(c.branch, branchFilter)) return false;
-      return true;
+  const employeeOptions = useMemo(() => {
+    const set = new Set<string>();
+    legajos.forEach((l) => {
+      const n = fixUtf8Encoding(l.fullName || l.name || '').trim();
+      if (n) set.add(n);
     });
-
-    const entries = filtered.filter((c) => c.type !== 'exit');
-    const onTimeCount = entries.filter((c) => c.status === 'on_time').length;
-    const lateCount = entries.filter((c) => c.status === 'late').length;
-    const wrongBranchCount = entries.filter((c) => c.status === 'wrong_branch').length;
-    const earlyExitCount = filtered.filter((c) => c.status === 'early_exit').length;
-
-    const totalLateMinutes = entries.reduce((acc, c) => acc + (Number(c.lateMinutes) || 0), 0);
-    const avgLateMinutes = lateCount > 0 ? Math.round(totalLateMinutes / lateCount) : 0;
-    const punctualityPct = entries.length > 0 ? (onTimeCount / entries.length) * 100 : 0;
-
-    // Emparejar entradas y salidas por empleado + fecha para horas trabajadas
-    const dayPairs = new Map<
-      string,
-      { employeeName: string; branch: string; entries: number[]; exits: number[] }
-    >();
-
-    filtered.forEach((c) => {
-      const mins = parseTimeToMinutes(c.timeStr);
-      if (mins === null) return;
-      const key = `${normName(c.employeeName)}::${c.dateStr}`;
-      const cur = dayPairs.get(key) || {
-        employeeName: fixUtf8Encoding(c.employeeName || 'Colaborador'),
-        branch: fixUtf8Encoding(c.branch || 'Sin sucursal'),
-        entries: [],
-        exits: [],
-      };
-      if (c.type === 'exit') cur.exits.push(mins);
-      else cur.entries.push(mins);
-      dayPairs.set(key, cur);
+    checkIns.forEach((c) => {
+      const n = fixUtf8Encoding(c.employeeName || '').trim();
+      if (n) set.add(n);
     });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [legajos, checkIns]);
 
-    const hoursByEmp = new Map<
-      string,
-      { name: string; hours: number; shifts: number; onTime: number; late: number; lateMins: number; wrongBranch: number }
-    >();
-    const hoursByBranch = new Map<
-      string,
-      { branch: string; hours: number; shifts: number; onTime: number; late: number }
-    >();
+  // Motor analítico sincronizado con horarios por período, horario cortado, ventas, no-ventas y tareas
+  const analytics = useMemo(
+    () =>
+      buildRRHHPerformanceAnalytics({
+        legajos,
+        checkIns,
+        salesRows,
+        noVentas,
+        tasks,
+        taskColumns,
+        branches,
+        rrhhConfig,
+        dateFrom,
+        dateTo,
+        branchFilter,
+        employeeFilter,
+        shiftFilter,
+      }),
+    [
+      legajos,
+      checkIns,
+      salesRows,
+      noVentas,
+      tasks,
+      taskColumns,
+      branches,
+      rrhhConfig,
+      dateFrom,
+      dateTo,
+      branchFilter,
+      employeeFilter,
+      shiftFilter,
+    ]
+  );
 
-    let totalWorkedHours = 0;
-
-    dayPairs.forEach((p) => {
-      p.entries.sort((a, b) => a - b);
-      p.exits.sort((a, b) => a - b);
-      let dayMinutes = 0;
-      const pairs = Math.min(p.entries.length, p.exits.length);
-      for (let i = 0; i < pairs; i++) {
-        const diff = p.exits[i] - p.entries[i];
-        if (diff > 15 && diff < 16 * 60) dayMinutes += diff;
-      }
-      // Si fichó entrada pero olvidó marcar salida, estimamos 4h base conservadoras para no inflar
-      if (pairs === 0 && p.entries.length > 0) {
-        dayMinutes = 0;
-      }
-      const hrs = dayMinutes / 60;
-      totalWorkedHours += hrs;
-
-      const empKey = normName(p.employeeName);
-      const eCur = hoursByEmp.get(empKey) || {
-        name: p.employeeName,
-        hours: 0,
-        shifts: 0,
-        onTime: 0,
-        late: 0,
-        lateMins: 0,
-        wrongBranch: 0,
-      };
-      eCur.hours += hrs;
-      eCur.shifts += p.entries.length;
-      hoursByEmp.set(empKey, eCur);
-
-      const bKey = normalizeSalesLocal(p.branch);
-      const bCur = hoursByBranch.get(bKey) || {
-        branch: bKey,
-        hours: 0,
-        shifts: 0,
-        onTime: 0,
-        late: 0,
-      };
-      bCur.hours += hrs;
-      bCur.shifts += p.entries.length;
-      hoursByBranch.set(bKey, bCur);
-    });
-
-    entries.forEach((c) => {
-      const empKey = normName(c.employeeName);
-      const eCur = hoursByEmp.get(empKey) || {
-        name: fixUtf8Encoding(c.employeeName || 'Colaborador'),
-        hours: 0,
-        shifts: 0,
-        onTime: 0,
-        late: 0,
-        lateMins: 0,
-        wrongBranch: 0,
-      };
-      if (c.status === 'on_time') eCur.onTime += 1;
-      if (c.status === 'late') {
-        eCur.late += 1;
-        eCur.lateMins += Number(c.lateMinutes) || 0;
-      }
-      if (c.status === 'wrong_branch') eCur.wrongBranch += 1;
-      hoursByEmp.set(empKey, eCur);
-
-      const bKey = normalizeSalesLocal(c.branch);
-      const bCur = hoursByBranch.get(bKey) || {
-        branch: bKey,
-        hours: 0,
-        shifts: 0,
-        onTime: 0,
-        late: 0,
-      };
-      if (c.status === 'on_time') bCur.onTime += 1;
-      if (c.status === 'late') bCur.late += 1;
-      hoursByBranch.set(bKey, bCur);
-    });
-
-    const empList = Array.from(hoursByEmp.values())
-      .map((e) => {
-        const tot = e.onTime + e.late + e.wrongBranch;
-        return {
-          ...e,
-          punctualityPct: tot > 0 ? (e.onTime / tot) * 100 : 0,
-        };
-      })
-      .sort((a, b) => b.shifts - a.shifts);
-
-    const branchList = Array.from(hoursByBranch.values()).sort((a, b) => b.hours - a.hours);
-
-    return {
-      totalCheckIns: filtered.length,
-      entriesCount: entries.length,
-      onTimeCount,
-      lateCount,
-      wrongBranchCount,
-      earlyExitCount,
-      avgLateMinutes,
-      punctualityPct,
-      totalWorkedHours,
-      empList,
-      branchList,
-      hoursByBranch,
-      hoursByEmp,
-    };
-  }, [checkIns, monthFilter, branchFilter]);
-
-  // 2. Productividad por Hora Trabajada (Ventas de Salón / Horas Fichadas)
-  const productivityStats = useMemo(() => {
-    const periodSales = salesRows.filter((r) => {
-      if (monthFilter && !(r.dateIso || '').startsWith(monthFilter)) return false;
-      if (!branchMatches(r.local, branchFilter)) return false;
-      return true;
-    });
-
-    const salesByBranch = new Map<string, number>();
-    const salesBySeller = new Map<string, number>();
-    let totalSalonSales = 0;
-
-    periodSales.forEach((r) => {
-      const amt = Number(r.total) || 0;
-      totalSalonSales += amt;
-      const bKey = normalizeSalesLocal(r.local);
-      salesByBranch.set(bKey, (salesByBranch.get(bKey) || 0) + amt);
-      const sKey = normName(r.vendedor);
-      if (sKey && sKey !== 'general') {
-        salesBySeller.set(sKey, (salesBySeller.get(sKey) || 0) + amt);
-      }
-    });
-
-    const byBranch = Array.from(
-      new Set([...salesByBranch.keys(), ...attendanceStats.hoursByBranch.keys()])
-    )
-      .map((bKey) => {
-        const sales = salesByBranch.get(bKey) || 0;
-        const hours = attendanceStats.hoursByBranch.get(bKey)?.hours || 0;
-        return {
-          branch: bKey,
-          sales,
-          hours,
-          salesPerHour: hours > 0 ? sales / hours : 0,
-        };
-      })
-      .sort((a, b) => b.salesPerHour - a.salesPerHour);
-
-    const byEmployee = attendanceStats.empList
-      .map((emp) => {
-        const key = normName(emp.name);
-        let sales = salesBySeller.get(key) || 0;
-        if (sales === 0) {
-          // Match parcial por primer nombre
-          const firstToken = key.split(' ')[0];
-          if (firstToken && firstToken.length >= 3) {
-            salesBySeller.forEach((val, sKey) => {
-              if (sKey.includes(firstToken) || firstToken.includes(sKey)) {
-                sales += val;
-              }
-            });
-          }
-        }
-        return {
-          name: emp.name,
-          hours: emp.hours,
-          sales,
-          salesPerHour: emp.hours > 0 ? sales / emp.hours : 0,
-        };
-      })
-      .filter((e) => e.hours > 0 || e.sales > 0)
-      .sort((a, b) => b.salesPerHour - a.salesPerHour);
-
-    const globalSalesPerHour =
-      attendanceStats.totalWorkedHours > 0
-        ? totalSalonSales / attendanceStats.totalWorkedHours
-        : 0;
-
-    return {
-      totalSalonSales,
-      globalSalesPerHour,
-      byBranch,
-      byEmployee,
-    };
-  }, [salesRows, monthFilter, branchFilter, attendanceStats]);
-
-  // 3. Mapa de Vacaciones y Cobertura por Sucursal (con detección de superposiciones)
+  // Vacaciones y alertas de superposición
   const vacationStats = useMemo(() => {
     const activeAndUpcoming: Array<{
       employeeName: string;
@@ -317,7 +212,14 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
     legajos.forEach((leg) => {
       const empName = fixUtf8Encoding(leg.fullName || leg.name || 'Colaborador');
       const empBranch = fixUtf8Encoding(leg.assignedBranch || 'Rotativo');
-      if (branchFilter !== 'todas' && empBranch !== 'Rotativo' && !branchMatches(empBranch, branchFilter)) {
+      if (
+        branchFilter !== 'todas' &&
+        empBranch !== 'Rotativo' &&
+        !branchMatches(empBranch, branchFilter)
+      ) {
+        return;
+      }
+      if (employeeFilter !== 'todos' && empName.toLowerCase() !== employeeFilter.toLowerCase()) {
         return;
       }
       (leg.vacations || []).forEach((v) => {
@@ -327,20 +229,23 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
         if (!s || !e) return;
         const d1 = new Date(`${s}T00:00:00`).getTime();
         const d2 = new Date(`${e}T00:00:00`).getTime();
-        const days = !isNaN(d1) && !isNaN(d2) ? Math.max(1, Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1) : 1;
+        const days =
+          !isNaN(d1) && !isNaN(d2)
+            ? Math.max(1, Math.round((d2 - d1) / (1000 * 60 * 60 * 24)) + 1)
+            : 1;
         activeAndUpcoming.push({
           employeeName: empName,
           branch: empBranch,
           startDate: s,
           endDate: e,
           days,
-          status: s <= todayIso && e >= todayIso ? 'En curso' : e < todayIso ? 'Pasada' : 'Programada',
+          status:
+            s <= todayIso && e >= todayIso ? 'En curso' : e < todayIso ? 'Pasada' : 'Programada',
           overlapsWith: [],
         });
       });
     });
 
-    // Detectar superposiciones de fechas entre empleados
     for (let i = 0; i < activeAndUpcoming.length; i++) {
       for (let j = i + 1; j < activeAndUpcoming.length; j++) {
         const a = activeAndUpcoming[i];
@@ -353,67 +258,115 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
     }
 
     activeAndUpcoming.sort((a, b) => a.startDate.localeCompare(b.startDate));
-
-    // Cobertura semanal promedio por sucursal desde weeklySchedule
-    const coverageDays = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-    const coverageMatrix = branchOptions.map((bName) => {
-      const counts = coverageDays.map((dayKey) => {
-        return legajos.filter((leg) => {
-          const w = leg.weeklySchedule?.[dayKey];
-          if (w) {
-            return !w.isOffDay && branchMatches(w.branch, bName);
-          }
-          if (leg.assignedBranch && leg.assignedBranch !== 'Rotativo' && leg.assignedBranch !== 'Todas') {
-            const wd = leg.workDays && leg.workDays.length > 0 ? leg.workDays : coverageDays;
-            return wd.includes(dayKey) && branchMatches(leg.assignedBranch, bName);
-          }
-          return false;
-        }).length;
-      });
-      return { branch: bName, counts };
-    });
-
     const overlapCount = activeAndUpcoming.filter((v) => v.overlapsWith.length > 0).length;
+    return { list: activeAndUpcoming, overlapCount };
+  }, [legajos, branchFilter, employeeFilter, todayIso]);
 
-    return {
-      list: activeAndUpcoming,
-      overlapCount,
-      coverageDays,
-      coverageMatrix,
-    };
-  }, [legajos, branchFilter, branchOptions, todayIso]);
+  const { summary } = analytics;
 
   return (
     <div
       style={{ backgroundColor: dashboardBg }}
       className="dark-chart-surface text-[#F5F2EC] rounded-xs border border-[#18231C] p-4 sm:p-6 space-y-5 shadow-md"
     >
-      {/* Header + Filtros */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-white/10 pb-4">
-        <div>
-          <span style={{ color: primaryColor }} className="text-[10px] font-black uppercase tracking-[0.22em] block">
-            TABLERO DE RRHH &amp; ASISTENCIA · CONTROL DE EQUIPO
-          </span>
-          <h3 className="text-lg font-display font-bold uppercase tracking-wider text-white">
-            Puntualidad, Productividad por Hora &amp; Cobertura de Sucursales
-          </h3>
+      {/* Header + Barra de Filtros Completa */}
+      <div className="space-y-3 border-b border-white/10 pb-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <span
+              style={{ color: primaryColor }}
+              className="text-[10px] font-black uppercase tracking-[0.22em] block"
+            >
+              TABLERO DE RRHH &amp; RENDIMIENTO POR HORARIO · {periodLabel}
+            </span>
+            <h3 className="text-lg font-display font-bold uppercase tracking-wider text-white">
+              Asistencia Sincronizada, Ventas, No Ventas &amp; Tareas por Turno
+            </h3>
+          </div>
+
+          {/* Botones rápidos de período */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#252525] border border-white/10 rounded-xs p-1.5">
+            {(
+              [
+                { id: 'today', label: 'Hoy' },
+                { id: 'day', label: 'Día' },
+                { id: 'last7', label: '7 días' },
+                { id: 'month', label: 'Mes' },
+                { id: 'custom', label: 'Período' },
+              ] as const
+            ).map((btn) => (
+              <button
+                key={btn.id}
+                type="button"
+                onClick={() => setPeriodMode(btn.id)}
+                className={`px-2.5 py-1 rounded-xs text-[11px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                  periodMode === btn.id
+                    ? 'bg-[#FDB813] text-[#18231C]'
+                    : 'bg-transparent text-neutral-300 hover:bg-white/10'
+                }`}
+              >
+                {btn.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="bg-[#252525] border border-white/10 rounded-xs p-2.5 flex flex-wrap items-center gap-3">
+        {/* Fila de selectores: fecha, local, colaborador, turno */}
+        <div className="bg-[#252525] border border-white/10 rounded-xs p-2.5 flex flex-wrap items-center gap-2.5">
           <Filter className="w-4 h-4 text-[#FDB813] shrink-0" />
-          <div className="flex items-center gap-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs px-2.5 py-1">
-            <Calendar className="w-3.5 h-3.5 text-neutral-400" />
-            <input
-              type="month"
-              value={monthFilter}
-              onChange={(e) => setMonthFilter(e.target.value)}
-              className="text-xs font-bold text-white bg-transparent outline-none cursor-pointer"
-            />
-          </div>
+
+          {periodMode === 'month' && (
+            <div className="flex items-center gap-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs px-2.5 py-1">
+              <Calendar className="w-3.5 h-3.5 text-neutral-400" />
+              <input
+                type="month"
+                aria-label="Seleccionar mes"
+                value={monthFilter}
+                onChange={(e) => setMonthFilter(e.target.value)}
+                className="text-xs font-bold text-white bg-transparent outline-none cursor-pointer"
+              />
+            </div>
+          )}
+
+          {periodMode === 'day' && (
+            <div className="flex items-center gap-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs px-2.5 py-1">
+              <Calendar className="w-3.5 h-3.5 text-neutral-400" />
+              <input
+                type="date"
+                aria-label="Seleccionar día"
+                value={singleDayFilter}
+                onChange={(e) => setSingleDayFilter(e.target.value)}
+                className="text-xs font-bold text-white bg-transparent outline-none cursor-pointer"
+              />
+            </div>
+          )}
+
+          {periodMode === 'custom' && (
+            <div className="flex flex-wrap items-center gap-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs px-2.5 py-1">
+              <Calendar className="w-3.5 h-3.5 text-neutral-400" />
+              <input
+                type="date"
+                aria-label="Fecha desde"
+                value={customFrom}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                className="text-xs font-bold text-white bg-transparent outline-none cursor-pointer"
+              />
+              <span className="text-[11px] text-neutral-500">→</span>
+              <input
+                type="date"
+                aria-label="Fecha hasta"
+                value={customTo}
+                onChange={(e) => setCustomTo(e.target.value)}
+                className="text-xs font-bold text-white bg-transparent outline-none cursor-pointer"
+              />
+            </div>
+          )}
+
           <select
+            aria-label="Filtrar por sucursal"
             value={branchFilter}
             onChange={(e) => setBranchFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-white outline-none"
+            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-white outline-none cursor-pointer"
           >
             <option value="todas">Todas las sucursales</option>
             {branchOptions.map((b) => (
@@ -422,157 +375,655 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
               </option>
             ))}
           </select>
+
+          <select
+            aria-label="Filtrar por colaborador"
+            value={employeeFilter}
+            onChange={(e) => setEmployeeFilter(e.target.value)}
+            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-white outline-none cursor-pointer"
+          >
+            <option value="todos">Todos los colaboradores</option>
+            {employeeOptions.map((emp) => (
+              <option key={emp} value={emp}>
+                {emp}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrar por tipo de turno"
+            value={shiftFilter}
+            onChange={(e) => setShiftFilter(e.target.value as RRHHShiftFilter)}
+            className="px-2.5 py-1.5 bg-[#1B1B1B] border border-white/15 rounded-xs text-xs font-bold text-white outline-none cursor-pointer"
+          >
+            <option value="todos">Todos los turnos</option>
+            <option value="cortado">Horario Cortado</option>
+            <option value="corrido">Horario Corrido</option>
+            <option value="manana">Turno Mañana</option>
+            <option value="tarde">Turno Tarde</option>
+            <option value="sin_horario">Sin Horario Cargado</option>
+          </select>
+
+          {(branchFilter !== 'todas' || employeeFilter !== 'todos' || shiftFilter !== 'todos') && (
+            <button
+              type="button"
+              onClick={() => {
+                setBranchFilter('todas');
+                setEmployeeFilter('todos');
+                setShiftFilter('todos');
+              }}
+              className="px-2.5 py-1.5 bg-white/5 hover:bg-white/15 border border-white/15 rounded-xs text-[11px] font-bold text-neutral-300 cursor-pointer"
+            >
+              Limpiar filtros
+            </button>
+          )}
         </div>
       </div>
 
-      {/* 4 Scorecards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      {/* 5 Scorecards Sincronizadas */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
         <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>Puntualidad del Equipo</span>
+            <span>Puntualidad Real</span>
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
           </div>
           <p className="text-lg font-black text-emerald-400 tabular-nums mt-1">
-            {attendanceStats.punctualityPct.toFixed(1)}%
+            {summary.punctualityPct !== null ? `${summary.punctualityPct.toFixed(1)}%` : 'Sin horario'}
           </p>
           <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            {attendanceStats.onTimeCount} a tiempo · {attendanceStats.lateCount} llegadas tarde
+            {summary.onTimeCount} a tiempo · {summary.lateCount} tarde
+            {summary.earlyExitCount > 0 ? ` · ${summary.earlyExitCount} sal. ant.` : ''}
           </p>
+          {summary.unscheduledPunchesCount > 0 && (
+            <p className="text-[10px] text-neutral-500 mt-0.5">
+              {summary.unscheduledPunchesCount} fichaje(s) sin horario excluidos
+            </p>
+          )}
         </div>
 
         <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>Horas Fichadas</span>
+            <span>Horas Fichadas / Prog.</span>
             <Clock className="w-3.5 h-3.5 text-[#FDB813]" />
           </div>
           <p className="text-lg font-black text-white tabular-nums mt-1">
-            {attendanceStats.totalWorkedHours.toFixed(1)} hs
+            {summary.totalWorkedHours.toFixed(1)} hs
           </p>
           <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            Demora prom. en tardanzas: <strong className="text-amber-400">{attendanceStats.avgLateMinutes} min</strong>
+            Prog.: {summary.totalScheduledHours.toFixed(1)} hs · Demora prom.:{' '}
+            <strong className="text-amber-400">{summary.avgLateMinutes}m</strong>
           </p>
         </div>
 
         <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>Venta por Hora Trabajada</span>
-            <TrendingUp className="w-3.5 h-3.5 text-sky-400" />
+            <span>Ventas en Horario</span>
+            <TrendingUp className="w-3.5 h-3.5 text-[#FDB813]" />
           </div>
           <p className="text-lg font-black text-[#FDB813] tabular-nums mt-1">
-            {formatARSCompact(productivityStats.globalSalesPerHour)}/h
+            {fmtMoneyCompact(summary.totalSalesAmount)}
           </p>
           <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            Sobre {formatARSCompact(productivityStats.totalSalonSales)} facturados en el período
+            {summary.totalTicketsCount} tickets ·{' '}
+            <strong className="text-white">{fmtMoneyCompact(summary.globalSalesPerHour)}/h</strong>
           </p>
         </div>
 
         <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
           <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
-            <span>Vacaciones &amp; Alertas</span>
-            <Palmtree className="w-3.5 h-3.5 text-amber-400" />
+            <span>No Ventas &amp; Conversión</span>
+            <TrendingDown className="w-3.5 h-3.5 text-rose-400" />
           </div>
           <p className="text-lg font-black text-white tabular-nums mt-1">
-            {vacationStats.list.length} licencias
+            {summary.totalNoVentasCount} <span className="text-xs font-bold text-neutral-400">NV</span>
           </p>
           <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
-            {vacationStats.overlapCount > 0 ? (
-              <strong className="text-rose-400">{vacationStats.overlapCount} con superposición de fechas</strong>
-            ) : (
-              <span className="text-emerald-400">Sin superposiciones detectadas</span>
-            )}
+            Conversión salón:{' '}
+            <strong
+              className={
+                summary.globalConversionPct === null
+                  ? 'text-neutral-300'
+                  : summary.globalConversionPct >= 75
+                    ? 'text-emerald-400'
+                    : summary.globalConversionPct >= 50
+                      ? 'text-amber-300'
+                      : 'text-rose-400'
+              }
+            >
+              {summary.globalConversionPct !== null ? `${summary.globalConversionPct.toFixed(1)}%` : '—'}
+            </strong>
+          </p>
+        </div>
+
+        <div className="bg-[#252525] border border-white/15 rounded-xs p-3.5 min-w-0">
+          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-neutral-400">
+            <span>Tareas Ejecutadas</span>
+            <CheckSquare className="w-3.5 h-3.5 text-sky-400" />
+          </div>
+          <p className="text-lg font-black text-sky-400 tabular-nums mt-1">
+            {summary.totalTasksExecuted}
+          </p>
+          <p className="text-[11px] text-neutral-400 mt-0.5 tabular-nums">
+            {summary.totalTasksCompleted} completadas · {summary.totalTaskActions} acciones en turno
           </p>
         </div>
       </div>
 
-      {/* FILA 1: PUNTUALIDAD & ASISTENCIA POR COLABORADOR + PRODUCTIVIDAD POR HORA POR LOCAL */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div style={{ backgroundColor: cardBg }} className="xl:col-span-7 border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
-          <div className="border-b border-white/10 pb-2 flex items-center justify-between">
-            <div>
-              <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-[#FDB813]" />
-                Puntualidad, Tardanzas y Horas Trabajadas por Colaborador
-              </h4>
-              <p className="text-[11px] text-neutral-400">
-                Basado en fichajes GPS de entrada y salida del mes seleccionado
-              </p>
-            </div>
+      {/* PANEL PRINCIPAL: RENDIMIENTO POR HORARIO (3 Vistas) */}
+      <div style={{ backgroundColor: cardBg }} className="border border-white/10 rounded-xs p-4 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-white/10 pb-3">
+          <div>
+            <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+              <BarChart3 className="w-4 h-4 text-[#FDB813]" />
+              Rendimiento Comercial y Operativo por Horario Asignado
+            </h4>
+            <p className="text-[11px] text-neutral-400">
+              Cruza horario real de cada colaborador (incluyendo rotaciones de sucursal) con Ventas, No Ventas y Tareas ejecutadas
+            </p>
           </div>
 
-          <div className="overflow-x-auto max-h-64 overflow-y-auto">
+          <div className="flex items-center gap-1 bg-[#1B1B1B] border border-white/10 rounded-xs p-1 shrink-0 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('collaborators')}
+              className={`px-2.5 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer transition-colors ${
+                activeSubTab === 'collaborators'
+                  ? 'bg-[#FDB813] text-[#18231C]'
+                  : 'text-neutral-300 hover:bg-white/10'
+              }`}
+            >
+              Por Colaborador ({analytics.collaborators.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('daily')}
+              className={`px-2.5 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer transition-colors ${
+                activeSubTab === 'daily'
+                  ? 'bg-[#FDB813] text-[#18231C]'
+                  : 'text-neutral-300 hover:bg-white/10'
+              }`}
+            >
+              Detalle Día / Turno ({analytics.dailyShifts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('shifts')}
+              className={`px-2.5 py-1.5 rounded-xs text-[11px] font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer transition-colors ${
+                activeSubTab === 'shifts'
+                  ? 'bg-[#FDB813] text-[#18231C]'
+                  : 'text-neutral-300 hover:bg-white/10'
+              }`}
+            >
+              Turnos &amp; Motivos NV
+            </button>
+          </div>
+        </div>
+
+        {/* SUB-TAB 1: POR COLABORADOR (CON ROTACIÓN DESPLEGABLE) */}
+        {activeSubTab === 'collaborators' && (
+          <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
             <table className="w-full text-xs">
-              <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 sticky top-0">
+              <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 sticky top-0 z-10">
                 <tr>
-                  <th className="py-2 px-2.5 text-left">Colaborador</th>
-                  <th className="py-2 px-2 text-right">Fichajes</th>
-                  <th className="py-2 px-2 text-right">A Tiempo</th>
-                  <th className="py-2 px-2 text-right">Tarde</th>
+                  <th className="py-2 px-2.5 text-left">Colaborador &amp; Local(es)</th>
+                  <th className="py-2 px-2 text-left">Turno</th>
                   <th className="py-2 px-2 text-right">Horas</th>
-                  <th className="py-2 px-2.5 text-right">Puntualidad</th>
+                  <th className="py-2 px-2 text-right">Puntualidad</th>
+                  <th className="py-2 px-2 text-right">Ventas</th>
+                  <th className="py-2 px-2 text-right">$/Hora</th>
+                  <th className="py-2 px-2 text-right">No Ventas</th>
+                  <th className="py-2 px-2 text-right">Conv. %</th>
+                  <th className="py-2 px-2.5 text-right">Tareas</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {attendanceStats.empList.map((e) => (
-                  <tr key={e.name} className="hover:bg-white/5">
-                    <td className="py-2 px-2.5 font-bold text-white truncate max-w-[150px]">{e.name}</td>
-                    <td className="py-2 px-2 text-right font-mono tabular-nums text-neutral-300">{e.shifts}</td>
-                    <td className="py-2 px-2 text-right font-mono tabular-nums text-emerald-400">{e.onTime}</td>
-                    <td className={`py-2 px-2 text-right font-mono tabular-nums ${e.late > 0 ? 'text-rose-400 font-bold' : 'text-neutral-500'}`}>
-                      {e.late}{e.lateMins > 0 ? ` (${e.lateMins}m)` : ''}
-                    </td>
-                    <td className="py-2 px-2 text-right font-mono tabular-nums text-[#FDB813] font-bold">
-                      {e.hours.toFixed(1)}h
-                    </td>
-                    <td className="py-2 px-2.5 text-right font-mono tabular-nums font-black text-white">
-                      {e.punctualityPct.toFixed(0)}%
-                    </td>
-                  </tr>
-                ))}
-                {attendanceStats.empList.length === 0 && (
+                {analytics.collaborators.map((c) => {
+                  const isExpanded = expandedCollabKey === c.employeeKey;
+                  const canExpand = c.branchBreakdown.length > 0;
+                  return (
+                    <React.Fragment key={c.employeeKey}>
+                      <tr
+                        onClick={() =>
+                          canExpand &&
+                          setExpandedCollabKey(isExpanded ? null : c.employeeKey)
+                        }
+                        className={`hover:bg-white/5 transition-colors ${
+                          canExpand ? 'cursor-pointer' : ''
+                        }`}
+                      >
+                        <td className="py-2.5 px-2.5 min-w-[180px]">
+                          <div className="flex items-center gap-1.5">
+                            {canExpand && (
+                              <span className="text-neutral-400">
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-white">{c.employeeName}</span>
+                                {c.isRotative && (
+                                  <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 inline-flex items-center gap-0.5">
+                                    <Repeat className="w-2.5 h-2.5" /> Rotativo
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-neutral-400 block truncate">
+                                {c.branchesWorked.length > 0
+                                  ? c.branchesWorked.join(' · ')
+                                  : c.assignedBranch}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-2 text-neutral-300 whitespace-nowrap">
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-white/5 border border-white/10">
+                            {SHIFT_CATEGORY_LABELS[c.dominantShift]}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="text-[#FDB813] font-bold">
+                            {c.workedHours.toFixed(1)}h
+                          </span>
+                          <span className="text-[10px] text-neutral-500 block">
+                            prog {c.scheduledHours.toFixed(1)}h ({c.daysWorked}d)
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {c.punctualityPct !== null ? (
+                            <>
+                              <span
+                                className={`font-black ${
+                                  c.punctualityPct >= 90
+                                    ? 'text-emerald-400'
+                                    : c.punctualityPct >= 75
+                                      ? 'text-amber-300'
+                                      : 'text-rose-400'
+                                }`}
+                              >
+                                {c.punctualityPct.toFixed(0)}%
+                              </span>
+                              <span className="text-[10px] text-neutral-400 block">
+                                {c.onTimeEntries} ok · {c.lateEntries} tard
+                                {c.lateMinutesTotal > 0 ? ` (${c.lateMinutesTotal}m)` : ''}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-[10px] text-neutral-500">Sin evaluar</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="font-black text-white">
+                            {formatARSCompact(c.salesAmount)}
+                          </span>
+                          <span className="text-[10px] text-neutral-400 block">
+                            {c.ticketsCount} tkt · prom {formatARSCompact(c.avgTicket)}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-[#FDB813] whitespace-nowrap">
+                          {c.salesPerHour > 0 ? `${formatARSCompact(c.salesPerHour)}/h` : '—'}
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span
+                            className={
+                              c.noVentasCount > 0 ? 'font-bold text-rose-300' : 'text-neutral-500'
+                            }
+                          >
+                            {c.noVentasCount}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                          {c.conversionPct !== null ? (
+                            <span
+                              className={`font-black ${
+                                c.conversionPct >= 75
+                                  ? 'text-emerald-400'
+                                  : c.conversionPct >= 50
+                                    ? 'text-amber-300'
+                                    : 'text-rose-400'
+                              }`}
+                            >
+                              {c.conversionPct.toFixed(0)}%
+                            </span>
+                          ) : (
+                            <span className="text-neutral-500">—</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                          <span className="font-bold text-sky-400">{c.tasksExecutedCount}</span>
+                          <span className="text-[10px] text-neutral-400 block">
+                            {c.tasksCompletedCount} comp. · {c.taskActionsCount} mov.
+                          </span>
+                        </td>
+                      </tr>
+
+                      {/* Desglose por sucursal (especialmente útil para rotativos) */}
+                      {isExpanded && c.branchBreakdown.length > 0 && (
+                        <tr className="bg-[#181818]">
+                          <td colSpan={9} className="px-4 py-2.5 border-t border-white/5">
+                            <div className="space-y-1.5">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1">
+                                <Building2 className="w-3 h-3 text-[#FDB813]" />
+                                Desglose por Sucursal ({c.employeeName})
+                              </span>
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                {c.branchBreakdown.map((b) => (
+                                  <div
+                                    key={b.branch}
+                                    className="bg-[#232323] border border-white/10 rounded-xs p-2.5 flex items-center justify-between gap-2 text-[11px]"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="font-bold text-white block truncate">
+                                        {b.branch}
+                                      </span>
+                                      <span className="text-[10px] text-neutral-400 font-mono">
+                                        {b.days} día(s) · {b.hoursWorked.toFixed(1)} hs
+                                      </span>
+                                    </div>
+                                    <div className="text-right font-mono tabular-nums shrink-0">
+                                      <span className="font-black text-[#FDB813] block">
+                                        {formatARSCompact(b.salesAmount)}
+                                      </span>
+                                      <span className="text-[10px] text-neutral-400">
+                                        {b.ticketsCount} tkt · {b.noVentasCount} NV · {b.tasksExecuted} tar.
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+                {analytics.collaborators.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-neutral-500">
-                      Sin fichajes registrados en este mes.
+                    <td colSpan={9} className="py-8 text-center text-neutral-500">
+                      Sin turnos, fichajes ni actividad comercial en el período seleccionado.
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
-        </div>
+        )}
 
-        <div style={{ backgroundColor: cardBg }} className="xl:col-span-5 border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
+        {/* SUB-TAB 2: DETALLE DÍA POR DÍA / TURNO */}
+        {activeSubTab === 'daily' && (
+          <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400 sticky top-0 z-10">
+                <tr>
+                  <th className="py-2 px-2.5 text-left">Fecha</th>
+                  <th className="py-2 px-2 text-left">Colaborador</th>
+                  <th className="py-2 px-2 text-left">Local del día</th>
+                  <th className="py-2 px-2 text-left">Horario / Turno</th>
+                  <th className="py-2 px-2 text-left">Asistencia</th>
+                  <th className="py-2 px-2 text-right">Horas</th>
+                  <th className="py-2 px-2 text-right">Ventas</th>
+                  <th className="py-2 px-2 text-right">No Ventas</th>
+                  <th className="py-2 px-2.5 text-right">Tareas</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {analytics.dailyShifts.slice(0, 120).map((row) => (
+                  <tr key={row.id} className="hover:bg-white/5">
+                    <td className="py-2 px-2.5 font-mono text-neutral-300 whitespace-nowrap">
+                      {formatDateShort(row.dateIso)}
+                    </td>
+                    <td className="py-2 px-2 font-bold text-white whitespace-nowrap">
+                      {row.employeeName}
+                    </td>
+                    <td className="py-2 px-2 text-neutral-300 whitespace-nowrap">{row.branch}</td>
+                    <td className="py-2 px-2 whitespace-nowrap">
+                      <span className="text-[11px] font-mono text-neutral-200 block">
+                        {row.scheduleLabel}
+                      </span>
+                      <span className="text-[9px] uppercase font-bold text-neutral-500">
+                        {SHIFT_CATEGORY_LABELS[row.shiftCategory]}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 whitespace-nowrap">
+                      {row.attendanceStatus === 'on_time' && (
+                        <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-emerald-500/20 text-emerald-300">
+                          A tiempo
+                        </span>
+                      )}
+                      {row.attendanceStatus === 'late' && (
+                        <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-rose-500/20 text-rose-300">
+                          Tarde +{row.lateMinutes}m
+                        </span>
+                      )}
+                      {row.attendanceStatus === 'early_exit' && (
+                        <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-amber-500/20 text-amber-300">
+                          Sal. ant. -{row.earlyLeaveMinutes}m
+                        </span>
+                      )}
+                      {row.attendanceStatus === 'wrong_branch' && (
+                        <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded-xs bg-amber-500/20 text-amber-200">
+                          Otro local
+                        </span>
+                      )}
+                      {row.attendanceStatus === 'unscheduled' && (
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-white/10 text-neutral-400">
+                          Sin horario
+                        </span>
+                      )}
+                      {row.attendanceStatus === 'no_punch' && (
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-xs bg-white/5 text-neutral-500">
+                          Sin fichaje
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono tabular-nums text-[#FDB813] whitespace-nowrap">
+                      {row.workedHours > 0 ? `${row.workedHours.toFixed(1)}h` : `${row.scheduledHours.toFixed(1)}h*`}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                      <span className="font-bold text-white">
+                        {row.salesAmount > 0 ? formatARSCompact(row.salesAmount) : '—'}
+                      </span>
+                      {row.ticketsCount > 0 && (
+                        <span className="text-[10px] text-neutral-400 block">
+                          {row.ticketsCount} tkt
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap">
+                      <span className={row.noVentasCount > 0 ? 'text-rose-300 font-bold' : 'text-neutral-500'}>
+                        {row.noVentasCount}
+                      </span>
+                      {row.conversionPct !== null && (
+                        <span className="text-[10px] text-neutral-400 block">
+                          {row.conversionPct.toFixed(0)}% conv
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      className="py-2 px-2.5 text-right font-mono tabular-nums whitespace-nowrap"
+                      title={row.taskTitles.join(' | ')}
+                    >
+                      <span className={row.tasksExecutedCount > 0 ? 'text-sky-400 font-bold' : 'text-neutral-500'}>
+                        {row.tasksExecutedCount}
+                      </span>
+                      {row.tasksCompletedCount > 0 && (
+                        <span className="text-[10px] text-emerald-400 block">
+                          {row.tasksCompletedCount} comp.
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {analytics.dailyShifts.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-neutral-500">
+                      No hay turnos registrados con los filtros aplicados.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* SUB-TAB 3: COMPARATIVA POR TURNO & TOP MOTIVOS DE NO VENTA */}
+        {activeSubTab === 'shifts' && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            <div className="xl:col-span-7 space-y-2.5">
+              <h5 className="text-[11px] font-black uppercase tracking-wider text-neutral-300">
+                Comparativa por Tipo de Turno (Cortado vs Corrido vs Mañana vs Tarde)
+              </h5>
+              {analytics.byShiftCategory.length === 0 ? (
+                <p className="text-xs text-neutral-500 py-6 text-center">
+                  Sin datos de turnos en el período seleccionado.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400">
+                      <tr>
+                        <th className="py-2 px-2.5 text-left">Tipo de Turno</th>
+                        <th className="py-2 px-2 text-right">Turnos</th>
+                        <th className="py-2 px-2 text-right">Horas</th>
+                        <th className="py-2 px-2 text-right">Ventas</th>
+                        <th className="py-2 px-2 text-right">$/Hora</th>
+                        <th className="py-2 px-2 text-right">NV / Conv.</th>
+                        <th className="py-2 px-2.5 text-right">Tareas</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {analytics.byShiftCategory.map((st) => (
+                        <tr key={st.shiftCategory} className="hover:bg-white/5">
+                          <td className="py-2 px-2.5 font-bold text-white">{st.label}</td>
+                          <td className="py-2 px-2 text-right font-mono text-neutral-300">
+                            {st.shiftsCount}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono text-neutral-300">
+                            {st.workedHours.toFixed(1)}h
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-white">
+                            {formatARSCompact(st.salesAmount)}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono font-bold text-[#FDB813]">
+                            {st.salesPerHour > 0 ? `${formatARSCompact(st.salesPerHour)}/h` : '—'}
+                          </td>
+                          <td className="py-2 px-2 text-right font-mono">
+                            <span className="text-rose-300 font-bold">{st.noVentasCount}</span>
+                            {st.conversionPct !== null && (
+                              <span className="text-neutral-400 text-[10px] ml-1">
+                                ({st.conversionPct.toFixed(0)}%)
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-mono text-sky-400 font-bold">
+                            {st.tasksExecutedCount}{' '}
+                            <span className="text-neutral-500 font-normal">
+                              ({st.tasksCompletedCount}c)
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="xl:col-span-5 space-y-2.5">
+              <h5 className="text-[11px] font-black uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
+                <ShoppingBag className="w-3.5 h-3.5 text-rose-400" />
+                Top Motivos de No Venta en los Horarios Filtrados
+              </h5>
+              {analytics.topNoVentaReasons.length === 0 ? (
+                <p className="text-xs text-neutral-500 py-6 text-center">
+                  Sin registros de No Venta en los horarios filtrados.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {analytics.topNoVentaReasons.map((r) => (
+                    <div
+                      key={r.reason}
+                      className="bg-[#1B1B1B] border border-white/10 rounded-xs p-2.5 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-white truncate">{r.reason}</span>
+                        <span className="font-mono text-rose-300 font-black tabular-nums shrink-0">
+                          {r.count} ({r.pct.toFixed(0)}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-black/60 rounded-xs overflow-hidden">
+                        <div
+                          className="h-full bg-rose-400"
+                          style={{ width: `${Math.max(4, r.pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* FILA INFERIOR: PRODUCTIVIDAD POR LOCAL + COBERTURA SINCRONIZADA Y VACACIONES */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div
+          style={{ backgroundColor: cardBg }}
+          className="xl:col-span-5 border border-white/10 rounded-xs p-4 space-y-3 min-w-0"
+        >
           <div className="border-b border-white/10 pb-2">
-            <h4 className="text-xs font-black uppercase tracking-wider text-white">
-              Productividad por Hora Trabajada (por Local)
+            <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-[#FDB813]" />
+              Productividad, Conversión y Puntualidad por Local
             </h4>
             <p className="text-[11px] text-neutral-400">
-              Cruce real entre facturación del local y horas fichadas
+              Cruce real del período seleccionado ({periodLabel})
             </p>
           </div>
 
-          {productivityStats.byBranch.length === 0 ? (
-            <p className="text-xs text-neutral-500 py-8 text-center">Sin datos cruzados de ventas y fichajes aún.</p>
+          {analytics.byBranch.length === 0 ? (
+            <p className="text-xs text-neutral-500 py-8 text-center">
+              Sin datos cruzados de ventas y horarios en este período.
+            </p>
           ) : (
-            <div className="space-y-3">
-              {productivityStats.byBranch.map((b) => {
-                const maxVal = Math.max(1, ...productivityStats.byBranch.map((x) => x.salesPerHour));
+            <div className="space-y-2.5">
+              {analytics.byBranch.map((b) => {
+                const maxVal = Math.max(1, ...analytics.byBranch.map((x) => x.salesPerHour));
                 return (
-                  <div key={b.branch} className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3 space-y-1.5">
+                  <div
+                    key={b.branch}
+                    className="bg-[#1B1B1B] border border-white/10 rounded-xs p-3 space-y-1.5"
+                  >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-black text-white">{b.branch}</span>
-                      <span className="font-mono font-black text-[#FDB813] tabular-nums">
-                        {b.hours > 0 ? `${formatARS(b.salesPerHour)}/h` : 'Sin horas fichadas'}
+                      <span className="font-black text-white truncate">{b.branch}</span>
+                      <span className="font-mono font-black text-[#FDB813] tabular-nums shrink-0">
+                        {b.hoursWorked > 0 ? `${formatARS(b.salesPerHour)}/h` : 'Sin horas'}
                       </span>
                     </div>
-                    <div className="w-full h-2.5 bg-black/60 rounded-xs overflow-hidden">
+                    <div className="w-full h-2 bg-black/60 rounded-xs overflow-hidden">
                       <div
                         className="h-full bg-[#FDB813]"
-                        style={{ width: `${b.salesPerHour > 0 ? Math.max(5, (b.salesPerHour / maxVal) * 100) : 0}%` }}
+                        style={{
+                          width: `${
+                            b.salesPerHour > 0 ? Math.max(5, (b.salesPerHour / maxVal) * 100) : 0
+                          }%`,
+                        }}
                       />
                     </div>
-                    <div className="flex items-center justify-between text-[10px] text-neutral-400 font-mono tabular-nums">
-                      <span>Ventas: {formatARSCompact(b.sales)}</span>
-                      <span>Horas: {b.hours.toFixed(1)} hs</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-neutral-400 font-mono tabular-nums">
+                      <span>
+                        Ventas: <strong className="text-white">{formatARSCompact(b.salesAmount)}</strong> ({b.ticketsCount} tkt)
+                      </span>
+                      <span>
+                        {b.hoursWorked.toFixed(1)}h · {b.noVentasCount} NV
+                        {b.conversionPct !== null ? ` (${b.conversionPct.toFixed(0)}%)` : ''} ·{' '}
+                        {b.tasksExecutedCount} tar.
+                      </span>
                     </div>
                   </div>
                 );
@@ -580,110 +1031,120 @@ export const RRHHDashboardTab: React.FC<RRHHDashboardTabProps> = ({
             </div>
           )}
         </div>
-      </div>
 
-      {/* FILA 2: COBERTURA SEMANAL POR SUCURSAL + MAPA DE VACACIONES Y SUPERPOSICIONES */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div style={{ backgroundColor: cardBg }} className="xl:col-span-6 border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
-          <div className="border-b border-white/10 pb-2">
-            <h4 className="text-xs font-black uppercase tracking-wider text-white">
-              Mapa de Cobertura Semanal por Sucursal (Horarios RRHH)
-            </h4>
-            <p className="text-[11px] text-neutral-400">
-              Cantidad de colaboradores programados por día en cada local
-            </p>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400">
-                <tr>
-                  <th className="py-2 px-2.5 text-left">Sucursal</th>
-                  {vacationStats.coverageDays.map((d) => (
-                    <th key={d} className="py-2 px-2 text-center">
-                      {d}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {vacationStats.coverageMatrix.map((row) => (
-                  <tr key={row.branch} className="hover:bg-white/5">
-                    <td className="py-2 px-2.5 font-bold text-white whitespace-nowrap">{row.branch}</td>
-                    {row.counts.map((c, idx) => (
-                      <td key={idx} className="py-2 px-2 text-center font-mono tabular-nums">
-                        <span
-                          className={`inline-block min-w-[26px] py-0.5 rounded-xs font-black ${
-                            c === 0
-                              ? 'bg-rose-500/20 text-rose-400'
-                              : c === 1
-                                ? 'bg-amber-500/20 text-amber-300'
-                                : 'bg-emerald-500/20 text-emerald-400'
-                          }`}
-                        >
-                          {c}
-                        </span>
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div style={{ backgroundColor: cardBg }} className="xl:col-span-6 border border-white/10 rounded-xs p-4 space-y-3 min-w-0">
-          <div className="border-b border-white/10 pb-2 flex items-center justify-between">
-            <div>
-              <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-                <Palmtree className="w-4 h-4 text-emerald-400" />
-                Calendario de Vacaciones &amp; Superposiciones
+        <div
+          style={{ backgroundColor: cardBg }}
+          className="xl:col-span-7 border border-white/10 rounded-xs p-4 space-y-4 min-w-0"
+        >
+          {/* Cobertura semanal sincronizada con el período */}
+          <div className="space-y-2.5">
+            <div className="border-b border-white/10 pb-2">
+              <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                Cobertura Semanal por Sucursal (Horarios Vigentes del Período)
               </h4>
               <p className="text-[11px] text-neutral-400">
-                Licencias activas y programadas con alerta de coincidencia
+                Solo cuenta colaboradores con horario efectivamente cargado para el período seleccionado
               </p>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-[#1B1B1B] text-[10px] uppercase text-neutral-400">
+                  <tr>
+                    <th className="py-2 px-2.5 text-left">Sucursal</th>
+                    {analytics.coverageDays.map((d) => (
+                      <th key={d} className="py-2 px-2 text-center">
+                        {d}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {analytics.coverageMatrix.map((row) => (
+                    <tr key={row.branch} className="hover:bg-white/5">
+                      <td className="py-2 px-2.5 font-bold text-white whitespace-nowrap">
+                        {row.branch}
+                      </td>
+                      {row.counts.map((c, idx) => (
+                        <td key={idx} className="py-2 px-2 text-center font-mono tabular-nums">
+                          <span
+                            className={`inline-block min-w-[26px] py-0.5 rounded-xs font-black ${
+                              c === 0
+                                ? 'bg-rose-500/20 text-rose-400'
+                                : c === 1
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-emerald-500/20 text-emerald-400'
+                            }`}
+                          >
+                            {c}
+                          </span>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
 
-          {vacationStats.list.length === 0 ? (
-            <p className="text-xs text-neutral-500 py-8 text-center">No hay vacaciones programadas actualmente.</p>
-          ) : (
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-              {vacationStats.list.map((v, idx) => (
-                <div
-                  key={`${v.employeeName}_${v.startDate}_${idx}`}
-                  className={`p-2.5 rounded-xs border flex flex-wrap items-center justify-between gap-2 text-xs ${
-                    v.overlapsWith.length > 0
-                      ? 'bg-rose-950/30 border-rose-500/40'
-                      : 'bg-[#1B1B1B] border-white/10'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <span className="font-bold text-white block truncate">
-                      {v.employeeName}{' '}
-                      <span className="text-neutral-400 font-normal">· {v.branch}</span>
-                    </span>
-                    <span className="text-[11px] font-mono text-neutral-400">
-                      {v.startDate} → {v.endDate} ({v.days} días)
-                    </span>
-                    {v.overlapsWith.length > 0 && (
-                      <span className="text-[10px] text-rose-400 font-bold flex items-center gap-1 mt-0.5">
-                        <AlertTriangle className="w-3 h-3 shrink-0" />
-                        Superpuesto con: {v.overlapsWith.join(', ')}
-                      </span>
-                    )}
-                  </div>
-                  <span
-                    className={`text-[10px] font-black uppercase tracking-wider ${
-                      v.status === 'En curso' ? 'text-emerald-400' : 'text-[#FDB813]'
+          {/* Vacaciones y Superposiciones */}
+          <div className="space-y-2 border-t border-white/10 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+                <Palmtree className="w-4 h-4 text-emerald-400" />
+                Vacaciones &amp; Superposiciones ({vacationStats.list.length})
+              </h4>
+              {vacationStats.overlapCount > 0 ? (
+                <span className="text-[10px] font-black uppercase text-rose-400">
+                  {vacationStats.overlapCount} con superposición
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold text-emerald-400">Sin superposiciones</span>
+              )}
+            </div>
+
+            {vacationStats.list.length === 0 ? (
+              <p className="text-xs text-neutral-500 py-3 text-center">
+                No hay vacaciones programadas actualmente.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {vacationStats.list.map((v, idx) => (
+                  <div
+                    key={`${v.employeeName}_${v.startDate}_${idx}`}
+                    className={`p-2 rounded-xs border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      v.overlapsWith.length > 0
+                        ? 'bg-rose-950/30 border-rose-500/40'
+                        : 'bg-[#1B1B1B] border-white/10'
                     }`}
                   >
-                    {v.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
+                    <div className="min-w-0">
+                      <span className="font-bold text-white block truncate">
+                        {v.employeeName}{' '}
+                        <span className="text-neutral-400 font-normal">· {v.branch}</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-neutral-400">
+                        {v.startDate} → {v.endDate} ({v.days} días)
+                      </span>
+                      {v.overlapsWith.length > 0 && (
+                        <span className="text-[10px] text-rose-400 font-bold flex items-center gap-1 mt-0.5">
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                          Superpuesto con: {v.overlapsWith.join(', ')}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`text-[10px] font-black uppercase tracking-wider ${
+                        v.status === 'En curso' ? 'text-emerald-400' : 'text-[#FDB813]'
+                      }`}
+                    >
+                      {v.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

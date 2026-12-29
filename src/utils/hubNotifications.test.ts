@@ -392,4 +392,97 @@ test('Hub stale-price notifications appear ONLY for Admin and respect stalePrice
   );
 });
 
+test('Hub notifications surface returned and blocked tasks and deduplicate blocked+delayed orders', () => {
+  const blockedAndStaleOrder: CRMOrder = {
+    id: 'ord-blocked-stale',
+    orderNumber: 'P-200',
+    clientName: 'Metalúrgica Cuyo',
+    clientType: 'empresa',
+    date: '2026-11-20T12:00:00.000Z',
+    updatedAt: '2026-11-25T12:00:00.000Z', // >15d stale AND blocked
+    status: 'cotizacion',
+    columnId: 'cotizacion',
+    branch: 'Pampero Maipú',
+    seller: 'Lucas Pérez',
+    totalUnits: 10,
+    totalEstimated: 0,
+    items: [],
+    blockReason: 'Falta confirmación de talles',
+  };
+
+  const returnedAndBlockedTasks: CRMTask[] = [
+    {
+      id: 'task-ret-1',
+      title: 'Armar pedido especial',
+      importance: 'alta',
+      columnId: 'pendiente',
+      dueDate: '2026-12-08', // also overdue -> must not duplicate overdue alert
+      branch: 'Pampero Maipú',
+      assignedTo: 'Lucas Pérez',
+      createdBy: 'Joaquín Nievas',
+      progressPercent: 40,
+      createdAt: '2026-12-05T12:00:00.000Z',
+      updatedAt: '2026-12-10T15:00:00.000Z',
+      lastReturnedAt: '2026-12-10T15:00:00.000Z',
+      lastReturnedBy: 'Joaquín Nievas',
+      lastReturnedFromColumn: 'en_progreso',
+      lastReturnedFromLabel: 'En progreso',
+      lastReturnedToColumn: 'pendiente',
+      lastReturnedToLabel: 'Pendiente',
+      lastReturnReason: 'Faltó adjuntar foto de respaldo',
+    },
+    {
+      id: 'task-blk-1',
+      title: 'Control de stock botines',
+      importance: 'media',
+      columnId: 'en_progreso',
+      dueDate: '2026-12-15',
+      branch: 'Pampero Maipú',
+      assignedTo: 'Lucas Pérez',
+      createdBy: 'Joaquín Nievas',
+      progressPercent: 20,
+      blockReason: 'Sin acceso al depósito',
+      createdAt: '2026-12-09T12:00:00.000Z',
+      updatedAt: '2026-12-10T10:00:00.000Z',
+    },
+  ];
+
+  const res = buildHubNotifications({
+    userSession: sellerSession,
+    activeOperator: null,
+    employees: [],
+    pendingWithdrawals: [],
+    pendingApprovalQuotes: [],
+    unreadChatThreads: [],
+    crmOrders: [blockedAndStaleOrder],
+    crmTasks: returnedAndBlockedTasks,
+    companyColumns: sampleColumns,
+    canSeeCRM: true,
+    canSeePricing: false,
+    isQuoteApprover: false,
+    adminManagementMode: 'smart',
+    staleDays: 4,
+    now,
+  });
+
+  const ids = res.items.map((i) => i.id);
+  // Blocked + stale order emits blocked alert ONLY (no duplicate delayed alert)
+  assert.ok(ids.some((id) => id.includes('hub-crm-blocked-ord-blocked-stale')));
+  assert.ok(!ids.some((id) => id.includes('hub-crm-delayed-ord-blocked-stale')));
+
+  // Returned task emits 'Tarea devuelta' and suppresses duplicate overdue alert
+  const returnedItem = res.items.find((i) => i.id.includes('hub-task-returned-task-ret-1'));
+  assert.ok(returnedItem, 'Returned task must emit critical notification');
+  assert.equal(returnedItem?.badgeText, 'Tarea devuelta');
+  assert.ok(returnedItem?.subtitle.includes('Faltó adjuntar foto de respaldo'));
+  assert.ok(!ids.some((id) => id.includes('hub-task-overdue-task-ret-1')));
+
+  // Blocked task emits 'Bloqueada'
+  const blockedTaskItem = res.items.find((i) => i.id.includes('hub-task-blocked-task-blk-1'));
+  assert.ok(blockedTaskItem, 'Blocked task must emit critical notification');
+  assert.equal(blockedTaskItem?.badgeText, 'Bloqueada');
+  assert.ok(blockedTaskItem?.subtitle.includes('Sin acceso al depósito'));
+});
+
+
 

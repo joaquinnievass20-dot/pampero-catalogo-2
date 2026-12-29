@@ -404,6 +404,15 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
   const [tasks, setTasks] = useState<CRMTask[]>([]);
   const [taskTags, setTaskTags] = useState<CRMTaskTag[]>(DEFAULT_TASK_TAGS);
   const [taskTemplates, setTaskTemplates] = useState<CRMTaskTemplate[]>(DEFAULT_TASK_TEMPLATES);
+  const [returnTaskModal, setReturnTaskModal] = useState<{
+    task: CRMTask;
+    targetColId: string;
+    prevColLabel: string;
+    nextColLabel: string;
+    verifiedActor: string;
+    verifiedOperator?: string;
+    reason: string;
+  } | null>(null);
 
   const hasControlPermission = Boolean(
     userSession?.role === 'admin' ||
@@ -1593,7 +1602,109 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
     await saveCRMTask(updated).catch(() => {});
   };
 
+  const executeMoveTask = async (
+    task: CRMTask,
+    targetColId: string,
+    verifiedActor: string,
+    verifiedOperator?: string,
+    returnReason?: string
+  ) => {
+    const prevColId = getEffectiveColumnId(task);
+    const prevIdx = columns.findIndex((c) => c.id === prevColId);
+    const targetIdx = columns.findIndex((c) => c.id === targetColId);
+    const isBackwardMove = prevIdx >= 0 && targetIdx >= 0 && targetIdx < prevIdx;
+    const movingToHistory = isTaskCompletedColumn(targetColId, lastColId);
+    const nextProgress =
+      movingToHistory && task.progressPercent < 100 ? 100 : task.progressPercent;
+    const prevColLabel = columns.find((c) => c.id === prevColId)?.label || task.columnId;
+    const nextColLabel = columns.find((c) => c.id === targetColId)?.label || targetColId;
+    const mergedBranchParticipants = sanitizeTaskSecondaryCollaborators({
+      isNewTask: false,
+      isBranchPC,
+      verifiedOperator,
+      currentSecondary: getTaskRegisteredByBranchList(task),
+    });
+    const nowIso = new Date().toISOString();
+    const cleanReason = (returnReason || '').trim();
+    const updated: CRMTask = sanitizeObjectEncoding({
+      ...task,
+      columnId: targetColId,
+      progressPercent: nextProgress,
+      archivedToHistory: movingToHistory,
+      archivedAt: movingToHistory ? task.archivedAt || nowIso : undefined,
+      archivedBy: movingToHistory ? verifiedActor : undefined,
+      restoredFromHistory: movingToHistory ? false : task.restoredFromHistory,
+      secondaryCollaborator: mergedBranchParticipants.secondaryCollaborator,
+      secondaryCollaborators: mergedBranchParticipants.secondaryCollaborators,
+      ...(isBackwardMove
+        ? {
+            lastReturnedAt: nowIso,
+            lastReturnedBy: verifiedActor,
+            lastReturnedFromColumn: prevColId,
+            lastReturnedFromLabel: prevColLabel,
+            lastReturnedToColumn: targetColId,
+            lastReturnedToLabel: nextColLabel,
+            lastReturnReason: cleanReason || undefined,
+          }
+        : movingToHistory
+          ? {
+              lastReturnedAt: undefined,
+              lastReturnedBy: undefined,
+              lastReturnedFromColumn: undefined,
+              lastReturnedFromLabel: undefined,
+              lastReturnedToColumn: undefined,
+              lastReturnedToLabel: undefined,
+              lastReturnReason: undefined,
+            }
+          : {}),
+      activityLog: appendTaskActivityEntry(task.activityLog, {
+        actor: verifiedActor,
+        viaBranchPC: isBranchPC,
+        branch: task.branch,
+        action: 'moved',
+        summary: movingToHistory
+          ? `Marcó OK ("${nextColLabel}") y archivó en Historial`
+          : isBackwardMove
+            ? `Rechazó / devolvió de "${prevColLabel}" a "${nextColLabel}"${cleanReason ? ` · Motivo: ${cleanReason}` : ''}`
+            : `Movió de "${prevColLabel}" a "${nextColLabel}"`,
+      }),
+      updatedAt: nowIso,
+    });
+
+    setTasks((prev) => [updated, ...prev.filter((t) => t.id !== updated.id)]);
+    if (viewingTask?.id === updated.id) setViewingTask(updated);
+    if (movingToHistory) {
+      showHistoryNotice(`Tarea "${fixUtf8Encoding(updated.title)}" marcada OK y archivada en Historial Tareas.`);
+    } else if (isBackwardMove) {
+      showHistoryNotice(
+        `Tarea "${fixUtf8Encoding(updated.title)}" devuelta a "${fixUtf8Encoding(nextColLabel)}". Se notificará a los responsables.`
+      );
+    }
+    try {
+      await saveCRMTask(updated);
+      recordAuditLog({
+        module: 'Gestión / Tareas',
+        action: movingToHistory
+          ? 'Completar y Archivar Tarea'
+          : isBackwardMove
+            ? 'Devolver / Rechazar Tarea'
+            : 'Mover Tarea',
+        details: isBackwardMove
+          ? `Tarea "${updated.title}" devuelta de "${prevColLabel}" a "${nextColLabel}"${cleanReason ? ` (${cleanReason})` : ''}`
+          : `Tarea "${updated.title}" movida a "${targetColId}" (${updated.progressPercent}%)`,
+        userEmail: userSession?.email,
+        userName: verifiedActor,
+        userRole: userSession?.role || 'employee',
+      }).catch(() => {});
+    } catch (err) {
+      console.error('Error moviendo tarea:', err);
+    }
+  };
+
   const handleMoveTask = async (task: CRMTask, targetColId: string) => {
+    const prevColId = getEffectiveColumnId(task);
+    if (prevColId === targetColId) return;
+
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
@@ -1621,57 +1732,25 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
       return;
     }
 
-    const movingToHistory = isTaskCompletedColumn(targetColId, lastColId);
-    const nextProgress =
-      movingToHistory && task.progressPercent < 100 ? 100 : task.progressPercent;
-    const prevColLabel = columns.find((c) => c.id === getEffectiveColumnId(task))?.label || task.columnId;
-    const nextColLabel = columns.find((c) => c.id === targetColId)?.label || targetColId;
-    const mergedBranchParticipants = sanitizeTaskSecondaryCollaborators({
-      isNewTask: false,
-      isBranchPC,
-      verifiedOperator: auth.operatorName,
-      currentSecondary: getTaskRegisteredByBranchList(task),
-    });
-    const nowIso = new Date().toISOString();
-    const updated: CRMTask = sanitizeObjectEncoding({
-      ...task,
-      columnId: targetColId,
-      progressPercent: nextProgress,
-      archivedToHistory: movingToHistory,
-      archivedAt: movingToHistory ? task.archivedAt || nowIso : undefined,
-      archivedBy: movingToHistory ? verifiedActor : undefined,
-      restoredFromHistory: movingToHistory ? false : task.restoredFromHistory,
-      secondaryCollaborator: mergedBranchParticipants.secondaryCollaborator,
-      secondaryCollaborators: mergedBranchParticipants.secondaryCollaborators,
-      activityLog: appendTaskActivityEntry(task.activityLog, {
-        actor: verifiedActor,
-        viaBranchPC: isBranchPC,
-        branch: task.branch,
-        action: 'moved',
-        summary: movingToHistory
-          ? `Marcó OK ("${nextColLabel}") y archivó en Historial`
-          : `Movió de "${prevColLabel}" a "${nextColLabel}"`,
-      }),
-      updatedAt: nowIso,
-    });
+    const prevIdx = columns.findIndex((c) => c.id === prevColId);
+    const targetIdx = columns.findIndex((c) => c.id === targetColId);
+    const isBackwardMove = prevIdx >= 0 && targetIdx >= 0 && targetIdx < prevIdx;
+    if (isBackwardMove) {
+      const prevColLabel = columns.find((c) => c.id === prevColId)?.label || prevColId;
+      const nextColLabel = columns.find((c) => c.id === targetColId)?.label || targetColId;
+      setReturnTaskModal({
+        task,
+        targetColId,
+        prevColLabel,
+        nextColLabel,
+        verifiedActor,
+        verifiedOperator: auth.operatorName,
+        reason: '',
+      });
+      return;
+    }
 
-    setTasks((prev) => [updated, ...prev.filter((t) => t.id !== updated.id)]);
-    if (movingToHistory) {
-      showHistoryNotice(`Tarea "${fixUtf8Encoding(updated.title)}" marcada OK y archivada en Historial Tareas.`);
-    }
-    try {
-      await saveCRMTask(updated);
-      recordAuditLog({
-        module: 'Gestión / Tareas',
-        action: movingToHistory ? 'Completar y Archivar Tarea' : 'Mover Tarea',
-        details: `Tarea "${updated.title}" movida a "${targetColId}" (${updated.progressPercent}%)`,
-        userEmail: userSession?.email,
-        userName: verifiedActor,
-        userRole: userSession?.role || 'employee',
-      }).catch(() => {});
-    } catch (err) {
-      console.error('Error moviendo tarea:', err);
-    }
+    await executeMoveTask(task, targetColId, verifiedActor, auth.operatorName);
   };
 
   const handleRestoreTaskFromHistory = async (task: CRMTask) => {
@@ -2580,6 +2659,8 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                       const scheduleLabel = getScheduleSummary(task);
                       const commentCount = Array.isArray(task.comments) ? task.comments.length : 0;
                       const photoCount = Array.isArray(task.evidencePhotos) ? task.evidencePhotos.length : 0;
+                      const hasBlockReason = Boolean(task.blockReason && String(task.blockReason).trim());
+                      const hasReturnAlert = Boolean(task.lastReturnedAt && !isFinalColumn);
                       const hasQuietDetails = Boolean(
                         task.requiredAdvance ||
                         scheduleLabel ||
@@ -2596,19 +2677,21 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                           onClick={() => setViewingTask(task)}
                           style={{
                             backgroundColor:
-                              dl.kind === 'overdue'
+                              hasBlockReason || dl.kind === 'overdue'
                                 ? undefined
                                 : theme?.crmCardBgColor || '#FFFFFF',
                             borderColor:
-                              dl.kind === 'overdue'
+                              hasBlockReason || dl.kind === 'overdue'
                                 ? undefined
                                 : theme?.crmCardBorderColor || '#DCD4C9',
                             color: theme?.crmCardTextColor || '#18231C',
                           }}
                           className={`rounded-sm p-3 border shadow-2xs hover:border-[#18231C] hover:shadow-sm transition-all cursor-grab active:cursor-grabbing group space-y-2 select-none overflow-hidden ${
-                            dl.kind === 'overdue'
-                              ? 'border-rose-300 bg-rose-50/15'
-                              : 'bg-white border-[#DCD4C9]'
+                            hasBlockReason
+                              ? 'border-rose-400 bg-rose-50/35'
+                              : dl.kind === 'overdue'
+                                ? 'border-rose-300 bg-rose-50/15'
+                                : 'bg-white border-[#DCD4C9]'
                           }`}
                         >
                           {/* Line 1: Priority dot + Branch */}
@@ -2700,6 +2783,43 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                               </div>
                             )}
                           </div>
+
+                          {/* Bloqueo visible directamente en la tarjeta (igual que en Seguimiento/Visitas) */}
+                          {hasBlockReason && (
+                            <div className="px-2 py-1.5 bg-rose-100/90 border border-rose-300 rounded-xs flex items-start gap-1.5 text-[10px] text-rose-950">
+                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                              <div className="min-w-0 leading-snug">
+                                <span className="font-black uppercase tracking-wider text-rose-800 mr-1">
+                                  Bloqueado:
+                                </span>
+                                <span className="font-semibold break-words">
+                                  {fixUtf8Encoding(String(task.blockReason))}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Aviso de tarea devuelta / rechazada a una columna anterior */}
+                          {hasReturnAlert && (
+                            <div className="px-2 py-1.5 bg-amber-50 border border-amber-300 rounded-xs flex items-start gap-1.5 text-[10px] text-amber-950">
+                              <RotateCcw className="w-3 h-3 text-amber-700 shrink-0 mt-0.5" />
+                              <div className="min-w-0 leading-snug">
+                                <span className="font-black uppercase tracking-wider text-amber-900 mr-1">
+                                  Devuelta por {fixUtf8Encoding(task.lastReturnedBy || 'Equipo')}
+                                </span>
+                                {task.lastReturnedFromLabel && (
+                                  <span className="text-amber-800">
+                                    (desde {fixUtf8Encoding(task.lastReturnedFromLabel)})
+                                  </span>
+                                )}
+                                {task.lastReturnReason && (
+                                  <span className="block font-semibold text-amber-950 mt-0.5 break-words">
+                                    Motivo: {fixUtf8Encoding(task.lastReturnReason)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
 
                           {/* Line 3: Slim Progress + Deadline */}
                           <div className="space-y-1">
@@ -4395,6 +4515,84 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Motivo al rechazar o devolver tarea a una columna anterior */}
+      {returnTaskModal && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setReturnTaskModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-xs border-2 border-[#18231C] shadow-2xl max-w-md w-full overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[#18231C] text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <RotateCcw className="w-4 h-4 text-[#FDB813] shrink-0" />
+                <h4 className="text-xs font-black uppercase tracking-wider truncate">
+                  Devolver / Rechazar Tarea
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReturnTaskModal(null)}
+                className="text-white/75 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <p className="text-[#4A453F] leading-snug">
+                Vas a retroceder <strong className="text-[#18231C]">{fixUtf8Encoding(returnTaskModal.task.title)}</strong> de{' '}
+                <strong className="text-[#B9522F]">"{fixUtf8Encoding(returnTaskModal.prevColLabel)}"</strong> a{' '}
+                <strong className="text-[#18231C]">"{fixUtf8Encoding(returnTaskModal.nextColLabel)}"</strong>.
+                Se enviará una notificación prioritaria a los responsables asignados.
+              </p>
+              <div>
+                <label className="block text-[10px] font-black uppercase tracking-wider text-[#5C534A] mb-1">
+                  Motivo del rechazo o corrección (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={returnTaskModal.reason}
+                  onChange={(e) =>
+                    setReturnTaskModal((prev) => (prev ? { ...prev, reason: e.target.value } : null))
+                  }
+                  placeholder="Ej: Faltan fotos de respaldo o corregir control de stock..."
+                  className="w-full px-2.5 py-2 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs text-[#18231C] outline-none focus:border-[#18231C]"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ECE5DC]">
+                <button
+                  type="button"
+                  onClick={() => setReturnTaskModal(null)}
+                  className="px-3 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs text-xs font-semibold text-[#5C534A] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const modal = returnTaskModal;
+                    setReturnTaskModal(null);
+                    await executeMoveTask(
+                      modal.task,
+                      modal.targetColId,
+                      modal.verifiedActor,
+                      modal.verifiedOperator,
+                      modal.reason
+                    );
+                  }}
+                  className="px-3.5 py-1.5 bg-[#B9522F] hover:bg-[#9E3E1E] text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Confirmar devolución</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

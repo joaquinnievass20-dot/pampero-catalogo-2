@@ -285,14 +285,9 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
     });
   }, [batches]);
 
-  const syncPriceColumn = useMemo(
-    () => resolveSyncPriceColumn(pricingConfig),
-    [pricingConfig]
-  );
-
   const productDict = useMemo(
-    () => buildPriceListProductDictionary(priceListItems, syncPriceColumn),
-    [priceListItems, syncPriceColumn]
+    () => buildPriceListProductDictionary(priceListItems, pricingConfig),
+    [priceListItems, pricingConfig]
   );
 
   interface SalesNavItem {
@@ -744,7 +739,7 @@ export const SalesHubView: React.FC<SalesHubViewProps> = ({
               <SalesCargaEmpresasTab
                 branchNames={configuredBranchNames}
                 productDict={productDict}
-                syncPriceColumn={syncPriceColumn}
+                syncPriceColumn={pricingConfig}
                 userSession={userSession}
                 appearanceConfig={appearanceConfig}
               />

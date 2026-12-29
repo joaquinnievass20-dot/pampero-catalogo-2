@@ -248,14 +248,9 @@ export const AdminSalesStudioTab: React.FC<AdminSalesStudioTabProps> = ({
     return Array.from(set).sort();
   }, [allSalesRows]);
 
-  const syncPriceColumn = useMemo(
-    () => resolveSyncPriceColumn(pricingConfig),
-    [pricingConfig]
-  );
-
   const productMap = useMemo(
-    () => buildPriceListProductDictionary(priceListItems, syncPriceColumn).byCode,
-    [priceListItems, syncPriceColumn]
+    () => buildPriceListProductDictionary(priceListItems, pricingConfig).byCode,
+    [priceListItems, pricingConfig]
   );
 
   // =============================================

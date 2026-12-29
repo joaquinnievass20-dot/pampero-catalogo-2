@@ -17,7 +17,11 @@ import {
   normalizeNoVentaLocal,
   normalizeSalesLocal,
 } from '../../utils/salesHelpers';
-import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
+import {
+  DEFAULT_SYNC_PRICE_COLUMN,
+  getSyncedItemPrice,
+  SyncPriceColumnSource,
+} from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import {
   resolveCanonicalSellerName,
@@ -46,7 +50,7 @@ interface SalesPlantilla4TabProps {
   historialCobros: SalesHistorialCobroRecord[];
   liqProfiles: SalesLiqColaboradorProfile[];
   priceListItems: PriceListItem[];
-  syncPriceColumn?: SyncablePriceColumnKey;
+  syncPriceColumn?: SyncPriceColumnSource;
   branchNames?: string[];
   selectedGlobalBranch?: string;
   appearanceConfig?: SalesModuleAppearanceConfig;

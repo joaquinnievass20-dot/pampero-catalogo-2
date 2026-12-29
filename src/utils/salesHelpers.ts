@@ -14,6 +14,7 @@ import {
 import {
   DEFAULT_SYNC_PRICE_COLUMN,
   getEffectivePrecioLista,
+  SyncPriceColumnSource,
 } from './pricingSyncColumn';
 
 export const DEFAULT_CLOSING_SUMMARY_TEMPLATE =
@@ -700,7 +701,7 @@ const LIQUIDACION_PRICE_SECTORS = new Set([
 
 export const priceListItemToSalesBaseItem = (
   item: PriceListItem,
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncColumn: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): SalesBaseProductoItem => {
   const code = String(item.code || '').trim();
   const effectivePrecioLista = getEffectivePrecioLista(item, syncColumn);
@@ -732,7 +733,7 @@ export interface UnifiedProductDictionary {
  */
 export const buildPriceListProductDictionary = (
   priceListItems: PriceListItem[] = [],
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncColumn: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): UnifiedProductDictionary => {
   const byCode = new Map<string, SalesBaseProductoItem>();
   const priceItemByCode = new Map<string, PriceListItem>();
@@ -771,7 +772,7 @@ export const buildProductDictionary = (
   _baseProducto: SalesBaseProductoItem[],
   _catalogProducts: Product[],
   priceListItems: PriceListItem[] = [],
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncColumn: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): UnifiedProductDictionary => {
   return buildPriceListProductDictionary(priceListItems, syncColumn);
 };

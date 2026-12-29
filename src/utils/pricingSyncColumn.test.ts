@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PriceListItem, Product, SalesBaseProductoItem } from '../types';
+import { PriceListItem, PricingModuleConfig, Product, SalesBaseProductoItem } from '../types';
 import {
+  countCustomSyncPriceSectors,
   DEFAULT_SYNC_PRICE_COLUMN,
   getEffectivePrecioLista,
   getSyncedItemPrice,
@@ -9,12 +10,17 @@ import {
   isSyncPriceColumnNetWithoutIva,
   resolveEmpresaInvoiceUnitPriceSinIva,
   resolveSyncPriceColumn,
+  resolveSyncPriceColumnForItem,
+  resolveSyncPriceColumnForSector,
 } from './pricingSyncColumn';
 import {
   applyCatalogActivationToProducts,
   buildCatalogPriceSyncPreview,
   buildCatalogProductFromPriceItem,
+  DEFAULT_PRICING_MODULE_CONFIG,
+  DEFAULT_SECTOR_RULES,
 } from './pricingEngine';
+import { applyInlineCellEdit } from './priceListInlineHelpers';
 import {
   buildPriceListProductDictionary,
   buildProductDictionary,
@@ -167,4 +173,106 @@ test('resolveEmpresaInvoiceUnitPriceSinIva syncs exact Precio Lista across IVA m
   };
   assert.equal(getEffectivePrecioLista(promoOnlyItem, 'lista'), 30000);
 });
+
+test('Per-list syncPriceColumn allows each list/sector to pick its own Precio Lista column with global fallback', () => {
+  const perListConfig: PricingModuleConfig = {
+    ...DEFAULT_PRICING_MODULE_CONFIG,
+    syncPriceColumn: 'lista',
+    sectorRules: {
+      ...DEFAULT_SECTOR_RULES,
+      '5-CALZADO': {
+        ...DEFAULT_SECTOR_RULES['5-CALZADO'],
+        syncPriceColumn: 'publico',
+      },
+      TRANSNET: {
+        ...DEFAULT_SECTOR_RULES['TRANSNET'],
+        syncPriceColumn: 'empSinIva',
+      },
+    },
+  };
+
+  assert.equal(countCustomSyncPriceSectors(perListConfig), 2);
+  assert.equal(resolveSyncPriceColumnForSector(perListConfig, '2-RURAL'), 'lista'); // hereda global
+  assert.equal(resolveSyncPriceColumnForSector(perListConfig, '5-CALZADO'), 'publico'); // propio
+  assert.equal(resolveSyncPriceColumnForSector(perListConfig, 'TRANSNET'), 'empSinIva'); // propio
+
+  const calzadoItem: PriceListItem = {
+    ...samplePriceItem,
+    id: 'pli-calz',
+    code: 'BOT-500',
+    name: 'Botín Seguridad',
+    sector: '5-CALZADO',
+    sectorCode: 5,
+    publico: 85000,
+    lista: 98000,
+    lista1: 105840,
+    empSinIva: 64000,
+  };
+
+  const transnetItem: PriceListItem = {
+    ...samplePriceItem,
+    id: 'pli-tr',
+    code: 'TR-900',
+    name: 'Desengrasante Industrial 20L',
+    sector: 'TRANSNET',
+    sectorCode: 9,
+    publico: 70000,
+    lista: 82000,
+    empSinIva: 55000,
+  };
+
+  // Cada artículo toma la columna de SU propia lista
+  assert.equal(resolveSyncPriceColumnForItem(samplePriceItem, perListConfig), 'lista');
+  assert.equal(resolveSyncPriceColumnForItem(calzadoItem, perListConfig), 'publico');
+  assert.equal(resolveSyncPriceColumnForItem(transnetItem, perListConfig), 'empSinIva');
+
+  assert.equal(getSyncedItemPrice(samplePriceItem, perListConfig), 50000);
+  assert.equal(getSyncedItemPrice(calzadoItem, perListConfig), 85000);
+  assert.equal(getSyncedItemPrice(transnetItem, perListConfig), 55000);
+
+  // Carga Empresas: 5-CALZADO (publico c/IVA) desglosa 1.21, TRANSNET (empSinIva) NO divide de nuevo
+  const invCalzado = resolveEmpresaInvoiceUnitPriceSinIva(calzadoItem, perListConfig, 1.21);
+  assert.equal(invCalzado.resolvedColumn, 'publico');
+  assert.equal(invCalzado.isNetSource, false);
+  assert.equal(invCalzado.precioLista, 85000);
+  assert.equal(Math.round(invCalzado.precioSinIva * 1.21 * 100) / 100, 85000);
+
+  const invTransnet = resolveEmpresaInvoiceUnitPriceSinIva(transnetItem, perListConfig, 1.21);
+  assert.equal(invTransnet.resolvedColumn, 'empSinIva');
+  assert.equal(invTransnet.isNetSource, true);
+  assert.equal(invTransnet.precioLista, 55000);
+  assert.equal(invTransnet.precioSinIva, 55000);
+
+  // Diccionario de Ventas usa el precio de cada lista en simultáneo
+  const salesDict = buildPriceListProductDictionary(
+    [samplePriceItem, calzadoItem, transnetItem],
+    perListConfig
+  );
+  assert.equal(salesDict.byCode.get('PAM-100')?.price, 50000);
+  assert.equal(salesDict.byCode.get('BOT-500')?.price, 85000);
+  assert.equal(salesDict.byCode.get('TR-900')?.price, 55000);
+
+  // Sincronización con Catálogo Público respeta cada lista por separado
+  const catalogCalzado: Product = { ...sampleCatalogProduct, id: 'prod-2', code: 'BOT-500', price: 98000 };
+  const preview = buildCatalogPriceSyncPreview(
+    [samplePriceItem, calzadoItem],
+    [sampleCatalogProduct, catalogCalzado],
+    perListConfig
+  );
+  const ruralMatch = preview.find((m) => m.priceItem.code === 'PAM-100');
+  const calzadoMatch = preview.find((m) => m.priceItem.code === 'BOT-500');
+  assert.equal(ruralMatch?.nextCatalogLista, 50000);
+  assert.equal(ruralMatch?.changed, false);
+  assert.equal(calzadoMatch?.nextCatalogLista, 85000);
+  assert.equal(calzadoMatch?.changed, true);
+
+  // Edición inline: en 5-CALZADO (sync='publico'), editar 'publico' dispara syncNeeded=true y editar 'lista' NO
+  const editPub = applyInlineCellEdit(calzadoItem, 'publico', '88000', perListConfig);
+  assert.equal(editPub.changed, true);
+  assert.equal(editPub.syncNeeded, true);
+  const editLista = applyInlineCellEdit(calzadoItem, 'lista', '99500', perListConfig);
+  assert.equal(editLista.changed, true);
+  assert.equal(editLista.syncNeeded, false);
+});
+
 

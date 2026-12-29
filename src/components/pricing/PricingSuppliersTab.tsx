@@ -18,6 +18,7 @@ import {
   recalculatePriceListItem,
 } from '../../utils/pricingEngine';
 import {
+  countCustomSyncPriceSectors,
   getSyncedItemPrice,
   getSyncPriceColumnMeta,
   resolveSyncPriceColumn,
@@ -152,12 +153,11 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
       map.get(vId)!.items.push(item);
     });
 
-    const syncCol = resolveSyncPriceColumn(config);
     map.forEach((entry) => {
       const validCostItems = entry.items.filter((i) => Number(i.costo || 0) > 0);
       if (validCostItems.length > 0) {
         const sumLista = validCostItems.reduce((acc, i) => {
-          const refLista = getSyncedItemPrice(i, syncCol) || Number(i.lista || 0);
+          const refLista = getSyncedItemPrice(i, config) || Number(i.lista || 0);
           return acc + computeGrossMarginPct(i.costo, refLista);
         }, 0);
         const sumEmp = validCostItems.reduce(
@@ -356,9 +356,11 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
       }
 
       if (alsoSyncCatalog && products.length > 0) {
-        const syncCol = resolveSyncPriceColumn(config);
-        const syncColLabel = getSyncPriceColumnMeta(syncCol).label;
-        const previewCatalog = buildCatalogPriceSyncPreview(updatedItems, products, syncCol);
+        const syncColLabel =
+          countCustomSyncPriceSectors(config) > 0
+            ? 'Precio Lista por lista'
+            : getSyncPriceColumnMeta(resolveSyncPriceColumn(config)).label;
+        const previewCatalog = buildCatalogPriceSyncPreview(updatedItems, products, config);
         const changed = previewCatalog.filter((m) => m.changed);
         if (changed.length > 0) {
           const nextCatalog = applyListPricesToCatalogProducts(changed, products);
@@ -822,9 +824,8 @@ export const PricingSuppliersTab: React.FC<PricingSuppliersTabProps> = ({
                         </thead>
                         <tbody className="divide-y divide-[#DCD4C9]/60">
                           {bulkPreview.map(({ before, after }) => {
-                            const syncCol = resolveSyncPriceColumn(config);
-                            const beforeLista = getSyncedItemPrice(before, syncCol) || Number(before.lista || 0);
-                            const afterLista = getSyncedItemPrice(after, syncCol) || Number(after.lista || 0);
+                            const beforeLista = getSyncedItemPrice(before, config) || Number(before.lista || 0);
+                            const afterLista = getSyncedItemPrice(after, config) || Number(after.lista || 0);
                             const marginLista = computeGrossMarginPct(after.costo, afterLista);
                             return (
                               <tr key={before.id} className="hover:bg-[#FAF8F5]/80">

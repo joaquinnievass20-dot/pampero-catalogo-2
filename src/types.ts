@@ -1695,6 +1695,13 @@ export interface CRMTask {
   archivedAt?: string;
   archivedBy?: string;
   restoredFromHistory?: boolean;
+  lastReturnedAt?: string;
+  lastReturnedBy?: string;
+  lastReturnedFromColumn?: string;
+  lastReturnedFromLabel?: string;
+  lastReturnedToColumn?: string;
+  lastReturnedToLabel?: string;
+  lastReturnReason?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1791,6 +1798,19 @@ export interface RRHHVacationEntry {
   createdAt?: string;
 }
 
+export interface RRHHSchedulePeriod {
+  id: string;
+  label?: string;
+  startDate: string; // YYYY-MM-DD (inclusive)
+  endDate: string; // YYYY-MM-DD (inclusive)
+  weeklySchedule: Record<string, RRHHScheduleEntry>; // Clave: 'Lun'..'Dom'
+  assignedBranch?: string;
+  dailyHours?: number;
+  francoHours?: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface RRHHEmployeeRecord {
   id: string; // empId or legajo-email
   employeeId?: string;
@@ -1809,6 +1829,8 @@ export interface RRHHEmployeeRecord {
   francoHours?: number; // Horas de franco configuradas para este colaborador (default 4 hs = medio día)
   workDays?: string[]; // ej ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
   weeklySchedule?: Record<string, RRHHScheduleEntry>; // Clave: 'Lun'..'Dom'
+  schedulePeriods?: RRHHSchedulePeriod[]; // Horarios vigentes por mes o rango de fechas (evita retroactividad)
+  scheduleEffectiveFrom?: string; // YYYY-MM-DD: fecha mínima desde la cual aplica weeklySchedule si no hay schedulePeriods
   dateSchedules?: Record<string, RRHHScheduleEntry>; // Clave: 'YYYY-MM-DD'
   hireDate?: string; // YYYY-MM-DD
   emergencyContact?: string;
@@ -2383,6 +2405,7 @@ export interface PricingSectorRule {
   isLiquidacion?: boolean;
   isCustom?: boolean;
   defaultDiscountPct?: number;
+  syncPriceColumn?: SyncablePriceColumnKey; // Columna origen de "Precio Lista" propia de esta lista (si se omite, usa config.syncPriceColumn)
 }
 
 export interface PriceItemFormulaOverrides {
@@ -2642,6 +2665,7 @@ export interface PricingModuleConfig {
   defaultValidityText: string; // e.g. "15 DÍAS"
   defaultConditionsText: string;
   nextQuoteSeq: number;
+  nextQuoteSeqByBranch?: Record<string, number>;
   sectorRules: Record<string, PricingSectorRule>;
   sectorOrder?: string[];
   hiddenSectors?: string[];

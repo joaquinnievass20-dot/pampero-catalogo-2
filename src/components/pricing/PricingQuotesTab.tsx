@@ -34,7 +34,7 @@ import {
 } from '../../utils/pricingEngine';
 import {
   getSyncedItemPrice,
-  resolveSyncPriceColumn,
+  SyncPriceColumnSource,
 } from '../../utils/pricingSyncColumn';
 import {
   collectEffectiveCostEntries,
@@ -79,9 +79,14 @@ import {
   buildCanonicalCompanyContactPayload,
   buildCrmOrderPayloadFromQuote,
   DirectoryCompanyCandidate,
-  findMatchingCrmOrderForQuote,
   normalizeCompanyKey,
+  resolveInitialTargetOrderIdForQuote,
 } from '../../utils/companyDirectorySync';
+import {
+  buildUpdatedQuoteSeqConfig,
+  formatQuoteSequenceNumber,
+  resolveNextQuoteSeqForBranch,
+} from '../../utils/quoteSequence';
 import { CompanyDirectorySelector } from '../shared/CompanyDirectorySelector';
 import {
   buildSyncedColorOptionsForLine,
@@ -321,7 +326,7 @@ function analyzeQuoteForControl(
   q: PriceQuoteRecord,
   priceItems: PriceListItem[],
   sectorRules: PricingModuleConfig['sectorRules'],
-  syncPriceColumn: SyncablePriceColumnKey,
+  syncPriceColumn: SyncPriceColumnSource,
   directCostByItemId: Record<string, ProductDirectCostResolution> = {}
 ): QuoteControlAudit {
   const calc = recalculateQuoteTotals(q, sectorRules);
@@ -695,19 +700,29 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     [scopedQuotes]
   );
 
-  const nextSeq = useMemo(() => {
-    const maxExisting = quotes.reduce((mx, q) => {
-      const n = parseInt(String(q.quoteNumber || '').replace(/\D/g, ''), 10);
-      return Number.isFinite(n) && n > mx ? n : mx;
-    }, 0);
-    return Math.max(Number(config.nextQuoteSeq || 1), maxExisting + 1);
-  }, [quotes, config.nextQuoteSeq]);
+  const getNextSeqForBranch = React.useCallback(
+    (branchName?: string) => resolveNextQuoteSeqForBranch(branchName, quotes, config),
+    [quotes, config]
+  );
+
+  const initialBranchForSeq = effectiveLockedBranch || resolvedSessionBranch || '';
+  const nextSeq = useMemo(
+    () => resolveNextQuoteSeqForBranch(initialBranchForSeq, quotes, config),
+    [initialBranchForSeq, quotes, config]
+  );
 
   const [subView, setSubView] = useState<QuoteSubViewKey>(initialSubView || 'builder');
   const [approvalsFilter, setApprovalsFilter] = useState<'pending' | 'observed' | 'approved'>('pending');
   const [selectedControlQuoteId, setSelectedControlQuoteId] = useState<string | null>(null);
   const [reviewerNotesDraft, setReviewerNotesDraft] = useState('');
+  const [controlTargetCrmOrderId, setControlTargetCrmOrderId] = useState<string>('NEW');
   const [processingApproval, setProcessingApproval] = useState(false);
+  const [crmDestinationModal, setCrmDestinationModal] = useState<{
+    mode: 'approve' | 'send_crm';
+    quote: PriceQuoteRecord;
+    notesOverride?: string;
+    selectedOrderId: string;
+  } | null>(null);
 
   useEffect(() => {
     if (initialSubView) {
@@ -723,7 +738,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   }, [subView, onSubViewChange]);
 
   const [quote, setQuote] = useState<PriceQuoteRecord>(() =>
-    createBlankQuote(config, userSession, nextSeq)
+    createBlankQuote(config, userSession, nextSeq, initialBranchForSeq)
   );
   const [expandedMatrixLineId, setExpandedMatrixLineId] = useState<string | null>(null);
   const [itemSearch, setItemSearch] = useState('');
@@ -765,7 +780,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     };
   }, []);
 
-  const syncPriceColumn = useMemo(() => resolveSyncPriceColumn(config), [config]);
+  // Resolución de Precio Lista por cada lista/rubro usando config completo
 
   const directCostByItemId = useMemo(() => {
     if (!isApprover || (crmExpenses.length === 0 && expenseInvoices.length === 0)) {
@@ -809,10 +824,10 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         calculatedQuote,
         priceItems,
         config.sectorRules,
-        syncPriceColumn,
+        config,
         directCostByItemId
       ),
-    [calculatedQuote, priceItems, config.sectorRules, syncPriceColumn, directCostByItemId]
+    [calculatedQuote, priceItems, config, directCostByItemId]
   );
 
   const approvalsList = useMemo(() => {
@@ -837,11 +852,11 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             selectedControlQuote,
             priceItems,
             config.sectorRules,
-            syncPriceColumn,
+            config,
             directCostByItemId
           )
         : null,
-    [selectedControlQuote, priceItems, config.sectorRules, syncPriceColumn, directCostByItemId]
+    [selectedControlQuote, priceItems, config, directCostByItemId]
   );
 
   useEffect(() => {
@@ -881,7 +896,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         const ck = `${it.code.toUpperCase()}::${it.sector}`;
         if (!seenCodes.has(ck)) {
           seenCodes.add(ck);
-          const syncedLista = getSyncedItemPrice(it, syncPriceColumn) || Number(it.lista || 0);
+          const syncedLista = getSyncedItemPrice(it, config) || Number(it.lista || 0);
           results.push({
             key: it.id,
             priceItemId: it.id,
@@ -926,7 +941,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     });
 
     return results.slice(0, 18);
-  }, [itemSearch, priceItems, products, config.sectorRules, syncPriceColumn]);
+  }, [itemSearch, priceItems, products, config]);
 
   const companyContacts = useMemo(() => {
     const q = clientSearch.trim().toLowerCase();
@@ -1136,38 +1151,49 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     );
   }, [crmOrders, quoteBranchScope.canViewAllBranches, effectiveLockedBranch]);
 
-  const sortedCrmOrderOptions = useMemo(() => {
-    const targetCompany = showPrintModal ? activePrintQuote.companyName : quote.companyName;
-    const qKey = normalizeCompanyKey(targetCompany);
-    const normCompany = (targetCompany || '').trim().toLowerCase();
-    return [...scopedCrmOrders].sort((a, b) => {
-      const aCanon = qKey && normalizeCompanyKey(a.clientName) === qKey ? 2 : 0;
-      const bCanon = qKey && normalizeCompanyKey(b.clientName) === qKey ? 2 : 0;
-      const aInc = normCompany && (a.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
-      const bInc = normCompany && (b.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
-      const aMatch = Math.max(aCanon, aInc);
-      const bMatch = Math.max(bCanon, bInc);
-      if (aMatch !== bMatch) return bMatch - aMatch;
-      return (b.updatedAt || b.date || '').localeCompare(a.updatedAt || a.date || '');
-    });
-  }, [scopedCrmOrders, showPrintModal, activePrintQuote.companyName, quote.companyName]);
+  const getSortedCrmOrderOptionsForCompany = React.useCallback(
+    (targetCompany?: string) => {
+      const qKey = normalizeCompanyKey(targetCompany);
+      const normCompany = (targetCompany || '').trim().toLowerCase();
+      return [...scopedCrmOrders]
+        .filter((o) => !o.archivedToHistory && o.status !== 'cancelado')
+        .sort((a, b) => {
+          const aCanon = qKey && normalizeCompanyKey(a.clientName) === qKey ? 2 : 0;
+          const bCanon = qKey && normalizeCompanyKey(b.clientName) === qKey ? 2 : 0;
+          const aInc = normCompany && (a.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
+          const bInc = normCompany && (b.clientName || '').toLowerCase().includes(normCompany) ? 1 : 0;
+          const aMatch = Math.max(aCanon, aInc);
+          const bMatch = Math.max(bCanon, bInc);
+          if (aMatch !== bMatch) return bMatch - aMatch;
+          return (b.updatedAt || b.date || '').localeCompare(a.updatedAt || a.date || '');
+        });
+    },
+    [scopedCrmOrders]
+  );
+
+  const sortedCrmOrderOptions = useMemo(
+    () => getSortedCrmOrderOptionsForCompany(showPrintModal ? activePrintQuote.companyName : quote.companyName),
+    [getSortedCrmOrderOptionsForCompany, showPrintModal, activePrintQuote.companyName, quote.companyName]
+  );
 
   useEffect(() => {
     if (!showPrintModal) return;
-    const matched = findMatchingCrmOrderForQuote(activePrintQuote, scopedCrmOrders);
-    if (matched) {
-      setSelectedTargetCrmOrderId(matched.id);
-      return;
-    }
-    setSelectedTargetCrmOrderId('NEW');
+    setSelectedTargetCrmOrderId(
+      resolveInitialTargetOrderIdForQuote(activePrintQuote, scopedCrmOrders)
+    );
   }, [
     showPrintModal,
     activePrintQuote.id,
-    activePrintQuote.quoteNumber,
     activePrintQuote.linkedCrmOrderId,
-    activePrintQuote.companyName,
     scopedCrmOrders,
   ]);
+
+  useEffect(() => {
+    if (!selectedControlQuote) return;
+    setControlTargetCrmOrderId(
+      resolveInitialTargetOrderIdForQuote(selectedControlQuote, scopedCrmOrders)
+    );
+  }, [selectedControlQuote?.id, selectedControlQuote?.linkedCrmOrderId, scopedCrmOrders]);
 
   // Si un vendedor modifica condiciones comerciales o ítems de una cotización ya aprobada,
   // se revoca la aprobación automáticamente para que vuelva a pasar por Control.
@@ -1353,9 +1379,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     const isNew = !quotes.some((q) => q.id === toSave.id);
     const res = await savePriceQuote(toSave);
     if (res.success && isNew) {
-      const parsedNum = parseInt(String(toSave.quoteNumber).replace(/\D/g, ''), 10);
-      const nextNum = Number.isFinite(parsedNum) ? parsedNum + 1 : nextSeq + 1;
-      savePricingModuleConfig({ ...config, nextQuoteSeq: nextNum }).catch(() => {});
+      // Actualizar ÚNICAMENTE el contador correlativo de la sucursal de este presupuesto
+      const nextConfig = buildUpdatedQuoteSeqConfig(config, toSave.branch, toSave.quoteNumber);
+      savePricingModuleConfig(nextConfig).catch(() => {});
     }
     return res;
   };
@@ -1556,7 +1582,27 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     }
   };
 
-  const handleApproveQuote = async (targetQuote: PriceQuoteRecord, notesOverride?: string) => {
+  const openCrmDestinationPicker = (
+    mode: 'approve' | 'send_crm',
+    targetQuote: PriceQuoteRecord,
+    notesOverride?: string
+  ) => {
+    const q = resolveOutboundQuote(targetQuote);
+    if (mode === 'send_crm' && !guardApprovedBeforeOutbound(q)) return;
+    const initialTarget = resolveInitialTargetOrderIdForQuote(q, scopedCrmOrders);
+    setCrmDestinationModal({
+      mode,
+      quote: q,
+      notesOverride,
+      selectedOrderId: initialTarget,
+    });
+  };
+
+  const handleApproveQuote = async (
+    targetQuote: PriceQuoteRecord,
+    notesOverride?: string,
+    explicitTargetOrderId?: string
+  ) => {
     const auth = await ensureBranchOperatorSession(
       userSession,
       employees,
@@ -1576,6 +1622,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
     const nowIso = new Date().toISOString();
     const freshCalc = recalculateQuoteTotals(targetQuote, config.sectorRules);
     const finalNotes = (notesOverride !== undefined ? notesOverride : reviewerNotesDraft).trim();
+    const chosenTargetId =
+      explicitTargetOrderId ??
+      resolveInitialTargetOrderIdForQuote(freshCalc, scopedCrmOrders);
 
     setProcessingApproval(true);
     try {
@@ -1593,11 +1642,14 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
         rejectedBy: undefined,
       };
 
-      // 2. Sincronizar automáticamente la cotización aprobada con Gestión Empresas (ficha CRM + PDF)
+      // 2. Sincronizar con la ficha elegida explícitamente en Gestión Empresas (o crear ficha NUEVA sin pisar ninguna existente)
       let finalQuote: PriceQuoteRecord = canonicalQuote;
       let crmSyncedInfo = '';
       try {
-        const matchedOrder = findMatchingCrmOrderForQuote(canonicalQuote, crmOrders);
+        const matchedOrder =
+          chosenTargetId && chosenTargetId !== 'NEW'
+            ? crmOrders.find((o) => o.id === chosenTargetId) || null
+            : null;
         const pdfDataUrl = generateQuoteExcelPdfDataUrl(canonicalQuote);
         const pdfFileName = `Presupuesto_${canonicalQuote.quoteNumber}_${(canonicalQuote.companyName || 'Empresa')
           .replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -1619,8 +1671,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             linkedCrmOrderId: crmRes.id,
           };
           crmSyncedInfo = matchedOrder
-            ? ` y vinculada en Gestión (${matchedOrder.clientName})`
-            : ` y cargada automáticamente en Gestión Empresas (${canonicalQuote.companyName})`;
+            ? ` y adjuntada a la ficha existente (${matchedOrder.clientName}${matchedOrder.orderNumber ? ` · ${matchedOrder.orderNumber}` : ''})`
+            : ` y creada como ficha nueva en Seguimiento (${canonicalQuote.companyName})`;
         }
       } catch (syncErr) {
         console.warn('No se pudo sincronizar automáticamente en Gestión al aprobar:', syncErr);
@@ -1693,12 +1745,14 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   };
 
   const handleNewQuote = () => {
+    const targetBranch = effectiveLockedBranch || resolvedSessionBranch || '';
+    const branchNextSeq = getNextSeqForBranch(targetBranch);
     setQuote(
       createBlankQuote(
         config,
         userSession,
-        nextSeq,
-        effectiveLockedBranch || resolvedSessionBranch,
+        branchNextSeq,
+        targetBranch,
         defaultPersonalCollaborators
       )
     );
@@ -1707,14 +1761,17 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   };
 
   const handleDuplicateQuote = (source: PriceQuoteRecord) => {
+    const targetBranch =
+      !quoteBranchScope.canViewAllBranches && effectiveLockedBranch
+        ? effectiveLockedBranch
+        : source.branch;
+    const branchNextSeq = getNextSeqForBranch(targetBranch);
+    const formattedSeq = formatQuoteSequenceNumber(branchNextSeq);
     setQuote({
       ...source,
-      branch:
-        !quoteBranchScope.canViewAllBranches && effectiveLockedBranch
-          ? effectiveLockedBranch
-          : source.branch,
+      branch: targetBranch,
       id: `PQ-${Date.now()}`,
-      quoteNumber: String(nextSeq).padStart(6, '0'),
+      quoteNumber: formattedSeq,
       dateIso: new Date().toISOString().slice(0, 10),
       status: 'borrador',
       linkedCrmOrderId: undefined,
@@ -1729,7 +1786,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
       updatedAt: new Date().toISOString(),
     });
     setSubView('builder');
-    notify(`Presupuesto clonado con nuevo N° ${String(nextSeq).padStart(6, '0')} (requiere Control antes de emitir).`);
+    notify(`Presupuesto clonado con nuevo N° ${formattedSeq} (${targetBranch || 'General'}) — requiere Control antes de emitir.`);
   };
 
   const resolveOutboundQuote = (targetQuote?: PriceQuoteRecord): PriceQuoteRecord =>
@@ -1876,7 +1933,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
   const handleSendToCRM = async (targetQuote?: PriceQuoteRecord) => {
     const q = resolveOutboundQuote(targetQuote);
     if (!guardApprovedBeforeOutbound(q)) return;
-    await uploadQuotePdfToCRM(q.linkedCrmOrderId || 'NEW', false, q);
+    openCrmDestinationPicker('send_crm', q);
   };
 
   const handleDownloadExcelPdf = (targetQuote?: PriceQuoteRecord) => {
@@ -2011,7 +2068,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   calculatedQuote.items.length === 0 ||
                   !calculatedQuote.companyName.trim(),
                 onClick: () =>
-                  handleApproveQuote(calculatedQuote, 'Aprobación directa desde Cotizador'),
+                  openCrmDestinationPicker('approve', calculatedQuote, 'Aprobación directa desde Cotizador'),
                 title: 'Aprobar inmediatamente (solo Admin / Encargado)',
               },
             ]
@@ -2157,7 +2214,8 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
             commandTargetQuote.items.length === 0 ||
             !commandTargetQuote.companyName.trim(),
           onClick: () =>
-            handleApproveQuote(
+            openCrmDestinationPicker(
+              'approve',
               commandTargetQuote,
               subView === 'history'
                 ? 'Aprobación directa desde Historial'
@@ -2444,7 +2502,7 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     item,
                     priceItems,
                     config.sectorRules,
-                    syncPriceColumn,
+                    config,
                     directCostByItemId
                   );
                   const isSelected = selectedControlQuote?.id === item.id;
@@ -2882,6 +2940,56 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   {/* Decision Box */}
                   {isApprover ? (
                     <div className="p-3.5 bg-[#FAF8F5] border-2 border-[#18231C] rounded-xs space-y-3">
+                      {(() => {
+                        const controlOptions = getSortedCrmOrderOptionsForCompany(selectedControlQuote.companyName);
+                        const qKey = normalizeCompanyKey(selectedControlQuote.companyName);
+                        const sameCompanyOrders = qKey
+                          ? controlOptions.filter((o) => normalizeCompanyKey(o.clientName) === qKey)
+                          : [];
+                        return (
+                          <div className="p-2.5 bg-white border border-[#DCD4C9] rounded-xs space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <label
+                                htmlFor="control-target-crm-order"
+                                className="text-[10px] font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5"
+                              >
+                                <Send className="w-3 h-3 text-[#B9522F]" />
+                                <span>Destino en Gestión Empresas (Seguimiento)</span>
+                              </label>
+                              {sameCompanyOrders.length > 0 && (
+                                <span className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded-xs">
+                                  {sameCompanyOrders.length} ficha{sameCompanyOrders.length === 1 ? '' : 's'} activa{sameCompanyOrders.length === 1 ? '' : 's'} de esta empresa
+                                </span>
+                              )}
+                            </div>
+                            <select
+                              id="control-target-crm-order"
+                              aria-label="Seleccionar ficha destino en Gestión Empresas"
+                              value={controlTargetCrmOrderId}
+                              onChange={(e) => setControlTargetCrmOrderId(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-[#FAF8F5] border border-[#18231C]/30 rounded-xs text-xs font-bold text-[#18231C] outline-none cursor-pointer focus:border-[#18231C]"
+                            >
+                              <option value="NEW">
+                                + Crear nueva ficha en Seguimiento ({selectedControlQuote.companyName || 'Empresa'})
+                              </option>
+                              {controlOptions.map((ord) => {
+                                const isSame = Boolean(qKey && normalizeCompanyKey(ord.clientName) === qKey);
+                                const isCurrentLink = ord.id === selectedControlQuote.linkedCrmOrderId;
+                                return (
+                                  <option key={ord.id} value={ord.id}>
+                                    {isCurrentLink ? '★ Vinculada · ' : isSame ? '● Misma empresa · ' : ''}
+                                    {ord.clientName} ({ord.orderNumber || ord.id.slice(-6)}) · {ord.date} · {formatArs(Number(ord.totalEstimated) || 0)}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                            <p className="text-[10px] text-[#6F6860]">
+                              Elegí una ficha existente si querés adjuntar esta cotización a un pedido en curso, o dejá <strong>Crear nueva ficha</strong> para no sobrescribir ninguna ficha previa.
+                            </p>
+                          </div>
+                        );
+                      })()}
+
                       <div>
                         <label className="block text-[10px] font-black uppercase tracking-wider text-[#18231C] mb-1">
                           Observaciones de Control (opcional para aprobar · obligatorio si devolvés para corregir)
@@ -2921,7 +3029,13 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                           <button
                             type="button"
                             disabled={processingApproval}
-                            onClick={() => handleApproveQuote(selectedControlQuote, reviewerNotesDraft)}
+                            onClick={() =>
+                              handleApproveQuote(
+                                selectedControlQuote,
+                                reviewerNotesDraft,
+                                controlTargetCrmOrderId
+                              )
+                            }
                             className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-4 h-4" />
@@ -3391,7 +3505,9 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                   <button
                     type="button"
                     disabled={processingApproval}
-                    onClick={() => handleApproveQuote(calculatedQuote, 'Aprobada desde Cotizador')}
+                    onClick={() =>
+                      openCrmDestinationPicker('approve', calculatedQuote, 'Aprobada desde Cotizador')
+                    }
                     className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase flex items-center gap-1.5 cursor-pointer"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -3509,7 +3625,16 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
                     disabled={!quoteBranchScope.canViewAllBranches && Boolean(effectiveLockedBranch)}
                     onChange={(e) => {
                       if (!quoteBranchScope.canViewAllBranches) return;
-                      setQuote((p) => ({ ...p, branch: e.target.value }));
+                      const nextBranch = e.target.value;
+                      const isSavedQuote = quotes.some((q) => q.id === quote.id);
+                      setQuote((p) => ({
+                        ...p,
+                        branch: nextBranch,
+                        // Si el presupuesto todavía no se guardó, asignarle automáticamente la numeración propia de esa sucursal
+                        quoteNumber: !isSavedQuote
+                          ? formatQuoteSequenceNumber(getNextSeqForBranch(nextBranch))
+                          : p.quoteNumber,
+                      }));
                     }}
                     className={`w-full px-2.5 py-1.5 border rounded-xs text-xs font-bold text-[#18231C] ${
                       !quoteBranchScope.canViewAllBranches && effectiveLockedBranch
@@ -4937,6 +5062,140 @@ export const PricingQuotesTab: React.FC<PricingQuotesTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal: Elegir Ficha Destino en Gestión Empresas (Aprobar / Enviar a Gestión) */}
+      {crmDestinationModal && (() => {
+        const modalQuote = crmDestinationModal.quote;
+        const modalOptions = getSortedCrmOrderOptionsForCompany(modalQuote.companyName);
+        const qKey = normalizeCompanyKey(modalQuote.companyName);
+        const sameCompanyOrders = qKey
+          ? modalOptions.filter((o) => normalizeCompanyKey(o.clientName) === qKey)
+          : [];
+        const isApproveMode = crmDestinationModal.mode === 'approve';
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn"
+            onClick={() => {
+              if (!processingApproval && !sendingToCrm) setCrmDestinationModal(null);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-label="Seleccionar ficha destino en Gestión Empresas"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-xs border-2 border-[#18231C] shadow-2xl max-w-lg w-full overflow-hidden"
+            >
+              <div className="bg-[#18231C] px-5 py-3.5 text-white flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-[#FDB813] block">
+                    {isApproveMode ? 'Aprobar y Enviar a Gestión Empresas' : 'Enviar a Gestión Empresas'}
+                  </span>
+                  <h4 className="text-sm font-black uppercase tracking-wide">
+                    Presupuesto #{modalQuote.quoteNumber} · {modalQuote.companyName || 'Sin empresa'}
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCrmDestinationModal(null)}
+                  className="text-white/70 hover:text-white cursor-pointer"
+                  aria-label="Cerrar selector de ficha destino"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                {sameCompanyOrders.length > 0 && (
+                  <div className="p-3 bg-amber-50 border border-amber-300 rounded-xs flex items-start gap-2 text-amber-950">
+                    <AlertTriangle className="w-4 h-4 text-[#B9522F] shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block">
+                        Esta empresa ya tiene {sameCompanyOrders.length} ficha{sameCompanyOrders.length === 1 ? '' : 's'} activa{sameCompanyOrders.length === 1 ? '' : 's'} en Seguimiento.
+                      </strong>
+                      <span>
+                        Seleccioná debajo a qué ficha querés adjuntar esta cotización, o elegí <strong>Crear nueva ficha en Seguimiento</strong> para mantener todas separadas sin sobrescribir ninguna.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="modal-target-crm-order-select"
+                    className="block text-[11px] font-black uppercase tracking-wider text-[#18231C]"
+                  >
+                    ¿A qué ficha de Seguimiento querés enviar este presupuesto?
+                  </label>
+                  <select
+                    id="modal-target-crm-order-select"
+                    value={crmDestinationModal.selectedOrderId}
+                    onChange={(e) =>
+                      setCrmDestinationModal((prev) =>
+                        prev ? { ...prev, selectedOrderId: e.target.value } : null
+                      )
+                    }
+                    className="w-full px-3 py-2.5 bg-[#FAF8F5] border-2 border-[#18231C]/35 rounded-xs text-xs font-bold text-[#18231C] outline-none cursor-pointer focus:border-[#18231C]"
+                  >
+                    <option value="NEW">
+                      + Crear nueva ficha en Seguimiento ({modalQuote.companyName || 'Empresa'})
+                    </option>
+                    {modalOptions.map((ord) => {
+                      const isSame = Boolean(qKey && normalizeCompanyKey(ord.clientName) === qKey);
+                      const isCurrentLink = ord.id === modalQuote.linkedCrmOrderId;
+                      return (
+                        <option key={ord.id} value={ord.id}>
+                          {isCurrentLink ? '★ Vinculada · ' : isSame ? '● Misma empresa · ' : ''}
+                          {ord.clientName} ({ord.orderNumber || ord.id.slice(-6)}) · {ord.date} · {formatArs(Number(ord.totalEstimated) || 0)}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div className="pt-2 border-t border-[#ECE5DC] flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={processingApproval || sendingToCrm}
+                    onClick={() => setCrmDestinationModal(null)}
+                    className="px-3.5 py-2 bg-white border border-[#DCD4C9] text-[#5C534A] hover:text-[#18231C] rounded-xs text-xs font-bold uppercase cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processingApproval || sendingToCrm}
+                    onClick={async () => {
+                      const current = crmDestinationModal;
+                      setCrmDestinationModal(null);
+                      if (current.mode === 'approve') {
+                        await handleApproveQuote(
+                          current.quote,
+                          current.notesOverride,
+                          current.selectedOrderId
+                        );
+                      } else {
+                        await uploadQuotePdfToCRM(current.selectedOrderId, false, current.quote);
+                      }
+                    }}
+                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {isApproveMode
+                        ? crmDestinationModal.selectedOrderId === 'NEW'
+                          ? 'Aprobar y Crear Ficha Nueva'
+                          : 'Aprobar y Adjuntar a Ficha'
+                        : crmDestinationModal.selectedOrderId === 'NEW'
+                          ? 'Crear Ficha Nueva en Gestión'
+                          : 'Adjuntar a Ficha Seleccionada'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -32,6 +32,7 @@ import {
   updateLegajoHabitualHours,
 } from '../../utils/rrhhLegajoSchedule';
 import {
+  branchMatches,
   buildWeeklyScheduleFromBranch,
   calcScheduleEntryMinutes,
   findConfiguredBranch,
@@ -48,6 +49,7 @@ import {
   formatFrancoBadgeLabel,
   resolveEffectiveFrancoHours,
 } from '../../utils/rrhhScheduleHelpers';
+import { normalizeCheckInWithSchedule } from '../../utils/rrhhClockEvaluator';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   Users,
@@ -282,9 +284,16 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       .sort((a, b) => (b.vacation.startDate || '').localeCompare(a.vacation.startDate || ''));
   }, [mergedRoster, search, branchFilter, vacationStatusFilter, configuredBranches]);
 
+  const normalizedCheckIns = useMemo(() => {
+    const tolerance = rrhhConfig.lateToleranceMinutes ?? 10;
+    return checkIns.map((c) =>
+      normalizeCheckInWithSchedule(c, mergedRoster, configuredBranches, tolerance, checkIns)
+    );
+  }, [checkIns, mergedRoster, configuredBranches, rrhhConfig.lateToleranceMinutes]);
+
   const filteredCheckIns = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return checkIns.filter((c) => {
+    return normalizedCheckIns.filter((c) => {
       const cBranch = resolveConfiguredBranchName(c.branch, configuredBranches, true);
       const cType = c.type === 'exit' ? 'exit' : 'entry';
       const matchesBranch =
@@ -294,7 +303,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
       const matchesType = checkInTypeFilter === 'all' || cType === checkInTypeFilter;
       const matchesDate = !dateFilter || c.dateStr === dateFilter;
       const matchesStatus =
-        checkInStatusFilter === 'all' || c.status === checkInStatusFilter;
+        checkInStatusFilter === 'all' || (!c.isUnscheduled && c.status === checkInStatusFilter);
       const matchesSearch =
         !q ||
         c.employeeName.toLowerCase().includes(q) ||
@@ -302,7 +311,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
         c.branch.toLowerCase().includes(q);
       return matchesBranch && matchesType && matchesDate && matchesStatus && matchesSearch;
     });
-  }, [checkIns, search, branchFilter, dateFilter, checkInTypeFilter, checkInStatusFilter, configuredBranches]);
+  }, [normalizedCheckIns, search, branchFilter, dateFilter, checkInTypeFilter, checkInStatusFilter, configuredBranches]);
 
   const handleSaveLegajo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1632,9 +1641,10 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                         }))
                         .filter(
                           ({ res }) =>
-                            res.source === 'vacation' ||
-                            res.entry.isOffDay ||
-                            res.entry.isHalfDayOff
+                            res.source !== 'unscheduled' &&
+                            (res.source === 'vacation' ||
+                              res.entry.isOffDay ||
+                              res.entry.isHalfDayOff)
                         );
 
                       if (offOrVac.length === 0) return null;
@@ -1879,44 +1889,61 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             />
                             <span>{chk.branch}</span>
                           </span>
-                          {chk.expectedBranch &&
+                          {!chk.isUnscheduled &&
+                            chk.expectedBranch &&
                             chk.expectedBranch !== 'Todas' &&
-                            chk.expectedBranch !== chk.branch && (
+                            !branchMatches(chk.branch, chk.expectedBranch) && (
                               <div className="text-[10px] text-amber-700 mt-0.5 font-semibold">
                                 Asignado: {chk.expectedBranch}
                               </div>
                             )}
                         </td>
                         <td className="py-3 px-3">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
-                              chk.status === 'on_time'
-                                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                : chk.status === 'late' || chk.status === 'early_exit'
-                                  ? 'bg-red-50 border-red-300 text-red-800'
-                                  : 'bg-amber-50 border-amber-300 text-amber-800'
-                            }`}
-                          >
-                            {chk.status === 'on_time'
-                              ? isExit ? 'Jornada cumplida' : 'En horario'
-                              : chk.status === 'late'
-                                ? `Tarde (+${chk.lateMinutes || 0} min)`
-                                : chk.status === 'early_exit'
-                                  ? `Salida ant. (-${chk.earlyLeaveMinutes || 0} min)`
-                                  : 'Otro local'}
-                          </span>
-                          {isExit ? (
-                            chk.expectedEnd && (
-                              <div className="text-[10px] text-[#6F6860] font-mono mt-0.5">
-                                Salida prev.: {chk.expectedEnd} hs
-                              </div>
-                            )
+                          {chk.isUnscheduled ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[10px] font-bold border bg-neutral-100 border-neutral-300 text-neutral-600">
+                              Sin horario cargado
+                            </span>
                           ) : (
-                            chk.expectedStart && (
-                              <div className="text-[10px] text-[#6F6860] font-mono mt-0.5">
-                                Ingreso: {chk.expectedStart} hs
-                              </div>
-                            )
+                            <>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
+                                  chk.status === 'on_time'
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                    : chk.status === 'late' || chk.status === 'early_exit'
+                                      ? 'bg-red-50 border-red-300 text-red-800'
+                                      : 'bg-amber-50 border-amber-300 text-amber-800'
+                                }`}
+                              >
+                                {chk.status === 'on_time'
+                                  ? isExit
+                                    ? chk.isSplitShift && chk.shiftBlock === 1
+                                      ? 'Salida 1er turno'
+                                      : 'Jornada cumplida'
+                                    : chk.isSplitShift && chk.shiftBlock === 2
+                                      ? 'En horario (2do turno)'
+                                      : 'En horario'
+                                  : chk.status === 'late'
+                                    ? `Tarde (+${chk.lateMinutes || 0} min)`
+                                    : chk.status === 'early_exit'
+                                      ? `Salida ant. (-${chk.earlyLeaveMinutes || 0} min)`
+                                      : 'Otro local'}
+                              </span>
+                              {isExit ? (
+                                chk.expectedEnd && (
+                                  <div className="text-[10px] text-[#6F6860] font-mono mt-0.5">
+                                    Salida prev.: {chk.expectedEnd} hs
+                                    {chk.isSplitShift ? ` (${chk.shiftBlock === 1 ? '1er turno' : '2do turno'})` : ''}
+                                  </div>
+                                )
+                              ) : (
+                                chk.expectedStart && (
+                                  <div className="text-[10px] text-[#6F6860] font-mono mt-0.5">
+                                    Ingreso: {chk.expectedStart} hs
+                                    {chk.isSplitShift ? ` (${chk.shiftBlock === 1 ? '1er turno' : '2do turno'})` : ''}
+                                  </div>
+                                )
+                              )}
+                            </>
                           )}
                         </td>
                         <td className="py-3 px-3 font-mono text-[11px]">

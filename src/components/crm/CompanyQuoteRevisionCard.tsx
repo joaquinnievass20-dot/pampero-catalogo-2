@@ -199,8 +199,7 @@ export const CompanyQuoteRevisionCard: React.FC<CompanyQuoteRevisionCardProps> =
       return;
     }
 
-    const syncCol = resolveSyncPriceColumn(pricingConfig);
-    const syncedLista = getSyncedItemPrice(entry, syncCol) || Number(entry.lista || entry.publico || 0);
+    const syncedLista = getSyncedItemPrice(entry, pricingConfig) || Number(entry.lista || entry.publico || 0);
     const baseEmp = Number(entry.empSinIva || entry.publico || syncedLista || 0);
     const newLine: PriceQuoteLineItem = {
       id: `QL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,

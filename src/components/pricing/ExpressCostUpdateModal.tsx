@@ -11,6 +11,7 @@ import {
   applyListPricesToCatalogProducts,
   buildCatalogPriceSyncPreview,
   DEFAULT_SECTOR_RULES,
+  countCustomSyncPriceSectors,
   formatArs,
   getOrderedPriceSectors,
   getSyncedItemPrice,
@@ -84,6 +85,8 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
   const orderedSectors = useMemo(() => getOrderedPriceSectors(config), [config]);
   const syncCol = useMemo(() => resolveSyncPriceColumn(config), [config]);
   const syncColMeta = useMemo(() => getSyncPriceColumnMeta(syncCol), [syncCol]);
+  const hasPerListSync = useMemo(() => countCustomSyncPriceSectors(config) > 0, [config]);
+  const syncColHeaderLabel = hasPerListSync ? 'Precio Lista' : syncColMeta.label;
 
   const supplierNames = useMemo(() => {
     const set = new Set<string>();
@@ -191,13 +194,15 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
       }
 
       if (alsoSyncCatalog && products.length > 0) {
-        const catalogMatches = buildCatalogPriceSyncPreview(stamped, products, syncCol);
+        const catalogMatches = buildCatalogPriceSyncPreview(stamped, products, config);
         const changed = catalogMatches.filter((m) => m.changed);
         if (changed.length > 0) {
           const nextCatalog = applyListPricesToCatalogProducts(changed, products);
           onSyncCatalogProducts(nextCatalog);
           onApplied(
-            `Actualizados ${res.count} costos con fórmulas y sincronizados ${changed.length} precios (${syncColMeta.label}) en el Catálogo.`
+            `Actualizados ${res.count} costos con fórmulas y sincronizados ${changed.length} precios (${
+              hasPerListSync ? 'Precio Lista por lista' : syncColMeta.label
+            }) en el Catálogo.`
           );
         } else {
           onApplied(
@@ -437,7 +442,7 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
                         <th className="text-right p-2 font-black uppercase text-[10px]">Costo Anterior → Nuevo</th>
                         <th className="text-right p-2 font-black uppercase text-[10px]">Var.</th>
                         <th className="text-right p-2 font-black uppercase text-[10px]">
-                          {syncColMeta.label} Ant. → Nuevo
+                          {syncColHeaderLabel} Ant. → Nuevo
                         </th>
                         <th className="text-right p-2 font-black uppercase text-[10px]">Emp. s/IVA</th>
                       </tr>
@@ -445,8 +450,8 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
                     <tbody className="divide-y divide-[#DCD4C9]/60">
                       {pastePreview.matched.slice(0, 150).map((row) => {
                         const isTransnet = row.before.sector === 'TRANSNET';
-                        const beforeLista = getSyncedItemPrice(row.before, syncCol);
-                        const afterLista = getSyncedItemPrice(row.after, syncCol);
+                        const beforeLista = getSyncedItemPrice(row.before, config);
+                        const afterLista = getSyncedItemPrice(row.after, config);
                         return (
                           <tr key={row.before.id} className="hover:bg-[#FAF8F5]">
                             <td className="p-2">
@@ -621,15 +626,15 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
                         <th className="text-center p-2 font-black uppercase text-[10px]">Últ. Costo</th>
                         <th className="text-right p-2 font-black uppercase text-[10px]">Costo Ant. → Nuevo</th>
                         <th className="text-right p-2 font-black uppercase text-[10px]">
-                          {syncColMeta.label} Ant. → Nuevo
+                          {syncColHeaderLabel} Ant. → Nuevo
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#DCD4C9]/60">
                       {pctPreview.slice(0, 150).map(({ before, after }) => {
                         const stale = getCostStalenessInfo(before.costUpdatedAt);
-                        const beforeLista = getSyncedItemPrice(before, syncCol);
-                        const afterLista = getSyncedItemPrice(after, syncCol);
+                        const beforeLista = getSyncedItemPrice(before, config);
+                        const afterLista = getSyncedItemPrice(after, config);
                         return (
                           <tr key={before.id} className="hover:bg-[#FAF8F5]">
                             <td className="p-2">

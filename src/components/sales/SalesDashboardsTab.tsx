@@ -39,6 +39,7 @@ import { SalesPlantilla4Tab } from './SalesPlantilla4Tab';
 import { CustomSalesChartBody } from './CustomSalesChartRenderer';
 import { useRealStaffAccounts } from '../../utils/staffHelpers';
 import { resolveCanonicalSellerName } from '../../utils/teamAccountsRules';
+import { SyncPriceColumnSource } from '../../utils/pricingSyncColumn';
 
 interface SalesDashboardsTabProps {
   allRows: SalesGeneralRow[];
@@ -49,7 +50,7 @@ interface SalesDashboardsTabProps {
   historialCobros?: SalesHistorialCobroRecord[];
   liqProfiles?: SalesLiqColaboradorProfile[];
   priceListItems?: PriceListItem[];
-  syncPriceColumn?: SyncablePriceColumnKey;
+  syncPriceColumn?: SyncPriceColumnSource;
 }
 
 type TemplateMode = 'plantilla1' | 'plantilla2' | 'plantilla3' | 'plantilla4';

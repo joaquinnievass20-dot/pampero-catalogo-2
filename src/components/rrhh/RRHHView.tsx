@@ -37,6 +37,10 @@ import {
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
 import { buildCanonicalRRHHRoster } from '../../utils/rrhhScheduleHelpers';
+import {
+  evaluateCheckInAgainstSchedule,
+  normalizeCheckInWithSchedule,
+} from '../../utils/rrhhClockEvaluator';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
 import {
   ArrowLeft,
@@ -75,15 +79,6 @@ interface RRHHViewProps {
   branches?: BranchLocation[];
   onClose: () => void;
   onOpenAdminPanel?: () => void;
-}
-
-function parseHHMMToMinutes(hhmm?: string): number | null {
-  if (!hhmm || !hhmm.includes(':')) return null;
-  const [hStr, mStr] = hhmm.split(':');
-  const h = Number(hStr);
-  const m = Number(mStr);
-  if (isNaN(h) || isNaN(m)) return null;
-  return h * 60 + m;
 }
 
 type GeoPermissionState = 'granted' | 'prompt' | 'denied' | 'unsupported' | 'unknown';
@@ -325,31 +320,51 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   }, [todaySchedule.entry.branch, effectiveLegajo.assignedBranch, configuredBranches, branchOptions, selectedBranch]);
 
   const myCheckIns = useMemo(() => {
-    return checkIns.filter(
-      (c) =>
-        (userSession.id && c.employeeId === userSession.id) ||
-        (cleanEmail && (c.employeeEmail || '').toLowerCase().trim() === cleanEmail)
-    );
-  }, [checkIns, userSession.id, cleanEmail]);
+    const tolerance = rrhhConfig.lateToleranceMinutes ?? 10;
+    return checkIns
+      .filter(
+        (c) =>
+          (userSession.id && c.employeeId === userSession.id) ||
+          (cleanEmail && (c.employeeEmail || '').toLowerCase().trim() === cleanEmail)
+      )
+      .map((chk) =>
+        normalizeCheckInWithSchedule(
+          chk,
+          canonicalRoster,
+          configuredBranches,
+          tolerance,
+          checkIns
+        )
+      );
+  }, [checkIns, userSession.id, cleanEmail, canonicalRoster, configuredBranches, rrhhConfig.lateToleranceMinutes]);
+
+  const todayPunches = useMemo(() => {
+    return myCheckIns
+      .filter((c) => c.dateStr === todayStr)
+      .sort((a, b) => (a.timestamp || a.timeStr).localeCompare(b.timestamp || b.timeStr));
+  }, [myCheckIns, todayStr]);
 
   const todayEntry = useMemo(
-    () => myCheckIns.find((c) => c.dateStr === todayStr && (c.type || 'entry') === 'entry'),
-    [myCheckIns, todayStr]
+    () => [...todayPunches].reverse().find((c) => (c.type || 'entry') === 'entry'),
+    [todayPunches]
   );
   const todayExit = useMemo(
-    () => myCheckIns.find((c) => c.dateStr === todayStr && c.type === 'exit'),
-    [myCheckIns, todayStr]
+    () => [...todayPunches].reverse().find((c) => c.type === 'exit'),
+    [todayPunches]
   );
-  const todayCheckIn = todayEntry || myCheckIns.find((c) => c.dateStr === todayStr);
+  const lastTodayPunch = todayPunches.length > 0 ? todayPunches[todayPunches.length - 1] : undefined;
 
   useEffect(() => {
     if (hasChosenFichajeMode) return;
-    if (todayEntry && !todayExit) {
+    if (!lastTodayPunch) {
+      setFichajeMode('entry');
+    } else if ((lastTodayPunch.type || 'entry') === 'entry') {
       setFichajeMode('exit');
-    } else if (!todayEntry) {
+    } else {
+      // Si ya marcó salida (ej: mediodía en horario cortado), preparar Entrada para el 2do turno
       setFichajeMode('entry');
     }
-  }, [todayEntry, todayExit, hasChosenFichajeMode]);
+  }, [lastTodayPunch, hasChosenFichajeMode]);
 
   const hubBg =
     theme?.hubBgColor &&
@@ -458,50 +473,22 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
         currentDateStr,
         configuredBranches
       );
-      const expectedBranch =
-        daySched.entry.branch &&
-        daySched.entry.branch !== 'Franco' &&
-        daySched.entry.branch !== 'Vacaciones'
-          ? daySched.entry.branch
-          : effectiveLegajo.assignedBranch || userSession.branch || selectedBranch;
-      const expectedStart = daySched.entry.startTime || effectiveLegajo.scheduledStart || '08:30';
-      const expectedEnd =
-        daySched.entry.secondEndTime ||
-        daySched.entry.endTime ||
-        effectiveLegajo.scheduledSecondEnd ||
-        effectiveLegajo.scheduledEnd ||
-        '17:30';
-
-      const actualMins = now.getHours() * 60 + now.getMinutes();
       const tolerance = rrhhConfig.lateToleranceMinutes ?? 10;
-      const isWrongBranch =
-        Boolean(expectedBranch) &&
-        expectedBranch !== 'Todas' &&
-        expectedBranch.toLowerCase() !== selectedBranch.toLowerCase();
+      const sameDayPunches = myCheckIns
+        .filter((c) => c.dateStr === currentDateStr)
+        .map((c) => ({ type: c.type || ('entry' as const), timeStr: c.timeStr }));
 
-      let status: RRHHCheckInRecord['status'] = 'on_time';
-      let lateMinutes = 0;
-      let earlyLeaveMinutes = 0;
-
-      if (mode === 'entry') {
-        const expectedMins = parseHHMMToMinutes(expectedStart);
-        const diffMins = expectedMins !== null ? actualMins - expectedMins : 0;
-        lateMinutes = diffMins > 0 ? diffMins : 0;
-        if (isWrongBranch) {
-          status = 'wrong_branch';
-        } else if (diffMins > tolerance) {
-          status = 'late';
-        }
-      } else {
-        const expectedEndMins = parseHHMMToMinutes(expectedEnd);
-        const earlyMins = expectedEndMins !== null ? expectedEndMins - actualMins : 0;
-        earlyLeaveMinutes = earlyMins > 0 ? earlyMins : 0;
-        if (isWrongBranch) {
-          status = 'wrong_branch';
-        } else if (earlyMins > tolerance) {
-          status = 'early_exit';
-        }
-      }
+      const evaluation = evaluateCheckInAgainstSchedule({
+        mode,
+        actualTimeStr: timeStr,
+        actualBranch: selectedBranch,
+        daySchedule: daySched,
+        fallbackBranch: effectiveLegajo.assignedBranch || userSession.branch || selectedBranch,
+        fallbackStart: effectiveLegajo.scheduledStart || '08:30',
+        fallbackEnd: effectiveLegajo.scheduledEnd || '17:30',
+        toleranceMinutes: tolerance,
+        sameDayPunches,
+      });
 
       const record: RRHHCheckInRecord = {
         id: `chk-${Date.now()}`,
@@ -510,15 +497,15 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
         employeeEmail: userSession.email,
         type: mode,
         branch: selectedBranch,
-        expectedBranch,
-        expectedStart,
-        expectedEnd,
+        expectedBranch: evaluation.expectedBranch,
+        expectedStart: evaluation.expectedStart,
+        expectedEnd: evaluation.expectedEnd,
         timestamp: iso,
         dateStr: currentDateStr,
         timeStr,
-        status,
-        lateMinutes: mode === 'entry' ? lateMinutes : undefined,
-        earlyLeaveMinutes: mode === 'exit' ? earlyLeaveMinutes : undefined,
+        status: evaluation.status,
+        lateMinutes: mode === 'entry' ? evaluation.lateMinutes : undefined,
+        earlyLeaveMinutes: mode === 'exit' ? evaluation.earlyLeaveMinutes : undefined,
         pairedEntryId: mode === 'exit' ? todayEntry?.id : undefined,
         location: geo.location,
         locationError: geo.locationError,
@@ -531,6 +518,9 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
       if (mode === 'entry') {
         setFichajeMode('exit');
         setHasChosenFichajeMode(true);
+      } else if (evaluation.isSplitShift && evaluation.shiftBlock === 1) {
+        setFichajeMode('entry');
+        setHasChosenFichajeMode(false);
       }
       const actionLabel = mode === 'exit' ? 'Salida' : 'Entrada';
       setGpsStatusMsg(
@@ -1305,23 +1295,35 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                               </span>
                             </td>
                             <td className="py-2.5 px-3">
-                              <span
-                                className={`px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
-                                  chk.status === 'on_time'
-                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                    : chk.status === 'late' || chk.status === 'early_exit'
-                                      ? 'bg-red-50 border-red-300 text-red-800'
-                                      : 'bg-amber-50 border-amber-300 text-amber-800'
-                                }`}
-                              >
-                                {chk.status === 'on_time'
-                                  ? isExit ? 'Jornada cumplida' : 'En horario'
-                                  : chk.status === 'late'
-                                    ? `Tarde (+${chk.lateMinutes || 0}m)`
-                                    : chk.status === 'early_exit'
-                                      ? `Salida ant. (-${chk.earlyLeaveMinutes || 0}m)`
-                                      : 'Otro local'}
-                              </span>
+                              {chk.isUnscheduled ? (
+                                <span className="inline-flex whitespace-nowrap px-2 py-0.5 rounded-xs text-[10px] font-bold border bg-neutral-100 border-neutral-300 text-neutral-600">
+                                  Sin horario cargado
+                                </span>
+                              ) : (
+                                <span
+                                  className={`inline-flex whitespace-nowrap px-2 py-0.5 rounded-xs text-[10px] font-bold border ${
+                                    chk.status === 'on_time'
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                      : chk.status === 'late' || chk.status === 'early_exit'
+                                        ? 'bg-red-50 border-red-300 text-red-800'
+                                        : 'bg-amber-50 border-amber-300 text-amber-800'
+                                  }`}
+                                >
+                                  {chk.status === 'on_time'
+                                    ? isExit
+                                      ? chk.isSplitShift && chk.shiftBlock === 1
+                                        ? 'Salida 1er turno'
+                                        : 'Jornada cumplida'
+                                      : chk.isSplitShift && chk.shiftBlock === 2
+                                        ? 'En horario (2do turno)'
+                                        : 'En horario'
+                                    : chk.status === 'late'
+                                      ? `Tarde (+${chk.lateMinutes || 0}m)`
+                                      : chk.status === 'early_exit'
+                                        ? `Salida ant. (-${chk.earlyLeaveMinutes || 0}m)`
+                                        : 'Otro local'}
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-4 text-right">
                               {chk.location ? (

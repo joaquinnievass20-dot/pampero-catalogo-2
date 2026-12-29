@@ -13,7 +13,11 @@ import {
   formatARSCompact,
 } from '../../utils/salesHelpers';
 import { computeGrossMarginPct } from '../../utils/pricingEngine';
-import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
+import {
+  DEFAULT_SYNC_PRICE_COLUMN,
+  getSyncedItemPrice,
+  SyncPriceColumnSource,
+} from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import { useRealStaffAccounts } from '../../utils/staffHelpers';
 import { useConfiguredBranches } from '../../utils/useConfiguredBranches';
@@ -37,7 +41,7 @@ interface PricingDashboardTabProps {
   quotes: PriceQuoteRecord[];
   priceListItems: PriceListItem[];
   suppliers: PricingSupplier[];
-  syncPriceColumn?: SyncablePriceColumnKey;
+  syncPriceColumn?: SyncPriceColumnSource;
   appearanceConfig?: SalesModuleAppearanceConfig;
 }
 

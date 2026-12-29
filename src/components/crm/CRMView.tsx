@@ -1266,10 +1266,65 @@ export const CRMView: React.FC<CRMViewProps> = ({
   const { crmNotifications, filteredOutRoutineCount } = React.useMemo(() => {
     const todayIso = new Date().toISOString().split('T')[0];
     const items: CRMNotificationItem[] = [];
-    const useSmartAdminFilter = isCrmAdminUser && adminNotifMode === 'smart';
+    // Filtro inteligente anti-ruido activo para TODOS los roles (no solo Admin)
+    const useSmartFilter = adminNotifMode === 'smart';
     let routineHidden = 0;
     const nowMs = Date.now();
     const DAY_MS = 24 * 60 * 60 * 1000;
+    const criticalOrderIds = new Set<string>();
+
+    // 0. Tareas devueltas / rechazadas a columna anterior o bloqueadas (MÁXIMA PRIORIDAD)
+    const visibleTasksForNotif = filterVisibleTasksForUser(tasks, {
+      userSession,
+      assignedBranch: assignedBranch || '',
+      assignedSellerName: assignedSellerName || userSession?.sellerName || userSession?.name,
+      employees: allStaffEmployees,
+      registeredUsers: [],
+      branches: configuredBranches,
+    });
+
+    visibleTasksForNotif.forEach((t) => {
+      if (t.archivedToHistory) return;
+      const colNorm = normalizeColKey(t.columnId);
+      if (colNorm.includes('complet') || colNorm.includes('finaliz') || colNorm.includes('hech') || colNorm === 'done') {
+        return;
+      }
+
+      if (t.lastReturnedAt) {
+        const retMs = new Date(t.lastReturnedAt).getTime();
+        const ageDays = Number.isFinite(retMs) ? (nowMs - retMs) / DAY_MS : 0;
+        if (ageDays <= 7) {
+          const actor = fixUtf8Encoding(t.lastReturnedBy || 'Equipo');
+          const fromLbl = fixUtf8Encoding(t.lastReturnedFromLabel || t.lastReturnedFromColumn || 'etapa anterior');
+          const toLbl = fixUtf8Encoding(t.lastReturnedToLabel || t.lastReturnedToColumn || t.columnId);
+          items.push({
+            id: `task-returned-${t.id}-${t.lastReturnedAt}`,
+            category: 'task_returned',
+            title: `Tarea devuelta: ${fixUtf8Encoding(t.title)}`,
+            subtitle: `${actor} la llevó de "${fromLbl}" a "${toLbl}"${
+              t.lastReturnReason ? ` · Motivo: ${fixUtf8Encoding(t.lastReturnReason)}` : ''
+            }`,
+            meta: `${fixUtf8Encoding(t.branch || 'General')}${t.assignedTo ? ` · Resp: ${t.assignedTo}` : ''}`,
+            badgeText: 'Tarea devuelta',
+            badgeClass: 'bg-rose-100 border-rose-400 text-rose-950',
+            taskId: t.id,
+          });
+        }
+      }
+
+      if (t.blockReason && String(t.blockReason).trim()) {
+        items.push({
+          id: `task-blocked-${t.id}-${String(t.blockReason).slice(0, 24)}`,
+          category: 'task_blocked',
+          title: `Tarea bloqueada: ${fixUtf8Encoding(t.title)}`,
+          subtitle: `Bloqueado: ${fixUtf8Encoding(String(t.blockReason))}`,
+          meta: `${fixUtf8Encoding(t.branch || 'General')}${t.assignedTo ? ` · Resp: ${t.assignedTo}` : ''}`,
+          badgeText: 'Tarea bloqueada',
+          badgeClass: 'bg-red-50 border-red-300 text-red-900',
+          taskId: t.id,
+        });
+      }
+    });
 
     // 1. Recordatorios de observaciones (Seguimiento Empresas)
     scopedOrdersForNotif
@@ -1320,6 +1375,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
       scopedOrdersForNotif
         .filter((o) => Boolean(o.blockReason) && !o.archivedToHistory && !isDeliveredArchiveCol(resolveOrderColumnId(o)))
         .forEach((o) => {
+          criticalOrderIds.add(o.id);
           const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
           items.push({
             id: `blocked-${o.id}-${String(o.blockReason).slice(0, 24)}`,
@@ -1334,7 +1390,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
         });
     }
 
-    // 3B. Hitos clave: Llegó al local / En local & Completados recientes (últimos 3 días)
+    // 3B. Hitos clave: Llegó al local (últimos 14 días) y Completados (solo modo 'all' o últimos 2 días)
     scopedOrdersForNotif.forEach((o) => {
       if (o.archivedToHistory) return;
       const colId = resolveOrderColumnId(o);
@@ -1342,8 +1398,14 @@ export const CRMView: React.FC<CRMViewProps> = ({
       const colLabel = fixUtf8Encoding(companyColumns.find((c) => c.id === colId)?.label || colId);
       const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
       const branchLabel = fixUtf8Encoding(resolveConfiguredBranch(o.branch, false));
+      const refTs = new Date(o.updatedAt || o.date || 0).getTime();
+      const ageDays = Number.isFinite(refTs) ? (nowMs - refTs) / DAY_MS : 99;
 
       if (isArrivedAtBranchColumn(colId, colLabel)) {
+        if (useSmartFilter && ageDays > 14) {
+          routineHidden += 1;
+          return;
+        }
         items.push({
           id: `arrived-branch-${o.id}-${colId}`,
           category: 'arrived_branch',
@@ -1355,9 +1417,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
           order: o,
         });
       } else if (isCompletedOrderColumn(colId, colLabel)) {
-        const refTs = new Date(o.updatedAt || o.date || 0).getTime();
-        const ageDays = Number.isFinite(refTs) ? (nowMs - refTs) / DAY_MS : 99;
         if (ageDays <= 3) {
+          if (useSmartFilter) {
+            routineHidden += 1;
+            return;
+          }
           items.push({
             id: `completed-order-${o.id}-${colId}`,
             category: 'completed',
@@ -1372,10 +1436,11 @@ export const CRMView: React.FC<CRMViewProps> = ({
       }
     });
 
-    // 4. Pedidos Demorados
+    // 4. Pedidos Demorados (no duplicar si ya salió bloqueado)
     if (notifSettings.notifyStaleOrders) {
       scopedOrdersForNotif
         .filter((o) => {
+          if (criticalOrderIds.has(o.id)) return false;
           const colId = resolveOrderColumnId(o);
           if (o.archivedToHistory || isDeliveredArchiveCol(colId)) return false;
           const daysOld = Math.floor((nowMs - new Date(o.updatedAt || o.date).getTime()) / DAY_MS);
@@ -1401,12 +1466,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
         });
     }
 
-    // 5. Visitas pendientes de seguimiento (en modo smart del Admin se ocultan las de rutina)
+    // 5. Visitas pendientes de seguimiento (en modo smart se ocultan las de rutina sin recordatorio vencido)
     if (notifSettings.notifyPendingVisits) {
       scopedVisitsForNotif
         .filter((v) => !v.archivedToHistory && (v.status === 'programada' || v.status === 'presupuesto_enviado'))
         .forEach((v) => {
-          if (useSmartAdminFilter) {
+          if (useSmartFilter) {
             routineHidden += 1;
             return;
           }
@@ -1457,12 +1522,18 @@ export const CRMView: React.FC<CRMViewProps> = ({
       });
     }
 
-    // 6B. Respuestas del Cliente sobre Cotizaciones (Aprobadas o Rechazadas)
+    // 6B. Respuestas del Cliente sobre Cotizaciones (Aprobadas últimos 7d o Rechazadas)
     scopedOrdersForNotif.forEach((o) => {
       if (o.archivedToHistory) return;
       const approval = normalizeClientApprovalStatus(o.clientApprovalStatus);
       const code = o.trackingCode || o.orderNumber || `#${o.id.slice(-6)}`;
       if (approval === 'aprobada') {
+        const appTs = new Date(o.clientApprovalDate || o.updatedAt || 0).getTime();
+        const ageDays = Number.isFinite(appTs) ? (nowMs - appTs) / DAY_MS : 99;
+        if (useSmartFilter && ageDays > 7) {
+          routineHidden += 1;
+          return;
+        }
         items.unshift({
           id: `client-approved-${o.id}-${o.clientApprovalDate || o.updatedAt}`,
           category: 'new_quote',
@@ -1516,12 +1587,12 @@ export const CRMView: React.FC<CRMViewProps> = ({
       });
     }
 
-    // 8. Nuevas cotizaciones recibidas (en modo smart del Admin se filtran como ruido de rutina)
+    // 8. Nuevas cotizaciones recibidas (rutina: ocultas por defecto en modo smart para evitar saturación)
     if (notifSettings.notifyNewQuotes) {
       scopedOrdersForNotif
         .filter((o) => !o.archivedToHistory && normalizeColKey(resolveOrderColumnId(o)) === 'cotizacion')
         .forEach((o) => {
-          if (useSmartAdminFilter) {
+          if (useSmartFilter) {
             routineHidden += 1;
             return;
           }
@@ -1540,7 +1611,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
     }
 
     return { crmNotifications: items, filteredOutRoutineCount: routineHidden };
-  }, [scopedOrdersForNotif, scopedVisitsForNotif, notifSettings, unreadChatThreads, userSession, companyColumns, approvedStartIndex, resolveOrderColumnId, resolveConfiguredBranch, isDeliveredArchiveCol, isCrmAdminUser, adminNotifMode]);
+  }, [scopedOrdersForNotif, scopedVisitsForNotif, tasks, allStaffEmployees, configuredBranches, assignedBranch, assignedSellerName, notifSettings, unreadChatThreads, userSession, companyColumns, approvedStartIndex, resolveOrderColumnId, resolveConfiguredBranch, isDeliveredArchiveCol, adminNotifMode]);
 
   const readNotifSet = React.useMemo(() => new Set(readNotifIds), [readNotifIds]);
   const unreadNotificationsCount = React.useMemo(
@@ -3716,6 +3787,7 @@ export const CRMView: React.FC<CRMViewProps> = ({
           }
         }}
         onGoToVisits={() => setActiveTab('visits')}
+        onGoToTasks={() => setActiveTab('tasks')}
         onOpenChat={onOpenChat}
         theme={theme}
         isAdmin={isCrmAdminUser}

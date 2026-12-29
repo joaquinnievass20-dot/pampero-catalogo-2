@@ -17,6 +17,7 @@ import {
   PricingSupplier,
   RRHHCheckInRecord,
   RRHHEmployeeRecord,
+  RRHHModuleConfig,
   SalesBatchRecord,
   SalesCashWithdrawalRecord,
   SalesCuentaCorrienteRecord,
@@ -46,6 +47,7 @@ import {
   subscribeToPaymentSettlements,
   subscribeToPettyCashMovements,
   subscribeToRRHHCheckIns,
+  subscribeToRRHHConfig,
   subscribeToRRHHLegajos,
   subscribeToSalesAppearanceConfig,
   subscribeToSalesBatches,
@@ -89,6 +91,7 @@ import {
   branchMatches,
   resolveConfiguredBranchName,
 } from '../../utils/rrhhBranches';
+import { buildCanonicalRRHHRoster } from '../../utils/rrhhScheduleHelpers';
 import { filterVisibleTasksForUser } from '../../utils/taskVisibility';
 import {
   computeGrossMarginPct,
@@ -252,10 +255,6 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   const [pricingConfig, setPricingConfig] = useState<PricingModuleConfig>(
     DEFAULT_PRICING_MODULE_CONFIG
   );
-  const syncPriceColumn = useMemo(
-    () => resolveSyncPriceColumn(pricingConfig),
-    [pricingConfig]
-  );
 
   const [orders, setOrders] = useState<CRMOrder[]>([]);
   const [visits, setVisits] = useState<LeadVisit[]>([]);
@@ -268,6 +267,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
 
   const [rrhhLegajos, setRrhhLegajos] = useState<RRHHEmployeeRecord[]>([]);
   const [rrhhCheckIns, setRrhhCheckIns] = useState<RRHHCheckInRecord[]>([]);
+  const [rrhhConfig, setRrhhConfig] = useState<RRHHModuleConfig | null>(null);
 
   const needsSalesData =
     (activeSection === 'ventas' && allowedSet.has('ventas')) ||
@@ -385,7 +385,6 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     const unsubs: Array<() => void> = [
       subscribeToCRMOrders((list) => setOrders(list.map(normalizeCRMOrder))),
       subscribeToLeadVisits((list) => setVisits(list.map(normalizeLeadVisit))),
-      subscribeToCRMTasks(setTasks),
       subscribeToCRMOrderShortages(setShortages),
       subscribeToSupplierOrders((list) =>
         setSupplierOrders(list.map(normalizeSupplierOrder))
@@ -411,12 +410,25 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     };
   }, [needsCrmData]);
 
+  // Shared CRM tasks listener (needed by both CRM dashboard and RRHH shift analytics)
+  const needsTasksData = needsCrmData || needsRrhhData;
+  useEffect(() => {
+    if (!needsTasksData) return;
+    const unsub = subscribeToCRMTasks(setTasks);
+    return () => {
+      try {
+        unsub();
+      } catch {}
+    };
+  }, [needsTasksData]);
+
   // On-demand RRHH listeners
   useEffect(() => {
     if (!needsRrhhData) return;
     const unsubs: Array<() => void> = [
       subscribeToRRHHLegajos(setRrhhLegajos),
       subscribeToRRHHCheckIns(setRrhhCheckIns),
+      subscribeToRRHHConfig(setRrhhConfig),
     ];
     return () => {
       unsubs.forEach((u) => {
@@ -650,7 +662,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
   // Margin snapshot from Price List for Executive Summary
   const marginSnapshot = useMemo(() => {
     const activeCosted = priceListItems.filter((item) => {
-      const refLista = getSyncedItemPrice(item, syncPriceColumn) || Number(item.lista || 0);
+      const refLista = getSyncedItemPrice(item, pricingConfig) || Number(item.lista || 0);
       return !item.hidden && Number(item.costo || 0) > 0 && refLista > 0;
     });
     if (activeCosted.length === 0) {
@@ -659,7 +671,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     let sum = 0;
     let low = 0;
     activeCosted.forEach((item) => {
-      const refLista = getSyncedItemPrice(item, syncPriceColumn) || Number(item.lista || 0);
+      const refLista = getSyncedItemPrice(item, pricingConfig) || Number(item.lista || 0);
       const m = computeGrossMarginPct(Number(item.costo), refLista);
       sum += m;
       if (m < 20) low += 1;
@@ -669,7 +681,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       avgMarginPct: Math.round((sum / activeCosted.length) * 10) / 10,
       lowMarginCount: low,
     };
-  }, [priceListItems, syncPriceColumn]);
+  }, [priceListItems, pricingConfig]);
 
   // CRM quick snapshot for Executive Summary + CRMOverviewTab scope
   const crmScopeData = useMemo(() => {
@@ -775,9 +787,17 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
     };
   }, [priceQuotes]);
 
+  // Canonical merged RRHH roster (identical to AdminRRHHTab and CRMCalendarTab)
+  const canonicalRrhhRoster = useMemo(
+    () => buildCanonicalRRHHRoster(rrhhLegajos, employees, liveBranches),
+    [rrhhLegajos, employees, liveBranches]
+  );
+
   // RRHH quick snapshot for Executive Summary
   const rrhhSnapshot = useMemo(() => {
-    const activeStaff = rrhhLegajos.filter((l) => l.status !== 'inactivo');
+    const activeStaff = canonicalRrhhRoster.filter(
+      (l) => (l as { status?: string }).status !== 'inactivo'
+    );
     const todayCheckIns = rrhhCheckIns.filter(
       (c) => (c.dateIso || (c.timestamp || '').slice(0, 10)) === todayIso
     );
@@ -796,7 +816,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
       todayCheckInsCount: todayCheckIns.length,
       onVacationToday,
     };
-  }, [rrhhLegajos, rrhhCheckIns, todayIso]);
+  }, [canonicalRrhhRoster, rrhhCheckIns, todayIso]);
 
   // Barra lateral sincronizada globalmente con todos los módulos del sistema
   const st = theme?.siteTexts || theme?.screenTexts;
@@ -1896,7 +1916,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               historialCobros={historialCobros}
               liqProfiles={liqProfiles}
               priceListItems={priceListItems}
-              syncPriceColumn={syncPriceColumn}
+              syncPriceColumn={pricingConfig}
             />
           )}
 
@@ -1908,7 +1928,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               quotes={priceQuotes}
               priceListItems={priceListItems}
               suppliers={priceSuppliers}
-              syncPriceColumn={syncPriceColumn}
+              syncPriceColumn={pricingConfig}
               appearanceConfig={salesAppearance}
             />
           )}
@@ -1927,7 +1947,7 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
               cuentaCorriente={cuentaCorriente}
               cashWithdrawals={cashWithdrawals}
               priceListItems={priceListItems}
-              syncPriceColumn={syncPriceColumn}
+              syncPriceColumn={pricingConfig}
               suppliers={priceSuppliers}
               branchOptions={branchOptions}
               dashMonth={dashMonth}
@@ -1969,9 +1989,13 @@ export const DashboardsHubView: React.FC<DashboardsHubViewProps> = ({
           ============================================================== */}
           {activeSection === 'rrhh' && allowedSet.has('rrhh') && (
             <RRHHDashboardTab
-              legajos={rrhhLegajos}
+              legajos={canonicalRrhhRoster}
               checkIns={rrhhCheckIns}
               salesRows={allSalesRows}
+              noVentas={salesNoVentas}
+              tasks={tasks}
+              taskColumns={taskColumns}
+              rrhhConfig={rrhhConfig}
               branches={liveBranches}
               appearanceConfig={salesAppearance}
             />

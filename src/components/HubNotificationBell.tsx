@@ -209,15 +209,15 @@ export const HubNotificationBell: React.FC<HubNotificationBellProps> = ({
             </div>
           </div>
 
-          {/* Smart Admin Filter Strip */}
-          {isAdmin && (
+          {/* Smart Noise Filter Strip */}
+          {(isAdmin || filteredOutRoutineCount > 0 || adminMode === 'all') && (
             <div className="px-3.5 py-2 bg-[#FAF8F5] border-b border-[#DCD4C9] flex items-center justify-between gap-2 text-[11px] shrink-0">
               <div className="flex items-center gap-1.5 text-[#4A453F] min-w-0">
                 <Filter className="w-3.5 h-3.5 text-[#B9522F] shrink-0" />
                 <span className="truncate font-semibold">
                   {adminMode === 'smart'
-                    ? 'Cierres, retiros, demoras, llegadas y completas'
-                    : 'Mostrando todas (incluye avances de rutina)'}
+                    ? 'Solo prioritarias (retiros, bloqueos, tareas devueltas, demoras)'
+                    : 'Mostrando todas (incluye avisos de rutina)'}
                 </span>
               </div>
               <button
@@ -231,8 +231,8 @@ export const HubNotificationBell: React.FC<HubNotificationBellProps> = ({
               >
                 {adminMode === 'smart'
                   ? filteredOutRoutineCount > 0
-                    ? `Ver todo (+${filteredOutRoutineCount})`
-                    : 'Modo Admin'
+                    ? `Ver rutina (+${filteredOutRoutineCount})`
+                    : 'Solo importantes'
                   : 'Filtrar ruido'}
               </button>
             </div>

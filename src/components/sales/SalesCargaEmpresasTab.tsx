@@ -17,9 +17,12 @@ import {
 } from '../../services/firebase';
 import { generateSalesInvoicePdfDataUrl } from '../../utils/pdfGenerators';
 import {
+  countCustomSyncPriceSectors,
   DEFAULT_SYNC_PRICE_COLUMN,
   getSyncPriceColumnMeta,
   resolveEmpresaInvoiceUnitPriceSinIva,
+  resolveSyncPriceColumnFromSource,
+  SyncPriceColumnSource,
 } from '../../utils/pricingSyncColumn';
 import {
   classifySalesPaymentBucket,
@@ -56,7 +59,7 @@ import {
 interface SalesCargaEmpresasTabProps {
   branchNames: string[];
   productDict: UnifiedProductDictionary;
-  syncPriceColumn?: SyncablePriceColumnKey;
+  syncPriceColumn?: SyncPriceColumnSource;
   userSession: UserSession;
   appearanceConfig?: SalesModuleAppearanceConfig;
 }
@@ -101,7 +104,16 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
   userSession,
   appearanceConfig,
 }) => {
-  const syncColMeta = useMemo(() => getSyncPriceColumnMeta(syncPriceColumn), [syncPriceColumn]);
+  const syncSourceDisplayLabel = useMemo(() => {
+    if (
+      syncPriceColumn &&
+      typeof syncPriceColumn === 'object' &&
+      countCustomSyncPriceSectors(syncPriceColumn) > 0
+    ) {
+      return 'según cada lista';
+    }
+    return getSyncPriceColumnMeta(resolveSyncPriceColumnFromSource(syncPriceColumn)).label;
+  }, [syncPriceColumn]);
   const { collaborators, employees, activeOperator } = useIndividualCollaborators();
   const { clients: directoryClients } = useUnifiedDirectory();
 
@@ -976,7 +988,7 @@ export const SalesCargaEmpresasTab: React.FC<SalesCargaEmpresasTabProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <Building2 className="w-4 h-4 text-[#B9522F]" />
             <span className="text-xs font-black uppercase tracking-wider text-[#18231C]">
-              Artículos de la Factura (Sincronizado en vivo con Lista de Precios · Precio Lista: {syncColMeta.label})
+              Artículos de la Factura (Sincronizado en vivo con Lista de Precios · Precio Lista: {syncSourceDisplayLabel})
             </span>
           </div>
           <button

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { BranchLocation, RRHHEmployeeRecord } from '../../types';
 import {
   applyHabitualHoursToActiveDays,
@@ -17,7 +17,13 @@ import {
   getConfiguredBranchList,
   syncLegajoScheduleWithBranchHours,
 } from '../../utils/rrhhBranches';
-import { Clock, Copy, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  deleteLegajoSchedulePeriod,
+  findMatchingSchedulePeriod,
+  getMonthBoundsFromIso,
+  upsertLegajoSchedulePeriod,
+} from '../../utils/rrhhClockEvaluator';
+import { Calendar, Clock, Copy, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 
 interface LegajoWeeklyScheduleEditorProps {
   legajo: RRHHEmployeeRecord;
@@ -40,14 +46,50 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
     [configuredBranches]
   );
 
+  const now = new Date();
+  const defaultMonthIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const [periodMode, setPeriodMode] = useState<'month' | 'custom'>('month');
+  const [selectedMonthIso, setSelectedMonthIso] = useState<string>(defaultMonthIso);
+  const initialBounds = getMonthBoundsFromIso(defaultMonthIso);
+  const [customStartDate, setCustomStartDate] = useState<string>(initialBounds.startDate);
+  const [customEndDate, setCustomEndDate] = useState<string>(initialBounds.endDate);
+
+  const periodBounds = useMemo(() => {
+    if (periodMode === 'month') {
+      return getMonthBoundsFromIso(selectedMonthIso);
+    }
+    const s = customStartDate || initialBounds.startDate;
+    const e = customEndDate || initialBounds.endDate;
+    return {
+      startDate: s <= e ? s : e,
+      endDate: s <= e ? e : s,
+      monthKey: s.slice(0, 7),
+      label: `${s} a ${e}`,
+    };
+  }, [periodMode, selectedMonthIso, customStartDate, customEndDate, initialBounds.startDate, initialBounds.endDate]);
+
+  const matchedPeriod = useMemo(
+    () => findMatchingSchedulePeriod(legajo, periodBounds.startDate),
+    [legajo, periodBounds.startDate]
+  );
+
+  const scopedLegajo = useMemo<RRHHEmployeeRecord>(() => {
+    if (!matchedPeriod) return legajo;
+    return {
+      ...legajo,
+      assignedBranch: matchedPeriod.assignedBranch || legajo.assignedBranch,
+      weeklySchedule: matchedPeriod.weeklySchedule,
+    };
+  }, [legajo, matchedPeriod]);
+
   const editableSchedule = useMemo(
-    () => buildEditableWeeklySchedule(legajo, configuredBranches),
-    [legajo, configuredBranches]
+    () => buildEditableWeeklySchedule(scopedLegajo, configuredBranches),
+    [scopedLegajo, configuredBranches]
   );
 
   const summary = useMemo(
-    () => computeWeeklyScheduleSummary(legajo, configuredBranches),
-    [legajo, configuredBranches]
+    () => computeWeeklyScheduleSummary(scopedLegajo, configuredBranches),
+    [scopedLegajo, configuredBranches]
   );
 
   if (readOnly) {
@@ -96,12 +138,37 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
     );
   }
 
+  const commitScopedChange = (mutated: RRHHEmployeeRecord) => {
+    if (!onChange) return;
+    const persisted = upsertLegajoSchedulePeriod(
+      {
+        ...legajo,
+        scheduledStart: mutated.scheduledStart,
+        scheduledEnd: mutated.scheduledEnd,
+        scheduledSecondStart: mutated.scheduledSecondStart,
+        scheduledSecondEnd: mutated.scheduledSecondEnd,
+        dailyHours: mutated.dailyHours,
+      },
+      {
+        startDate: periodBounds.startDate,
+        endDate: periodBounds.endDate,
+        label: periodBounds.label,
+        weeklySchedule: mutated.weeklySchedule || editableSchedule,
+        assignedBranch: mutated.assignedBranch || legajo.assignedBranch,
+        dailyHours: mutated.dailyHours ?? legajo.dailyHours,
+        francoHours: mutated.francoHours ?? legajo.francoHours,
+      }
+    );
+    onChange(persisted);
+  };
+
   const handleDayChange = (
     dayKey: WeekDayKey,
     patch: Parameters<typeof updateLegajoDaySchedule>[2]
   ) => {
     if (!onChange) return;
-    onChange(updateLegajoDaySchedule(legajo, dayKey, patch, configuredBranches));
+    const nextScoped = updateLegajoDaySchedule(scopedLegajo, dayKey, patch, configuredBranches);
+    commitScopedChange(nextScoped);
   };
 
   return (
@@ -114,7 +181,7 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
         <div className="flex items-center gap-2 flex-wrap">
           <Clock className="w-3.5 h-3.5 text-[#FDB813] shrink-0" />
           <span className="text-[11px] font-bold uppercase tracking-wider text-white">
-            Horarios por Día (Lun a Dom)
+            Horarios por Día ({periodBounds.label})
           </span>
           <span className="px-2 py-0.5 rounded-xs bg-white/10 text-[#FDB813] font-mono text-[10px] font-bold tabular-nums">
             {summary.totalHoursLabel}/sem · {summary.activeDaysCount} días
@@ -126,14 +193,14 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
             type="button"
             onClick={() => {
               const { updated } = syncLegajoScheduleWithBranchHours(
-                legajo,
+                scopedLegajo,
                 configuredBranches,
                 undefined,
                 { forceOverwriteCustom: true }
               );
-              onChange?.(updated);
+              commitScopedChange(updated);
             }}
-            title="Restaura los horarios de apertura actuales de cada sucursal asignada en todos los días laborales"
+            title="Restaura los horarios de apertura actuales de cada sucursal asignada en todos los días laborales para este período"
             className="px-2 py-1 bg-[#FDB813] hover:bg-amber-400 text-[#18231C] rounded-xs text-[10px] font-black flex items-center gap-1 cursor-pointer transition-colors"
           >
             <RefreshCw className="w-3 h-3" />
@@ -142,8 +209,8 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
           <button
             type="button"
             onClick={() =>
-              onChange?.(
-                copyDayScheduleToDays(legajo, 'Lun', WEEKDAYS_MON_TO_FRI, configuredBranches)
+              commitScopedChange(
+                copyDayScheduleToDays(scopedLegajo, 'Lun', WEEKDAYS_MON_TO_FRI, configuredBranches)
               )
             }
             title="Copia la sucursal y el horario del Lunes a Martes, Miércoles, Jueves y Viernes"
@@ -155,9 +222,9 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
           <button
             type="button"
             onClick={() =>
-              onChange?.(applyHabitualHoursToActiveDays(legajo, configuredBranches))
+              commitScopedChange(applyHabitualHoursToActiveDays(scopedLegajo, configuredBranches))
             }
-            title="Aplica el horario habitual configurado arriba a todos los días laborales activos"
+            title="Aplica el horario habitual configurado arriba a todos los días laborales activos de este período"
             className="px-2 py-1 bg-white/10 hover:bg-white/20 text-white rounded-xs text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
           >
             <RotateCcw className="w-3 h-3 text-[#FDB813]" />
@@ -166,8 +233,116 @@ export const LegajoWeeklyScheduleEditor: React.FC<LegajoWeeklyScheduleEditorProp
         </div>
       </div>
 
+      {/* Period Selector Bar (Non-retroactive) */}
+      <div className="px-3.5 py-2.5 bg-amber-50/75 border-b border-amber-200 space-y-2 text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-bold text-[#18231C]">
+            <Calendar className="w-3.5 h-3.5 text-[#B9522F]" />
+            <span>Vigencia del horario (no altera meses anteriores):</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex rounded-xs border border-[#DCD4C9] overflow-hidden bg-white">
+              <button
+                type="button"
+                onClick={() => setPeriodMode('month')}
+                className={`px-2 py-1 text-[10px] font-bold cursor-pointer ${
+                  periodMode === 'month'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#5C534A] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                Por Mes
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodMode('custom')}
+                className={`px-2 py-1 text-[10px] font-bold cursor-pointer border-l border-[#DCD4C9] ${
+                  periodMode === 'custom'
+                    ? 'bg-[#18231C] text-[#FDB813]'
+                    : 'text-[#5C534A] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                Rango de Fechas
+              </button>
+            </div>
+
+            {periodMode === 'month' ? (
+              <input
+                type="month"
+                aria-label="Mes de vigencia del horario"
+                value={selectedMonthIso}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedMonthIso(e.target.value);
+                }}
+                className="px-2 py-1 bg-white border border-[#DCD4C9] rounded-xs font-mono text-[11px] font-bold text-[#18231C]"
+              />
+            ) : (
+              <div className="flex items-center gap-1">
+                <input
+                  type="date"
+                  aria-label="Fecha desde de vigencia"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="px-2 py-1 bg-white border border-[#DCD4C9] rounded-xs font-mono text-[11px]"
+                />
+                <span className="text-[#6F6860]">a</span>
+                <input
+                  type="date"
+                  aria-label="Fecha hasta de vigencia"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="px-2 py-1 bg-white border border-[#DCD4C9] rounded-xs font-mono text-[11px]"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {Array.isArray(legajo.schedulePeriods) && legajo.schedulePeriods.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-amber-200/70">
+            <span className="text-[10px] font-bold uppercase text-[#6F6860]">
+              Períodos guardados:
+            </span>
+            {legajo.schedulePeriods.map((p) => {
+              const isSelected =
+                p.startDate === periodBounds.startDate && p.endDate === periodBounds.endDate;
+              return (
+                <span
+                  key={p.id}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xs border text-[10px] font-mono ${
+                    isSelected
+                      ? 'bg-[#18231C] text-[#FDB813] border-[#18231C] font-bold'
+                      : 'bg-white text-[#4A453F] border-[#DCD4C9]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPeriodMode('custom');
+                      setCustomStartDate(p.startDate);
+                      setCustomEndDate(p.endDate);
+                    }}
+                    className="cursor-pointer hover:underline"
+                  >
+                    {p.label || `${p.startDate} → ${p.endDate}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChange?.(deleteLegajoSchedulePeriod(legajo, p.id))}
+                    title="Eliminar período"
+                    className="hover:text-red-500 cursor-pointer"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       <p className="px-3.5 py-2 bg-[#FAF8F5] border-b border-[#ECE5DC] text-[11px] text-[#5C534A]">
-        Al elegir la sucursal de cada día se cargan automáticamente sus horarios vigentes. Si editás una hora a mano queda como <strong>Manual</strong> y podés volver al horario de la sucursal con un clic.
+        Al editar cualquier día se guarda únicamente para <strong>{periodBounds.label}</strong> ({periodBounds.startDate} al {periodBounds.endDate}), sin afectar estadísticas ni calendarios de meses anteriores.
       </p>
 
       {/* 7-Day Grid Rows */}

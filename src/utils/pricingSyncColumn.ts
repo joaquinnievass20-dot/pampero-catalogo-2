@@ -7,6 +7,12 @@ export interface SyncablePriceColumnMeta {
   description: string;
 }
 
+export type SyncPriceColumnSource =
+  | SyncablePriceColumnKey
+  | Partial<PricingModuleConfig>
+  | null
+  | undefined;
+
 export const DEFAULT_SYNC_PRICE_COLUMN: SyncablePriceColumnKey = 'lista';
 
 export const SYNCABLE_PRICE_COLUMNS: SyncablePriceColumnMeta[] = [
@@ -63,6 +69,64 @@ export function resolveSyncPriceColumn(
   return isSyncablePriceColumn(raw) ? raw : DEFAULT_SYNC_PRICE_COLUMN;
 }
 
+/**
+ * Resuelve la columna "Precio Lista" para una lista/rubro específico.
+ * Si esa lista tiene su propia `syncPriceColumn` configurada en `config.sectorRules[sector]`,
+ * la usa; de lo contrario hereda la columna general (`config.syncPriceColumn`).
+ */
+export function resolveSyncPriceColumnForSector(
+  config?: Partial<PricingModuleConfig> | null,
+  sector?: string | null
+): SyncablePriceColumnKey {
+  if (sector && config?.sectorRules) {
+    const sectorOverride = config.sectorRules[sector]?.syncPriceColumn;
+    if (isSyncablePriceColumn(sectorOverride)) {
+      return sectorOverride;
+    }
+  }
+  return resolveSyncPriceColumn(config);
+}
+
+/**
+ * Resuelve la columna "Precio Lista" a partir de una fuente que puede ser:
+ * - Una columna explícita (`SyncablePriceColumnKey`)
+ * - Un objeto `PricingModuleConfig` (resolviendo por `sector` si se provee, o la general)
+ */
+export function resolveSyncPriceColumnFromSource(
+  syncSource?: SyncPriceColumnSource,
+  sector?: string | null
+): SyncablePriceColumnKey {
+  if (isSyncablePriceColumn(syncSource)) {
+    return syncSource;
+  }
+  if (syncSource && typeof syncSource === 'object') {
+    return resolveSyncPriceColumnForSector(syncSource, sector);
+  }
+  return DEFAULT_SYNC_PRICE_COLUMN;
+}
+
+/**
+ * Resuelve la columna "Precio Lista" efectiva para un artículo concreto según su lista (`item.sector`).
+ */
+export function resolveSyncPriceColumnForItem(
+  item?: Pick<PriceListItem, 'sector'> | null,
+  syncSource?: SyncPriceColumnSource
+): SyncablePriceColumnKey {
+  return resolveSyncPriceColumnFromSource(syncSource, item?.sector);
+}
+
+/**
+ * Devuelve cuántas listas/rubros tienen una columna "Precio Lista" propia configurada.
+ */
+export function countCustomSyncPriceSectors(
+  config?: Partial<PricingModuleConfig> | null
+): number {
+  if (!config?.sectorRules) return 0;
+  return Object.values(config.sectorRules).filter((rule) =>
+    isSyncablePriceColumn(rule?.syncPriceColumn)
+  ).length;
+}
+
 export function getSyncPriceColumnMeta(
   colKey?: SyncablePriceColumnKey | null
 ): SyncablePriceColumnMeta {
@@ -104,13 +168,13 @@ export function isSyncPriceColumnNetWithoutIva(
 
 /**
  * Obtiene el valor numérico de la columna configurada como precio sincronizado
- * para un artículo de la Lista de Precios.
+ * para un artículo de la Lista de Precios (respetando la columna propia de su lista si se pasa `config`).
  */
 export function getSyncedItemPrice(
   item: PriceListItem,
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncSource: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): number {
-  const col = isSyncablePriceColumn(syncColumn) ? syncColumn : DEFAULT_SYNC_PRICE_COLUMN;
+  const col = resolveSyncPriceColumnForItem(item, syncSource);
   const rawVal = Number(item?.[col] ?? 0);
   if (Number.isFinite(rawVal) && rawVal > 0) {
     return Math.round(rawVal);
@@ -120,14 +184,14 @@ export function getSyncedItemPrice(
 
 /**
  * Resuelve el "Precio Lista" efectivo de un artículo de cualquiera de las listas
- * (Rubros 1-7, Maipú, Transnet o Liquidaciones), respetando primero la columna
- * sincronizada configurada y usando promoLista/lista/publico como respaldo si vale 0.
+ * (Rubros 1-7, Maipú, Transnet, Liquidaciones o Listas personalizadas), respetando primero
+ * la columna sincronizada configurada para esa lista y usando promoLista/lista/publico como respaldo si vale 0.
  */
 export function getEffectivePrecioLista(
   item: PriceListItem,
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncSource: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): number {
-  const synced = getSyncedItemPrice(item, syncColumn);
+  const synced = getSyncedItemPrice(item, syncSource);
   if (synced > 0) return synced;
   const fallbacks = [
     item?.promoLista,
@@ -147,29 +211,31 @@ export function getEffectivePrecioLista(
 
 /**
  * Calcula el precio unitario SIN IVA para Carga_Empresas a partir del Precio Lista
- * oficial de la Lista de Precios y la condición de IVA seleccionada:
+ * oficial de la Lista de Precios (respetando la columna propia de la lista del artículo)
+ * y la condición de IVA seleccionada:
  * - Si la columna sincronizada ya es sin IVA (`empSinIva` / `mayorSinIva`), se usa directo sin volver a dividir por 1.21.
  * - Si la columna sincronizada incluye IVA (`lista`, `lista1`, `publico`, `empresa`), se desglosa el IVA usando el multiplicador activo (por defecto 1.21) para que el Subtotal c/ IVA coincida exactamente con el Precio Lista.
  */
 export function resolveEmpresaInvoiceUnitPriceSinIva(
   item: PriceListItem,
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN,
+  syncSource: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN,
   ivaMultiplier = 1.21
-): { precioLista: number; precioSinIva: number; isNetSource: boolean } {
-  const precioLista = getEffectivePrecioLista(item, syncColumn);
-  const isNetSource = isSyncPriceColumnNetWithoutIva(syncColumn);
+): { precioLista: number; precioSinIva: number; isNetSource: boolean; resolvedColumn: SyncablePriceColumnKey } {
+  const resolvedColumn = resolveSyncPriceColumnForItem(item, syncSource);
+  const precioLista = getEffectivePrecioLista(item, resolvedColumn);
+  const isNetSource = isSyncPriceColumnNetWithoutIva(resolvedColumn);
   if (precioLista <= 0) {
-    return { precioLista: 0, precioSinIva: 0, isNetSource };
+    return { precioLista: 0, precioSinIva: 0, isNetSource, resolvedColumn };
   }
   if (isNetSource) {
     return {
       precioLista,
       precioSinIva: Math.round(precioLista * 100) / 100,
       isNetSource,
+      resolvedColumn,
     };
   }
   const divisor = Number.isFinite(ivaMultiplier) && ivaMultiplier > 0 ? ivaMultiplier : 1.21;
   const precioSinIva = Math.round((precioLista / divisor) * 100) / 100;
-  return { precioLista, precioSinIva, isNetSource };
+  return { precioLista, precioSinIva, isNetSource, resolvedColumn };
 }
-

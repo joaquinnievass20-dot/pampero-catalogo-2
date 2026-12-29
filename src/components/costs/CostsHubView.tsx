@@ -503,7 +503,6 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
   }, [notifUserKey]);
 
   const marginOverview = useMemo(() => {
-    const syncCol = resolveSyncPriceColumn(pricingConfig);
     const activeWithCost = priceListItems.filter((it) => !it.hidden && Number(it.costo || 0) > 0);
     if (activeWithCost.length === 0) {
       return { count: 0, avgLista: 0, avgEmp: 0, lowCount: 0 };
@@ -512,7 +511,7 @@ export const CostsHubView: React.FC<CostsHubViewProps> = ({
     let sumEmp = 0;
     let lowCount = 0;
     activeWithCost.forEach((it) => {
-      const refLista = getSyncedItemPrice(it, syncCol) || Number(it.lista || 0);
+      const refLista = getSyncedItemPrice(it, pricingConfig) || Number(it.lista || 0);
       const mL = computeGrossMarginPct(it.costo, refLista);
       const mE = computeGrossMarginPct(it.costo, it.empSinIva);
       sumLista += mL;

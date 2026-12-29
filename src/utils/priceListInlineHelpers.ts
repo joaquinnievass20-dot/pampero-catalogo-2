@@ -9,7 +9,7 @@ import {
   computeMaipuCosto,
   DEFAULT_SECTOR_RULES,
   recalculatePriceListItem,
-  resolveSyncPriceColumn,
+  resolveSyncPriceColumnForSector,
 } from './pricingEngine';
 import { getColumnDefaultLabelWithSync } from './pricingSyncColumn';
 
@@ -153,7 +153,7 @@ export function applyInlineCellEdit(
 ): InlineCellEditResult {
   const nowIso = options?.nowIso || new Date().toISOString();
   const updatedBy = options?.updatedBy || item.updatedBy || 'Admin';
-  const syncCol = resolveSyncPriceColumn(config);
+  const syncCol = resolveSyncPriceColumnForSector(config, item.sector);
   const isTransnet = Boolean(options?.isTransnetView || item.sector === 'TRANSNET');
 
   if (colKey === 'code') {

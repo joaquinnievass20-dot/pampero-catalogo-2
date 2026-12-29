@@ -19,9 +19,11 @@ import {
   DEFAULT_PRICING_APPEARANCE,
   DEFAULT_PRICING_MODULE_CONFIG,
   DEFAULT_SECTOR_RULES,
+  isSyncablePriceColumn,
   resolveQuoteSheetHeader,
   resolveQuoteSizeMatricesConfig,
   resolveSyncPriceColumn,
+  SyncPriceColumnSource,
 } from '../utils/pricingEngine';
 import { priceListItemToSalesBaseItem } from '../utils/salesHelpers';
 import { sanitizeObjectEncoding } from '../utils/encodingUtils';
@@ -33,12 +35,14 @@ const PRICE_SUPPLIERS_LS_KEY = 'pampero_price_suppliers_v1';
 const PRICE_QUOTES_LS_KEY = 'pampero_price_quotes_v1';
 const PRICING_CONFIG_LS_KEY = 'pampero_pricing_module_config_v1';
 
-function readCachedSyncPriceColumn(): SyncablePriceColumnKey {
+function readCachedPricingSyncSource(): SyncPriceColumnSource {
   try {
     const raw = localStorage.getItem(PRICING_CONFIG_LS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return resolveSyncPriceColumn(parsed);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as Partial<PricingModuleConfig>;
+      }
     }
   } catch {}
   return resolveSyncPriceColumn(null);
@@ -46,11 +50,11 @@ function readCachedSyncPriceColumn(): SyncablePriceColumnKey {
 
 export async function syncPriceListItemsToSalesBase(
   changedItems: PriceListItem[],
-  syncColumn?: SyncablePriceColumnKey
+  syncSource?: SyncPriceColumnSource
 ): Promise<void> {
   if (!Array.isArray(changedItems) || changedItems.length === 0) return;
   try {
-    const activeSyncCol = syncColumn || readCachedSyncPriceColumn();
+    const activeSyncSource = syncSource ?? readCachedPricingSyncSource();
     let existing: SalesBaseProductoItem[] = [];
     try {
       const raw = localStorage.getItem(SALES_PRODUCT_BASE_LS_KEY);
@@ -67,7 +71,7 @@ export async function syncPriceListItemsToSalesBase(
     });
 
     changedItems.forEach((item) => {
-      const mapped = priceListItemToSalesBaseItem(item, activeSyncCol);
+      const mapped = priceListItemToSalesBaseItem(item, activeSyncSource);
       if (!mapped.code) return;
       const key = mapped.code.toUpperCase();
       const prev = mergedMap.get(key);
@@ -86,9 +90,9 @@ export async function syncPriceListItemsToSalesBase(
 export async function syncFullPriceListToSalesBase(
   priceListItems: PriceListItem[],
   currentBaseProducto: SalesBaseProductoItem[] = [],
-  syncColumn?: SyncablePriceColumnKey
+  syncSource?: SyncPriceColumnSource
 ): Promise<{ success: boolean; syncedCount: number; totalCount: number; error?: string }> {
-  const activeSyncCol = syncColumn || readCachedSyncPriceColumn();
+  const activeSyncSource = syncSource ?? readCachedPricingSyncSource();
   const mergedMap = new Map<string, SalesBaseProductoItem>();
   (currentBaseProducto || []).forEach((bp) => {
     const code = String(bp.code || '').trim();
@@ -97,7 +101,7 @@ export async function syncFullPriceListToSalesBase(
 
   let syncedCount = 0;
   (priceListItems || []).forEach((item) => {
-    const mapped = priceListItemToSalesBaseItem(item, activeSyncCol);
+    const mapped = priceListItemToSalesBaseItem(item, activeSyncSource);
     if (!mapped.code) return;
     const key = mapped.code.toUpperCase();
     const prev = mergedMap.get(key);
@@ -564,10 +568,14 @@ export function mergePricingModuleConfig(
     Object.keys(raw.sectorRules).forEach((k) => {
       const ruleVal = raw.sectorRules?.[k];
       if (ruleVal) {
-        mergedRules[k] = {
+        const mergedRule = {
           ...(DEFAULT_SECTOR_RULES[k] || {}),
           ...ruleVal,
         };
+        if (mergedRule.syncPriceColumn !== undefined && !isSyncablePriceColumn(mergedRule.syncPriceColumn)) {
+          delete mergedRule.syncPriceColumn;
+        }
+        mergedRules[k] = mergedRule;
       }
     });
   }

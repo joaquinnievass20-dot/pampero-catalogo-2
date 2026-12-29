@@ -205,9 +205,10 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
     ? allow('cash_closings')
     : canSeeClosingSummaries;
   if (canReceiveClosings && Array.isArray(salesBatches) && salesBatches.length > 0) {
+    // En modo inteligente limitamos cierres a los últimos 3 días (máx. 3 ítems) para evitar ruido acumulado
     const closingSummaries = buildClosingComparisonSummaries(salesBatches, {
-      maxDays: 14,
-      maxItems: 10,
+      maxDays: adminManagementMode === 'smart' ? 3 : 14,
+      maxItems: adminManagementMode === 'smart' ? 3 : 10,
     });
 
     closingSummaries.forEach((summary) => {
@@ -391,24 +392,32 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
         return;
       }
 
-      // 4B. Llegó al local / Listo para retirar (hito clave!)
+      // 4B. Llegó al local / Listo para retirar (hito clave reciente: últimos 14 días en modo inteligente)
+      const orderRefTs = new Date(o.updatedAt || o.date || 0).getTime();
+      const orderAgeDays = Number.isFinite(orderRefTs) ? (nowMs - orderRefTs) / DAY_MS : 0;
       if (isArrivedBranch && allow('arrived_at_branch')) {
-        items.push({
-          id: `hub-crm-local-${o.id}-${colId}`,
-          group: 'gestion',
-          signal: 'milestone',
-          title: `${client} (${code})`,
-          subtitle: `Ya llegó a ${branchLabel} ("${colLabel}")`,
-          meta: `${o.totalUnits || 0} prendas · ${sellerLabel}`,
-          badgeText: 'En local',
-          badgeClass: 'bg-teal-50 border-teal-300 text-teal-900',
-          actionType: 'open_crm',
-        });
+        if (adminManagementMode === 'smart' && orderAgeDays > 14) {
+          filteredOutRoutineCount += 1;
+        } else {
+          items.push({
+            id: `hub-crm-local-${o.id}-${colId}`,
+            group: 'gestion',
+            signal: 'milestone',
+            title: `${client} (${code})`,
+            subtitle: `Ya llegó a ${branchLabel} ("${colLabel}")`,
+            meta: `${o.totalUnits || 0} prendas · ${sellerLabel}`,
+            badgeText: 'En local',
+            badgeClass: 'bg-teal-50 border-teal-300 text-teal-900',
+            actionType: 'open_crm',
+          });
+        }
       }
 
       // 4C. Bloqueados o rechazados por el cliente (crítico)
+      let orderHasCriticalFlag = false;
       if (allow('blocked_orders')) {
         if (o.blockReason) {
+          orderHasCriticalFlag = true;
           items.push({
             id: `hub-crm-blocked-${o.id}-${String(o.blockReason).slice(0, 20)}`,
             group: 'gestion',
@@ -421,6 +430,7 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
             actionType: 'open_crm',
           });
         } else if (normalizeKey(o.clientApprovalStatus) === 'rechazada') {
+          orderHasCriticalFlag = true;
           items.push({
             id: `hub-crm-rejected-${o.id}-${o.clientRejectionDate || o.updatedAt || ''}`,
             group: 'gestion',
@@ -435,12 +445,12 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
         }
       }
 
-      // 4D. Pedidos demorados (crítico)
+      // 4D. Pedidos demorados (crítico — no duplicar si la misma ficha ya salió como bloqueada/rechazada)
       const lastTouchMs = new Date(o.updatedAt || o.date || 0).getTime();
       const daysStale = Number.isFinite(lastTouchMs)
         ? Math.floor((nowMs - lastTouchMs) / DAY_MS)
         : 0;
-      if (daysStale >= effectiveStaleDays && allow('stale_orders')) {
+      if (!orderHasCriticalFlag && daysStale >= effectiveStaleDays && allow('stale_orders')) {
         items.push({
           id: `hub-crm-delayed-${o.id}-${colId}`,
           group: 'gestion',
@@ -511,22 +521,69 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
         const refMs = new Date(t.updatedAt || t.createdAt || 0).getTime();
         const ageDays = Number.isFinite(refMs) ? (nowMs - refMs) / DAY_MS : 99;
         if (ageDays <= 2) {
-          items.push({
-            id: `hub-task-done-${t.id}`,
-            group: 'gestion',
-            signal: 'milestone',
-            title: `Tarea completada: ${fixUtf8Encoding(t.title)}`,
-            subtitle: t.assignedTo ? `Realizada por ${t.assignedTo}` : 'Finalizada en Gestión',
-            meta: fixUtf8Encoding(t.branch || 'General'),
-            badgeText: 'Tarea lista',
-            badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
-            actionType: 'open_crm',
-          });
+          if (useSmartAdminFilter) {
+            filteredOutRoutineCount += 1;
+          } else {
+            items.push({
+              id: `hub-task-done-${t.id}`,
+              group: 'gestion',
+              signal: 'routine',
+              title: `Tarea completada: ${fixUtf8Encoding(t.title)}`,
+              subtitle: t.assignedTo ? `Realizada por ${t.assignedTo}` : 'Finalizada en Gestión',
+              meta: fixUtf8Encoding(t.branch || 'General'),
+              badgeText: 'Tarea lista',
+              badgeClass: 'bg-emerald-50 border-emerald-300 text-emerald-900',
+              actionType: 'open_crm',
+            });
+          }
         }
         return;
       }
 
-      if (t.dueDate && t.dueDate < todayIso) {
+      // 4G-1. Tareas rechazadas o devueltas a una columna anterior (ALTA PRIORIDAD)
+      let taskHasUrgentAlert = false;
+      if (t.lastReturnedAt) {
+        const retMs = new Date(t.lastReturnedAt).getTime();
+        const retAgeDays = Number.isFinite(retMs) ? (nowMs - retMs) / DAY_MS : 0;
+        if (retAgeDays <= 7) {
+          taskHasUrgentAlert = true;
+          const actorName = fixUtf8Encoding(t.lastReturnedBy || 'Equipo');
+          const fromLabel = fixUtf8Encoding(t.lastReturnedFromLabel || t.lastReturnedFromColumn || 'etapa anterior');
+          const toLabel = fixUtf8Encoding(t.lastReturnedToLabel || t.lastReturnedToColumn || t.columnId);
+          items.push({
+            id: `hub-task-returned-${t.id}-${t.lastReturnedAt}`,
+            group: 'gestion',
+            signal: 'critical',
+            title: `Tarea devuelta: ${fixUtf8Encoding(t.title)}`,
+            subtitle: `${actorName} la llevó de "${fromLabel}" a "${toLabel}"${
+              t.lastReturnReason ? ` · Motivo: ${fixUtf8Encoding(t.lastReturnReason)}` : ''
+            }`,
+            meta: `${fixUtf8Encoding(t.branch || 'General')}${t.assignedTo ? ` · Resp: ${t.assignedTo}` : ''}`,
+            badgeText: 'Tarea devuelta',
+            badgeClass: 'bg-rose-100 border-rose-400 text-rose-950',
+            actionType: 'open_crm',
+          });
+        }
+      }
+
+      // 4G-2. Tareas bloqueadas con motivo (ALTA PRIORIDAD)
+      if (t.blockReason && String(t.blockReason).trim()) {
+        taskHasUrgentAlert = true;
+        items.push({
+          id: `hub-task-blocked-${t.id}-${String(t.blockReason).slice(0, 20)}`,
+          group: 'gestion',
+          signal: 'critical',
+          title: `Tarea bloqueada: ${fixUtf8Encoding(t.title)}`,
+          subtitle: `Bloqueado: ${fixUtf8Encoding(String(t.blockReason))}`,
+          meta: `${fixUtf8Encoding(t.branch || 'General')}${t.assignedTo ? ` · Resp: ${t.assignedTo}` : ''}`,
+          badgeText: 'Bloqueada',
+          badgeClass: 'bg-red-50 border-red-300 text-red-900',
+          actionType: 'open_crm',
+        });
+      }
+
+      // 4G-3. Tareas vencidas (no duplicar si ya salió devuelta/bloqueada para reducir ruido)
+      if (!taskHasUrgentAlert && t.dueDate && t.dueDate < todayIso) {
         items.push({
           id: `hub-task-overdue-${t.id}-${t.dueDate}`,
           group: 'gestion',
@@ -538,7 +595,7 @@ export function buildHubNotifications(params: BuildHubNotificationsParams): {
           badgeClass: 'bg-red-50 border-red-300 text-red-900',
           actionType: 'open_crm',
         });
-      } else if (t.dueDate && t.dueDate === todayIso) {
+      } else if (!taskHasUrgentAlert && t.dueDate && t.dueDate === todayIso) {
         if (useSmartAdminFilter) {
           filteredOutRoutineCount += 1;
         } else {

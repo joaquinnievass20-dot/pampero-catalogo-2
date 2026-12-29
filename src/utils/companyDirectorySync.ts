@@ -384,6 +384,27 @@ export function findMatchingCrmOrderForQuote(
 }
 
 /**
+ * Resuelve qué ficha destino debe preseleccionarse en el desplegable de Gestión Empresas.
+ * Solo preselecciona una ficha existente si ya está explícitamente vinculada a ESTE presupuesto
+ * (`quote.linkedCrmOrderId` o `order.quoteId === quote.id`). Si no, devuelve `'NEW'` para
+ * evitar sobrescribir o pisar otra ficha de la misma empresa.
+ */
+export function resolveInitialTargetOrderIdForQuote(
+  quote: Pick<PriceQuoteRecord, 'id' | 'linkedCrmOrderId'>,
+  orders: CRMOrder[]
+): string {
+  if (quote.linkedCrmOrderId) {
+    const byLink = orders.find((o) => o.id === quote.linkedCrmOrderId);
+    if (byLink) return byLink.id;
+  }
+  if (quote.id) {
+    const byQuoteId = orders.find((o) => o.quoteId === quote.id);
+    if (byQuoteId) return byQuoteId.id;
+  }
+  return 'NEW';
+}
+
+/**
  * Genera el payload de CRMOrder para vincular/crear automáticamente una ficha en Gestión Empresas
  * a partir de una cotización aprobada, usando siempre el nombre canónico de empresa.
  */
@@ -472,8 +493,11 @@ export function buildCrmOrderPayloadFromQuote(params: {
     };
   }
 
+  // Al crear ficha nueva SIEMPRE generar un ID único fresco para jamás pisar otra ficha
+  const freshId = `ORD-PQ-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
   return {
-    id: quote.linkedCrmOrderId || `ORD-PQ-${Date.now()}`,
+    id: freshId,
     orderNumber: `P-${quote.quoteNumber}`,
     date: quote.dateIso,
     quoteId: quote.id,

@@ -19,22 +19,32 @@ import {
 } from '../types';
 import { inferDefaultRangeForSuffix, normalizeSpecialSuffix, resolveSpecialRangeSizes } from './sizeUtils';
 import {
+  countCustomSyncPriceSectors,
   DEFAULT_SYNC_PRICE_COLUMN,
   getSyncedItemPrice,
   getSyncPriceColumnMeta,
   isSyncablePriceColumn,
   resolveSyncPriceColumn,
+  resolveSyncPriceColumnForItem,
+  resolveSyncPriceColumnForSector,
+  resolveSyncPriceColumnFromSource,
   SYNCABLE_PRICE_COLUMNS,
+  SyncPriceColumnSource,
 } from './pricingSyncColumn';
 
 export {
+  countCustomSyncPriceSectors,
   DEFAULT_SYNC_PRICE_COLUMN,
   getSyncedItemPrice,
   getSyncPriceColumnMeta,
   isSyncablePriceColumn,
   resolveSyncPriceColumn,
+  resolveSyncPriceColumnForItem,
+  resolveSyncPriceColumnForSector,
+  resolveSyncPriceColumnFromSource,
   SYNCABLE_PRICE_COLUMNS,
 };
+export type { SyncPriceColumnSource };
 
 export const DEFAULT_PRICING_APPEARANCE: PricingModuleAppearanceConfig = {
   moduleTitle: 'PRECIOS, PROVEEDORES & COTIZADOR',
@@ -1201,7 +1211,7 @@ export function inferSectorFromCatalogProduct(p: Product): PriceSectorKey {
  */
 export function buildCatalogProductFromPriceItem(
   item: PriceListItem,
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncColumn: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): Product {
   const sec = String(item.sector || '').toUpperCase();
   const lowName = String(item.name || '').toLowerCase();
@@ -1292,7 +1302,7 @@ export function applyCatalogActivationToProducts(
   targetItems: PriceListItem[],
   activate: boolean,
   products: Product[],
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncColumn: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): {
   updatedProducts: Product[];
   activatedCount: number;
@@ -1621,7 +1631,7 @@ export interface CatalogSyncMatch {
 export function buildCatalogPriceSyncPreview(
   priceItems: PriceListItem[],
   products: Product[],
-  syncColumn: SyncablePriceColumnKey = DEFAULT_SYNC_PRICE_COLUMN
+  syncColumn: SyncPriceColumnSource = DEFAULT_SYNC_PRICE_COLUMN
 ): CatalogSyncMatch[] {
   const matches: CatalogSyncMatch[] = [];
   const seenKeys = new Set<string>();
@@ -1629,7 +1639,8 @@ export function buildCatalogPriceSyncPreview(
   priceItems.forEach((item) => {
     if (item.hidden) return;
     if (item.syncWithCatalog === false) return;
-    const rule = DEFAULT_SECTOR_RULES[item.sector];
+    const configRules = syncColumn && typeof syncColumn === 'object' ? syncColumn.sectorRules : undefined;
+    const rule = configRules?.[item.sector] || DEFAULT_SECTOR_RULES[item.sector];
     // No pisar el catálogo regular con ítems de liquidación temporal salvo que se use explícitamente
     if (rule?.isLiquidacion) return;
 

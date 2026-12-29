@@ -14,13 +14,17 @@ import {
   recalculatePriceListItem,
 } from '../../utils/pricingEngine';
 import {
+  countCustomSyncPriceSectors,
   getSyncPriceColumnMeta,
+  isSyncablePriceColumn,
   resolveSyncPriceColumn,
+  resolveSyncPriceColumnForSector,
   SYNCABLE_PRICE_COLUMNS,
 } from '../../utils/pricingSyncColumn';
 import {
   savePriceListItemsBatch,
   savePricingModuleConfig,
+  syncPriceListItemsToSalesBase,
 } from '../../services/pricingFirebase';
 import {
   Bell,
@@ -91,12 +95,35 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
     try {
       const prevSyncCol = resolveSyncPriceColumn(config);
       const nextSyncCol = resolveSyncPriceColumn(draft);
+      const allSectorKeys = new Set([
+        ...Object.keys(config.sectorRules || {}),
+        ...Object.keys(draft.sectorRules || {}),
+      ]);
+      let anySectorSyncChanged = prevSyncCol !== nextSyncCol;
+      if (!anySectorSyncChanged) {
+        for (const sec of allSectorKeys) {
+          if (
+            resolveSyncPriceColumnForSector(config, sec) !==
+            resolveSyncPriceColumnForSector(draft, sec)
+          ) {
+            anySectorSyncChanged = true;
+            break;
+          }
+        }
+      }
+
       const res = await savePricingModuleConfig(draft);
       if (res.success) {
-        if (prevSyncCol !== nextSyncCol && priceItems.length > 0) {
+        if (anySectorSyncChanged && priceItems.length > 0) {
+          void syncPriceListItemsToSalesBase(priceItems, draft);
+          const customCount = countCustomSyncPriceSectors(draft);
           const colMeta = getSyncPriceColumnMeta(nextSyncCol);
           notify(
-            `Reglas guardadas. Precio Lista sincronizado ahora toma de "${colMeta.label}" y se refleja en vivo en Módulo Venta.`
+            customCount > 0
+              ? `Reglas guardadas. Precio Lista general: "${colMeta.label}" + ${customCount} ${
+                  customCount === 1 ? 'lista con columna propia' : 'listas con columna propia'
+                }. Actualizado en vivo en Módulo Venta.`
+              : `Reglas guardadas. Precio Lista sincronizado ahora toma de "${colMeta.label}" y se refleja en vivo en Módulo Venta.`
           );
         } else {
           notify('Reglas comerciales y multiplicadores guardados correctamente.');
@@ -322,20 +349,28 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
               <Link2 className="w-4 h-4" />
             </span>
             <div className="min-w-0">
-              <label
-                htmlFor="rules-sync-price-column"
-                className="text-[11px] font-black uppercase tracking-wider text-[#18231C] block"
-              >
-                Columna Origen de Precio Lista (Catálogo Público, Buscador y Ventas)
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="rules-sync-price-column"
+                  className="text-[11px] font-black uppercase tracking-wider text-[#18231C]"
+                >
+                  Columna Origen de Precio Lista (General por defecto)
+                </label>
+                {countCustomSyncPriceSectors(draft) > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-xs bg-emerald-600 text-white text-[10px] font-black uppercase">
+                    {countCustomSyncPriceSectors(draft)}{' '}
+                    {countCustomSyncPriceSectors(draft) === 1 ? 'lista personalizada' : 'listas personalizadas'}
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-[#4A453F]">
-                Elegí qué columna de la Lista de Precios se nombra como <strong>Precio Lista</strong> (título destacado) y alimenta Catálogo, Buscador Rápido, Cotizador y Base de Productos.
+                Define qué columna se usa por defecto como <strong>Precio Lista</strong> (Catálogo, Buscador, Cotizador y Ventas). Podés asignar una columna distinta para cada lista individualmente en la tabla de abajo o desde cada pestaña en <strong>Listas de Precios</strong>.
               </p>
             </div>
           </div>
           <select
             id="rules-sync-price-column"
-            aria-label="Columna de precio sincronizada con Catálogo y Ventas"
+            aria-label="Columna de precio sincronizada general por defecto"
             value={resolveSyncPriceColumn(draft)}
             onChange={(e) =>
               setDraft({
@@ -384,7 +419,10 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
           <table className="w-full text-xs border-collapse">
             <thead className="bg-[#18231C] text-[#F5F2EC]">
               <tr>
-                <th className="text-left p-2.5 text-[10px] font-black uppercase">Rubro / Sector</th>
+                <th className="text-left p-2.5 text-[10px] font-black uppercase">Rubro / Lista</th>
+                <th className="text-left p-2.5 text-[10px] font-black uppercase text-[#FDB813] whitespace-nowrap">
+                  Precio Lista (Origen)
+                </th>
                 <th className="text-right p-2.5 text-[10px] font-black uppercase">Emp. s/IVA (x)</th>
                 <th className="text-right p-2.5 text-[10px] font-black uppercase">Mayor s/IVA (x)</th>
                 <th className="text-right p-2.5 text-[10px] font-black uppercase">Empresa c/IVA (x)</th>
@@ -399,6 +437,8 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
             <tbody className="divide-y divide-[#DCD4C9]/70">
               {getOrderedPriceSectors(draft).map((sec) => {
                 const rule = draft.sectorRules?.[sec] || DEFAULT_SECTOR_RULES[sec] || DEFAULT_SECTOR_RULES['1-INDUSTRIA'];
+                const globalSyncMeta = getSyncPriceColumnMeta(resolveSyncPriceColumn(draft));
+                const customCol = isSyncablePriceColumn(rule.syncPriceColumn) ? rule.syncPriceColumn : '';
                 return (
                   <tr key={sec} className="hover:bg-[#FAF8F5]">
                     <td className="p-2 font-bold text-[#18231C] whitespace-nowrap">
@@ -408,6 +448,30 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                           Propia
                         </span>
                       )}
+                    </td>
+                    <td className="p-2 whitespace-nowrap">
+                      <select
+                        aria-label={`Columna Precio Lista para ${rule.label}`}
+                        value={customCol}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateSectorRule(sec, {
+                            syncPriceColumn: isSyncablePriceColumn(val) ? val : undefined,
+                          });
+                        }}
+                        className={`px-2 py-1 rounded-xs text-[11px] font-bold cursor-pointer ${
+                          customCol
+                            ? 'border-2 border-emerald-500 bg-emerald-50 text-emerald-950 font-black'
+                            : 'border border-[#DCD4C9] bg-white text-[#4A453F]'
+                        }`}
+                      >
+                        <option value="">General ({globalSyncMeta.shortLabel})</option>
+                        {SYNCABLE_PRICE_COLUMNS.map((col) => (
+                          <option key={col.key} value={col.key}>
+                            {col.label}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td className="p-2 text-right">
                       <input

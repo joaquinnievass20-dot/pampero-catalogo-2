@@ -21,7 +21,11 @@ import {
 } from '../../utils/salesHelpers';
 import { branchMatches } from '../../utils/rrhhBranches';
 import { computeGrossMarginPct } from '../../utils/pricingEngine';
-import { DEFAULT_SYNC_PRICE_COLUMN, getSyncedItemPrice } from '../../utils/pricingSyncColumn';
+import {
+  DEFAULT_SYNC_PRICE_COLUMN,
+  getSyncedItemPrice,
+  SyncPriceColumnSource,
+} from '../../utils/pricingSyncColumn';
 import { fixUtf8Encoding } from '../../utils/encodingUtils';
 import {
   AlertTriangle,
@@ -49,7 +53,7 @@ interface CostsDarkDashboardTabProps {
   cuentaCorriente: SalesCuentaCorrienteRecord[];
   cashWithdrawals: SalesCashWithdrawalRecord[];
   priceListItems: PriceListItem[];
-  syncPriceColumn?: SyncablePriceColumnKey;
+  syncPriceColumn?: SyncPriceColumnSource;
   suppliers: PricingSupplier[];
   branchOptions: string[];
   dashMonth: string;
