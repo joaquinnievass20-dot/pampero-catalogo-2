@@ -133,6 +133,74 @@ test('computeMonthlyBranchDistributionFromSchedule prorratea según turnos del m
   assert.deepEqual(fallbackSplits, [{ branch: 'Pampero Luján de Cuyo', percent: 100 }]);
 });
 
+test('computeMonthlyBranchDistributionFromSchedule respeta schedulePeriods por mes y no mezcla meses al liquidar', () => {
+  const legajoConPeriodos: RRHHEmployeeRecord = {
+    id: 'leg-periodos',
+    fullName: 'Sofía Morales',
+    email: 'sofia@pampero.com',
+    assignedBranch: 'Pampero Ciudad de Mendoza',
+    scheduledStart: '08:30',
+    scheduledEnd: '17:30',
+    // weeklySchedule ya refleja el mes más nuevo (Enero 2027 = Ciudad)
+    weeklySchedule: {
+      Lun: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+      Mar: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+      Mié: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+      Jue: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+      Vie: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+      Sáb: { branch: 'Pampero Ciudad de Mendoza', startTime: '09:00', endTime: '13:30' },
+      Dom: { branch: 'Franco', isOffDay: true },
+    },
+    schedulePeriods: [
+      {
+        id: 'per-2026-12',
+        label: 'Diciembre 2026',
+        startDate: '2026-12-01',
+        endDate: '2026-12-31',
+        assignedBranch: 'Pampero Maipú',
+        weeklySchedule: {
+          Lun: { branch: 'Pampero Maipú', startTime: '08:30', endTime: '17:30' },
+          Mar: { branch: 'Pampero Maipú', startTime: '08:30', endTime: '17:30' },
+          Mié: { branch: 'Pampero Maipú', startTime: '08:30', endTime: '17:30' },
+          Jue: { branch: 'Pampero Maipú', startTime: '08:30', endTime: '17:30' },
+          Vie: { branch: 'Pampero Maipú', startTime: '08:30', endTime: '17:30' },
+          Sáb: { branch: 'Pampero Maipú', startTime: '09:00', endTime: '13:30' },
+          Dom: { branch: 'Franco', isOffDay: true },
+        },
+        updatedAt: '2026-12-01T10:00:00Z',
+      },
+      {
+        id: 'per-2027-01',
+        label: 'Enero 2027',
+        startDate: '2027-01-01',
+        endDate: '2027-01-31',
+        assignedBranch: 'Pampero Ciudad de Mendoza',
+        weeklySchedule: {
+          Lun: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+          Mar: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+          Mié: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+          Jue: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+          Vie: { branch: 'Pampero Ciudad de Mendoza', startTime: '08:30', endTime: '17:30' },
+          Sáb: { branch: 'Pampero Ciudad de Mendoza', startTime: '09:00', endTime: '13:30' },
+          Dom: { branch: 'Franco', isOffDay: true },
+        },
+        updatedAt: '2027-01-02T10:00:00Z',
+      },
+    ],
+    vacations: [],
+  };
+
+  const decSplits = computeMonthlyBranchDistributionFromSchedule(legajoConPeriodos, '2026-12', TEST_BRANCHES);
+  assert.equal(decSplits.length, 1);
+  assert.equal(decSplits[0].branch, 'Pampero Maipú');
+  assert.equal(decSplits[0].percent, 100);
+
+  const janSplits = computeMonthlyBranchDistributionFromSchedule(legajoConPeriodos, '2027-01', TEST_BRANCHES);
+  assert.equal(janSplits.length, 1);
+  assert.equal(janSplits[0].branch, 'Pampero Ciudad de Mendoza');
+  assert.equal(janSplits[0].percent, 100);
+});
+
 test('buildConsolidatedBranchSalaryExpenses consolida devengado por local con ID determinístico, Tipo Fijo e Indirecto', () => {
   const rows: RRHHPayrollRow[] = [
     {

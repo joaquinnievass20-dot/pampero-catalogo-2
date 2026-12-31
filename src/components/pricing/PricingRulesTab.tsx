@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   PriceListItem,
   PriceSectorKey,
@@ -10,8 +10,11 @@ import {
 import {
   DEFAULT_PRICING_MODULE_CONFIG,
   DEFAULT_SECTOR_RULES,
+  formatArs,
   getOrderedPriceSectors,
-  recalculatePriceListItem,
+  hasItemCostInputs,
+  isItemOutOfSyncWithFormulas,
+  recalculateItemFromCostOnly,
 } from '../../utils/pricingEngine';
 import {
   countCustomSyncPriceSectors,
@@ -28,6 +31,7 @@ import {
 } from '../../services/pricingFirebase';
 import {
   Bell,
+  Calculator,
   Check,
   Clock,
   Link2,
@@ -37,6 +41,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import {
+  buildSectorFormulaSimulation,
   DEFAULT_MONITORED_COST_SECTORS,
   resolveStalePriceAlertSettings,
 } from '../../utils/pricingFormulaHelpers';
@@ -46,21 +51,51 @@ interface PricingRulesTabProps {
   config: PricingModuleConfig;
   priceItems: PriceListItem[];
   userSession: UserSession;
+  initialSector?: PriceSectorKey;
 }
 
 export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
   config,
   priceItems,
   userSession,
+  initialSector,
 }) => {
   const [draft, setDraft] = useState<PricingModuleConfig>(config);
   const [saving, setSaving] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [simSector, setSimSector] = useState<PriceSectorKey>(initialSector || '1-INDUSTRIA');
+  const [simCosto, setSimCosto] = useState<number>(initialSector === 'TRANSNET' ? 10 : 20000);
 
   useEffect(() => {
     setDraft(config);
   }, [config]);
+
+  useEffect(() => {
+    if (initialSector) {
+      setSimSector(initialSector);
+      setSimCosto(initialSector === 'TRANSNET' ? 10 : 20000);
+    }
+  }, [initialSector]);
+
+  const handleSelectSimSector = (sec: PriceSectorKey) => {
+    setSimSector(sec);
+    if (sec === 'TRANSNET' && simCosto > 500) {
+      setSimCosto(10);
+    } else if (sec !== 'TRANSNET' && simCosto <= 500) {
+      setSimCosto(20000);
+    }
+  };
+
+  const simRows = useMemo(
+    () => buildSectorFormulaSimulation(simSector, simCosto, draft),
+    [simSector, simCosto, draft]
+  );
+  const simActiveSyncCol = resolveSyncPriceColumnForSector(draft, simSector);
+  const simRule =
+    draft.sectorRules?.[simSector] ||
+    DEFAULT_SECTOR_RULES[simSector] ||
+    DEFAULT_SECTOR_RULES['1-INDUSTRIA'];
 
   const appearance = config.appearance;
   const actorName =
@@ -114,8 +149,33 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
 
       const res = await savePricingModuleConfig(draft);
       if (res.success) {
-        if (anySectorSyncChanged && priceItems.length > 0) {
+        const nowIso = new Date().toISOString();
+        const recalculatedChanged = priceItems
+          .filter((it) => hasItemCostInputs(it) && isItemOutOfSyncWithFormulas(it, draft))
+          .map((it) =>
+            recalculateItemFromCostOnly(it, draft, {
+              nowIso,
+              updatedBy: actorName,
+            })
+          );
+
+        if (recalculatedChanged.length > 0) {
+          const batchRes = await savePriceListItemsBatch(
+            recalculatedChanged,
+            `Recálculo automático tras guardar fórmulas (${recalculatedChanged.length} artículos)`
+          );
+          if (batchRes.success) {
+            void syncPriceListItemsToSalesBase(recalculatedChanged, draft);
+          }
+        } else if (anySectorSyncChanged && priceItems.length > 0) {
           void syncPriceListItemsToSalesBase(priceItems, draft);
+        }
+
+        if (recalculatedChanged.length > 0) {
+          notify(
+            `Reglas guardadas y ${recalculatedChanged.length} artículos recalculados automáticamente desde sus Costos.`
+          );
+        } else if (anySectorSyncChanged && priceItems.length > 0) {
           const customCount = countCustomSyncPriceSectors(draft);
           const colMeta = getSyncPriceColumnMeta(nextSyncCol);
           notify(
@@ -140,24 +200,30 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
     setRecalculating(true);
     try {
       await savePricingModuleConfig(draft);
-      const autoItems = priceItems
-        .filter((it) => it.useAutoFormula)
-        .map((it) => ({
-          ...recalculatePriceListItem(it, draft),
-          updatedBy: actorName,
-        }));
+      const nowIso = new Date().toISOString();
+      const targetItems = priceItems
+        .filter((it) => hasItemCostInputs(it))
+        .map((it) =>
+          recalculateItemFromCostOnly(it, draft, {
+            nowIso,
+            updatedBy: actorName,
+          })
+        );
 
-      if (autoItems.length === 0) {
-        notify('Reglas guardadas. Ningún artículo tiene activada la fórmula automática actualmente.');
+      if (targetItems.length === 0) {
+        notify('Reglas guardadas. No hay artículos con Costo cargado para recalcular.');
         return;
       }
 
       const res = await savePriceListItemsBatch(
-        autoItems,
-        `Recálculo global con reglas actualizadas (${autoItems.length} artículos)`
+        targetItems,
+        `Recálculo global desde Costos con fórmulas vigentes (${targetItems.length} artículos)`
       );
       if (res.success) {
-        notify(`Reglas guardadas y ${res.count} artículos recalculados en vivo.`);
+        void syncPriceListItemsToSalesBase(targetItems, draft);
+        notify(
+          `Reglas guardadas y ${res.count} artículos recalculados 100% desde sus Costos (todas las columnas sincronizadas).`
+        );
       } else {
         notify(`Error recalculando: ${res.error}`);
       }
@@ -260,7 +326,7 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
               className="px-3.5 py-1.5 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer hover:brightness-110"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${recalculating ? 'animate-spin' : ''}`} />
-              Guardar + Recalcular Automáticos
+              Guardar + Recalcular Todo desde Costos
             </button>
           </div>
         </div>
@@ -401,6 +467,120 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
         </div>
       </div>
 
+      {/* Control & Simulador de Fórmulas en Vivo */}
+      <div
+        style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
+        className="border rounded-xs p-4 shadow-2xs space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-xs font-black uppercase tracking-wider text-[#18231C] flex items-center gap-1.5">
+              <Calculator className="w-4 h-4 text-[#B9522F]" />
+              Control &amp; Simulador de Fórmulas en Vivo (fx)
+            </h4>
+            <p className="text-[11px] text-[#6F6860]">
+              Elegí un rubro y un Costo de prueba para verificar cada fórmula y su resultado exacto al instante mientras ajustás los multiplicadores de abajo.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Rubro a simular"
+              value={simSector}
+              onChange={(e) => handleSelectSimSector(e.target.value as PriceSectorKey)}
+              className="px-2.5 py-1.5 border border-[#18231C]/40 rounded-xs text-xs font-bold text-[#18231C] bg-white cursor-pointer"
+            >
+              {getOrderedPriceSectors(draft).map((sec) => {
+                const r = draft.sectorRules?.[sec] || DEFAULT_SECTOR_RULES[sec];
+                return (
+                  <option key={sec} value={sec}>
+                    {r?.label || sec}
+                  </option>
+                );
+              })}
+            </select>
+
+            <div className="flex items-center gap-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-2.5 py-1">
+              <label
+                htmlFor="formula-sim-costo"
+                className="text-[10px] font-black uppercase text-[#B9522F] whitespace-nowrap"
+              >
+                {simSector === 'TRANSNET' ? 'Costo U$S:' : 'Costo ($):'}
+              </label>
+              <input
+                id="formula-sim-costo"
+                type="number"
+                min={0}
+                step={simSector === 'TRANSNET' ? '0.5' : '1000'}
+                value={simCosto}
+                onChange={(e) => setSimCosto(Math.max(0, Number(e.target.value) || 0))}
+                className="w-24 px-1.5 py-0.5 bg-white border border-[#DCD4C9] rounded-xs text-right font-mono text-xs font-black text-[#18231C]"
+              />
+            </div>
+
+            <div className="flex items-center gap-1">
+              {(simSector === 'TRANSNET' ? [5, 10, 25] : [10000, 20000, 50000]).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setSimCosto(preset)}
+                  className={`px-2 py-1 rounded-xs border text-[10px] font-mono font-bold cursor-pointer ${
+                    simCosto === preset
+                      ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                      : 'bg-white text-[#4A453F] border-[#DCD4C9] hover:bg-[#FAF8F5]'
+                  }`}
+                >
+                  {simSector === 'TRANSNET' ? `US$${preset}` : formatArs(preset)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+          {simRows.map((row) => {
+            const isSyncCol = row.colKey === simActiveSyncCol;
+            return (
+              <div
+                key={row.colKey}
+                title={row.detailedFormula}
+                className={`p-2.5 rounded-xs border flex flex-col justify-between gap-1 ${
+                  isSyncCol
+                    ? 'bg-amber-50/90 border-[#FDB813]'
+                    : 'bg-[#FAF8F5] border-[#DCD4C9]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-[#4A453F]">
+                    {row.label}
+                  </span>
+                  {isSyncCol && (
+                    <span className="px-1 py-0.5 rounded-xs bg-[#FDB813] text-[#18231C] text-[8px] font-black uppercase">
+                      Lista
+                    </span>
+                  )}
+                </div>
+                <div className="text-sm font-mono font-black text-[#18231C] tabular-nums">
+                  {formatArs(row.value)}
+                </div>
+                <div className="text-[10px] font-mono font-bold text-emerald-800 bg-white/80 px-1.5 py-0.5 rounded-xs border border-emerald-200/80">
+                  {row.shortFormula}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {simRule.formulaNote && (
+          <div className="text-[11px] text-[#4A453F] bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-3 py-1.5">
+            <span className="font-black uppercase text-[10px] text-[#18231C] mr-1.5">
+              Nota {simRule.shortLabel}:
+            </span>
+            {simRule.formulaNote}
+          </div>
+        )}
+      </div>
+
       {/* Tabla de Multiplicadores por Rubro / Hoja */}
       <div
         style={{ backgroundColor: appearance.cardBgColor, borderColor: appearance.cardBorderColor }}
@@ -411,7 +591,7 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
             Multiplicadores de Fórmulas por Rubro (sobre Costo / Público)
           </h4>
           <p className="text-[11px] text-[#6F6860]">
-            Regla Escala F18: Tipo A (10-50u +10%, 51-119u +5%, ≥120u Base) · Tipo B (10-20u +36%, ≥21u +15%).
+            Regla Escala F18: Tipo A (10-50u +10%, 51-119u +5%, ≥120u Base) · Tipo B (10-20u +36%, ≥21u +15%). Hacé clic en <strong>Probar</strong> en cualquier fila para auditarla arriba.
           </p>
         </div>
 
@@ -439,15 +619,37 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                 const rule = draft.sectorRules?.[sec] || DEFAULT_SECTOR_RULES[sec] || DEFAULT_SECTOR_RULES['1-INDUSTRIA'];
                 const globalSyncMeta = getSyncPriceColumnMeta(resolveSyncPriceColumn(draft));
                 const customCol = isSyncablePriceColumn(rule.syncPriceColumn) ? rule.syncPriceColumn : '';
+                const isSimulated = sec === simSector;
+                const lista1PctVal = Number(
+                  (((rule.lista1Recargo ?? draft.lista1Recargo ?? 0.08) * 100)).toFixed(2)
+                );
                 return (
-                  <tr key={sec} className="hover:bg-[#FAF8F5]">
+                  <tr
+                    key={sec}
+                    className={isSimulated ? 'bg-amber-50/60' : 'hover:bg-[#FAF8F5]'}
+                  >
                     <td className="p-2 font-bold text-[#18231C] whitespace-nowrap">
-                      {rule.label}
-                      {rule.isCustom && (
-                        <span className="ml-1.5 px-1 py-0.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-xs text-[9px] font-black uppercase">
-                          Propia
-                        </span>
-                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          {rule.label}
+                          {rule.isCustom && (
+                            <span className="ml-1.5 px-1 py-0.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-xs text-[9px] font-black uppercase">
+                              Propia
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSimSector(sec)}
+                          className={`px-1.5 py-0.5 rounded-xs border text-[9px] font-black uppercase cursor-pointer ${
+                            isSimulated
+                              ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                              : 'bg-white text-[#4A453F] border-[#DCD4C9] hover:border-[#18231C]'
+                          }`}
+                        >
+                          {isSimulated ? 'En fx' : 'Probar'}
+                        </button>
+                      </div>
                     </td>
                     <td className="p-2 whitespace-nowrap">
                       <select
@@ -483,6 +685,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         }
                         className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
+                      <div className="text-[9px] font-mono text-emerald-700 mt-0.5">
+                        Costo × {rule.empSinIvaMult}
+                      </div>
                     </td>
                     <td className="p-2 text-right">
                       <input
@@ -494,6 +699,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         }
                         className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
+                      <div className="text-[9px] font-mono text-emerald-700 mt-0.5">
+                        Costo × {rule.mayorSinIvaMult}
+                      </div>
                     </td>
                     <td className="p-2 text-right">
                       <input
@@ -505,6 +713,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         }
                         className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
+                      <div className="text-[9px] font-mono text-emerald-700 mt-0.5">
+                        Costo × {rule.empresaMult}
+                      </div>
                     </td>
                     <td className="p-2 text-right">
                       <input
@@ -516,6 +727,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         }
                         className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
+                      <div className="text-[9px] font-mono text-emerald-700 mt-0.5">
+                        Costo × {rule.publicoMult}
+                      </div>
                     </td>
                     <td className="p-2">
                       <select
@@ -540,12 +754,15 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         }
                         className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
+                      <div className="text-[9px] font-mono text-emerald-700 mt-0.5">
+                        {rule.listaMode === 'publico_mult' ? 'Púb' : 'Costo'} × {rule.listaMult}
+                      </div>
                     </td>
                     <td className="p-2 text-right">
                       <input
                         type="number"
                         step="0.5"
-                        value={Number((((rule.lista1Recargo ?? draft.lista1Recargo ?? 0.08) * 100)).toFixed(2))}
+                        value={lista1PctVal}
                         onChange={(e) =>
                           updateSectorRule(sec, {
                             lista1Recargo: Math.max(0, (Number(e.target.value) || 0) / 100),
@@ -553,6 +770,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         }
                         className="w-16 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
+                      <div className="text-[9px] font-mono text-emerald-700 mt-0.5">
+                        Lista +{lista1PctVal}%
+                      </div>
                     </td>
                     <td className="p-2 text-right">
                       <input
@@ -568,6 +788,9 @@ export const PricingRulesTab: React.FC<PricingRulesTabProps> = ({
                         }}
                         className="w-20 px-2 py-1 border border-[#DCD4C9] rounded-xs text-right font-mono font-bold bg-white"
                       />
+                      <div className="text-[9px] font-mono text-emerald-700 mt-0.5">
+                        {rule.trabajoMult ? `Costo × ${rule.trabajoMult}` : '—'}
+                      </div>
                     </td>
                     <td className="p-2">
                       <select

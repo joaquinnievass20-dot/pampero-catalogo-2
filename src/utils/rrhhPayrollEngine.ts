@@ -9,6 +9,7 @@ import {
   getConfiguredBranchList,
   resolveConfiguredBranchName,
 } from './rrhhBranches';
+import { resolvePeriodAwareDaySchedule } from './rrhhClockEvaluator';
 
 const MONTH_NAMES_ES = [
   'Enero',
@@ -24,8 +25,6 @@ const MONTH_NAMES_ES = [
   'Noviembre',
   'Diciembre',
 ];
-
-const WEEKDAY_KEYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
 
 const round2 = (value: number): number =>
   Math.round((Number(value) || 0) * 100) / 100;
@@ -45,7 +44,8 @@ export function formatPeriodKeyToLabel(periodKey: string): string {
 
 export function getLastDayIsoOfPeriod(periodKey: string): string {
   if (!/^\d{4}-\d{2}$/.test(periodKey)) {
-    return new Date().toISOString().split('T')[0];
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   }
   const [y, m] = periodKey.split('-').map((n) => parseInt(n, 10));
   const lastDay = new Date(y, m, 0).getDate();
@@ -334,13 +334,15 @@ const isNonConcreteBranch = (branchRaw?: string): boolean => {
     norm === 'vacaciones' ||
     norm === 'rotativo' ||
     norm === 'todas' ||
-    norm === 'sin local fijo'
+    norm === 'sin local fijo' ||
+    norm === 'sin horario'
   );
 };
 
 /**
  * Recorre todos los días del mes `periodKey` (YYYY-MM) en el Calendario de Turnos del legajo
- * (vacaciones, excepciones por fecha y grilla semanal) y devuelve la distribución porcentual por sucursal.
+ * respetando períodos por vigencia (`schedulePeriods`), excepciones por fecha, vacaciones y grilla semanal,
+ * y devuelve la distribución porcentual por sucursal.
  * Si no hay turnos concretos registrados en ese mes, asigna 100% al Local base del Legajo.
  */
 export function computeMonthlyBranchDistributionFromSchedule(
@@ -361,6 +363,7 @@ export function computeMonthlyBranchDistributionFromSchedule(
   const [year, month] = periodKey.split('-').map((n) => parseInt(n, 10));
   const daysInMonth = new Date(year, month, 0).getDate();
   const hasExplicitSchedule =
+    (Array.isArray(legajo.schedulePeriods) && legajo.schedulePeriods.length > 0) ||
     (legajo.dateSchedules && Object.keys(legajo.dateSchedules).length > 0) ||
     (legajo.weeklySchedule && Object.keys(legajo.weeklySchedule).length > 0);
 
@@ -372,35 +375,21 @@ export function computeMonthlyBranchDistributionFromSchedule(
 
   for (let d = 1; d <= daysInMonth; d++) {
     const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-
-    // 1. Vacaciones activas ese día -> no suma como día de turno en sucursal
-    const isOnVacation = (legajo.vacations || []).some(
-      (v) =>
-        v.status !== 'finalizada' &&
-        v.status !== 'cancelada' &&
-        v.startDate <= dateStr &&
-        v.endDate >= dateStr
-    );
-    if (isOnVacation) continue;
-
-    // 2. Excepción puntual por fecha
-    const override = legajo.dateSchedules?.[dateStr];
-    if (override) {
-      if (override.isOffDay || isNonConcreteBranch(override.branch)) continue;
-      const resolved = resolveConfiguredBranchName(override.branch, configuredBranches, false);
-      counts.set(resolved, (counts.get(resolved) || 0) + 1);
+    const resolvedDay = resolvePeriodAwareDaySchedule(legajo, dateStr, configuredBranches);
+    if (
+      resolvedDay.source === 'vacation' ||
+      resolvedDay.source === 'unscheduled' ||
+      resolvedDay.entry.isOffDay ||
+      isNonConcreteBranch(resolvedDay.entry.branch)
+    ) {
       continue;
     }
-
-    // 3. Horario semanal fijo
-    const dt = new Date(`${dateStr}T12:00:00`);
-    const dayKey = WEEKDAY_KEYS[dt.getDay()];
-    const weeklyEntry = legajo.weeklySchedule?.[dayKey];
-    if (weeklyEntry) {
-      if (weeklyEntry.isOffDay || isNonConcreteBranch(weeklyEntry.branch)) continue;
-      const resolved = resolveConfiguredBranchName(weeklyEntry.branch, configuredBranches, false);
-      counts.set(resolved, (counts.get(resolved) || 0) + 1);
-    }
+    const resolvedBranch = resolveConfiguredBranchName(
+      resolvedDay.entry.branch,
+      configuredBranches,
+      false
+    );
+    counts.set(resolvedBranch, (counts.get(resolvedBranch) || 0) + 1);
   }
 
   const totalDays = Array.from(counts.values()).reduce((acc, c) => acc + c, 0);

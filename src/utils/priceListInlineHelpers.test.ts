@@ -153,3 +153,37 @@ test('applyInlineCellEdit maipu_px_tela recalculates Maipu costo and stamps cost
   assert.equal(res.updatedItem.costo, 11830);
 });
 
+test('applyInlineCellEdit with clearLocksOnCostEdit and lockDerivedColumnsInAutoMode enforces cost-only calculation', () => {
+  const lockedItem: PriceListItem = {
+    ...sampleItem,
+    costo: 20000,
+    publico: 99999,
+    lista: 88888,
+    useAutoFormula: true,
+    manualColumnLocks: { publico: true, lista: true },
+  };
+
+  // Derived price columns are blocked while useAutoFormula is active
+  const blocked = applyInlineCellEdit(lockedItem, 'lista', '77777', baseConfig, {
+    lockDerivedColumnsInAutoMode: true,
+  });
+  assert.equal(blocked.changed, false);
+  assert.ok(blocked.error && blocked.error.includes('Solo se edita el Costo'));
+
+  // Editing Costo clears all stale manualColumnLocks and recalculates EVERY derived column from formulas
+  const costEdit = applyInlineCellEdit(lockedItem, 'costo', '30000', baseConfig, {
+    autoRecalcOnCostEdit: true,
+    clearLocksOnCostEdit: true,
+    lockDerivedColumnsInAutoMode: true,
+  });
+  assert.equal(costEdit.changed, true);
+  assert.equal(costEdit.updatedItem.costo, 30000);
+  assert.equal(costEdit.updatedItem.manualColumnLocks, undefined);
+  assert.equal(costEdit.updatedItem.publico, Math.round(30000 * 2.1));
+  assert.equal(costEdit.updatedItem.lista, Math.round(30000 * 1.936));
+  assert.equal(costEdit.updatedItem.empSinIva, Math.round(30000 * 1.34));
+  assert.equal(costEdit.updatedItem.mayorSinIva, Math.round(30000 * 1.4));
+  assert.equal(costEdit.updatedItem.empresa, Math.round(30000 * 1.89486));
+});
+
+

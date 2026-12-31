@@ -43,7 +43,11 @@ import { SystemUpdatesModal } from './SystemUpdatesModal';
 import { filterAdminSidebarCategories } from '../utils/adminSidebarSearch';
 import { getEmployeePanelTabs } from '../utils/permissions';
 import { resolveHeadquartersBranch, setHeadquartersBranch } from '../utils/headquartersHelpers';
-import { parseBranchOpeningHours } from '../utils/rrhhBranches';
+import {
+  getUpcomingBranchHoursChange,
+  parseBranchOpeningHours,
+  upsertBranchOpeningHoursHistory,
+} from '../utils/rrhhBranches';
 import { compressImage } from '../utils/imageCompressor';
 import { parseImageFileName } from '../utils/imageNamingParser';
 import { fetchImageUrlAsFile } from '../utils/productBackgroundRemover';
@@ -622,6 +626,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Branches Tab internal state
   const [isCreatingBranch, setIsCreatingBranch] = useState(false);
   const [editingBranch, setEditingBranch] = useState<BranchLocation | null>(null);
+  const getTodayLocalIso = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+  };
+  const getNextMonthFirstIso = () => {
+    const d = new Date();
+    const next = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`;
+  };
+  const [branchHoursEffectiveFrom, setBranchHoursEffectiveFrom] = useState<string>(() =>
+    getTodayLocalIso()
+  );
   const [branchForm, setBranchForm] = useState<Partial<BranchLocation>>({
     name: '',
     address: '',
@@ -878,18 +896,38 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       branchForm.openingHours?.trim() ||
       branchForm.hours?.trim() ||
       'Lunes a Viernes de 08:30 a 13:00 y 16:30 a 20:30, Sábados 09:00 a 13:30';
+    const todayIso = getTodayLocalIso();
+    const effectiveFrom =
+      branchHoursEffectiveFrom && /^\d{4}-\d{2}-\d{2}$/.test(branchHoursEffectiveFrom)
+        ? branchHoursEffectiveFrom
+        : todayIso;
+
     let updated: BranchLocation[];
     if (editingBranch) {
-      updated = branches.map((b) =>
-        b.id === editingBranch.id
-          ? ({
-              ...b,
-              ...branchForm,
-              openingHours: cleanOpeningHours,
-              hours: cleanOpeningHours,
-            } as BranchLocation)
-          : b
-      );
+      updated = branches.map((b) => {
+        if (b.id !== editingBranch.id) return b;
+        const prevHours = (b.openingHours || b.hours || '').trim();
+        const mergedBase: BranchLocation = {
+          ...b,
+          ...branchForm,
+          // Preservar openingHours previos antes de aplicar historial con fecha de vigencia
+          openingHours: prevHours || cleanOpeningHours,
+          hours: prevHours || cleanOpeningHours,
+        };
+        if (cleanOpeningHours !== prevHours || effectiveFrom > todayIso) {
+          return upsertBranchOpeningHoursHistory(
+            mergedBase,
+            cleanOpeningHours,
+            effectiveFrom,
+            todayIso
+          );
+        }
+        return {
+          ...mergedBase,
+          openingHours: cleanOpeningHours,
+          hours: cleanOpeningHours,
+        };
+      });
     } else {
       const newBranch: BranchLocation = {
         id: 'branch-' + Date.now(),
@@ -900,6 +938,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         whatsappNumber: branchForm.whatsappNumber?.trim() || '',
         openingHours: cleanOpeningHours,
         hours: cleanOpeningHours,
+        openingHoursHistory: [
+          {
+            id: `bh-${effectiveFrom}`,
+            effectiveFrom,
+            openingHours: cleanOpeningHours,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
         mapUrl: branchForm.mapUrl?.trim() || '',
         isPrimary: Boolean(branchForm.isPrimary),
       };
@@ -920,9 +966,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
     // Sincronización directa en Cloud Firestore (colección 'branches' y store_config)
     saveFirestoreBranches(updated);
-    // Sincronizar automáticamente los horarios de los legajos de RRHH de esa sucursal
+    // Sincronizar automáticamente los horarios de RRHH SOLO desde la fecha de vigencia en adelante (nunca retroactivo)
     const savedBranchName = (branchForm.name || editingBranch?.name || '').trim() || undefined;
-    void syncRRHHLegajosWithBranches(updated, savedBranchName);
+    void syncRRHHLegajosWithBranches(updated, savedBranchName, {
+      effectiveFromDate: effectiveFrom,
+    });
     setEditingBranch(null);
     setIsCreatingBranch(false);
     triggerSaveNotice();
@@ -2937,6 +2985,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="button"
                   onClick={() => {
                     setEditingBranch(null);
+                    setBranchHoursEffectiveFrom(getTodayLocalIso());
                     setBranchForm({
                       name: '',
                       address: '',
@@ -3104,8 +3153,66 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               </span>
                             </div>
                             <span className="text-[10px] text-[#6F6860]">
-                              Al guardar se actualizan automáticamente los turnos y calendarios RRHH.
+                              Solo aplica desde la fecha elegida en adelante (nunca retroactivo).
                             </span>
+                          </div>
+                        );
+                      })()}
+
+                      {editingBranch && (() => {
+                        const todayIso = getTodayLocalIso();
+                        const nextMonthIso = getNextMonthFirstIso();
+                        const upcoming = getUpcomingBranchHoursChange(editingBranch, todayIso);
+                        return (
+                          <div className="mt-2 p-2.5 bg-amber-50/70 border border-amber-200 rounded-xs space-y-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-[#18231C]">
+                                Vigencia del cambio de horario (hacia adelante):
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setBranchHoursEffectiveFrom(todayIso)}
+                                  className={`px-2 py-0.5 rounded-xs border text-[10px] font-bold cursor-pointer transition-colors ${
+                                    branchHoursEffectiveFrom === todayIso
+                                      ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                                      : 'bg-white text-[#4A453F] border-[#DCD4C9] hover:border-[#18231C]'
+                                  }`}
+                                >
+                                  Desde hoy ({todayIso})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setBranchHoursEffectiveFrom(nextMonthIso)}
+                                  className={`px-2 py-0.5 rounded-xs border text-[10px] font-bold cursor-pointer transition-colors ${
+                                    branchHoursEffectiveFrom === nextMonthIso
+                                      ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
+                                      : 'bg-white text-[#4A453F] border-[#DCD4C9] hover:border-[#18231C]'
+                                  }`}
+                                >
+                                  Desde mes próximo ({nextMonthIso})
+                                </button>
+                                <input
+                                  type="date"
+                                  aria-label="Fecha de vigencia del horario de sucursal"
+                                  value={branchHoursEffectiveFrom}
+                                  onChange={(e) => {
+                                    if (e.target.value) setBranchHoursEffectiveFrom(e.target.value);
+                                  }}
+                                  className="px-2 py-0.5 bg-white border border-[#DCD4C9] rounded-xs font-mono text-[11px] font-bold text-[#18231C]"
+                                />
+                              </div>
+                            </div>
+                            <p className="text-[10px] text-[#5C534A]">
+                              Los días y meses anteriores a <strong className="font-mono">{branchHoursEffectiveFrom}</strong> quedan congelados con el horario previo para proteger liquidaciones y estadísticas pasadas.
+                            </p>
+                            {upcoming && (
+                              <div className="text-[10px] text-amber-900 bg-white/80 border border-amber-200 px-2 py-1 rounded-xs">
+                                <strong>Cambio programado actual:</strong> desde{' '}
+                                <span className="font-mono font-bold">{upcoming.effectiveFrom}</span> →{' '}
+                                {upcoming.openingHours}
+                              </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -3222,6 +3329,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             <Clock className="w-3.5 h-3.5 text-[#6F6860] shrink-0 mt-0.5" />
                             <span>Horario: {b.openingHours || b.hours || 'Sin definir'}</span>
                           </p>
+                          {(() => {
+                            const upcoming = getUpcomingBranchHoursChange(b, getTodayLocalIso());
+                            if (!upcoming) return null;
+                            return (
+                              <p className="flex items-start gap-2 text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xs px-2 py-1">
+                                <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                                <span>
+                                  <strong>Desde {upcoming.effectiveFrom}:</strong> {upcoming.openingHours}
+                                </span>
+                              </p>
+                            );
+                          })()}
                         </div>
 
                         <div className="pt-3 border-t border-[#DCD4C9] flex items-center justify-between">
@@ -3241,6 +3360,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               type="button"
                               onClick={() => {
                                 setEditingBranch(b);
+                                setBranchHoursEffectiveFrom(getTodayLocalIso());
                                 setBranchForm({
                                   ...b,
                                   isPrimary: isCurrentHq,

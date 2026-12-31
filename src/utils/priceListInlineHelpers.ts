@@ -138,6 +138,21 @@ export interface InlineCellEditResult {
  * Aplica una edición inline sobre una celda de PriceListItem devolviendo el ítem
  * recalculado (si corresponde) y si requiere sincronizar Base_Producto en Ventas.
  */
+export function isCostInputColumn(colKey: InlineEditablePriceColumn): boolean {
+  return (
+    colKey === 'costo' ||
+    colKey === 'maipu_mts' ||
+    colKey === 'maipu_px_tela' ||
+    colKey === 'maipu_costura' ||
+    colKey === 'transnet_lt250' ||
+    colKey === 'transnet_gt250'
+  );
+}
+
+export function isDerivedPriceColumn(colKey: InlineEditablePriceColumn): boolean {
+  return PRICE_NUMBER_COLS.has(colKey as SyncablePriceColumnKey | 'trabajo');
+}
+
 export function applyInlineCellEdit(
   item: PriceListItem,
   colKey: InlineEditablePriceColumn,
@@ -149,6 +164,8 @@ export function applyInlineCellEdit(
     nowIso?: string;
     autoRecalcOnCostEdit?: boolean;
     lockSingleColumnOnPriceEdit?: boolean;
+    clearLocksOnCostEdit?: boolean;
+    lockDerivedColumnsInAutoMode?: boolean;
   }
 ): InlineCellEditResult {
   const nowIso = options?.nowIso || new Date().toISOString();
@@ -208,6 +225,7 @@ export function applyInlineCellEdit(
       ...item,
       sector: nextSector,
       sectorCode: rule?.sectorCode ?? item.sectorCode,
+      ...(options?.clearLocksOnCostEdit ? { manualColumnLocks: undefined } : {}),
       updatedAt: nowIso,
       updatedBy,
     };
@@ -216,6 +234,19 @@ export function applyInlineCellEdit(
       updatedItem: finalItem,
       changed: true,
       syncNeeded: true,
+    };
+  }
+
+  if (
+    options?.lockDerivedColumnsInAutoMode &&
+    isDerivedPriceColumn(colKey) &&
+    item.useAutoFormula !== false
+  ) {
+    return {
+      updatedItem: item,
+      changed: false,
+      syncNeeded: false,
+      error: 'Solo se edita el Costo: las demás columnas se calculan automáticamente con las fórmulas del rubro.',
     };
   }
 
@@ -231,15 +262,17 @@ export function applyInlineCellEdit(
 
   if (colKey === 'costo') {
     const shouldAutoRecalc = Boolean(item.useAutoFormula || options?.autoRecalcOnCostEdit);
+    const shouldClearLocks = Boolean(options?.clearLocksOnCostEdit);
     if (isTransnet) {
       const nextUsd = Number(parsedNum.toFixed(2));
-      if (nextUsd === Number(item.usdCost || 0)) {
+      if (nextUsd === Number(item.usdCost || 0) && !(shouldClearLocks && item.manualColumnLocks)) {
         return { updatedItem: item, changed: false, syncNeeded: false };
       }
       const basePatched: PriceListItem = {
         ...item,
         usdCost: nextUsd,
         useAutoFormula: shouldAutoRecalc,
+        ...(shouldClearLocks ? { manualColumnLocks: undefined } : {}),
         costUpdatedAt: nowIso,
         updatedAt: nowIso,
         updatedBy,
@@ -252,13 +285,14 @@ export function applyInlineCellEdit(
       };
     }
     const nextCosto = Math.round(parsedNum);
-    if (nextCosto === Math.round(Number(item.costo || 0))) {
+    if (nextCosto === Math.round(Number(item.costo || 0)) && !(shouldClearLocks && item.manualColumnLocks)) {
       return { updatedItem: item, changed: false, syncNeeded: false };
     }
     const patched: PriceListItem = {
       ...item,
       costo: nextCosto,
       useAutoFormula: shouldAutoRecalc,
+      ...(shouldClearLocks ? { manualColumnLocks: undefined } : {}),
       costUpdatedAt: nowIso,
       updatedAt: nowIso,
       updatedBy,
@@ -275,10 +309,12 @@ export function applyInlineCellEdit(
     const nextMeters = colKey === 'maipu_mts' ? Number(parsedNum.toFixed(2)) : Number(item.fabricMeters || 0);
     const nextPxTela = colKey === 'maipu_px_tela' ? Math.round(parsedNum) : Number(item.fabricPricePerMeter || 0);
     const nextSewing = colKey === 'maipu_costura' ? Math.round(parsedNum) : Number(item.sewingCost || 0);
+    const shouldClearLocks = Boolean(options?.clearLocksOnCostEdit);
     if (
-      (colKey === 'maipu_mts' && nextMeters === Number(item.fabricMeters || 0)) ||
-      (colKey === 'maipu_px_tela' && nextPxTela === Number(item.fabricPricePerMeter || 0)) ||
-      (colKey === 'maipu_costura' && nextSewing === Number(item.sewingCost || 0))
+      ((colKey === 'maipu_mts' && nextMeters === Number(item.fabricMeters || 0)) ||
+        (colKey === 'maipu_px_tela' && nextPxTela === Number(item.fabricPricePerMeter || 0)) ||
+        (colKey === 'maipu_costura' && nextSewing === Number(item.sewingCost || 0))) &&
+      !(shouldClearLocks && item.manualColumnLocks)
     ) {
       return { updatedItem: item, changed: false, syncNeeded: false };
     }
@@ -289,6 +325,7 @@ export function applyInlineCellEdit(
       fabricPricePerMeter: nextPxTela,
       sewingCost: nextSewing,
       useAutoFormula: shouldAutoRecalc,
+      ...(shouldClearLocks ? { manualColumnLocks: undefined } : {}),
       costUpdatedAt: nowIso,
       updatedAt: nowIso,
       updatedBy,
@@ -305,11 +342,20 @@ export function applyInlineCellEdit(
   if (colKey === 'transnet_lt250' || colKey === 'transnet_gt250') {
     const nextUsd = Number(parsedNum.toFixed(2));
     const field = colKey === 'transnet_lt250' ? 'usdLt250' : 'usdGt250';
-    if (nextUsd === Number(item[field] || 0)) {
+    const shouldClearLocks = Boolean(options?.clearLocksOnCostEdit);
+    if (nextUsd === Number(item[field] || 0) && !(shouldClearLocks && item.manualColumnLocks)) {
       return { updatedItem: item, changed: false, syncNeeded: false };
     }
     const nextItem = recalculatePriceListItem(
-      { ...item, [field]: nextUsd, costUpdatedAt: nowIso, updatedAt: nowIso, updatedBy },
+      {
+        ...item,
+        [field]: nextUsd,
+        useAutoFormula: Boolean(item.useAutoFormula || options?.autoRecalcOnCostEdit),
+        ...(shouldClearLocks ? { manualColumnLocks: undefined } : {}),
+        costUpdatedAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy,
+      },
       config
     );
     return {

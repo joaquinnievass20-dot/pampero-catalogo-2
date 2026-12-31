@@ -435,7 +435,16 @@ export const CRMView: React.FC<CRMViewProps> = ({
   ).trim();
   const isAllBranchesUser =
     !rawAssignedBranch ||
-    ['todas', 'todos', 'all', 'administracion central', 'administración central', 'gran mendoza'].includes(
+    [
+      'todas',
+      'todos',
+      'all',
+      'rotativo',
+      'sin local fijo',
+      'administracion central',
+      'administración central',
+      'gran mendoza',
+    ].includes(
       rawAssignedBranch
         .toLowerCase()
         .normalize('NFD')

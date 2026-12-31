@@ -1,4 +1,4 @@
-import { BranchLocation, EmployeeAccount, RRHHEmployeeRecord, RRHHScheduleEntry, UserSession } from '../types';
+import { BranchHoursPeriod, BranchLocation, EmployeeAccount, RRHHEmployeeRecord, RRHHScheduleEntry, UserSession } from '../types';
 
 export const DEFAULT_UNIFIED_BRANCH_NAMES = [
   'Pampero Ciudad de Mendoza',
@@ -104,6 +104,173 @@ export function getConfiguredBranchList(branches?: BranchLocation[]): BranchLoca
 
 export function getConfiguredBranchNames(branches?: BranchLocation[]): string[] {
   return getConfiguredBranchList(branches).map((b) => b.name);
+}
+
+function shiftIsoDateDays(dateStr: string, deltaDays: number): string {
+  const dt = new Date(`${dateStr}T12:00:00`);
+  if (isNaN(dt.getTime())) return dateStr;
+  dt.setDate(dt.getDate() + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function getTodayIsoLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+/**
+ * Resuelve el texto de horarios de apertura vigente de una sucursal para una fecha específica (`YYYY-MM-DD`).
+ * Si la sucursal tiene historial (`openingHoursHistory`), devuelve el horario que regía en esa fecha,
+ * evitando que un cambio futuro o actual altere retroactivamente meses/días anteriores.
+ */
+export function resolveBranchOpeningHoursForDate(
+  branch?: BranchLocation | null,
+  dateStr?: string
+): string {
+  if (!branch) return '';
+  const fallback = (branch.openingHours || branch.hours || '').trim();
+  const history = Array.isArray(branch.openingHoursHistory)
+    ? branch.openingHoursHistory.filter((p) => Boolean(p?.effectiveFrom && p?.openingHours?.trim()))
+    : [];
+  if (history.length === 0) return fallback;
+
+  const targetDate =
+    dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? dateStr : getTodayIsoLocal();
+
+  const sorted = [...history].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+  const matching = sorted.filter(
+    (p) => p.effectiveFrom <= targetDate && (!p.effectiveTo || targetDate <= p.effectiveTo)
+  );
+  if (matching.length > 0) {
+    return matching[matching.length - 1].openingHours.trim();
+  }
+
+  // Si la fecha consultada es anterior al primer registro de historial, usar el más antiguo
+  if (targetDate < sorted[0].effectiveFrom) {
+    return sorted[0].openingHours.trim();
+  }
+  // Si es posterior a todos los rangos cerrados, usar el último
+  return sorted[sorted.length - 1].openingHours.trim() || fallback;
+}
+
+/**
+ * Devuelve una copia de la sucursal con `openingHours` / `hours` resuelto para la fecha indicada.
+ */
+export function resolveBranchForDate(
+  branch?: BranchLocation | null,
+  dateStr?: string
+): BranchLocation | undefined {
+  if (!branch) return undefined;
+  const resolvedHours = resolveBranchOpeningHoursForDate(branch, dateStr);
+  const currentHours = (branch.openingHours || branch.hours || '').trim();
+  if (!resolvedHours || resolvedHours === currentHours) return branch;
+  return {
+    ...branch,
+    openingHours: resolvedHours,
+    hours: resolvedHours,
+  };
+}
+
+/**
+ * Registra un cambio de horario de sucursal SOLO desde `effectiveFromDate` en adelante.
+ * - Congela el horario anterior para todas las fechas `< effectiveFromDate` (jamás retroactivo).
+ * - Si `effectiveFromDate <= todayIso`, actualiza `branch.openingHours` inmediatamente.
+ * - Si `effectiveFromDate > todayIso` (ej: desde el 1° del mes que viene), conserva `branch.openingHours`
+ *   con el horario vigente hoy y guarda el nuevo horario programado en `openingHoursHistory`.
+ */
+export function upsertBranchOpeningHoursHistory(
+  branch: BranchLocation,
+  newOpeningHours: string,
+  effectiveFromDate: string,
+  todayIso: string = getTodayIsoLocal()
+): BranchLocation {
+  const cleanNew = (newOpeningHours || '').trim();
+  const prevDisplay = (branch.openingHours || branch.hours || '').trim();
+  const effectiveFrom =
+    effectiveFromDate && /^\d{4}-\d{2}-\d{2}$/.test(effectiveFromDate)
+      ? effectiveFromDate
+      : todayIso;
+
+  if (!cleanNew) return branch;
+
+  const existingHistory: BranchHoursPeriod[] = Array.isArray(branch.openingHoursHistory)
+    ? branch.openingHoursHistory
+        .filter((p) => Boolean(p?.effectiveFrom && p?.openingHours?.trim()))
+        .map((p) => ({ ...p }))
+    : [];
+
+  // Si aún no había historial, congelamos el horario anterior desde el origen histórico
+  if (existingHistory.length === 0 && prevDisplay) {
+    existingHistory.push({
+      id: 'bh-initial',
+      effectiveFrom: '2000-01-01',
+      openingHours: prevDisplay,
+    });
+  }
+
+  const dayBefore = shiftIsoDateDays(effectiveFrom, -1);
+  const preservedPast: BranchHoursPeriod[] = [];
+
+  existingHistory
+    .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
+    .forEach((p) => {
+      if (p.effectiveFrom >= effectiveFrom) {
+        // Reemplazado por el nuevo cambio desde effectiveFrom en adelante
+        return;
+      }
+      if (!p.effectiveTo || p.effectiveTo >= effectiveFrom) {
+        preservedPast.push({
+          ...p,
+          effectiveTo: dayBefore,
+        });
+      } else {
+        preservedPast.push(p);
+      }
+    });
+
+  const nextPeriod: BranchHoursPeriod = {
+    id: `bh-${effectiveFrom}`,
+    effectiveFrom,
+    openingHours: cleanNew,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const nextHistory = [...preservedPast, nextPeriod].sort((a, b) =>
+    a.effectiveFrom.localeCompare(b.effectiveFrom)
+  );
+
+  const activeTodayHours =
+    effectiveFrom <= todayIso
+      ? cleanNew
+      : resolveBranchOpeningHoursForDate(
+          { ...branch, openingHoursHistory: nextHistory },
+          todayIso
+        ) || prevDisplay || cleanNew;
+
+  return {
+    ...branch,
+    openingHours: activeTodayHours,
+    hours: activeTodayHours,
+    openingHoursHistory: nextHistory,
+  };
+}
+
+/**
+ * Devuelve el próximo cambio de horario programado a futuro (`effectiveFrom > todayIso`), si existe.
+ */
+export function getUpcomingBranchHoursChange(
+  branch?: BranchLocation | null,
+  todayIso: string = getTodayIsoLocal()
+): BranchHoursPeriod | null {
+  if (!branch || !Array.isArray(branch.openingHoursHistory)) return null;
+  const future = branch.openingHoursHistory
+    .filter((p) => Boolean(p?.effectiveFrom && p?.openingHours?.trim()) && p.effectiveFrom > todayIso)
+    .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+  return future[0] || null;
 }
 
 export function isRotativeBranch(raw?: string): boolean {
@@ -538,7 +705,8 @@ export function entryMatchesBranchSchedule(
 export function normalizeScheduleEntryWithBranch(
   entry: RRHHScheduleEntry,
   branch?: BranchLocation,
-  dayKey?: string
+  dayKey?: string,
+  referenceDateIso?: string
 ): RRHHScheduleEntry {
   const bNorm = stripAccents(entry.branch || '');
   if (entry.isOffDay || bNorm === 'franco' || bNorm === 'vacaciones') {
@@ -548,14 +716,18 @@ export function normalizeScheduleEntryWithBranch(
   if (entry.isCustom || entry.isHalfDayOff) return entry;
   if (!branch) return entry;
 
-  const effectiveDayKey = dayKey || 'Lun';
-  const branchDay = getBranchScheduleEntryForDay(branch, effectiveDayKey);
+  const effectiveDate = referenceDateIso || entry.date;
+  const dateAwareBranch = effectiveDate ? resolveBranchForDate(branch, effectiveDate) : branch;
+  if (!dateAwareBranch) return entry;
 
-  // Si la sucursal tiene horario vigente para ese día, usarlo como fuente única de verdad
+  const effectiveDayKey = dayKey || 'Lun';
+  const branchDay = getBranchScheduleEntryForDay(dateAwareBranch, effectiveDayKey);
+
+  // Si la sucursal tiene horario vigente para ese día/fecha, usarlo como fuente única de verdad
   if (!branchDay.isOffDay && branchDay.startTime && branchDay.endTime) {
     const next: RRHHScheduleEntry = {
       ...entry,
-      branch: branch.name,
+      branch: dateAwareBranch.name,
       startTime: branchDay.startTime,
       endTime: branchDay.endTime,
       isOffDay: false,
@@ -648,31 +820,107 @@ export function formatScheduleEntryTimeRange(
 
 export function formatLegajoBaseScheduleSummary(
   legajo: RRHHEmployeeRecord,
-  branches?: BranchLocation[]
+  branches?: BranchLocation[],
+  referenceDateIso?: string
 ): {
   rangeLabel: string;
   hoursLabel: string;
   effectiveDailyHours: number;
   isSplit: boolean;
+  branchName: string;
+  periodLabel?: string;
 } {
   const configured = getConfiguredBranchList(branches);
-  const branchObj = findConfiguredBranch(legajo.assignedBranch, configured);
-  const sampleEntry: RRHHScheduleEntry = {
-    branch: legajo.assignedBranch,
-    startTime: legajo.scheduledStart,
-    endTime: legajo.scheduledEnd,
-    secondStartTime: legajo.scheduledSecondStart,
-    secondEndTime: legajo.scheduledSecondEnd,
-    isOffDay: false,
-  };
-  const normalized = normalizeScheduleEntryWithBranch(sampleEntry, branchObj, 'Lun');
-  const mins = calcScheduleEntryMinutes(normalized, branchObj, legajo.dailyHours, 'Lun');
-  const rangeLabel = formatScheduleEntryTimeRange(normalized, branchObj, 'Lun') || '08:30–17:30';
+  const now = new Date();
+  const refDate =
+    referenceDateIso && /^\d{4}-\d{2}-\d{2}$/.test(referenceDateIso)
+      ? referenceDateIso
+      : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+          now.getDate()
+        ).padStart(2, '0')}`;
+
+  // Buscar el período activo para refDate (priorizando rango más acotado si se superponen)
+  const periods = Array.isArray(legajo.schedulePeriods) ? legajo.schedulePeriods : [];
+  const matchingPeriods = periods
+    .filter((p) => Boolean(p?.startDate) && Boolean(p?.endDate) && p.startDate <= refDate && refDate <= p.endDate)
+    .sort((a, b) => {
+      const spanA =
+        new Date(`${a.endDate}T00:00:00`).getTime() - new Date(`${a.startDate}T00:00:00`).getTime();
+      const spanB =
+        new Date(`${b.endDate}T00:00:00`).getTime() - new Date(`${b.startDate}T00:00:00`).getTime();
+      if (spanA !== spanB) return spanA - spanB;
+      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    });
+  const activePeriod = matchingPeriods[0] || null;
+
+  const sourceWeekly = activePeriod?.weeklySchedule || legajo.weeklySchedule;
+  const preferredDays = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
+  let sampleDayKey: string = 'Lun';
+  let chosenEntry: RRHHScheduleEntry | null = null;
+
+  if (sourceWeekly) {
+    for (const d of preferredDays) {
+      const e = sourceWeekly[d];
+      if (e && !e.isOffDay && stripAccents(e.branch || '') !== 'franco' && !e.isHalfDayOff && e.startTime && e.endTime) {
+        chosenEntry = e;
+        sampleDayKey = d;
+        break;
+      }
+    }
+    if (!chosenEntry) {
+      for (const d of preferredDays) {
+        const e = sourceWeekly[d];
+        if (e && !e.isOffDay && stripAccents(e.branch || '') !== 'franco' && e.startTime && e.endTime) {
+          chosenEntry = e;
+          sampleDayKey = d;
+          break;
+        }
+      }
+    }
+  }
+
+  const effectiveBranchName =
+    chosenEntry?.branch || activePeriod?.assignedBranch || legajo.assignedBranch || '';
+  const rawBranchObj = findConfiguredBranch(effectiveBranchName, configured);
+  const branchObj = resolveBranchForDate(rawBranchObj, refDate);
+
+  const rawEntry: RRHHScheduleEntry = chosenEntry
+    ? { ...chosenEntry, isOffDay: false }
+    : {
+        branch: effectiveBranchName,
+        startTime: legajo.scheduledStart,
+        endTime: legajo.scheduledEnd,
+        secondStartTime: legajo.scheduledSecondStart,
+        secondEndTime: legajo.scheduledSecondEnd,
+        isOffDay: false,
+      };
+
+  // Preservar horarios manuales guardados en el legajo o período: nunca pisarlos con el horario del local
+  const hasExplicitTimes = Boolean(rawEntry.startTime && rawEntry.endTime);
+  const preserveCustom =
+    Boolean(rawEntry.isCustom) ||
+    Boolean(rawEntry.isHalfDayOff) ||
+    (hasExplicitTimes && !entryMatchesBranchSchedule(rawEntry, branchObj, sampleDayKey));
+
+  const sampleEntry: RRHHScheduleEntry = preserveCustom
+    ? { ...rawEntry, isCustom: true }
+    : rawEntry;
+
+  const normalized = normalizeScheduleEntryWithBranch(sampleEntry, branchObj, sampleDayKey);
+  const mins = calcScheduleEntryMinutes(
+    normalized,
+    branchObj,
+    normalized.isCustom ? undefined : activePeriod?.dailyHours ?? legajo.dailyHours,
+    sampleDayKey
+  );
+  const rangeLabel = formatScheduleEntryTimeRange(normalized, branchObj, sampleDayKey) || '08:30–17:30';
   return {
     rangeLabel,
     hoursLabel: formatHoursLabel(mins),
     effectiveDailyHours: roundHours(mins),
     isSplit: Boolean(normalized.secondStartTime && normalized.secondEndTime),
+    branchName: effectiveBranchName,
+    periodLabel: activePeriod?.label,
   };
 }
 
@@ -698,10 +946,13 @@ export function syncLegajoScheduleWithBranchHours(
   legajo: RRHHEmployeeRecord,
   branches: BranchLocation[],
   targetBranchName?: string,
-  options?: { forceOverwriteCustom?: boolean }
+  options?: { forceOverwriteCustom?: boolean; referenceDateIso?: string }
 ): { updated: RRHHEmployeeRecord; changed: boolean } {
   const forceOverwriteCustom = Boolean(options?.forceOverwriteCustom);
-  const configured = getConfiguredBranchList(branches);
+  const refDate = options?.referenceDateIso;
+  const configured = getConfiguredBranchList(branches).map(
+    (b) => (refDate ? resolveBranchForDate(b, refDate) || b : b)
+  );
   const resolvedBase = resolveConfiguredBranchName(legajo.assignedBranch, configured, true);
   const baseIsConcrete =
     Boolean(resolvedBase) &&
@@ -964,9 +1215,9 @@ export function getBranchScheduledCollaborators(params: {
       const resolvedB = resolveConfiguredBranchName(dateOverride.branch, list, true);
       const isOff = Boolean(dateOverride.isOffDay) || stripAccents(resolvedB) === 'franco';
       if (!isOff && branchName && branchMatches(resolvedB, branchName)) {
-        const bObj = findConfiguredBranch(resolvedB, list);
+        const bObj = resolveBranchForDate(findConfiguredBranch(resolvedB, list), dateStr);
         const shiftLabel =
-          formatScheduleEntryTimeRange({ ...dateOverride, branch: resolvedB }, bObj, dayKey) || undefined;
+          formatScheduleEntryTimeRange({ ...dateOverride, branch: resolvedB, date: dateStr }, bObj, dayKey) || undefined;
         scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'override' });
         return;
       }
@@ -978,15 +1229,20 @@ export function getBranchScheduledCollaborators(params: {
       return;
     }
 
-    // 3. Plantilla semanal en RRHH
-    const weeklyEntry = legajo?.weeklySchedule?.[dayKey];
+    // 3. Período mensual vigente (`schedulePeriods`) o plantilla semanal en RRHH
+    const matchedPeriod = (legajo?.schedulePeriods || [])
+      .filter((p) => p && p.startDate <= dateStr && p.endDate >= dateStr)
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0];
+    const weeklyEntry = matchedPeriod
+      ? matchedPeriod.weeklySchedule?.[dayKey]
+      : legajo?.weeklySchedule?.[dayKey];
     if (weeklyEntry) {
       const resolvedB = resolveConfiguredBranchName(weeklyEntry.branch, list, true);
       const isOff = Boolean(weeklyEntry.isOffDay) || stripAccents(resolvedB) === 'franco';
       if (!isOff && branchName && branchMatches(resolvedB, branchName)) {
-        const bObj = findConfiguredBranch(resolvedB, list);
+        const bObj = resolveBranchForDate(findConfiguredBranch(resolvedB, list), dateStr);
         const shiftLabel =
-          formatScheduleEntryTimeRange({ ...weeklyEntry, branch: resolvedB }, bObj, dayKey) || undefined;
+          formatScheduleEntryTimeRange({ ...weeklyEntry, branch: resolvedB, date: dateStr }, bObj, dayKey) || undefined;
         scheduledAtBranch.push({ name: collabName, shiftLabel, source: 'weekly' });
         return;
       }

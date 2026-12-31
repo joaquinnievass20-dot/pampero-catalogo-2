@@ -199,6 +199,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   const [selectedBranch, setSelectedBranch] = useState<string>(() =>
     resolveConfiguredBranchName(userSession.branch, configuredBranches, false)
   );
+  const [hasManualBranchSelection, setHasManualBranchSelection] = useState(false);
   const [fichajeMode, setFichajeMode] = useState<'entry' | 'exit'>('entry');
   const [hasChosenFichajeMode, setHasChosenFichajeMode] = useState(false);
   const [note, setNote] = useState('');
@@ -210,6 +211,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   const [legajoDraftValues, setLegajoDraftValues] = useState<Record<string, string>>({});
   const [savingMyLegajo, setSavingMyLegajo] = useState(false);
   const [legajoSaveMsg, setLegajoSaveMsg] = useState<string | null>(null);
+  const [viewedScheduleMonth, setViewedScheduleMonth] = useState<Date>(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
 
   useEffect(() => {
     const unsubLeg = subscribeToRRHHLegajos((list) => setLegajos(list));
@@ -300,24 +305,43 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
     [effectiveLegajo, todayStr, configuredBranches]
   );
 
-  // Auto-select today's scheduled branch if valid
+  // Auto-select today's scheduled branch if valid (unless user manually picked a branch)
   useEffect(() => {
+    if (hasManualBranchSelection) {
+      if (branchOptions.length > 0 && !branchOptions.includes(selectedBranch)) {
+        setSelectedBranch(branchOptions[0]);
+      }
+      return;
+    }
+    const isNonConcrete = (b?: string) => {
+      const n = String(b || '').trim().toLowerCase();
+      return (
+        !n ||
+        n === 'todas' ||
+        n === 'franco' ||
+        n === 'vacaciones' ||
+        n === 'sin horario' ||
+        n === 'rotativo' ||
+        n === 'sin local fijo'
+      );
+    };
     const scheduledBranch = todaySchedule.entry.branch;
-    if (
-      scheduledBranch &&
-      scheduledBranch !== 'Todas' &&
-      scheduledBranch !== 'Franco' &&
-      scheduledBranch !== 'Vacaciones'
-    ) {
+    if (!isNonConcrete(scheduledBranch)) {
       setSelectedBranch(resolveConfiguredBranchName(scheduledBranch, configuredBranches, false));
-    } else if (effectiveLegajo.assignedBranch && effectiveLegajo.assignedBranch !== 'Todas') {
+    } else if (!isNonConcrete(effectiveLegajo.assignedBranch)) {
       setSelectedBranch(
         resolveConfiguredBranchName(effectiveLegajo.assignedBranch, configuredBranches, false)
       );
-    } else if (branchOptions.length > 0 && !branchOptions.includes(selectedBranch)) {
-      setSelectedBranch(branchOptions[0]);
+    } else if (branchOptions.length > 0) {
+      setSelectedBranch((prev) => (branchOptions.includes(prev) ? prev : branchOptions[0]));
     }
-  }, [todaySchedule.entry.branch, effectiveLegajo.assignedBranch, configuredBranches, branchOptions, selectedBranch]);
+  }, [
+    hasManualBranchSelection,
+    todaySchedule.entry.branch,
+    effectiveLegajo.assignedBranch,
+    configuredBranches,
+    branchOptions,
+  ]);
 
   const myCheckIns = useMemo(() => {
     const tolerance = rrhhConfig.lateToleranceMinutes ?? 10;
@@ -567,7 +591,11 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
   };
 
   const activeVacation = (effectiveLegajo.vacations || []).find(
-    (v) => v.status !== 'finalizada' && v.startDate <= todayStr && v.endDate >= todayStr
+    (v) =>
+      v.status !== 'finalizada' &&
+      v.status !== 'cancelada' &&
+      v.startDate <= todayStr &&
+      v.endDate >= todayStr
   );
 
   const st = theme?.siteTexts;
@@ -970,7 +998,7 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                       const dayMins = calcScheduleEntryMinutes(
                         todaySchedule.entry,
                         bObjToday,
-                        effectiveLegajo.dailyHours,
+                        todaySchedule.entry.isCustom ? undefined : effectiveLegajo.dailyHours,
                         dayKeyToday
                       );
                       return (
@@ -1088,7 +1116,10 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                       <button
                         key={b}
                         type="button"
-                        onClick={() => setSelectedBranch(b)}
+                        onClick={() => {
+                          setHasManualBranchSelection(true);
+                          setSelectedBranch(b);
+                        }}
                         className={`px-3 py-2.5 rounded-xs border text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1.5 text-center leading-tight ${
                           active
                             ? 'bg-[#18231C] border-[#18231C] text-[#FDB813]'
@@ -1362,6 +1393,8 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
               config={rrhhConfig}
               branches={configuredBranches}
               editable={false}
+              viewedMonthDate={viewedScheduleMonth}
+              onViewedMonthChange={setViewedScheduleMonth}
             />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -1419,13 +1452,21 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                       Local Base & Horario
                     </span>
                     {(() => {
+                      const viewedMonthIso = `${viewedScheduleMonth.getFullYear()}-${String(
+                        viewedScheduleMonth.getMonth() + 1
+                      ).padStart(2, '0')}`;
+                      const refDateForSummary =
+                        viewedMonthIso === todayStr.slice(0, 7)
+                          ? todayStr
+                          : `${viewedMonthIso}-01`;
                       const baseSummary = formatLegajoBaseScheduleSummary(
                         effectiveLegajo,
-                        configuredBranches
+                        configuredBranches,
+                        refDateForSummary
                       );
                       return (
                         <strong className="text-[#B9522F] font-mono tabular-nums">
-                          {effectiveLegajo.assignedBranch || branchOptions[0] || ''} ·{' '}
+                          {baseSummary.branchName || effectiveLegajo.assignedBranch || branchOptions[0] || ''} ·{' '}
                           {baseSummary.rangeLabel} ({baseSummary.hoursLabel}/día)
                         </strong>
                       );
@@ -1433,11 +1474,18 @@ export const RRHHView: React.FC<RRHHViewProps> = ({
                   </div>
                 </div>
 
-                {/* Per-Day Weekly Schedule Summary (Read-Only for Employee) */}
+                {/* Per-Day Weekly Schedule Summary (Read-Only for Employee, synced with Calendar Month) */}
                 <LegajoWeeklyScheduleEditor
                   legajo={effectiveLegajo}
                   branches={configuredBranches}
                   readOnly
+                  selectedMonthIso={`${viewedScheduleMonth.getFullYear()}-${String(
+                    viewedScheduleMonth.getMonth() + 1
+                  ).padStart(2, '0')}`}
+                  onSelectedMonthChange={(mIso) => {
+                    const m = /^(\d{4})-(\d{2})/.exec(mIso);
+                    if (m) setViewedScheduleMonth(new Date(Number(m[1]), Number(m[2]) - 1, 1));
+                  }}
                 />
 
                 {/* Configurable Custom Fields */}

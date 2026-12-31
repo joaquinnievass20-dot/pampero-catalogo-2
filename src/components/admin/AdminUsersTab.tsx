@@ -359,6 +359,25 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
     triggerSaveNotice();
   };
 
+  const handleUpdateUserBranch = async (user: RegisteredUser, newBranch: string) => {
+    if (
+      user.id === 'admin-master' ||
+      user.id === MASTER_ADMIN_USER.id ||
+      user.email?.toLowerCase().trim() === 'joaquinnievass20@gmail.com' ||
+      user.email?.toLowerCase().includes('joaquinnievass20')
+    ) {
+      return;
+    }
+    const cleanBranch = newBranch.trim() || 'Rotativo';
+    const updatedUser: RegisteredUser = {
+      ...user,
+      branch: cleanBranch,
+    };
+    setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
+    await saveFirestoreUser(updatedUser);
+    triggerSaveNotice();
+  };
+
   // Activar o desactivar explícitamente "Cuenta Suc." en cuentas de colaboradores/sucursales (nunca admin/clientes)
   const handleToggleBranchAccount = async (user: RegisteredUser) => {
     if (
@@ -995,21 +1014,38 @@ export const AdminUsersTab: React.FC<AdminUsersTabProps> = ({ triggerSaveNotice,
                           )}
 
                           {isStaff && !isAdmin && !isMasterAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleBranchAccount(u)}
-                              className={`mt-0.5 inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-xs border text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
-                                u.isBranchAccount
-                                  ? 'bg-teal-700 border-teal-800 text-white hover:bg-teal-800'
-                                  : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-teal-50 hover:border-teal-300 hover:text-teal-900'
-                              }`}
-                              title={`Activar solo en cuentas compartidas de sucursal (Suc.) para pedir contraseña de colaborador tras ${idleTimeoutShort} sin actividad`}
-                            >
-                              <span>Cuenta Suc.</span>
-                              <span className={`px-1.5 py-0.2 rounded-xs text-[9px] font-black ${u.isBranchAccount ? 'bg-white text-teal-900' : 'bg-[#DCD4C9]/60 text-[#6F6860]'}`}>
-                                {u.isBranchAccount ? 'SÍ' : 'NO'}
-                              </span>
-                            </button>
+                            <>
+                              <select
+                                aria-label={`Sucursal de ${u.name}`}
+                                value={u.branch || 'Rotativo'}
+                                onChange={(e) => handleUpdateUserBranch(u, e.target.value)}
+                                className="text-[9px] font-semibold text-[#18231C] bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs px-1 py-0.5 cursor-pointer outline-none hover:bg-white"
+                                title="Cambiar local asignado (Rotativo permite operar en todos los locales)"
+                              >
+                                <option value="Rotativo">Local: Rotativo (Todos)</option>
+                                {branchOptions.map((b) => (
+                                  <option key={b} value={b}>
+                                    Local: {b}
+                                  </option>
+                                ))}
+                                <option value="Todas">Local: Todas</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleBranchAccount(u)}
+                                className={`mt-0.5 inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-xs border text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                                  u.isBranchAccount
+                                    ? 'bg-teal-700 border-teal-800 text-white hover:bg-teal-800'
+                                    : 'bg-[#FAF8F5] border-[#DCD4C9] text-[#6F6860] hover:bg-teal-50 hover:border-teal-300 hover:text-teal-900'
+                                }`}
+                                title={`Activar solo en cuentas compartidas de sucursal (Suc.) para pedir contraseña de colaborador tras ${idleTimeoutShort} sin actividad`}
+                              >
+                                <span>Cuenta Suc.</span>
+                                <span className={`px-1.5 py-0.2 rounded-xs text-[9px] font-black ${u.isBranchAccount ? 'bg-white text-teal-900' : 'bg-[#DCD4C9]/60 text-[#6F6860]'}`}>
+                                  {u.isBranchAccount ? 'SÍ' : 'NO'}
+                                </span>
+                              </button>
+                            </>
                           )}
 
                           <div className="text-[9px] text-[#6F6860]">

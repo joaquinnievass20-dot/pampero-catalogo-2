@@ -130,8 +130,8 @@ describe('quoteAttribution helpers', () => {
       employees: EMPLOYEES,
       branches: BRANCHES,
     });
-    assert.equal(lauraScope.canViewAllBranches, false);
-    assert.equal(lauraScope.lockedBranch, 'Pampero Maipú');
+    assert.equal(lauraScope.canViewAllBranches, true);
+    assert.equal(lauraScope.lockedBranch, '');
 
     const adminSession: UserSession = {
       id: 'admin-1',

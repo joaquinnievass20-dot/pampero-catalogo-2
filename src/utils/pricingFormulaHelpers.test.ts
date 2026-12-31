@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { PriceListItem } from '../types';
 import { DEFAULT_PRICING_MODULE_CONFIG } from './pricingEngine';
 import {
+  buildSectorFormulaSimulation,
   buildStalePriceSectorSummaries,
+  describePriceCellFormula,
   getCostStalenessInfo,
   matchesCostStalenessFilter,
   parseCostDateCell,
@@ -178,3 +180,131 @@ test('parseExpressCostText parses 2-col and 3-col pasted lists, recalculates for
   assert.equal(m2.after.costo, 60000);
   assert.equal(m2.deltaPct, 20);
 });
+
+test('parseExpressCostText clears stale manualColumnLocks so all derived columns recalculate from Costo', () => {
+  const lockedItem = makeItem({
+    id: 'i-locked',
+    code: 'LOCK-1',
+    sector: '1-INDUSTRIA',
+    costo: 10000,
+    publico: 55555,
+    lista: 66666,
+    useAutoFormula: true,
+    manualColumnLocks: { publico: true, lista: true },
+  });
+
+  const res = parseExpressCostText('LOCK-1\t20000', [lockedItem], DEFAULT_PRICING_MODULE_CONFIG, {
+    forceAutoFormula: true,
+    nowIso: '2026-12-31T10:00:00.000Z',
+  });
+
+  assert.equal(res.matched.length, 1);
+  const after = res.matched[0].after;
+  assert.equal(after.costo, 20000);
+  assert.equal(after.manualColumnLocks, undefined);
+  assert.equal(after.publico, Math.round(20000 * 2.1));
+  assert.equal(after.lista, Math.round(20000 * 1.936));
+});
+
+test('describePriceCellFormula returns readable short and detailed formulas across sectors, overrides, and locks', () => {
+  const indItem = makeItem({
+    code: 'IND-1',
+    sector: '1-INDUSTRIA',
+    costo: 20000,
+    useAutoFormula: true,
+  });
+
+  const pub = describePriceCellFormula(indItem, 'publico', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(pub.shortFormula, '= Costo × 2.1');
+  assert.equal(pub.expectedValue, 42000);
+  assert.equal(pub.isFormulaDriven, true);
+  assert.equal(pub.isCustomOrLocked, false);
+
+  const l1 = describePriceCellFormula(indItem, 'lista1', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(l1.shortFormula, '= Lista (+0%)');
+  assert.equal(l1.expectedValue, Math.round(20000 * 1.936));
+
+  const trab = describePriceCellFormula(indItem, 'trabajo', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.ok(trab.shortFormula.startsWith('= Costo × '));
+  assert.equal(trab.isFormulaDriven, true);
+
+  // 5-CALZADO uses publico_mult for Lista and +8% for Lista 1
+  const calzItem = makeItem({
+    code: 'CAL-1',
+    sector: '5-CALZADO',
+    costo: 50000,
+    useAutoFormula: true,
+  });
+  const calzLista = describePriceCellFormula(calzItem, 'lista', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.ok(calzLista.shortFormula.startsWith('= Púb × '));
+  const calzL1 = describePriceCellFormula(calzItem, 'lista1', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(calzL1.shortFormula, '= Lista + 8%');
+
+  // MAIPU costo formula
+  const maipuItem = makeItem({
+    code: 'MAI-1',
+    sector: 'MAIPU',
+    costo: 0,
+    fabricPricePerMeter: 10000,
+    fabricMeters: 2,
+    sewingCost: 3000,
+    talleresExtraCost: 650,
+    useAutoFormula: true,
+  });
+  const maipuCosto = describePriceCellFormula(maipuItem, 'costo', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(maipuCosto.isFormulaDriven, true);
+  assert.ok(maipuCosto.detailedFormula.includes('Costo Taller'));
+
+  // TRANSNET USD formula
+  const transItem = makeItem({
+    code: 'TRN-1',
+    sector: 'TRANSNET',
+    costo: 0,
+    usdCost: 10,
+    kgPerUnit: 2,
+    useAutoFormula: true,
+  });
+  const transCosto = describePriceCellFormula(transItem, 'costo', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(transCosto.isFormulaDriven, true);
+  assert.ok(transCosto.shortFormula.includes('US$10'));
+
+  // Overrides & manual locks
+  const customItem = makeItem({
+    code: 'CUS-1',
+    sector: '1-INDUSTRIA',
+    costo: 10000,
+    useAutoFormula: true,
+    formulaOverrides: { costSurchargePct: 10, publicoMult: 2.5 },
+    manualColumnLocks: { empresa: true },
+  });
+  const customPub = describePriceCellFormula(customItem, 'publico', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(customPub.isCustomOrLocked, true);
+  assert.equal(customPub.shortFormula, '= (Costo+10%) × 2.5*');
+
+  const lockedEmp = describePriceCellFormula(customItem, 'empresa', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(lockedEmp.shortFormula, 'Fijado manual');
+  assert.equal(lockedEmp.isFormulaDriven, false);
+  assert.equal(lockedEmp.isCustomOrLocked, true);
+
+  // Manual mode item
+  const manualItem = makeItem({ code: 'MAN-1', useAutoFormula: false });
+  const manualPub = describePriceCellFormula(manualItem, 'publico', DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(manualPub.shortFormula, 'Manual (fijo)');
+  assert.equal(manualPub.isFormulaDriven, false);
+});
+
+test('buildSectorFormulaSimulation computes all derived columns and readable formulas for standard and liquidation sectors', () => {
+  const indRows = buildSectorFormulaSimulation('1-INDUSTRIA', 20000, DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(indRows.length, 7); // 6 core + trabajo
+  const pubRow = indRows.find((r) => r.colKey === 'publico')!;
+  assert.equal(pubRow.value, 42000);
+  assert.equal(pubRow.shortFormula, '= Costo × 2.1');
+
+  const liqRows = buildSectorFormulaSimulation('LIQ_INVIERNO', 20000, DEFAULT_PRICING_MODULE_CONFIG);
+  assert.ok(liqRows.some((r) => r.colKey === 'promo'));
+  const promoRow = liqRows.find((r) => r.colKey === 'promo')!;
+  assert.ok(promoRow.shortFormula.startsWith('= Lista − '));
+  assert.ok(promoRow.value > 0);
+});
+
+

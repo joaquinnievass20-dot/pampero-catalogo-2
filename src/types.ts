@@ -430,6 +430,14 @@ export interface DiscountCoupon {
   isActive?: boolean;
 }
 
+export interface BranchHoursPeriod {
+  id: string;
+  effectiveFrom: string; // YYYY-MM-DD (inclusive)
+  effectiveTo?: string;  // YYYY-MM-DD (inclusive, omit = vigente en adelante)
+  openingHours: string;
+  updatedAt?: string;
+}
+
 export interface BranchLocation {
   id: string;
   name: string;
@@ -440,6 +448,7 @@ export interface BranchLocation {
   whatsappNumber?: string;
   hours?: string;
   openingHours?: string;
+  openingHoursHistory?: BranchHoursPeriod[];
   isPrimary?: boolean;
   mapsUrl?: string;
   mapUrl?: string;

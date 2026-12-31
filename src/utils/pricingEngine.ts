@@ -747,6 +747,24 @@ export function computeMaipuCosto(item: Partial<PriceListItem>): number {
   return Math.round(Number(item.costo || 0));
 }
 
+export function hasItemCostInputs(item: PriceListItem): boolean {
+  if (Number(item.costo || 0) > 0) return true;
+  if (item.sector === 'MAIPU') {
+    return (
+      (Number(item.fabricMeters || 0) > 0 && Number(item.fabricPricePerMeter || 0) > 0) ||
+      Number(item.sewingCost || 0) > 0
+    );
+  }
+  if (item.sector === 'TRANSNET') {
+    return (
+      Number(item.usdCost || 0) > 0 ||
+      Number(item.usdLt250 || 0) > 0 ||
+      Number(item.usdGt250 || 0) > 0
+    );
+  }
+  return false;
+}
+
 export function recalculatePriceListItem(
   item: PriceListItem,
   config: PricingModuleConfig
@@ -866,9 +884,12 @@ export function recalculatePriceListItem(
     const effMayorSinIvaMult = Number(ov.mayorSinIvaMult ?? rule.mayorSinIvaMult);
     const effEmpresaMult = Number(ov.empresaMult ?? rule.empresaMult);
 
-    if (formulaBaseCosto > 0 && baseLista === 0) {
+    if (formulaBaseCosto > 0) {
       publico = Math.round(formulaBaseCosto * effPublicoMult);
-      baseLista = Math.round(publico * effListaMult);
+      baseLista =
+        rule.listaMode === 'costo_mult'
+          ? Math.round(formulaBaseCosto * effListaMult)
+          : Math.round(publico * effListaMult);
     } else if (baseLista > 0 && publico === 0) {
       publico = Math.round(baseLista / 1.21);
     }
@@ -937,6 +958,73 @@ export function recalculatePriceListItem(
     empSinIva,
     mayorSinIva,
   };
+}
+
+/**
+ * Fuerza el recálculo 100% automático desde el Costo (o insumos Maipú / U$S Transnet),
+ * limpiando cualquier candado manual por columna para evitar precios desfasados.
+ */
+export function recalculateItemFromCostOnly(
+  item: PriceListItem,
+  config: PricingModuleConfig,
+  options?: {
+    preserveOverrides?: boolean;
+    updatedBy?: string;
+    nowIso?: string;
+  }
+): PriceListItem {
+  if (!hasItemCostInputs(item)) {
+    return recalculatePriceListItem(item, config);
+  }
+  const cleaned: PriceListItem = {
+    ...item,
+    useAutoFormula: true,
+    manualColumnLocks: undefined,
+    ...(options?.preserveOverrides === false ? { formulaOverrides: undefined } : {}),
+    ...(options?.nowIso ? { updatedAt: options.nowIso } : {}),
+    ...(options?.updatedBy ? { updatedBy: options.updatedBy } : {}),
+  };
+  return recalculatePriceListItem(cleaned, config);
+}
+
+/**
+ * Detecta si un artículo con Costo cargado tiene alguna columna calculada desfasada
+ * respecto de las fórmulas vigentes del rubro, o está en modo Manual / con celdas bloqueadas.
+ */
+export function isItemOutOfSyncWithFormulas(
+  item: PriceListItem,
+  config: PricingModuleConfig
+): boolean {
+  if (!hasItemCostInputs(item)) return false;
+  if (!item.useAutoFormula) return true;
+  if (item.manualColumnLocks && Object.values(item.manualColumnLocks).some(Boolean)) {
+    return true;
+  }
+  const expected = recalculateItemFromCostOnly(item, config);
+  if (
+    Math.round(Number(item.costo || 0)) !== Math.round(Number(expected.costo || 0)) ||
+    Math.round(Number(item.publico || 0)) !== Math.round(Number(expected.publico || 0)) ||
+    Math.round(Number(item.lista || 0)) !== Math.round(Number(expected.lista || 0)) ||
+    Math.round(Number(item.lista1 || 0)) !== Math.round(Number(expected.lista1 || 0)) ||
+    Math.round(Number(item.empresa || 0)) !== Math.round(Number(expected.empresa || 0)) ||
+    Math.round(Number(item.empSinIva || 0)) !== Math.round(Number(expected.empSinIva || 0)) ||
+    Math.round(Number(item.mayorSinIva || 0)) !== Math.round(Number(expected.mayorSinIva || 0))
+  ) {
+    return true;
+  }
+  if (
+    expected.trabajo !== undefined &&
+    Math.round(Number(item.trabajo || 0)) !== Math.round(Number(expected.trabajo || 0))
+  ) {
+    return true;
+  }
+  if (
+    expected.promoLista !== undefined &&
+    Math.round(Number(item.promoLista || 0)) !== Math.round(Number(expected.promoLista || 0))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -1407,32 +1495,65 @@ export function normalizeSheetNameToSector(
   return null;
 }
 
+export interface ParseWorkbookOptions {
+  /** Si es true (por defecto), ignora precios fijos del Excel y calcula todas las columnas derivadas desde Costo + Fórmulas */
+  costOnlyMode?: boolean;
+  /** Rubro destino cuando el archivo tiene una hoja genérica (ej. Hoja1 / Costos) */
+  fallbackSector?: PriceSectorKey;
+  /** Artículos ya cargados para actualizar por código sin duplicar IDs */
+  existingItems?: PriceListItem[];
+}
+
 export interface ParsedExcelImportResult {
   items: PriceListItem[];
   sheetsDetected: Array<{ sheetName: string; sector: PriceSectorKey; count: number }>;
   suppliersDetected: string[];
+  updatedCount: number;
+  createdCount: number;
+  costOnlyApplied: boolean;
 }
 
 export function parseWorkbookToPriceListItems(
   buffer: ArrayBuffer,
   config: PricingModuleConfig,
   existingSuppliers: PricingSupplier[] = [],
-  updatedBy = 'Admin'
+  updatedBy = 'Admin',
+  options?: ParseWorkbookOptions
 ): ParsedExcelImportResult {
   const wb = XLSX.read(buffer, { type: 'array' });
   const items: PriceListItem[] = [];
   const sheetsDetected: Array<{ sheetName: string; sector: PriceSectorKey; count: number }> = [];
   const supplierNamesSet = new Set<string>();
   const nowIso = new Date().toISOString();
+  const costOnlyMode = options?.costOnlyMode !== false;
+  let updatedCount = 0;
+  let createdCount = 0;
+
+  const existingBySectorCode = new Map<string, PriceListItem>();
+  const existingByCode = new Map<string, PriceListItem>();
+  (options?.existingItems || []).forEach((it) => {
+    const normCode = normalizePriceCode(it.code || '');
+    if (!normCode) return;
+    existingBySectorCode.set(`${it.sector}::${normCode}`, it);
+    if (!existingByCode.has(normCode)) {
+      existingByCode.set(normCode, it);
+    }
+  });
 
   const findSupplierId = (supName: string): string | undefined => {
     const norm = supName.trim().toLowerCase();
     return existingSuppliers.find((s) => s.name.trim().toLowerCase() === norm)?.id;
   };
 
+  // Verificar si alguna hoja coincide explícitamente con un rubro conocido
+  const hasAnyNamedSectorSheet = wb.SheetNames.some((name) =>
+    Boolean(normalizeSheetNameToSector(name, config.sectorRules))
+  );
+
   wb.SheetNames.forEach((sheetName) => {
-    const sector = normalizeSheetNameToSector(sheetName, config.sectorRules);
-    if (!sector) return;
+    const matchedSector = normalizeSheetNameToSector(sheetName, config.sectorRules);
+    if (!matchedSector && hasAnyNamedSectorSheet) return;
+    if (!matchedSector && !options?.fallbackSector && existingByCode.size === 0) return;
 
     const ws = wb.Sheets[sheetName];
     if (!ws) return;
@@ -1452,10 +1573,21 @@ export function parseWorkbookToPriceListItems(
           .toUpperCase()
           .trim()
       );
-      const hasNameCol = tokens.some((t) => t === 'ARTICULO' || t === 'ARTICULOS' || t === 'PRODUCTO' || t === 'DETALLE' || t === 'DESCRIPCION');
+      const hasNameCol = tokens.some(
+        (t) =>
+          t === 'ARTICULO' ||
+          t === 'ARTICULOS' ||
+          t === 'PRODUCTO' ||
+          t === 'DETALLE' ||
+          t === 'DESCRIPCION'
+      );
+      const hasCodeCol = tokens.some((t) => t.includes('CODIGO') || t === 'COD' || t === 'SKU');
       const hasPriceCol = tokens.some(
         (t) =>
           t === 'COSTO' ||
+          t === 'COSTO NETO' ||
+          t === 'COSTO BASE' ||
+          t === 'PRECIO COSTO' ||
           t === 'LISTA' ||
           t === 'PUBLICO' ||
           t.includes('USD') ||
@@ -1463,28 +1595,64 @@ export function parseWorkbookToPriceListItems(
           t.includes('TELA')
       );
 
-      if (hasNameCol || hasPriceCol) {
+      if (hasNameCol || hasPriceCol || (hasCodeCol && tokens.length >= 2)) {
         headerIdx = r;
         tokens.forEach((tok, idx) => {
           if (!tok) return;
           if (tok.includes('CODIGO') || tok === 'COD' || tok === 'SKU') colMap.code = idx;
-          else if (tok === 'ARTICULO' || tok === 'ARTICULOS' || tok === 'PRODUCTO' || tok === 'DESCRIPCION' || tok === 'DETALLE') colMap.name = idx;
+          else if (
+            tok === 'ARTICULO' ||
+            tok === 'ARTICULOS' ||
+            tok === 'PRODUCTO' ||
+            tok === 'DESCRIPCION' ||
+            tok === 'DETALLE'
+          )
+            colMap.name = idx;
           else if (tok === 'PROVEEDOR' || tok === 'MARCA') colMap.supplier = idx;
-          else if (tok === 'COSTO') colMap.costo = idx;
+          else if (
+            tok === 'COSTO' ||
+            tok === 'COSTO NETO' ||
+            tok === 'COSTO BASE' ||
+            tok === 'PRECIO COSTO' ||
+            tok === 'COSTO $'
+          )
+            colMap.costo = idx;
           else if (tok === 'PUBLICO' || tok === 'PVP') colMap.publico = idx;
           else if (tok === 'LISTA 1' || tok === 'LISTA1') colMap.lista1 = idx;
-          else if (tok === 'LISTA' || tok === 'PRECIO LISTA' || tok === 'LISTA C/IVA') colMap.lista = idx;
+          else if (tok === 'LISTA' || tok === 'PRECIO LISTA' || tok === 'LISTA C/IVA')
+            colMap.lista = idx;
           else if (tok === 'TRABAJO') colMap.trabajo = idx;
-          else if (tok === 'EMP S/IVA' || tok === 'EMP. S/IVA' || tok === 'EMPRESA S/IVA' || tok === 'EMPRES S/IVA') colMap.empSinIva = idx;
-          else if (tok === 'EMPRESA' || tok === 'EMP' || tok === 'EMPRES' || tok === 'EMP C/IVA') colMap.empresa = idx;
-          else if (tok === 'MAYOR S/IVA' || tok === 'MAYOR S/IVA2' || tok === 'MAYOR' || tok === 'MAYORISTA') colMap.mayorSinIva = idx;
+          else if (
+            tok === 'EMP S/IVA' ||
+            tok === 'EMP. S/IVA' ||
+            tok === 'EMPRESA S/IVA' ||
+            tok === 'EMPRES S/IVA'
+          )
+            colMap.empSinIva = idx;
+          else if (tok === 'EMPRESA' || tok === 'EMP' || tok === 'EMPRES' || tok === 'EMP C/IVA')
+            colMap.empresa = idx;
+          else if (
+            tok === 'MAYOR S/IVA' ||
+            tok === 'MAYOR S/IVA2' ||
+            tok === 'MAYOR' ||
+            tok === 'MAYORISTA'
+          )
+            colMap.mayorSinIva = idx;
           else if (tok.includes('MTS')) colMap.mts = idx;
           else if (tok.includes('PX TELA') || tok.includes('TELA')) colMap.pxTela = idx;
-          else if (tok === 'VERO' || tok.includes('COSTURA') || tok.includes('VERO COSTO')) colMap.sewing = idx;
-          else if (tok.includes('ULT') && tok.includes('COSTO') || tok === 'FECHA COSTO' || tok === 'MODIFICACION') colMap.costDate = idx;
-          else if (tok.includes('DESC') || tok === 'DTO' || tok === '% DESC') colMap.discount = idx;
+          else if (tok === 'VERO' || tok.includes('COSTURA') || tok.includes('VERO COSTO'))
+            colMap.sewing = idx;
+          else if (
+            (tok.includes('ULT') && tok.includes('COSTO')) ||
+            tok === 'FECHA COSTO' ||
+            tok === 'MODIFICACION'
+          )
+            colMap.costDate = idx;
+          else if (tok.includes('DESC') || tok === 'DTO' || tok === '% DESC')
+            colMap.discount = idx;
           else if (tok === 'STOCK' || tok === 'CANT') colMap.stock = idx;
-          else if (tok.includes('PROMO') || tok.includes('LIQ') || tok.includes('FINAL')) colMap.promoLista = idx;
+          else if (tok.includes('PROMO') || tok.includes('LIQ') || tok.includes('FINAL'))
+            colMap.promoLista = idx;
           else if (tok.includes('< 250') || tok.includes('<250')) colMap.usdLt250 = idx;
           else if (tok.includes('> 250') || tok.includes('>250')) colMap.usdGt250 = idx;
           else if (tok.includes('KG')) colMap.kg = idx;
@@ -1500,16 +1668,22 @@ export function parseWorkbookToPriceListItems(
       headerIdx = 0;
     }
 
-    // Fallback positional defaults matching their Google Sheets structure (A:Codigo, B:Codigo, C:Articulo, D:Costo...)
-    if (colMap.name === undefined && colMap.code !== undefined) {
-      colMap.name = colMap.code + 1;
-    } else if (colMap.name === undefined && colMap.code === undefined) {
+    // Fallback para planillas simples de 2 columnas (Código | Costo) o 3 columnas (Código | Artículo | Costo)
+    if (colMap.code === undefined && colMap.name === undefined && colMap.costo === undefined) {
       colMap.code = 0;
-      colMap.name = 1;
+      const sampleRow = matrix[headerIdx + 1] || matrix[0] || [];
+      const nonEmptyCount = sampleRow.filter((v) => String(v ?? '').trim() !== '').length;
+      if (nonEmptyCount === 2) {
+        colMap.costo = 1;
+      } else {
+        colMap.name = 1;
+        colMap.costo = 2;
+      }
+    } else if (colMap.name === undefined && colMap.code !== undefined && colMap.costo === undefined) {
+      colMap.name = colMap.code + 1;
     }
 
-    let importedCount = 0;
-    const rule = config.sectorRules?.[sector] || DEFAULT_SECTOR_RULES[sector];
+    const sheetSectorCounts = new Map<PriceSectorKey, number>();
 
     for (let r = headerIdx + 1; r < matrix.length; r++) {
       const row = matrix[r] || [];
@@ -1519,15 +1693,47 @@ export function parseWorkbookToPriceListItems(
       if (rawName.toUpperCase() === 'ARTICULO' || rawCode.toUpperCase() === 'CODIGO') continue;
 
       const costo = colMap.costo !== undefined ? parseSheetNumber(row[colMap.costo]) : 0;
-      const publico = colMap.publico !== undefined ? parseSheetNumber(row[colMap.publico]) : 0;
-      const lista = colMap.lista !== undefined ? parseSheetNumber(row[colMap.lista]) : 0;
-      const trabajo = colMap.trabajo !== undefined ? parseSheetNumber(row[colMap.trabajo]) : 0;
-      const lista1 = colMap.lista1 !== undefined ? parseSheetNumber(row[colMap.lista1]) : 0;
-      const empresa = colMap.empresa !== undefined ? parseSheetNumber(row[colMap.empresa]) : 0;
-      const empSinIva = colMap.empSinIva !== undefined ? parseSheetNumber(row[colMap.empSinIva]) : 0;
-      const mayorSinIva = colMap.mayorSinIva !== undefined ? parseSheetNumber(row[colMap.mayorSinIva]) : 0;
+      const rawPublico = colMap.publico !== undefined ? parseSheetNumber(row[colMap.publico]) : 0;
+      const rawLista = colMap.lista !== undefined ? parseSheetNumber(row[colMap.lista]) : 0;
+      const rawTrabajo = colMap.trabajo !== undefined ? parseSheetNumber(row[colMap.trabajo]) : 0;
+      const rawLista1 = colMap.lista1 !== undefined ? parseSheetNumber(row[colMap.lista1]) : 0;
+      const rawEmpresa = colMap.empresa !== undefined ? parseSheetNumber(row[colMap.empresa]) : 0;
+      const rawEmpSinIva = colMap.empSinIva !== undefined ? parseSheetNumber(row[colMap.empSinIva]) : 0;
+      const rawMayorSinIva =
+        colMap.mayorSinIva !== undefined ? parseSheetNumber(row[colMap.mayorSinIva]) : 0;
       const usdCost = colMap.usdCost !== undefined ? parseSheetNumber(row[colMap.usdCost]) : 0;
-      const promoLista = colMap.promoLista !== undefined ? parseSheetNumber(row[colMap.promoLista]) : 0;
+      const usdLt250 =
+        colMap.usdLt250 !== undefined ? parseSheetNumber(row[colMap.usdLt250]) : undefined;
+      const usdGt250 =
+        colMap.usdGt250 !== undefined ? parseSheetNumber(row[colMap.usdGt250]) : undefined;
+      const rawPromoLista =
+        colMap.promoLista !== undefined ? parseSheetNumber(row[colMap.promoLista]) : 0;
+      const fabricMeters =
+        colMap.mts !== undefined ? parseSheetNumber(row[colMap.mts]) : undefined;
+      const fabricPricePerMeter =
+        colMap.pxTela !== undefined ? parseSheetNumber(row[colMap.pxTela]) : undefined;
+      const sewingCost =
+        colMap.sewing !== undefined ? parseSheetNumber(row[colMap.sewing]) : undefined;
+
+      // Resolver rubro de la fila y coincidencia con artículo ya existente
+      const prelimCode = rawCode ? normalizePriceCode(rawCode) : '';
+      const existingMatch =
+        (matchedSector && prelimCode
+          ? existingBySectorCode.get(`${matchedSector}::${prelimCode}`)
+          : undefined) ||
+        (options?.fallbackSector && prelimCode
+          ? existingBySectorCode.get(`${options.fallbackSector}::${prelimCode}`)
+          : undefined) ||
+        (prelimCode ? existingByCode.get(prelimCode) : undefined);
+
+      const sector: PriceSectorKey | undefined =
+        matchedSector || existingMatch?.sector || options?.fallbackSector;
+      if (!sector) continue;
+
+      const rule =
+        config.sectorRules?.[sector] ||
+        DEFAULT_SECTOR_RULES[sector] ||
+        DEFAULT_SECTOR_RULES['1-INDUSTRIA'];
 
       // Detectar fecha de modificación de costo (Columna explícita, o Columna N=13 / O=14 en 5-CALZADO de Google Sheets)
       const parsedCostDate =
@@ -1535,81 +1741,129 @@ export function parseWorkbookToPriceListItems(
         parseCostDateCell(row[13]) ||
         (sector === '5-CALZADO' ? parseCostDateCell(row[14]) : undefined);
 
-      if (costo <= 0 && lista <= 0 && publico <= 0 && usdCost <= 0 && promoLista <= 0) {
-        continue; // Saltar títulos de subsección sin precios
-      }
-
-      const supName =
-        colMap.supplier !== undefined && String(row[colMap.supplier] || '').trim()
-          ? String(row[colMap.supplier]).trim()
-          : sector === 'TRANSNET'
-            ? 'Transnet'
-            : sector === 'MAIPU'
-              ? 'Taller Maipú (Confección Propia)'
-              : 'Pampero Central';
-
-      supplierNamesSet.add(supName);
-
-      const finalCode = normalizePriceCode(rawCode || `${rule.shortLabel.toUpperCase()}-${importedCount + 1}`);
-      const safeId = `PLI-${sector}-${finalCode.replace(/[^A-Z0-9_-]/g, '_')}-${importedCount + 1}`;
-      const fabricMeters = colMap.mts !== undefined ? parseSheetNumber(row[colMap.mts]) : undefined;
-      const fabricPricePerMeter = colMap.pxTela !== undefined ? parseSheetNumber(row[colMap.pxTela]) : undefined;
-      const sewingCost = colMap.sewing !== undefined ? parseSheetNumber(row[colMap.sewing]) : undefined;
       const hasFormulaInputs =
         costo > 0 ||
         usdCost > 0 ||
-        (sector === 'MAIPU' && Boolean(fabricMeters) && Boolean(fabricPricePerMeter));
+        Boolean(usdLt250 && usdLt250 > 0) ||
+        Boolean(usdGt250 && usdGt250 > 0) ||
+        (sector === 'MAIPU' &&
+          ((Boolean(fabricMeters) && Boolean(fabricPricePerMeter)) || Boolean(sewingCost)));
 
-      const item: PriceListItem = recalculatePriceListItem(
-        {
-          id: safeId,
-          code: finalCode,
-          name: rawName || finalCode,
-          sector,
-          sectorCode: rule.sectorCode,
-          supplierId: findSupplierId(supName),
-          supplierName: supName,
-          costo,
-          ...(parsedCostDate ? { costUpdatedAt: parsedCostDate } : {}),
-          publico,
-          lista,
-          ...(trabajo > 0 ? { trabajo } : {}),
-          lista1,
-          empresa,
-          empSinIva,
-          mayorSinIva,
-          useAutoFormula: hasFormulaInputs && !rule.isLiquidacion,
-          fabricMeters,
-          fabricPricePerMeter,
-          sewingCost,
-          talleresExtraCost: sector === 'MAIPU' ? 650 : undefined,
-          usdCost: usdCost || undefined,
-          usdLt250: colMap.usdLt250 !== undefined ? parseSheetNumber(row[colMap.usdLt250]) : undefined,
-          usdGt250: colMap.usdGt250 !== undefined ? parseSheetNumber(row[colMap.usdGt250]) : undefined,
-          kgPerUnit: colMap.kg !== undefined ? parseSheetNumber(row[colMap.kg]) || 1 : undefined,
-          discountPct: colMap.discount !== undefined ? parseSheetNumber(row[colMap.discount]) : rule.defaultDiscountPct,
-          stockQty: colMap.stock !== undefined ? parseSheetNumber(row[colMap.stock]) : undefined,
-          promoLista: promoLista || undefined,
-          syncWithCatalog: true,
-          updatedAt: nowIso,
-          updatedBy,
-        },
-        config
+      if (
+        !hasFormulaInputs &&
+        rawLista <= 0 &&
+        rawPublico <= 0 &&
+        rawPromoLista <= 0
+      ) {
+        continue; // Saltar títulos de subsección sin precios ni costos
+      }
+
+      const rawSupFromSheet =
+        colMap.supplier !== undefined ? String(row[colMap.supplier] || '').trim() : '';
+      const supName =
+        rawSupFromSheet ||
+        existingMatch?.supplierName ||
+        (sector === 'TRANSNET'
+          ? 'Transnet'
+          : sector === 'MAIPU'
+            ? 'Taller Maipú (Confección Propia)'
+            : 'Pampero Central');
+
+      supplierNamesSet.add(supName);
+
+      const sectorIdx = (sheetSectorCounts.get(sector) || 0) + 1;
+      const finalCode = normalizePriceCode(
+        rawCode || `${rule.shortLabel.toUpperCase()}-${sectorIdx}`
       );
+      const safeId =
+        existingMatch?.id ||
+        `PLI-${sector}-${finalCode.replace(/[^A-Z0-9_-]/g, '_')}-${sectorIdx}`;
 
+      // En modo Solo Costos (por defecto): si la fila tiene Costo / insumos, ignoramos
+      // los valores fijos que traía el Excel en Público/Lista/Empresa/etc. y dejamos
+      // que recalculatePriceListItem calcule TODAS las columnas exclusivamente con las fórmulas.
+      const computeStrictlyFromCost = costOnlyMode && hasFormulaInputs;
+      const costChangedFromExisting =
+        !existingMatch ||
+        Math.round(Number(existingMatch.costo || 0)) !== Math.round(costo) ||
+        (sector === 'TRANSNET' && Number(existingMatch.usdCost || 0) !== usdCost);
+
+      const baseItem: PriceListItem = {
+        ...(existingMatch || {}),
+        id: safeId,
+        code: finalCode,
+        name: rawName || existingMatch?.name || finalCode,
+        sector,
+        sectorCode: rule.sectorCode,
+        supplierId: findSupplierId(supName) || existingMatch?.supplierId,
+        supplierName: supName,
+        costo,
+        costUpdatedAt:
+          parsedCostDate ||
+          (costChangedFromExisting && hasFormulaInputs ? nowIso : existingMatch?.costUpdatedAt),
+        publico: computeStrictlyFromCost ? 0 : rawPublico,
+        lista: computeStrictlyFromCost ? 0 : rawLista,
+        ...(computeStrictlyFromCost
+          ? { trabajo: undefined }
+          : rawTrabajo > 0
+            ? { trabajo: rawTrabajo }
+            : {}),
+        lista1: computeStrictlyFromCost ? 0 : rawLista1,
+        empresa: computeStrictlyFromCost ? 0 : rawEmpresa,
+        empSinIva: computeStrictlyFromCost ? 0 : rawEmpSinIva,
+        mayorSinIva: computeStrictlyFromCost ? 0 : rawMayorSinIva,
+        useAutoFormula: computeStrictlyFromCost ? true : hasFormulaInputs && !rule.isLiquidacion,
+        manualColumnLocks: computeStrictlyFromCost ? undefined : existingMatch?.manualColumnLocks,
+        fabricMeters: fabricMeters ?? existingMatch?.fabricMeters,
+        fabricPricePerMeter: fabricPricePerMeter ?? existingMatch?.fabricPricePerMeter,
+        sewingCost: sewingCost ?? existingMatch?.sewingCost,
+        talleresExtraCost:
+          sector === 'MAIPU' ? existingMatch?.talleresExtraCost ?? 650 : existingMatch?.talleresExtraCost,
+        usdCost: usdCost || existingMatch?.usdCost || undefined,
+        usdLt250: usdLt250 ?? existingMatch?.usdLt250,
+        usdGt250: usdGt250 ?? existingMatch?.usdGt250,
+        kgPerUnit:
+          colMap.kg !== undefined
+            ? parseSheetNumber(row[colMap.kg]) || 1
+            : existingMatch?.kgPerUnit,
+        discountPct:
+          colMap.discount !== undefined
+            ? parseSheetNumber(row[colMap.discount])
+            : existingMatch?.discountPct ?? rule.defaultDiscountPct,
+        stockQty:
+          colMap.stock !== undefined
+            ? parseSheetNumber(row[colMap.stock])
+            : existingMatch?.stockQty,
+        promoLista: computeStrictlyFromCost
+          ? undefined
+          : rawPromoLista || existingMatch?.promoLista || undefined,
+        syncWithCatalog: existingMatch ? existingMatch.syncWithCatalog !== false : true,
+        hidden: existingMatch ? Boolean(existingMatch.hidden) : false,
+        updatedAt: nowIso,
+        updatedBy,
+      };
+
+      const item = recalculatePriceListItem(baseItem, config);
       items.push(item);
-      importedCount++;
+      sheetSectorCounts.set(sector, sectorIdx);
+      if (existingMatch) updatedCount++;
+      else createdCount++;
     }
 
-    if (importedCount > 0) {
-      sheetsDetected.push({ sheetName, sector, count: importedCount });
-    }
+    sheetSectorCounts.forEach((count, sector) => {
+      if (count > 0) {
+        sheetsDetected.push({ sheetName, sector, count });
+      }
+    });
   });
 
   return {
     items,
     sheetsDetected,
     suppliersDetected: Array.from(supplierNamesSet),
+    updatedCount,
+    createdCount,
+    costOnlyApplied: costOnlyMode,
   };
 }
 

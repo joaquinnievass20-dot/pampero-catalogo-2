@@ -395,6 +395,7 @@ export function parseExpressCostText(
           ? { usdCost: Number(parsedCost.toFixed(2)) }
           : { costo: Math.round(parsedCost) }),
         useAutoFormula: forceAutoFormula ? true : before.useAutoFormula,
+        ...(forceAutoFormula ? { manualColumnLocks: undefined } : {}),
         costUpdatedAt: nowIso,
         updatedAt: nowIso,
         updatedBy,
@@ -418,4 +419,405 @@ export function parseExpressCostText(
   }
 
   return { matched, unmatched, ignoredRows };
+}
+
+export type InspectableFormulaColumnKey =
+  | 'costo'
+  | 'publico'
+  | 'lista'
+  | 'lista1'
+  | 'empresa'
+  | 'empSinIva'
+  | 'mayorSinIva'
+  | 'trabajo'
+  | 'promo';
+
+export interface PriceCellFormulaInfo {
+  /** Fórmula corta para mostrar dentro de la celda (ej: "= Costo × 2.1") */
+  shortFormula: string;
+  /** Fórmula detallada con valores reales para la barra fx (ej: "Costo ($20.000) × 2.1 = $42.000") */
+  detailedFormula: string;
+  /** Etiqueta de origen ("Fórmula del rubro", "Excepción de artículo", "Manual (fijo)") */
+  sourceLabel: string;
+  /** true si el valor proviene de fórmula automática activa */
+  isFormulaDriven: boolean;
+  /** true si tiene excepción de multiplicador puntual o candado manual */
+  isCustomOrLocked: boolean;
+  /** Valor esperado según las fórmulas vigentes (para auditar desfasajes) */
+  expectedValue?: number;
+}
+
+function fmtMult(val: number): string {
+  if (!Number.isFinite(val)) return '0';
+  const rounded = Number(val.toFixed(5));
+  return String(rounded);
+}
+
+function fmtMoney(val: number): string {
+  return `$${Math.round(Number(val || 0)).toLocaleString('es-AR')}`;
+}
+
+/**
+ * Devuelve la fórmula exacta (corta y detallada con números) que genera cada celda
+ * de un PriceListItem según la configuración de rubros y posibles excepciones del artículo.
+ */
+export function describePriceCellFormula(
+  item: PriceListItem,
+  colKey: InspectableFormulaColumnKey,
+  config: PricingModuleConfig
+): PriceCellFormulaInfo {
+  const rule =
+    config.sectorRules?.[item.sector] ||
+    DEFAULT_SECTOR_RULES[item.sector] ||
+    DEFAULT_SECTOR_RULES['1-INDUSTRIA'];
+  const ov = item.formulaOverrides || {};
+  const locks = item.manualColumnLocks || {};
+  const recargo = Number(
+    ov.lista1Recargo !== undefined
+      ? ov.lista1Recargo
+      : rule.lista1Recargo !== undefined
+        ? rule.lista1Recargo
+        : config.lista1Recargo ?? 0.08
+  );
+  const recargoPctLabel = `${Number((recargo * 100).toFixed(2))}%`;
+
+  const computed = recalculatePriceListItem(
+    { ...item, useAutoFormula: true, manualColumnLocks: undefined },
+    config
+  );
+
+  // Columna COSTO (es dato de entrada salvo Maipú con tela/costura o Transnet en U$S)
+  if (colKey === 'costo') {
+    if (
+      item.sector === 'MAIPU' &&
+      Number(item.fabricMeters || 0) > 0 &&
+      Number(item.fabricPricePerMeter || 0) > 0
+    ) {
+      const mts = Number(item.fabricMeters || 0);
+      const px = Number(item.fabricPricePerMeter || 0);
+      const sew = Number(item.sewingCost || 0);
+      const extra = Number(item.talleresExtraCost ?? 650);
+      return {
+        shortFormula: `= (${fmtMoney(px)}/${mts}×1.03)+${fmtMoney(sew)}+${extra}`,
+        detailedFormula: `Costo Taller = (${fmtMoney(px)} / ${mts} m × 1.03) + Costura ${fmtMoney(sew)} + Avíos ${fmtMoney(extra)} = ${fmtMoney(computed.costo)}`,
+        sourceLabel: 'Fórmula Taller Maipú',
+        isFormulaDriven: true,
+        isCustomOrLocked: false,
+        expectedValue: computed.costo,
+      };
+    }
+    if (item.sector === 'TRANSNET' && Number(item.usdCost || 0) > 0) {
+      const rate = Number(item.customUsdRate || config.usdRate || 1500);
+      const kg = Number(item.kgPerUnit || 1);
+      return {
+        shortFormula: `= US$${item.usdCost} × ${rate} × ${kg}kg`,
+        detailedFormula: `Costo ARS = US$${item.usdCost} × Dólar ${fmtMoney(rate)} × ${kg} kg = ${fmtMoney(computed.costo)}`,
+        sourceLabel: 'Fórmula Transnet (U$S)',
+        isFormulaDriven: true,
+        isCustomOrLocked: Boolean(item.customUsdRate),
+        expectedValue: computed.costo,
+      };
+    }
+    return {
+      shortFormula: 'Dato base (editable)',
+      detailedFormula: `Costo base cargado manualmente: ${fmtMoney(item.costo)} (todas las demás columnas se calculan desde acá)`,
+      sourceLabel: 'Costo base',
+      isFormulaDriven: false,
+      isCustomOrLocked: false,
+      expectedValue: Math.round(Number(item.costo || 0)),
+    };
+  }
+
+  // Modo Manual o celda bloqueada manualmente
+  if (!item.useAutoFormula) {
+    return {
+      shortFormula: 'Manual (fijo)',
+      detailedFormula: `Modo Manual activo en ${item.code}. Activá "Auto" o hacé clic en "Recalcular desde Costos" para aplicar la fórmula del rubro (${rule.shortLabel}).`,
+      sourceLabel: 'Manual (fijo)',
+      isFormulaDriven: false,
+      isCustomOrLocked: true,
+      expectedValue:
+        colKey === 'promo'
+          ? computed.promoLista
+          : Number(computed[colKey as keyof PriceListItem] || 0),
+    };
+  }
+
+  if (colKey !== 'promo' && locks[colKey as keyof typeof locks]) {
+    return {
+      shortFormula: 'Fijado manual',
+      detailedFormula: `Celda con valor fijo viejo (${fmtMoney(Number(item[colKey] || 0))}). Fórmula del rubro daría ${fmtMoney(Number(computed[colKey] || 0))}. Editá el Costo o usá "Recalcular desde Costos" para normalizarla.`,
+      sourceLabel: 'Candado manual',
+      isFormulaDriven: false,
+      isCustomOrLocked: true,
+      expectedValue: Number(computed[colKey] || 0),
+    };
+  }
+
+  // TRANSNET
+  if (item.sector === 'TRANSNET') {
+    const rate = Number(item.customUsdRate || config.usdRate || 1500);
+    const kg = Number(item.kgPerUnit || 1);
+    const usdCost = Number(item.usdCost || 0);
+    const hasBrackets = Number(item.usdLt250 || 0) > 0 || Number(item.usdGt250 || 0) > 0;
+
+    if (usdCost > 0 && !hasBrackets) {
+      if (colKey === 'publico' || colKey === 'empSinIva') {
+        return {
+          shortFormula: `= US$${usdCost} × ${rate} × ${kg}`,
+          detailedFormula: `Neto ARS = US$${usdCost} × ${fmtMoney(rate)} × ${kg} kg = ${fmtMoney(computed[colKey])}`,
+          sourceLabel: 'Fórmula Transnet',
+          isFormulaDriven: true,
+          isCustomOrLocked: false,
+          expectedValue: computed[colKey],
+        };
+      }
+      if (colKey === 'lista' || colKey === 'empresa') {
+        return {
+          shortFormula: '= Neto × 1.21',
+          detailedFormula: `Con IVA = Neto (${fmtMoney(computed.empSinIva)}) × 1.21 = ${fmtMoney(computed[colKey])}`,
+          sourceLabel: 'Fórmula Transnet',
+          isFormulaDriven: true,
+          isCustomOrLocked: false,
+          expectedValue: computed[colKey],
+        };
+      }
+      if (colKey === 'lista1') {
+        return {
+          shortFormula: `= Lista × ${fmtMult(1 + (recargo || 0.1))}`,
+          detailedFormula: `Lista 1 (Cheque) = Lista (${fmtMoney(computed.lista)}) × (1 + ${Number(((recargo || 0.1) * 100).toFixed(1))}%) = ${fmtMoney(computed.lista1)}`,
+          sourceLabel: 'Fórmula Transnet',
+          isFormulaDriven: true,
+          isCustomOrLocked: false,
+          expectedValue: computed.lista1,
+        };
+      }
+      if (colKey === 'mayorSinIva') {
+        return {
+          shortFormula: '= Neto × 0.92',
+          detailedFormula: `Mayor s/IVA = Neto (${fmtMoney(computed.empSinIva)}) × 0.92 = ${fmtMoney(computed.mayorSinIva)}`,
+          sourceLabel: 'Fórmula Transnet',
+          isFormulaDriven: true,
+          isCustomOrLocked: false,
+          expectedValue: computed.mayorSinIva,
+        };
+      }
+    }
+  }
+
+  // Costo efectivo (con recargo opcional de talle especial)
+  const effectiveCosto = computed.costo;
+  const costSurchargePct = Number(ov.costSurchargePct || 0);
+  const formulaBaseCosto =
+    costSurchargePct !== 0 ? effectiveCosto * (1 + costSurchargePct / 100) : effectiveCosto;
+  const costoTag = costSurchargePct !== 0 ? `(Costo+${costSurchargePct}%)` : 'Costo';
+  const costoValText =
+    costSurchargePct !== 0
+      ? `${fmtMoney(effectiveCosto)} × ${fmtMult(1 + costSurchargePct / 100)}`
+      : fmtMoney(effectiveCosto);
+
+  const effPublicoMult = Number(ov.publicoMult ?? rule.publicoMult);
+  const effListaMult = Number(ov.listaMult ?? rule.listaMult);
+  const effEmpSinIvaMult = Number(ov.empSinIvaMult ?? rule.empSinIvaMult);
+  const effMayorSinIvaMult = Number(ov.mayorSinIvaMult ?? rule.mayorSinIvaMult);
+  const effEmpresaMult = Number(ov.empresaMult ?? rule.empresaMult);
+  const effTrabajoMult =
+    ov.trabajoMult !== undefined ? Number(ov.trabajoMult) : Number(rule.trabajoMult || 0);
+
+  if (colKey === 'publico') {
+    const isCustom = ov.publicoMult !== undefined || costSurchargePct !== 0;
+    return {
+      shortFormula: `= ${costoTag} × ${fmtMult(effPublicoMult)}${isCustom ? '*' : ''}`,
+      detailedFormula: `Público = ${costoTag} (${costoValText}) × ${fmtMult(effPublicoMult)} = ${fmtMoney(computed.publico)}`,
+      sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+      isFormulaDriven: true,
+      isCustomOrLocked: isCustom,
+      expectedValue: computed.publico,
+    };
+  }
+
+  if (colKey === 'lista') {
+    const isCustom = ov.listaMult !== undefined || costSurchargePct !== 0;
+    if (rule.listaMode === 'publico_mult' || (rule.isLiquidacion && rule.listaMode !== 'costo_mult')) {
+      return {
+        shortFormula: `= Púb × ${fmtMult(effListaMult)}${isCustom ? '*' : ''}`,
+        detailedFormula: `Lista = Público (${fmtMoney(computed.publico)}) × ${fmtMult(effListaMult)} = ${fmtMoney(computed.lista)}`,
+        sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+        isFormulaDriven: true,
+        isCustomOrLocked: isCustom,
+        expectedValue: computed.lista,
+      };
+    }
+    return {
+      shortFormula: `= ${costoTag} × ${fmtMult(effListaMult)}${isCustom ? '*' : ''}`,
+      detailedFormula: `Lista = ${costoTag} (${costoValText}) × ${fmtMult(effListaMult)} = ${fmtMoney(computed.lista)}`,
+      sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+      isFormulaDriven: true,
+      isCustomOrLocked: isCustom,
+      expectedValue: computed.lista,
+    };
+  }
+
+  if (colKey === 'lista1') {
+    const isCustom = ov.lista1Recargo !== undefined;
+    if (recargo === 0) {
+      return {
+        shortFormula: '= Lista (+0%)',
+        detailedFormula: `Lista 1 = Lista (${fmtMoney(computed.lista)}) · recargo 0% en ${rule.shortLabel} = ${fmtMoney(computed.lista1)}`,
+        sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+        isFormulaDriven: true,
+        isCustomOrLocked: isCustom,
+        expectedValue: computed.lista1,
+      };
+    }
+    return {
+      shortFormula: `= Lista + ${recargoPctLabel}${isCustom ? '*' : ''}`,
+      detailedFormula: `Lista 1 = Lista (${fmtMoney(computed.lista)}) × (1 + ${recargoPctLabel}) = ${fmtMoney(computed.lista1)}`,
+      sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+      isFormulaDriven: true,
+      isCustomOrLocked: isCustom,
+      expectedValue: computed.lista1,
+    };
+  }
+
+  if (colKey === 'empresa') {
+    const isCustom = ov.empresaMult !== undefined || costSurchargePct !== 0;
+    return {
+      shortFormula: `= ${costoTag} × ${fmtMult(effEmpresaMult)}${isCustom ? '*' : ''}`,
+      detailedFormula: `Empresa c/IVA = ${costoTag} (${costoValText}) × ${fmtMult(effEmpresaMult)} = ${fmtMoney(computed.empresa)}`,
+      sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+      isFormulaDriven: true,
+      isCustomOrLocked: isCustom,
+      expectedValue: computed.empresa,
+    };
+  }
+
+  if (colKey === 'empSinIva') {
+    const isCustom = ov.empSinIvaMult !== undefined || costSurchargePct !== 0;
+    return {
+      shortFormula: `= ${costoTag} × ${fmtMult(effEmpSinIvaMult)}${isCustom ? '*' : ''}`,
+      detailedFormula: `Emp s/IVA = ${costoTag} (${costoValText}) × ${fmtMult(effEmpSinIvaMult)} = ${fmtMoney(computed.empSinIva)}`,
+      sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+      isFormulaDriven: true,
+      isCustomOrLocked: isCustom,
+      expectedValue: computed.empSinIva,
+    };
+  }
+
+  if (colKey === 'mayorSinIva') {
+    const isCustom = ov.mayorSinIvaMult !== undefined || costSurchargePct !== 0;
+    return {
+      shortFormula: `= ${costoTag} × ${fmtMult(effMayorSinIvaMult)}${isCustom ? '*' : ''}`,
+      detailedFormula: `Mayor s/IVA = ${costoTag} (${costoValText}) × ${fmtMult(effMayorSinIvaMult)} = ${fmtMoney(computed.mayorSinIva)}`,
+      sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+      isFormulaDriven: true,
+      isCustomOrLocked: isCustom,
+      expectedValue: computed.mayorSinIva,
+    };
+  }
+
+  if (colKey === 'trabajo') {
+    const isCustom = ov.trabajoMult !== undefined || costSurchargePct !== 0;
+    if (effTrabajoMult <= 0) {
+      return {
+        shortFormula: 'No aplica',
+        detailedFormula: `La columna Trabajo no tiene multiplicador configurado en ${rule.shortLabel}.`,
+        sourceLabel: `Fórmula ${rule.shortLabel}`,
+        isFormulaDriven: false,
+        isCustomOrLocked: false,
+      };
+    }
+    return {
+      shortFormula: `= ${costoTag} × ${fmtMult(effTrabajoMult)}${isCustom ? '*' : ''}`,
+      detailedFormula: `Trabajo = ${costoTag} (${costoValText}) × ${fmtMult(effTrabajoMult)} = ${fmtMoney(computed.trabajo || Math.round(formulaBaseCosto * effTrabajoMult))}`,
+      sourceLabel: isCustom ? 'Excepción de artículo' : `Fórmula ${rule.shortLabel}`,
+      isFormulaDriven: true,
+      isCustomOrLocked: isCustom,
+      expectedValue: computed.trabajo,
+    };
+  }
+
+  // Promo (liquidaciones)
+  const discountPct = Number(item.discountPct ?? rule.defaultDiscountPct ?? 30);
+  return {
+    shortFormula: `= Lista − ${discountPct}%`,
+    detailedFormula: `Promo Liquidación = Lista (${fmtMoney(computed.lista)}) × (1 − ${discountPct}%) = ${fmtMoney(computed.promoLista || Math.round(computed.lista * (1 - discountPct / 100)))}`,
+    sourceLabel: `Liquidación ${rule.shortLabel}`,
+    isFormulaDriven: true,
+    isCustomOrLocked: false,
+    expectedValue: computed.promoLista,
+  };
+}
+
+export interface SectorFormulaSimulationRow {
+  colKey: InspectableFormulaColumnKey;
+  label: string;
+  shortFormula: string;
+  detailedFormula: string;
+  value: number;
+}
+
+/**
+ * Simula todas las columnas derivadas para un rubro dado a partir de un Costo de prueba
+ * (o U$S en Transnet), devolviendo cada fórmula legible y su resultado exacto.
+ */
+export function buildSectorFormulaSimulation(
+  sector: PriceSectorKey,
+  sampleCosto: number,
+  config: PricingModuleConfig
+): SectorFormulaSimulationRow[] {
+  const rule =
+    config.sectorRules?.[sector] ||
+    DEFAULT_SECTOR_RULES[sector] ||
+    DEFAULT_SECTOR_RULES['1-INDUSTRIA'];
+
+  const sampleItem: PriceListItem = recalculatePriceListItem(
+    {
+      id: 'SIM-SAMPLE',
+      code: 'EJEMPLO',
+      name: 'Artículo de Prueba',
+      sector,
+      sectorCode: rule.sectorCode,
+      costo: sector === 'TRANSNET' ? 0 : Math.max(0, Math.round(sampleCosto)),
+      usdCost: sector === 'TRANSNET' ? Math.max(0, sampleCosto) : undefined,
+      kgPerUnit: sector === 'TRANSNET' ? 1 : undefined,
+      publico: 0,
+      lista: 0,
+      lista1: 0,
+      empresa: 0,
+      empSinIva: 0,
+      mayorSinIva: 0,
+      discountPct: rule.isLiquidacion ? rule.defaultDiscountPct ?? 30 : undefined,
+      useAutoFormula: true,
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    config
+  );
+
+  const cols: Array<{ key: InspectableFormulaColumnKey; label: string; value: number }> = [
+    { key: 'publico', label: 'Público', value: sampleItem.publico },
+    { key: 'lista', label: 'Lista', value: sampleItem.lista },
+    { key: 'lista1', label: 'Lista 1', value: sampleItem.lista1 },
+    { key: 'empresa', label: 'Empresa c/IVA', value: sampleItem.empresa },
+    { key: 'empSinIva', label: 'Emp s/IVA', value: sampleItem.empSinIva },
+    { key: 'mayorSinIva', label: 'Mayor s/IVA', value: sampleItem.mayorSinIva },
+  ];
+
+  if (Number(rule.trabajoMult || 0) > 0) {
+    cols.push({ key: 'trabajo', label: 'Trabajo', value: sampleItem.trabajo || 0 });
+  }
+  if (rule.isLiquidacion) {
+    cols.push({ key: 'promo', label: 'Promo Liq.', value: sampleItem.promoLista || 0 });
+  }
+
+  return cols.map((c) => {
+    const desc = describePriceCellFormula(sampleItem, c.key, config);
+    return {
+      colKey: c.key,
+      label: c.label,
+      shortFormula: desc.shortFormula,
+      detailedFormula: desc.detailedFormula,
+      value: c.value,
+    };
+  });
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   CRMContactRecord,
   PriceListItem,
+  PriceSectorKey,
   PricingModuleConfig,
   PricingSupplier,
   Product,
@@ -110,6 +111,7 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
   onOpenPricingModule,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<AdminPriceSubTab>(initialSubTab || 'lists_master');
+  const [rulesInitialSector, setRulesInitialSector] = useState<PriceSectorKey | undefined>(undefined);
   const [priceItems, setPriceItems] = useState<PriceListItem[]>([]);
   const [suppliers, setSuppliers] = useState<PricingSupplier[]>([]);
   const [contacts, setContacts] = useState<CRMContactRecord[]>([]);
@@ -636,6 +638,10 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
             onUpdateProducts(updated);
             triggerSaveNotice();
           }}
+          onOpenRulesTab={(sector) => {
+            setRulesInitialSector(sector);
+            setActiveSubTab('rules');
+          }}
         />
       )}
 
@@ -661,6 +667,7 @@ export const AdminPricesTab: React.FC<AdminPricesTabProps> = ({
           config={pricingConfig}
           priceItems={priceItems}
           userSession={effectiveSession}
+          initialSector={rulesInitialSector}
         />
       )}
 

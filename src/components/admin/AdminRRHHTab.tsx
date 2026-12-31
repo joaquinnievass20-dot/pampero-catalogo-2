@@ -6,12 +6,14 @@ import {
   RRHHCustomFieldDef,
   RRHHEmployeeRecord,
   RRHHModuleConfig,
+  RRHHScheduleEntry,
   RRHHVacationEntry,
   UserSession,
 } from '../../types';
 import {
   DEFAULT_RRHH_CONFIG,
   deleteRRHHCheckIn,
+  saveFirestoreEmployee,
   saveRRHHConfig,
   saveRRHHLegajo,
   subscribeToFirestoreEmployees,
@@ -45,6 +47,8 @@ import {
 } from '../../utils/rrhhBranches';
 import {
   buildCanonicalRRHHRoster,
+  convertIndividualEmployeesToRotative,
+  convertLegajosToRotative,
   formatCalendarShortName,
   formatFrancoBadgeLabel,
   resolveEffectiveFrancoHours,
@@ -156,18 +160,25 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
   const [checkInStatusFilter, setCheckInStatusFilter] = useState<'all' | 'on_time' | 'late' | 'early_exit' | 'wrong_branch'>('all');
   const [vacationStatusFilter, setVacationStatusFilter] = useState<'all' | 'aprobada' | 'pendiente' | 'finalizada'>('all');
   const [saving, setSaving] = useState(false);
+  const [isConvertingRotative, setIsConvertingRotative] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Edit Legajo Modal
   const [editingLegajo, setEditingLegajo] = useState<RRHHEmployeeRecord | null>(null);
   const [legajoModalTab, setLegajoModalTab] = useState<'datos' | 'calendario'>('datos');
+  const [modalSelectedMonthIso, setModalSelectedMonthIso] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  });
 
   // Calendar Tab state
+  const getLocalTodayIso = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
   const [calendarViewMode, setCalendarViewMode] = useState<'team' | 'employee'>('team');
   const [calendarEmployeeId, setCalendarEmployeeId] = useState<string>('');
-  const [teamRosterDate, setTeamRosterDate] = useState<string>(
-    new Date().toISOString().split('T')[0]
-  );
+  const [teamRosterDate, setTeamRosterDate] = useState<string>(() => getLocalTodayIso());
   const [teamMonthDate, setTeamMonthDate] = useState<Date>(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -244,7 +255,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
     setTimeout(() => setFeedback(null), 3200);
   };
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalTodayIso();
 
   const filteredRoster = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -325,7 +336,11 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
     setSaving(true);
     try {
       const normalizedToSave = prepareLegajoForSave(editingLegajo, configuredBranches);
-      await saveRRHHLegajo(normalizedToSave);
+      const res = await saveRRHHLegajo(normalizedToSave);
+      if (res && !res.success) {
+        showToast(`Error al guardar el legajo: ${res.error || 'revisá tu conexión e intentá nuevamente.'}`);
+        return;
+      }
       triggerSaveNotice?.();
       showToast(`Legajo y horarios actualizados para ${normalizedToSave.fullName}`);
       setEditingLegajo(null);
@@ -338,7 +353,11 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
     setSaving(true);
     try {
       const normalizedToSave = prepareLegajoForSave(updated, configuredBranches);
-      await saveRRHHLegajo(normalizedToSave);
+      const res = await saveRRHHLegajo(normalizedToSave);
+      if (res && !res.success) {
+        showToast(`Error al guardar el turno: ${res.error || 'revisá tu conexión e intentá nuevamente.'}`);
+        return;
+      }
       triggerSaveNotice?.();
       showToast(`Turno guardado en el calendario de ${normalizedToSave.fullName}`);
     } finally {
@@ -536,6 +555,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
   const activeVacationsCount = allVacations.filter(
     ({ vacation }) =>
       vacation.status !== 'finalizada' &&
+      vacation.status !== 'cancelada' &&
       vacation.startDate <= todayStr &&
       vacation.endDate >= todayStr
   ).length;
@@ -944,6 +964,56 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
 
             {/* Search & Date inputs */}
             <div className="flex flex-wrap items-center gap-2">
+              {subTab === 'legajos' && (() => {
+                const pendingLegajos = convertLegajosToRotative(mergedRoster, configuredBranches).changedLegajos;
+                const pendingEmps = convertIndividualEmployeesToRotative(employees).changedEmployees;
+                const pendingCount = Math.max(pendingLegajos.length, pendingEmps.length);
+                if (pendingCount === 0) {
+                  return (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xs bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Todos rotativos</span>
+                    </span>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    disabled={isConvertingRotative}
+                    onClick={async () => {
+                      setIsConvertingRotative(true);
+                      try {
+                        const { changedLegajos } = convertLegajosToRotative(
+                          mergedRoster,
+                          configuredBranches
+                        );
+                        const { changedEmployees } = convertIndividualEmployeesToRotative(employees);
+                        for (const leg of changedLegajos) {
+                          await saveRRHHLegajo(prepareLegajoForSave(leg, configuredBranches));
+                        }
+                        for (const emp of changedEmployees) {
+                          await saveFirestoreEmployee(emp);
+                        }
+                        showToast(
+                          `Se pasaron ${Math.max(changedLegajos.length, changedEmployees.length)} colaboradores a Rotativo (todos sus horarios mensuales quedaron intactos).`
+                        );
+                        triggerSaveNotice?.();
+                      } finally {
+                        setIsConvertingRotative(false);
+                      }
+                    }}
+                    title="Pasa todos los colaboradores individuales a Rotativo para poder cambiarlos de local libremente (no borra ni modifica horarios ya cargados)"
+                    className="px-3 py-1.5 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isConvertingRotative ? 'animate-spin' : ''}`} />
+                    <span>
+                      {isConvertingRotative
+                        ? 'Actualizando...'
+                        : `Pasar todos a Rotativo (${pendingCount})`}
+                    </span>
+                  </button>
+                );
+              })()}
               {subTab === 'checkins' && (
                 <div className="flex items-center gap-1">
                   <input
@@ -1076,11 +1146,23 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                         </td>
                         <td className="py-3 px-3">
                           {(() => {
+                            const activePeriodToday = findMatchingSchedulePeriod(rec, todayStr);
+                            const periodScopedRec = activePeriodToday
+                              ? {
+                                  ...rec,
+                                  assignedBranch: activePeriodToday.assignedBranch || rec.assignedBranch,
+                                  weeklySchedule: activePeriodToday.weeklySchedule,
+                                }
+                              : rec;
                             const schedSummary = formatLegajoBaseScheduleSummary(
                               rec,
+                              configuredBranches,
+                              todayStr
+                            );
+                            const weeklySum = computeWeeklyScheduleSummary(
+                              periodScopedRec,
                               configuredBranches
                             );
-                            const weeklySum = computeWeeklyScheduleSummary(rec, configuredBranches);
                             return (
                               <>
                                 <div className="font-mono font-bold text-[#18231C] tabular-nums flex items-center gap-1 flex-wrap">
@@ -1128,6 +1210,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               type="button"
                               onClick={() => {
                                 setLegajoModalTab('datos');
+                                setModalSelectedMonthIso(todayStr.slice(0, 7));
                                 setEditingLegajo({ ...rec });
                               }}
                               className="px-2.5 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold flex items-center gap-1 cursor-pointer"
@@ -1139,9 +1222,10 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               type="button"
                               onClick={() => {
                                 setCalendarEmployeeId(rec.id);
+                                setCalendarViewMode('employee');
                                 setSubTab('calendar');
                               }}
-                              className="px-2 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                              className="px-2.5 py-1.5 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
                               title="Ver / pintar calendario de turnos"
                             >
                               <Calendar className="w-3.5 h-3.5 text-[#18231C]" />
@@ -1237,11 +1321,22 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                     teamMonthDate.getMonth() + 1
                   ).padStart(2, '0')}`;
                   const targetMonthBounds = getMonthBoundsFromIso(targetMonthIso);
+                  const scopedTargetList =
+                    calendarViewMode === 'employee' && selectedCalendarLegajo
+                      ? [selectedCalendarLegajo]
+                      : mergedRoster;
+                  const scopeLabel =
+                    calendarViewMode === 'employee' && selectedCalendarLegajo
+                      ? selectedCalendarLegajo.fullName.split(' ')[0]
+                      : 'equipo';
+
                   const runScopedTeamBranchSync = async (forceOverwriteCustom: boolean) => {
                     setIsSyncingBranchHours(true);
                     try {
                       let synced = 0;
-                      for (const rec of mergedRoster) {
+                      let hadCustomSkipped = false;
+                      let saveFailed = false;
+                      for (const rec of scopedTargetList) {
                         const existingPeriod = findMatchingSchedulePeriod(
                           rec,
                           targetMonthBounds.startDate
@@ -1253,13 +1348,25 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               weeklySchedule: existingPeriod.weeklySchedule,
                             }
                           : rec;
+                        const hasCustomDays = Object.values<RRHHScheduleEntry>(
+                          scopedInput.weeklySchedule || {}
+                        ).some((e) => Boolean(e?.isCustom) && !e?.isOffDay);
+                        const hasOverridesInMonth = Object.keys(rec.dateSchedules || {}).some(
+                          (d) => d >= targetMonthBounds.startDate && d <= targetMonthBounds.endDate
+                        );
                         const { updated, changed } = syncLegajoScheduleWithBranchHours(
                           scopedInput,
                           configuredBranches,
                           undefined,
-                          forceOverwriteCustom ? { forceOverwriteCustom: true } : undefined
+                          {
+                            forceOverwriteCustom,
+                            referenceDateIso: targetMonthBounds.startDate,
+                          }
                         );
-                        if (changed || !existingPeriod) {
+                        if (!changed && !forceOverwriteCustom && (hasCustomDays || hasOverridesInMonth)) {
+                          hadCustomSkipped = true;
+                        }
+                        if (changed || !existingPeriod || (forceOverwriteCustom && hasOverridesInMonth)) {
                           const persisted = upsertLegajoSchedulePeriod(rec, {
                             startDate: targetMonthBounds.startDate,
                             endDate: targetMonthBounds.endDate,
@@ -1268,18 +1375,33 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             assignedBranch: updated.assignedBranch || rec.assignedBranch,
                             dailyHours: updated.dailyHours ?? rec.dailyHours,
                             francoHours: rec.francoHours,
+                            clearDateOverrides: forceOverwriteCustom,
                           });
-                          await saveRRHHLegajo(prepareLegajoForSave(persisted, configuredBranches));
-                          synced += 1;
+                          const res = await saveRRHHLegajo(
+                            prepareLegajoForSave(persisted, configuredBranches)
+                          );
+                          if (res && !res.success) {
+                            saveFailed = true;
+                          } else {
+                            synced += 1;
+                          }
                         }
                       }
-                      if (synced > 0) {
+                      if (saveFailed) {
+                        showToast(
+                          `No se pudieron guardar algunos cambios en ${targetMonthBounds.label}. Revisá tu conexión e intentá nuevamente.`
+                        );
+                      } else if (synced > 0) {
                         showToast(
                           forceOverwriteCustom
                             ? `Se restablecieron los horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} solo para ${targetMonthBounds.label} (otros meses intactos).`
                             : `Horarios de ${synced} colaborador${synced === 1 ? '' : 'es'} sincronizados solo para ${targetMonthBounds.label} (otros meses intactos).`
                         );
                         triggerSaveNotice?.();
+                      } else if (hadCustomSkipped) {
+                        showToast(
+                          `${targetMonthBounds.label} tiene horarios manuales cargados; usá "Restablecer ${targetMonthBounds.label}" si querés pisarlos con el horario de la sucursal.`
+                        );
                       } else {
                         showToast(
                           `Todos los horarios de ${targetMonthBounds.label} ya están sincronizados con las sucursales.`
@@ -1296,7 +1418,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                         type="button"
                         disabled={isSyncingBranchHours}
                         onClick={() => runScopedTeamBranchSync(false)}
-                        title={`Actualiza los horarios de todos los colaboradores únicamente para ${targetMonthBounds.label} según Sucursales Mendoza (no modifica meses anteriores ni posteriores)`}
+                        title={`Actualiza los horarios de ${scopeLabel} únicamente para ${targetMonthBounds.label} según Sucursales Mendoza (respeta horarios manuales y no modifica otros meses)`}
                         className="px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ECE5DC] border border-[#DCD4C9] text-[#18231C] rounded-xs text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
                       >
                         <RefreshCw
@@ -1314,7 +1436,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                           type="button"
                           disabled={isSyncingBranchHours}
                           onClick={() => setConfirmForceBranchSync(true)}
-                          title={`Reemplaza también horarios manuales en días laborales únicamente para ${targetMonthBounds.label} (mantiene francos, vacaciones y todos los demás meses intactos)`}
+                          title={`Reemplaza también horarios manuales y cambios puntuales de ${scopeLabel} únicamente para ${targetMonthBounds.label} (mantiene francos, vacaciones y todos los demás meses intactos)`}
                           className="px-2.5 py-1.5 bg-white hover:bg-amber-50 border border-[#DCD4C9] hover:border-amber-300 text-[#5C534A] hover:text-amber-900 rounded-xs text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60 transition-colors shrink-0"
                         >
                           <span>Restablecer {targetMonthBounds.label}</span>
@@ -1322,7 +1444,7 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                       ) : (
                         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 border border-amber-300 rounded-xs text-[11px]">
                           <span className="font-bold text-amber-950">
-                            ¿Restablecer solo {targetMonthBounds.label}?
+                            ¿Restablecer {scopeLabel} en {targetMonthBounds.label}?
                           </span>
                           <button
                             type="button"
@@ -1733,6 +1855,8 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                 branches={configuredBranches}
                 editable={true}
                 externalBranchFilter={branchFilter}
+                viewedMonthDate={teamMonthDate}
+                onViewedMonthChange={setTeamMonthDate}
                 onUpdateLegajo={handleCalendarTabLegajoUpdate}
               />
             ) : (
@@ -2618,27 +2742,109 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
 
                   {/* Local y Horario Base */}
                   {(() => {
+                    const targetModalBounds = getMonthBoundsFromIso(modalSelectedMonthIso);
+                    const modalMatchedPeriod = findMatchingSchedulePeriod(
+                      editingLegajo,
+                      targetModalBounds.startDate
+                    );
+                    const activeModalWeekly =
+                      modalMatchedPeriod?.weeklySchedule || editingLegajo.weeklySchedule;
+                    const primaryModalDay = (['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const)
+                      .map((d) => activeModalWeekly?.[d])
+                      .find(
+                        (e) =>
+                          Boolean(e) &&
+                          !e.isOffDay &&
+                          e.branch !== 'Franco' &&
+                          !e.isHalfDayOff &&
+                          Boolean(e.startTime) &&
+                          Boolean(e.endTime)
+                      );
+                    const activeAssignedBranch =
+                      modalMatchedPeriod?.assignedBranch || editingLegajo.assignedBranch;
+                    const activeStartDisplay =
+                      primaryModalDay?.startTime || editingLegajo.scheduledStart || '08:30';
+                    const activeEndDisplay =
+                      primaryModalDay?.endTime || editingLegajo.scheduledEnd || '17:30';
+                    const activeSecondStartDisplay = primaryModalDay
+                      ? primaryModalDay.secondStartTime
+                      : editingLegajo.scheduledSecondStart;
+                    const activeSecondEndDisplay = primaryModalDay
+                      ? primaryModalDay.secondEndTime
+                      : editingLegajo.scheduledSecondEnd;
+                    const activeIsSplitDisplay = Boolean(
+                      activeSecondStartDisplay && activeSecondEndDisplay
+                    );
+
                     const selectedBranchObj = findConfiguredBranch(
-                      editingLegajo.assignedBranch,
+                      activeAssignedBranch,
                       configuredBranches
                     );
                     const parsedBranchHours = selectedBranchObj
                       ? parseBranchOpeningHours(selectedBranchObj)
                       : null;
 
+                    const commitSelectedMonthScheduleEdit = (
+                      mutator: (scopedBase: RRHHEmployeeRecord) => RRHHEmployeeRecord
+                    ) => {
+                      const safeBase = preserveLegacyScheduleBeforeMutation(
+                        editingLegajo,
+                        targetModalBounds.startDate
+                      );
+                      const activePeriod = findMatchingSchedulePeriod(
+                        safeBase,
+                        targetModalBounds.startDate
+                      );
+                      const scopedInput: RRHHEmployeeRecord = activePeriod
+                        ? {
+                            ...safeBase,
+                            assignedBranch: activePeriod.assignedBranch || safeBase.assignedBranch,
+                            weeklySchedule: activePeriod.weeklySchedule,
+                            scheduledStart: activeStartDisplay,
+                            scheduledEnd: activeEndDisplay,
+                            scheduledSecondStart: activeSecondStartDisplay,
+                            scheduledSecondEnd: activeSecondEndDisplay,
+                          }
+                        : safeBase;
+                      const mutated = mutator(scopedInput);
+                      const persisted = upsertLegajoSchedulePeriod(
+                        {
+                          ...safeBase,
+                          assignedBranch: mutated.assignedBranch,
+                          scheduledStart: mutated.scheduledStart,
+                          scheduledEnd: mutated.scheduledEnd,
+                          scheduledSecondStart: mutated.scheduledSecondStart,
+                          scheduledSecondEnd: mutated.scheduledSecondEnd,
+                          dailyHours: mutated.dailyHours,
+                          workDays: mutated.workDays,
+                        },
+                        {
+                          startDate: targetModalBounds.startDate,
+                          endDate: targetModalBounds.endDate,
+                          label: targetModalBounds.label,
+                          weeklySchedule: mutated.weeklySchedule || {},
+                          assignedBranch: mutated.assignedBranch,
+                          dailyHours: mutated.dailyHours,
+                          francoHours: mutated.francoHours,
+                          clearDateOverrides: true,
+                        }
+                      );
+                      setEditingLegajo(persisted);
+                    };
+
                     return (
                       <div className="p-3.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-bold uppercase tracking-wider text-[#18231C]">
-                            Sucursal Asignada y Horario Habitual
+                            Sucursal Asignada y Horario Habitual · {targetModalBounds.label}
                           </span>
                           {selectedBranchObj && (
                             <button
                               type="button"
                               onClick={() => {
                                 const built = buildWeeklyScheduleFromBranch(selectedBranchObj, 'full');
-                                setEditingLegajo({
-                                  ...editingLegajo,
+                                commitSelectedMonthScheduleEdit((base) => ({
+                                  ...base,
                                   assignedBranch: selectedBranchObj.name,
                                   scheduledStart: built.scheduledStart,
                                   scheduledEnd: built.scheduledEnd,
@@ -2647,12 +2853,12 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                   dailyHours: built.dailyHours,
                                   workDays: built.workDays,
                                   weeklySchedule: built.weeklySchedule,
-                                });
+                                }));
                               }}
                               className="px-2.5 py-1 bg-[#18231C] hover:bg-black text-[#FDB813] rounded-xs text-[10px] font-bold uppercase flex items-center gap-1 cursor-pointer"
                             >
                               <Wand2 className="w-3 h-3" />
-                              <span>Sincronizar horarios de {selectedBranchObj.name}</span>
+                              <span>Sincronizar {selectedBranchObj.name} ({targetModalBounds.label})</span>
                             </button>
                           )}
                         </div>
@@ -2679,21 +2885,11 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               Sucursal Asignada *
                             </label>
                             <select
-                              value={editingLegajo.assignedBranch || branchChoices[0] || ''}
+                              value={activeAssignedBranch || branchChoices[0] || ''}
                               onChange={(e) => {
-                                const nowMonthStart = `${new Date().getFullYear()}-${String(
-                                  new Date().getMonth() + 1
-                                ).padStart(2, '0')}-01`;
-                                const safeBase = preserveLegacyScheduleBeforeMutation(
-                                  editingLegajo,
-                                  nowMonthStart
-                                );
-                                setEditingLegajo(
-                                  changeLegajoAssignedBranch(
-                                    safeBase,
-                                    e.target.value,
-                                    configuredBranches
-                                  )
+                                const nextBranch = e.target.value;
+                                commitSelectedMonthScheduleEdit((base) =>
+                                  changeLegajoAssignedBranch(base, nextBranch, configuredBranches)
                                 );
                               }}
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-bold cursor-pointer"
@@ -2760,39 +2956,41 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
 
                           <div>
                             <label className="block font-semibold text-[#4A453F] mb-1">
-                              {editingLegajo.scheduledSecondStart ? '1er Turno · Ingreso' : 'Hora de Ingreso'}
+                              {activeIsSplitDisplay ? '1er Turno · Ingreso' : 'Hora de Ingreso'}
                             </label>
                             <input
                               type="time"
-                              value={editingLegajo.scheduledStart || '08:30'}
-                              onChange={(e) =>
-                                setEditingLegajo(
+                              value={activeStartDisplay}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                commitSelectedMonthScheduleEdit((base) =>
                                   updateLegajoHabitualHours(
-                                    editingLegajo,
-                                    { scheduledStart: e.target.value },
+                                    base,
+                                    { scheduledStart: val },
                                     configuredBranches
                                   )
-                                )
-                              }
+                                );
+                              }}
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
                             />
                           </div>
                           <div>
                             <label className="block font-semibold text-[#4A453F] mb-1">
-                              {editingLegajo.scheduledSecondStart ? '1er Turno · Salida' : 'Hora de Salida'}
+                              {activeIsSplitDisplay ? '1er Turno · Salida' : 'Hora de Salida'}
                             </label>
                             <input
                               type="time"
-                              value={editingLegajo.scheduledEnd || '17:30'}
-                              onChange={(e) =>
-                                setEditingLegajo(
+                              value={activeEndDisplay}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                commitSelectedMonthScheduleEdit((base) =>
                                   updateLegajoHabitualHours(
-                                    editingLegajo,
-                                    { scheduledEnd: e.target.value },
+                                    base,
+                                    { scheduledEnd: val },
                                     configuredBranches
                                   )
-                                )
-                              }
+                                );
+                              }}
                               className="w-full px-3 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
                             />
                           </div>
@@ -2801,19 +2999,17 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                             <label className="inline-flex items-center gap-2 text-xs font-bold text-[#18231C] cursor-pointer mb-1.5 select-none">
                               <input
                                 type="checkbox"
-                                checked={Boolean(
-                                  editingLegajo.scheduledSecondStart && editingLegajo.scheduledSecondEnd
-                                )}
+                                checked={activeIsSplitDisplay}
                                 onChange={(e) => {
                                   if (e.target.checked) {
-                                    setEditingLegajo(
+                                    commitSelectedMonthScheduleEdit((base) =>
                                       updateLegajoHabitualHours(
-                                        editingLegajo,
+                                        base,
                                         {
                                           isSplitShift: true,
                                           scheduledEnd:
                                             parsedBranchHours?.morningShift?.end ||
-                                            editingLegajo.scheduledEnd ||
+                                            base.scheduledEnd ||
                                             '12:30',
                                           scheduledSecondStart:
                                             parsedBranchHours?.afternoonShift?.start || '16:30',
@@ -2824,9 +3020,9 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                                       )
                                     );
                                   } else {
-                                    setEditingLegajo(
+                                    commitSelectedMonthScheduleEdit((base) =>
                                       updateLegajoHabitualHours(
-                                        editingLegajo,
+                                        base,
                                         { isSplitShift: false },
                                         configuredBranches
                                       )
@@ -2837,35 +3033,37 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                               />
                               <span>Horario cortado (2do turno)</span>
                             </label>
-                            {editingLegajo.scheduledSecondStart && editingLegajo.scheduledSecondEnd && (
+                            {activeIsSplitDisplay && (
                               <div className="grid grid-cols-2 gap-2">
                                 <input
                                   type="time"
-                                  value={editingLegajo.scheduledSecondStart}
-                                  onChange={(e) =>
-                                    setEditingLegajo(
+                                  value={activeSecondStartDisplay}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    commitSelectedMonthScheduleEdit((base) =>
                                       updateLegajoHabitualHours(
-                                        editingLegajo,
-                                        { scheduledSecondStart: e.target.value },
+                                        base,
+                                        { scheduledSecondStart: val },
                                         configuredBranches
                                       )
-                                    )
-                                  }
+                                    );
+                                  }}
                                   aria-label="2do turno ingreso"
                                   className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
                                 />
                                 <input
                                   type="time"
-                                  value={editingLegajo.scheduledSecondEnd}
-                                  onChange={(e) =>
-                                    setEditingLegajo(
+                                  value={activeSecondEndDisplay}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    commitSelectedMonthScheduleEdit((base) =>
                                       updateLegajoHabitualHours(
-                                        editingLegajo,
-                                        { scheduledSecondEnd: e.target.value },
+                                        base,
+                                        { scheduledSecondEnd: val },
                                         configuredBranches
                                       )
-                                    )
-                                  }
+                                    );
+                                  }}
                                   aria-label="2do turno salida"
                                   className="w-full px-2.5 py-2 bg-white border border-[#DCD4C9] rounded-xs outline-none font-mono tabular-nums"
                                 />
@@ -2877,6 +3075,8 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                         <LegajoWeeklyScheduleEditor
                           legajo={editingLegajo}
                           branches={configuredBranches}
+                          selectedMonthIso={modalSelectedMonthIso}
+                          onSelectedMonthChange={setModalSelectedMonthIso}
                           onChange={(updated) => setEditingLegajo(updated)}
                         />
                       </div>
@@ -2905,6 +3105,15 @@ export const AdminRRHHTab: React.FC<AdminRRHHTabProps> = ({
                   branches={configuredBranches}
                   editable={true}
                   compact={true}
+                  viewedMonthDate={(() => {
+                    const m = /^(\d{4})-(\d{2})/.exec(modalSelectedMonthIso);
+                    return m ? new Date(Number(m[1]), Number(m[2]) - 1, 1) : new Date();
+                  })()}
+                  onViewedMonthChange={(d) =>
+                    setModalSelectedMonthIso(
+                      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+                    )
+                  }
                   onUpdateLegajo={(updated) => setEditingLegajo(updated)}
                 />
               )}

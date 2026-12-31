@@ -30,6 +30,8 @@ import {
   deleteLegajoSchedulePeriod,
   findMatchingSchedulePeriod,
   getMonthDateBounds,
+  getPreviousPeriodScheduleForCopy,
+  removeDateFromVacations,
   ResolvedDayScheduleResult,
   resolvePeriodAwareDaySchedule,
   upsertLegajoSchedulePeriod,
@@ -166,6 +168,8 @@ interface RRHHScheduleCalendarProps {
   onUpdateLegajo?: (updated: RRHHEmployeeRecord) => void | Promise<void>;
   compact?: boolean;
   externalBranchFilter?: string;
+  viewedMonthDate?: Date;
+  onViewedMonthChange?: (nextDate: Date) => void;
 }
 
 export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
@@ -176,10 +180,31 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   onUpdateLegajo,
   compact = false,
   externalBranchFilter,
+  viewedMonthDate,
+  onViewedMonthChange,
 }) => {
   const now = new Date();
-  const [year, setYear] = useState<number>(now.getFullYear());
-  const [month, setMonth] = useState<number>(now.getMonth());
+  const [year, setYear] = useState<number>(
+    viewedMonthDate ? viewedMonthDate.getFullYear() : now.getFullYear()
+  );
+  const [month, setMonth] = useState<number>(
+    viewedMonthDate ? viewedMonthDate.getMonth() : now.getMonth()
+  );
+
+  useEffect(() => {
+    if (!viewedMonthDate) return;
+    const targetY = viewedMonthDate.getFullYear();
+    const targetM = viewedMonthDate.getMonth();
+    if (targetY !== year) setYear(targetY);
+    if (targetM !== month) setMonth(targetM);
+  }, [viewedMonthDate, year, month]);
+
+  const setViewedYearMonth = (nextY: number, nextM: number) => {
+    setYear(nextY);
+    setMonth(nextM);
+    onViewedMonthChange?.(new Date(nextY, nextM, 1));
+  };
+
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
     now.getDate()
   ).padStart(2, '0')}`;
@@ -206,6 +231,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   const [showWeeklyModal, setShowWeeklyModal] = useState<boolean>(false);
   const [quickPaintMode, setQuickPaintMode] = useState<boolean>(false);
   const [selectedDates, setSelectedDates] = useState<string[]>([]);
+  const [groupApplyNotice, setGroupApplyNotice] = useState<string | null>(null);
 
   // Período de vigencia activo para edición de horarios (por mes o rango personalizado, NO retroactivo)
   const viewedMonthBounds = useMemo(() => getMonthDateBounds(year, month), [year, month]);
@@ -213,12 +239,12 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
   const [customPeriodStart, setCustomPeriodStart] = useState<string>(viewedMonthBounds.startDate);
   const [customPeriodEnd, setCustomPeriodEnd] = useState<string>(viewedMonthBounds.endDate);
 
+  // Al cambiar de mes en el calendario, volver automáticamente a modo "Mes" para no escribir por error en un período viejo
   useEffect(() => {
-    if (periodMode === 'month') {
-      setCustomPeriodStart(viewedMonthBounds.startDate);
-      setCustomPeriodEnd(viewedMonthBounds.endDate);
-    }
-  }, [viewedMonthBounds.startDate, viewedMonthBounds.endDate, periodMode]);
+    setPeriodMode('month');
+    setCustomPeriodStart(viewedMonthBounds.startDate);
+    setCustomPeriodEnd(viewedMonthBounds.endDate);
+  }, [viewedMonthBounds.startDate, viewedMonthBounds.endDate]);
 
   const activePeriodStart = periodMode === 'month' ? viewedMonthBounds.startDate : customPeriodStart;
   const activePeriodEnd = periodMode === 'month' ? viewedMonthBounds.endDate : customPeriodEnd;
@@ -257,14 +283,18 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     const resolved = resolveConfiguredBranchName(legajo.assignedBranch, configuredBranches, false);
     const bName = branchNames.includes(resolved) ? resolved : branchNames[0] || 'Pampero Maipú';
     const bObj = findConfiguredBranch(bName, configuredBranches);
+    const hasExplicitLegajoTimes = Boolean(legajo.scheduledStart && legajo.scheduledEnd);
+    const rawCandidate: RRHHScheduleEntry = {
+      branch: bName,
+      startTime: legajo.scheduledStart || '08:30',
+      endTime: legajo.scheduledEnd || '17:30',
+      secondStartTime: legajo.scheduledSecondStart,
+      secondEndTime: legajo.scheduledSecondEnd,
+    };
+    const isCustomLegajo =
+      hasExplicitLegajoTimes && !entryMatchesBranchSchedule(rawCandidate, bObj, 'Lun');
     const norm = normalizeScheduleEntryWithBranch(
-      {
-        branch: bName,
-        startTime: legajo.scheduledStart || '08:30',
-        endTime: legajo.scheduledEnd || '17:30',
-        secondStartTime: legajo.scheduledSecondStart,
-        secondEndTime: legajo.scheduledSecondEnd,
-      },
+      { ...rawCandidate, isCustom: isCustomLegajo },
       bObj,
       'Lun'
     );
@@ -281,6 +311,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     setEditFrancoHours(String(defaultFranco));
     setEditFrancoMode('none');
     setSelectedDates([]);
+    setGroupApplyNotice(null);
   }, [
     legajo.id,
     legajo.assignedBranch,
@@ -395,7 +426,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
         totalMinutes += calcScheduleEntryMinutes(
           cell.resolved.entry,
           bObj,
-          legajo.dailyHours,
+          cell.resolved.entry.isCustom ? undefined : legajo.dailyHours,
           dKey
         );
       }
@@ -448,25 +479,22 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
 
   const handlePrevMonth = () => {
     if (month === 0) {
-      setMonth(11);
-      setYear((y) => y - 1);
+      setViewedYearMonth(year - 1, 11);
     } else {
-      setMonth((m) => m - 1);
+      setViewedYearMonth(year, month - 1);
     }
   };
 
   const handleNextMonth = () => {
     if (month === 11) {
-      setMonth(0);
-      setYear((y) => y + 1);
+      setViewedYearMonth(year + 1, 0);
     } else {
-      setMonth((m) => m + 1);
+      setViewedYearMonth(year, month + 1);
     }
   };
 
   const handleGoToday = () => {
-    setYear(now.getFullYear());
-    setMonth(now.getMonth());
+    setViewedYearMonth(now.getFullYear(), now.getMonth());
   };
 
   const selectBranchPreset = (nextBranch: string) => {
@@ -545,7 +573,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
         dateStr,
       });
     }
-    return {
+    const candidate: RRHHScheduleEntry = {
       ...(dateStr ? { date: dateStr } : {}),
       branch: branchVal,
       startTime: startVal || '08:30',
@@ -556,6 +584,20 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
       ...(dailyHoursVal && dailyHoursVal > 0 ? { dailyHours: dailyHoursVal } : {}),
       isOffDay: false,
       isHalfDayOff: false,
+    };
+    const branchObj = findConfiguredBranch(branchVal, configuredBranches);
+    const dayKeyForCheck = dateStr
+      ? (() => {
+          const dt = new Date(`${dateStr}T12:00:00`);
+          return isNaN(dt.getTime()) ? 'Lun' : WEEKDAY_KEYS[dt.getDay()];
+        })()
+      : 'Lun';
+    const matchesBranch = branchObj
+      ? entryMatchesBranchSchedule(candidate, branchObj, dayKeyForCheck)
+      : false;
+    return {
+      ...candidate,
+      isCustom: !matchesBranch,
     };
   };
 
@@ -640,10 +682,21 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     isSplitVal = editIsSplit,
     secondStartVal = editSecondStart,
     secondEndVal = editSecondEnd,
-    dailyHoursVal = Number(editDayHoursOverride) > 0 ? Number(editDayHoursOverride) : undefined
+    dailyHoursVal = Number(editDayHoursOverride) > 0 ? Number(editDayHoursOverride) : undefined,
+    options?: {
+      targetBounds?: { startDate: string; endDate: string; label: string };
+      francoMode?: 'none' | 'manana' | 'tarde' | 'custom' | 'completo';
+    }
   ) => {
     if (!editable || !onUpdateLegajo) return;
-    const currentWeekly = buildCurrentPeriodBaseWeekly();
+    const effStart = options?.targetBounds?.startDate || activePeriodStart;
+    const effEnd = options?.targetBounds?.endDate || activePeriodEnd;
+    const effLabel = options?.targetBounds?.label || activePeriodLabel;
+    const targetPeriodForBase = findMatchingSchedulePeriod(legajo, effStart);
+    const currentWeekly =
+      targetPeriodForBase?.weeklySchedule && Object.keys(targetPeriodForBase.weeklySchedule).length > 0
+        ? { ...targetPeriodForBase.weeklySchedule }
+        : buildCurrentPeriodBaseWeekly();
     const builtEntry = buildEditedEntry(
       branchVal,
       startVal,
@@ -651,7 +704,9 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
       isSplitVal,
       secondStartVal,
       secondEndVal,
-      dailyHoursVal
+      dailyHoursVal,
+      undefined,
+      options?.francoMode ?? editFrancoMode
     );
     let computedIsCustom = true;
     if (builtEntry.isOffDay || builtEntry.branch === 'Franco') {
@@ -675,13 +730,14 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     };
 
     const updated = upsertLegajoSchedulePeriod(legajo, {
-      startDate: activePeriodStart,
-      endDate: activePeriodEnd,
-      label: activePeriodLabel,
+      startDate: effStart,
+      endDate: effEnd,
+      label: effLabel,
       weeklySchedule: currentWeekly,
       assignedBranch: legajo.assignedBranch,
       dailyHours: legajo.dailyHours,
       francoHours: legajo.francoHours,
+      clearDateOverrides: { weekdayKey: dayKey },
     });
     onUpdateLegajo(updated);
   };
@@ -699,6 +755,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
       assignedBranch: bObj.name,
       dailyHours: built.dailyHours,
       francoHours: legajo.francoHours,
+      clearDateOverrides: true,
     });
     onUpdateLegajo(updated);
     setEditBranch(bObj.name);
@@ -711,19 +768,17 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
 
   const handleCopyPreviousMonthPeriod = () => {
     if (!editable || !onUpdateLegajo) return;
-    const prevDate = new Date(year, month - 1, 1);
-    const prevBounds = getMonthDateBounds(prevDate.getFullYear(), prevDate.getMonth());
-    const prevPeriod = findMatchingSchedulePeriod(legajo, prevBounds.startDate);
-    const sourceWeekly = prevPeriod?.weeklySchedule || legajo.weeklySchedule;
-    if (!sourceWeekly || Object.keys(sourceWeekly).length === 0) return;
+    const prevSource = getPreviousPeriodScheduleForCopy(legajo, activePeriodStart);
+    if (!prevSource || Object.keys(prevSource.weeklySchedule).length === 0) return;
     const updated = upsertLegajoSchedulePeriod(legajo, {
       startDate: activePeriodStart,
       endDate: activePeriodEnd,
       label: activePeriodLabel,
-      weeklySchedule: { ...sourceWeekly },
-      assignedBranch: prevPeriod?.assignedBranch || legajo.assignedBranch,
-      dailyHours: prevPeriod?.dailyHours ?? legajo.dailyHours,
-      francoHours: prevPeriod?.francoHours ?? legajo.francoHours,
+      weeklySchedule: { ...prevSource.weeklySchedule },
+      assignedBranch: prevSource.assignedBranch || legajo.assignedBranch,
+      dailyHours: prevSource.dailyHours ?? legajo.dailyHours,
+      francoHours: prevSource.francoHours ?? legajo.francoHours,
+      clearDateOverrides: true,
     });
     onUpdateLegajo(updated);
   };
@@ -782,17 +837,46 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
 
   const handleApplyToSelectedDates = () => {
     if (!editable || !onUpdateLegajo || selectedDates.length === 0) return;
-    const entryTemplate = buildEditedEntry(
-      editBranch,
-      editStart,
-      editEnd,
-      editIsSplit,
-      editSecondStart,
-      editSecondEnd,
-      Number(editDayHoursOverride) > 0 ? Number(editDayHoursOverride) : undefined
-    );
-    const updated = applyScheduleEntryToDates(legajo, selectedDates, entryTemplate);
-    onUpdateLegajo(updated);
+    const parsedDailyOverride =
+      Number(editDayHoursOverride) > 0 ? Number(editDayHoursOverride) : undefined;
+    const blockedVacationDates: string[] = [];
+    const editableSelectedDates: string[] = [];
+    selectedDates.forEach((dStr) => {
+      const res = resolveDayScheduleEntry(legajo, dStr, configuredBranches);
+      if (res.source === 'vacation') {
+        blockedVacationDates.push(dStr);
+      } else {
+        editableSelectedDates.push(dStr);
+      }
+    });
+
+    if (editableSelectedDates.length > 0) {
+      let updated: RRHHEmployeeRecord = legajo;
+      editableSelectedDates.forEach((dStr) => {
+        const entryForDate = buildEditedEntry(
+          editBranch,
+          editStart,
+          editEnd,
+          editIsSplit,
+          editSecondStart,
+          editSecondEnd,
+          parsedDailyOverride,
+          dStr
+        );
+        updated = applyScheduleEntryToDates(updated, [dStr], entryForDate);
+      });
+      onUpdateLegajo(updated);
+    }
+
+    if (blockedVacationDates.length > 0) {
+      setGroupApplyNotice(
+        `${blockedVacationDates.length} día${blockedVacationDates.length === 1 ? '' : 's'} (${blockedVacationDates
+          .slice(0, 4)
+          .join(', ')}${blockedVacationDates.length > 4 ? '…' : ''}) tienen vacaciones cargadas y no se pueden pisar hasta quitar/recortar las vacaciones haciendo clic en ese día.`
+      );
+    } else {
+      setGroupApplyNotice(null);
+    }
     setSelectedDates([]);
   };
 
@@ -818,14 +902,27 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
     if (!inCurrentMonth) {
       const dt = new Date(`${dateStr}T12:00:00`);
       if (!isNaN(dt.getTime())) {
-        setYear(dt.getFullYear());
-        setMonth(dt.getMonth());
+        setViewedYearMonth(dt.getFullYear(), dt.getMonth());
       }
     }
 
     // Open clean day modal prefilled with that day's current branch/hours/franco
     const resolved = resolveDayScheduleEntry(legajo, dateStr, configuredBranches);
-    if (resolved.source !== 'vacation') {
+    if (resolved.source === 'unscheduled') {
+      const bObj = findConfiguredBranch(initialBrushBranch, configuredBranches);
+      const dt = new Date(`${dateStr}T12:00:00`);
+      const dKey = isNaN(dt.getTime()) ? 'Lun' : WEEKDAY_KEYS[dt.getDay()];
+      const branchDay = bObj ? getBranchScheduleEntryForDay(bObj, dKey) : null;
+      setEditBranch(initialBrushBranch);
+      setEditStart(branchDay?.startTime || legajo.scheduledStart || '08:30');
+      setEditEnd(branchDay?.endTime || legajo.scheduledEnd || '17:30');
+      setEditIsSplit(Boolean(branchDay?.secondStartTime && branchDay?.secondEndTime));
+      setEditSecondStart(branchDay?.secondStartTime || '16:30');
+      setEditSecondEnd(branchDay?.secondEndTime || '20:30');
+      setEditDayHoursOverride('');
+      setEditFrancoMode('none');
+      setEditFrancoHours(String(resolveEffectiveFrancoHours(undefined, legajo)));
+    } else if (resolved.source !== 'vacation') {
       const b = resolved.entry.isOffDay ? 'Franco' : resolved.entry.branch || initialBrushBranch;
       setEditBranch(b === 'Rotativo' ? initialBrushBranch : b);
       if (resolved.entry.startTime) setEditStart(resolved.entry.startTime);
@@ -1172,6 +1269,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                 onClick={() => {
                   setQuickPaintMode(false);
                   setSelectedDates([]);
+                  setGroupApplyNotice(null);
                 }}
                 className="px-2.5 py-1.5 bg-white border border-[#DCD4C9] text-[#5C534A] hover:text-[#18231C] font-semibold rounded-xs cursor-pointer"
               >
@@ -1179,6 +1277,18 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
               </button>
             </div>
           </div>
+          {groupApplyNotice && (
+            <div className="px-3 py-2 bg-amber-50 border border-amber-300 rounded-xs text-[11px] text-amber-950 flex items-center justify-between gap-2">
+              <span>{groupApplyNotice}</span>
+              <button
+                type="button"
+                onClick={() => setGroupApplyNotice(null)}
+                className="text-amber-800 hover:text-amber-950 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1305,7 +1415,12 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                   const cellDayKey = isNaN(cellDt.getTime()) ? 'Lun' : WEEKDAY_KEYS[cellDt.getDay()];
                   const cellMinutes =
                     !isVacation && !isOff
-                      ? calcScheduleEntryMinutes(entry, cellBranchObj, legajo.dailyHours, cellDayKey)
+                      ? calcScheduleEntryMinutes(
+                          entry,
+                          cellBranchObj,
+                          entry.isCustom ? undefined : legajo.dailyHours,
+                          cellDayKey
+                        )
                       : 0;
                   const hasSplit = Boolean(entry.secondStartTime && entry.secondEndTime);
 
@@ -1438,17 +1553,81 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
 
             <div className="p-5 space-y-4 text-xs">
               {/* Current status summary */}
-              {activeDayResolved.source === 'vacation' ? (
-                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xs space-y-1">
-                  <div className="font-bold text-sm text-emerald-900 flex items-center gap-1.5">
-                    <Palmtree className="w-4 h-4" />
-                    <span>Vacaciones</span>
+              {activeDayResolved.source === 'vacation' ? (() => {
+                const blockingVacation = (legajo.vacations || []).find(
+                  (v) =>
+                    v.status !== 'finalizada' &&
+                    v.status !== 'cancelada' &&
+                    v.startDate <= activeDayModal &&
+                    v.endDate >= activeDayModal
+                );
+                return (
+                  <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xs space-y-3">
+                    <div className="space-y-1">
+                      <div className="font-bold text-sm text-emerald-900 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5">
+                          <Palmtree className="w-4 h-4" />
+                          <span>Vacaciones</span>
+                        </span>
+                        {blockingVacation?.status && (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-xs bg-white border border-emerald-300 text-emerald-800">
+                            {blockingVacation.status}
+                          </span>
+                        )}
+                      </div>
+                      {blockingVacation && (
+                        <p className="font-mono text-[11px] font-semibold text-emerald-900">
+                          Período: {blockingVacation.startDate} al {blockingVacation.endDate} ({blockingVacation.daysCount} días)
+                        </p>
+                      )}
+                      {activeDayResolved.vacationNote && (
+                        <p className="text-emerald-800">{activeDayResolved.vacationNote}</p>
+                      )}
+                    </div>
+                    {editable && onUpdateLegajo && blockingVacation && (
+                      <div className="pt-2.5 border-t border-emerald-200 space-y-2">
+                        <p className="text-[11px] text-emerald-900">
+                          Este día está bloqueado por vacaciones cargadas. Para poder asignarle un horario o franco, podés liberar este día o eliminar el período:
+                        </p>
+                        <div className="flex flex-col gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextVacs = removeDateFromVacations(legajo.vacations, activeDayModal);
+                              onUpdateLegajo({
+                                ...legajo,
+                                vacations: nextVacs,
+                              });
+                            }}
+                            className="w-full py-2 px-3 bg-[#18231C] hover:bg-black text-[#FDB813] text-xs font-bold rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Eraser className="w-3.5 h-3.5" />
+                            <span>Quitar solo este día de vacaciones y editar horario</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextVacs = (legajo.vacations || []).filter(
+                                (v) => v.id !== blockingVacation.id
+                              );
+                              onUpdateLegajo({
+                                ...legajo,
+                                vacations: nextVacs,
+                              });
+                            }}
+                            className="w-full py-1.5 px-3 bg-white hover:bg-red-50 border border-red-200 text-red-700 text-xs font-semibold rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>
+                              Eliminar vacaciones ({blockingVacation.startDate} → {blockingVacation.endDate})
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  {activeDayResolved.vacationNote && (
-                    <p className="text-emerald-800">{activeDayResolved.vacationNote}</p>
-                  )}
-                </div>
-              ) : !editable ? (
+                );
+              })() : !editable ? (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-[#18231C]">
@@ -1465,7 +1644,7 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                           calcScheduleEntryMinutes(
                             activeDayResolved.entry,
                             findConfiguredBranch(activeDayResolved.entry.branch, configuredBranches),
-                            legajo.dailyHours,
+                            activeDayResolved.entry.isCustom ? undefined : legajo.dailyHours,
                             activeDayWeekdayKey
                           )
                         )})
@@ -1748,7 +1927,17 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                       type="button"
                       onClick={() => {
                         setPeriodMode('month');
-                        applyShiftToWeekday(activeDayWeekdayKey);
+                        applyShiftToWeekday(
+                          activeDayWeekdayKey,
+                          editBranch,
+                          editStart,
+                          editEnd,
+                          editIsSplit,
+                          editSecondStart,
+                          editSecondEnd,
+                          Number(editDayHoursOverride) > 0 ? Number(editDayHoursOverride) : undefined,
+                          { targetBounds: viewedMonthBounds }
+                        );
                         setActiveDayModal(null);
                       }}
                       className="w-full py-2 bg-white hover:bg-[#FAF8F5] border border-[#DCD4C9] text-[#18231C] text-xs font-semibold rounded-xs flex items-center justify-center gap-1.5 cursor-pointer"
@@ -1969,9 +2158,16 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                       branch: resolvedBranch,
                       startTime: weeklyEntry?.startTime || legajo.scheduledStart || '08:30',
                       endTime: weeklyEntry?.endTime || legajo.scheduledEnd || '17:30',
-                      secondStartTime: weeklyEntry?.secondStartTime || legajo.scheduledSecondStart,
-                      secondEndTime: weeklyEntry?.secondEndTime || legajo.scheduledSecondEnd,
+                      secondStartTime: weeklyEntry
+                        ? weeklyEntry.secondStartTime
+                        : legajo.scheduledSecondStart,
+                      secondEndTime: weeklyEntry
+                        ? weeklyEntry.secondEndTime
+                        : legajo.scheduledSecondEnd,
                       isOffDay: resolvedBranch === 'Franco' || weeklyEntry?.isOffDay,
+                      isCustom: weeklyEntry?.isCustom,
+                      isHalfDayOff: weeklyEntry?.isHalfDayOff,
+                      dailyHours: weeklyEntry?.dailyHours,
                     },
                     rowBranchObj,
                     dayKey
@@ -1984,7 +2180,12 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                   const isOff = resolvedBranch === 'Franco' || weeklyEntry?.isOffDay;
                   const rowMins = isOff
                     ? 0
-                    : calcScheduleEntryMinutes(normalizedRow, rowBranchObj, legajo.dailyHours, dayKey);
+                    : calcScheduleEntryMinutes(
+                        normalizedRow,
+                        rowBranchObj,
+                        normalizedRow.isCustom ? undefined : legajo.dailyHours,
+                        dayKey
+                      );
 
                   return (
                     <div
@@ -2005,6 +2206,20 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                           value={isOff ? 'Franco' : resolvedBranch}
                           onChange={(e) => {
                             const nextB = e.target.value;
+                            if (nextB === 'Franco') {
+                              applyShiftToWeekday(
+                                dayKey,
+                                'Franco',
+                                '',
+                                '',
+                                false,
+                                '',
+                                '',
+                                undefined,
+                                { francoMode: 'completo' }
+                              );
+                              return;
+                            }
                             const bObj = findConfiguredBranch(nextB, configuredBranches);
                             const parsed = bObj ? parseBranchOpeningHours(bObj) : null;
                             if (dayKey === 'Sáb' && parsed?.saturdayShift) {
@@ -2016,7 +2231,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                 Boolean(parsed.isSaturdaySplitShift && parsed.saturdaySecondShift),
                                 parsed.saturdaySecondShift?.start || '',
                                 parsed.saturdaySecondShift?.end || '',
-                                undefined
+                                undefined,
+                                { francoMode: 'none' }
                               );
                             } else if (parsed?.isSplitShift && parsed.morningShift && parsed.afternoonShift) {
                               applyShiftToWeekday(
@@ -2027,7 +2243,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                 true,
                                 parsed.afternoonShift.start,
                                 parsed.afternoonShift.end,
-                                undefined
+                                undefined,
+                                { francoMode: 'none' }
                               );
                             } else {
                               applyShiftToWeekday(
@@ -2038,7 +2255,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                 false,
                                 '',
                                 '',
-                                undefined
+                                undefined,
+                                { francoMode: 'none' }
                               );
                             }
                           }}
@@ -2066,7 +2284,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                   rowHasSplit,
                                   resolvedSecondStart,
                                   resolvedSecondEnd,
-                                  undefined
+                                  undefined,
+                                  { francoMode: 'none' }
                                 )
                               }
                               className="px-1.5 py-1 border border-[#DCD4C9] rounded-xs font-mono text-[11px] tabular-nums"
@@ -2084,7 +2303,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                   rowHasSplit,
                                   resolvedSecondStart,
                                   resolvedSecondEnd,
-                                  undefined
+                                  undefined,
+                                  { francoMode: 'none' }
                                 )
                               }
                               className="px-1.5 py-1 border border-[#DCD4C9] rounded-xs font-mono text-[11px] tabular-nums"
@@ -2112,7 +2332,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                   e.target.checked,
                                   resolvedSecondStart || '16:30',
                                   resolvedSecondEnd || '20:30',
-                                  undefined
+                                  undefined,
+                                  { francoMode: 'none' }
                                 )
                               }
                               className="accent-[#18231C]"
@@ -2133,7 +2354,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                     true,
                                     e.target.value,
                                     resolvedSecondEnd,
-                                    undefined
+                                    undefined,
+                                    { francoMode: 'none' }
                                   )
                                 }
                                 className="px-1.5 py-0.5 border border-[#DCD4C9] rounded-xs font-mono text-[11px] tabular-nums"
@@ -2151,7 +2373,8 @@ export const RRHHScheduleCalendar: React.FC<RRHHScheduleCalendarProps> = ({
                                     true,
                                     resolvedSecondStart,
                                     e.target.value,
-                                    undefined
+                                    undefined,
+                                    { francoMode: 'none' }
                                   )
                                 }
                                 className="px-1.5 py-0.5 border border-[#DCD4C9] rounded-xs font-mono text-[11px] tabular-nums"

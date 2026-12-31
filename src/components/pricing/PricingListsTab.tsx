@@ -27,10 +27,13 @@ import {
   getOrderedPriceSectors,
   getSyncedItemPrice,
   getSyncPriceColumnMeta,
+  hasItemCostInputs,
   inferSectorFromCatalogProduct,
+  isItemOutOfSyncWithFormulas,
   isSyncablePriceColumn,
   parseWorkbookToPriceListItems,
   PRICE_LIST_COLUMN_DEFS,
+  recalculateItemFromCostOnly,
   recalculatePriceListItem,
   resolveSyncPriceColumn,
   resolveSyncPriceColumnForItem,
@@ -39,7 +42,9 @@ import {
 } from '../../utils/pricingEngine';
 import {
   CostStalenessFilterKey,
+  describePriceCellFormula,
   getCostStalenessInfo,
+  InspectableFormulaColumnKey,
   matchesCostStalenessFilter,
 } from '../../utils/pricingFormulaHelpers';
 import {
@@ -62,6 +67,8 @@ import {
   applyInlineCellEdit,
   buildUpdatedColumnLabels,
   InlineEditablePriceColumn,
+  isCostInputColumn,
+  isDerivedPriceColumn,
   resolvePriceColumnLabel,
 } from '../../utils/priceListInlineHelpers';
 import { QuickPriceLookupPanel } from './QuickPriceLookupPanel';
@@ -93,12 +100,37 @@ import {
   RefreshCw,
   Search,
   ShoppingBag,
+  Sliders,
   Trash2,
   Unlock,
   Upload,
   X,
   Zap,
 } from 'lucide-react';
+
+const INSPECTABLE_FORMULA_COLS: ReadonlySet<string> = new Set([
+  'costo',
+  'publico',
+  'lista',
+  'lista1',
+  'empresa',
+  'empSinIva',
+  'mayorSinIva',
+  'trabajo',
+  'promo',
+]);
+
+const FORMULA_COL_LABELS: Record<InspectableFormulaColumnKey, string> = {
+  costo: 'Costo',
+  publico: 'Público',
+  lista: 'Lista',
+  lista1: 'Lista 1',
+  empresa: 'Empresa c/IVA',
+  empSinIva: 'Emp s/IVA',
+  mayorSinIva: 'Mayor s/IVA',
+  trabajo: 'Trabajo',
+  promo: 'Promo Liq.',
+};
 
 interface PricingListsTabProps {
   priceItems: PriceListItem[];
@@ -109,6 +141,7 @@ interface PricingListsTabProps {
   canSeeCosts: boolean;
   canEditPrices: boolean;
   onSyncCatalogProducts: (updatedProducts: Product[]) => void;
+  onOpenRulesTab?: (sector?: PriceSectorKey) => void;
 }
 
 type VisibilityFilter = 'activos' | 'ocultos' | 'todos';
@@ -123,6 +156,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
   canSeeCosts,
   canEditPrices,
   onSyncCatalogProducts,
+  onOpenRulesTab,
 }) => {
   const [selectedSector, setSelectedSector] = useState<'BUSCADOR' | 'TODOS' | PriceSectorKey>('BUSCADOR');
   const [selectedSupplierFilter, setSelectedSupplierFilter] = useState<string>('TODOS');
@@ -156,8 +190,13 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
   const [showColumnsPopover, setShowColumnsPopover] = useState(false);
   const columnsPopoverRef = useRef<HTMLDivElement>(null);
 
-  // Inline Editing (Headers & Cells)
+  // Inline Editing (Headers & Cells) & Formula Inspector
   const [inlineEditMode, setInlineEditMode] = useState(false);
+  const [showCellFormulas, setShowCellFormulas] = useState(false);
+  const [inspectedCell, setInspectedCell] = useState<{
+    itemId: string;
+    colKey: InspectableFormulaColumnKey;
+  } | null>(null);
   const [editingHeaderKey, setEditingHeaderKey] = useState<PriceListColumnKey | null>(null);
   const [editingHeaderDraft, setEditingHeaderDraft] = useState('');
   const cancelHeaderBlurRef = useRef(false);
@@ -430,18 +469,9 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     });
   }, [baseSectorItems, canSeeCosts, stalenessFilter, searchQuery]);
 
-  const manualFormulaItemsInView = useMemo(() => {
-    return filteredItems.filter((it) => {
-      if (it.useAutoFormula) return false;
-      const rule = config.sectorRules?.[it.sector] || DEFAULT_SECTOR_RULES[it.sector];
-      if (rule?.isLiquidacion) return false;
-      const hasInput =
-        Number(it.costo || 0) > 0 ||
-        (it.sector === 'MAIPU' && (Number(it.fabricPricePerMeter || 0) > 0 || Number(it.sewingCost || 0) > 0)) ||
-        (it.sector === 'TRANSNET' && (Number(it.usdCost || 0) > 0 || Number(it.usdLt250 || 0) > 0));
-      return hasInput;
-    });
-  }, [filteredItems, config.sectorRules]);
+  const outOfSyncFormulaItemsInView = useMemo(() => {
+    return filteredItems.filter((it) => isItemOutOfSyncWithFormulas(it, config));
+  }, [filteredItems, config]);
 
   const priceListExcelColumns = useMemo(
     () =>
@@ -663,28 +693,30 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     setBulkProcessing(true);
     try {
       const nowIso = new Date().toISOString();
-      const updated = targets.map((it) =>
-        recalculatePriceListItem(
-          {
-            ...it,
-            useAutoFormula: true,
-            updatedAt: nowIso,
+      const updated = targets
+        .filter((it) => hasItemCostInputs(it))
+        .map((it) =>
+          recalculateItemFromCostOnly(it, config, {
+            nowIso,
             updatedBy: actorName,
-          },
-          config
-        )
-      );
+          })
+        );
+      if (updated.length === 0) {
+        notify('Ningún artículo seleccionado tiene Costo cargado para recalcular.');
+        return;
+      }
       const res = await savePriceListItemsBatch(
         updated,
-        `Activación de fórmulas automáticas (${scopeLabel}: ${updated.length} artículos)`
+        `Recálculo 100% automático desde Costos (${scopeLabel}: ${updated.length} artículos)`
       );
       if (res.success) {
+        void syncPriceListItemsToSalesBase(updated, config);
         setSelectedIds(new Set());
         notify(
-          `Fórmulas activadas y recalculadas en ${res.count} artículos (${scopeLabel}). Al editar el Costo ahora se recalculan solos.`
+          `Recalculados ${res.count} artículos desde sus Costos (${scopeLabel}). Todas las columnas siguen ahora las fórmulas del rubro.`
         );
       } else {
-        notify(`Error activando fórmulas: ${res.error}`);
+        notify(`Error recalculando desde Costos: ${res.error}`);
       }
     } finally {
       setActivatingFormulas(false);
@@ -695,19 +727,22 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
   const handleToggleRowAutoFormula = async (item: PriceListItem) => {
     if (!canEditPrices) return;
     const nextAuto = !item.useAutoFormula;
-    const base: PriceListItem = {
-      ...item,
-      useAutoFormula: nextAuto,
-      updatedAt: new Date().toISOString(),
-      updatedBy: actorName,
-    };
-    const nextItem = nextAuto ? recalculatePriceListItem(base, config) : base;
+    const nowIso = new Date().toISOString();
+    const nextItem = nextAuto
+      ? recalculateItemFromCostOnly(item, config, { nowIso, updatedBy: actorName })
+      : {
+          ...item,
+          useAutoFormula: false,
+          updatedAt: nowIso,
+          updatedBy: actorName,
+        };
     const res = await savePriceListItem(nextItem);
     if (res.success) {
+      void syncPriceListItemsToSalesBase([nextItem], config);
       notify(
         nextAuto
-          ? `Fórmulas automáticas ACTIVADAS en ${item.code} (precios recalculados desde Costo).`
-          : `${item.code} pasado a modo Manual (los precios quedan fijos).`
+          ? `Fórmulas automáticas ACTIVADAS en ${item.code} (todas las columnas recalculadas desde Costo).`
+          : `${item.code} pasado a modo Manual (excepción puntual: permite editar columnas a mano).`
       );
     } else {
       notify(`Error cambiando modo: ${res.error}`);
@@ -1067,10 +1102,18 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
         'sewingCost' in patch ||
         'talleresExtraCost' in patch ||
         'usdCost' in patch;
+      const enablingAuto = patch.useAutoFormula === true;
       const merged: PriceListItem = {
         ...prev,
         ...patch,
-        ...(touchedCost ? { costUpdatedAt: new Date().toISOString() } : {}),
+        ...(touchedCost
+          ? {
+              useAutoFormula: true,
+              manualColumnLocks: undefined,
+              costUpdatedAt: new Date().toISOString(),
+            }
+          : {}),
+        ...(enablingAuto ? { manualColumnLocks: undefined } : {}),
       };
       return recalculatePriceListItem(merged, config);
     });
@@ -1082,11 +1125,14 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
       notify('Completá Código y Nombre del artículo.');
       return;
     }
-    const finalItem = recalculatePriceListItem(editingItem, config);
+    const finalItem = editingItem.useAutoFormula
+      ? recalculateItemFromCostOnly(editingItem, config, { updatedBy: actorName })
+      : recalculatePriceListItem(editingItem, config);
     const res = await savePriceListItem(finalItem);
     if (res.success) {
+      void syncPriceListItemsToSalesBase([finalItem], config);
       setEditingItem(null);
-      notify(`Artículo ${finalItem.code} guardado correctamente.`);
+      notify(`Artículo ${finalItem.code} guardado y recalculado correctamente.`);
     } else {
       notify(`Error guardando artículo: ${res.error}`);
     }
@@ -1102,11 +1148,18 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
         buf,
         config,
         suppliers,
-        userSession.email || userSession.name || 'Admin'
+        userSession.email || userSession.name || 'Admin',
+        {
+          costOnlyMode: true,
+          fallbackSector: isSpecificSectorView ? (selectedSector as PriceSectorKey) : undefined,
+          existingItems: priceItems,
+        }
       );
 
       if (parsed.items.length === 0) {
-        notify('No se detectaron hojas de rubros con artículos válidos en el archivo Excel.');
+        notify(
+          'No se detectaron artículos con Costo válido. Si subís una planilla simple (Código + Costo), seleccioná primero la pestaña del rubro o asegurate de que los códigos ya existan.'
+        );
         return;
       }
 
@@ -1126,11 +1179,12 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
 
       const batchRes = await savePriceListItemsBatch(
         parsed.items,
-        `Importación Excel multi-hoja (${parsed.items.length} artículos en ${parsed.sheetsDetected.length} hojas).`
+        `Importación Excel Solo Costos (${parsed.items.length} artículos: ${parsed.updatedCount} actualizados, ${parsed.createdCount} nuevos · fórmulas aplicadas).`
       );
       if (batchRes.success) {
+        void syncPriceListItemsToSalesBase(parsed.items, config);
         notify(
-          `Importados ${batchRes.count} artículos desde ${parsed.sheetsDetected.length} hojas del Excel.`
+          `Costos cargados (${parsed.updatedCount} actualizados · ${parsed.createdCount} nuevos): todas las demás columnas se calcularon automáticamente con las fórmulas del rubro.`
         );
       } else {
         notify(`Error guardando importación: ${batchRes.error}`);
@@ -1184,7 +1238,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
           empresa: Math.round(Number(p.corporatePrice || lista * 0.9)),
           empSinIva: Math.round(Number(p.corporatePrice ? p.corporatePrice / 1.21 : lista * 0.72)),
           mayorSinIva: Math.round(lista * 0.65),
-          useAutoFormula: false,
+          useAutoFormula: estCosto > 0,
           syncWithCatalog: true,
           hidden: false,
           updatedAt: nowIso,
@@ -1317,17 +1371,14 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     const rawVal = explicitValue !== undefined ? explicitValue : editingCellDraft;
     setEditingCell(null);
 
-    const isCostColumn =
-      colKey === 'costo' ||
-      colKey === 'maipu_px_tela' ||
-      colKey === 'maipu_mts' ||
-      colKey === 'maipu_costura';
+    const isCostColumn = isCostInputColumn(colKey);
 
     const result = applyInlineCellEdit(item, colKey, rawVal, config, {
       isTransnetView,
       updatedBy: actorName,
       autoRecalcOnCostEdit: true,
-      lockSingleColumnOnPriceEdit: true,
+      clearLocksOnCostEdit: true,
+      lockDerivedColumnsInAutoMode: true,
     });
     if (result.error) {
       notify(result.error);
@@ -1361,9 +1412,12 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     try {
       const res = await savePriceListItem(result.updatedItem);
       if (res.success) {
+        if (result.syncNeeded) {
+          void syncPriceListItemsToSalesBase([result.updatedItem], config);
+        }
         notify(
           isCostColumn
-            ? `Costo actualizado en ${result.updatedItem.code} · fórmulas recalculadas y fecha registrada.`
+            ? `Costo actualizado en ${result.updatedItem.code} · todas las columnas recalculadas con fórmulas y fecha registrada.`
             : `Celda actualizada en ${result.updatedItem.code}.`
         );
       } else {
@@ -1373,6 +1427,30 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
       setSavingCellKey(null);
     }
   };
+
+  const formulasVisibleInCells = canEditPrices && (showCellFormulas || inlineEditMode);
+
+  const inspectedCellMeta = useMemo(() => {
+    if (!canEditPrices || !inspectedCell) return null;
+    const item = priceItems.find((it) => it.id === inspectedCell.itemId);
+    if (!item) return null;
+    const info = describePriceCellFormula(item, inspectedCell.colKey, config);
+    const storedValue =
+      inspectedCell.colKey === 'promo'
+        ? Number(item.promoLista ?? item.lista ?? 0)
+        : Number((item as unknown as Record<string, unknown>)[inspectedCell.colKey] ?? 0);
+    const isOutOfSync =
+      info.expectedValue !== undefined &&
+      Math.abs(Math.round(storedValue) - Math.round(info.expectedValue)) > 1;
+    return {
+      item,
+      colKey: inspectedCell.colKey,
+      colLabel: FORMULA_COL_LABELS[inspectedCell.colKey] || inspectedCell.colKey,
+      info,
+      storedValue: Math.round(storedValue),
+      isOutOfSync,
+    };
+  }, [canEditPrices, inspectedCell, priceItems, config]);
 
   // Mantener cuerpo de columna limpio (sin pintar toda la columna de verde; solo se destaca la celda del título)
   const getPriceCellClass = (_colKey: SyncablePriceColumnKey, fallbackClass: string) =>
@@ -1399,34 +1477,79 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
     rowIndex?: number;
     isLocked?: boolean;
   }) => {
+    const isDerivedAutoReadOnly =
+      isDerivedPriceColumn(colKey) && item.useAutoFormula !== false;
+    const isCostCol = isCostInputColumn(colKey);
+    const isFormulaCol = INSPECTABLE_FORMULA_COLS.has(colKey);
+    const cellCanEdit = canEditPrices && !isDerivedAutoReadOnly;
     const isEditingThis =
-      canEditPrices && editingCell?.itemId === item.id && editingCell?.colKey === colKey;
+      cellCanEdit && editingCell?.itemId === item.id && editingCell?.colKey === colKey;
     const isSavingThis = savingCellKey === `${item.id}:${colKey}`;
+    const isInspectedThis =
+      canEditPrices &&
+      isFormulaCol &&
+      inspectedCell?.itemId === item.id &&
+      inspectedCell?.colKey === colKey;
+    const cellFormulaInfo =
+      formulasVisibleInCells && isFormulaCol
+        ? describePriceCellFormula(item, colKey as InspectableFormulaColumnKey, config)
+        : null;
+    const showFormulaSubtitle =
+      !isEditingThis &&
+      Boolean(cellFormulaInfo) &&
+      (colKey !== 'costo' || Boolean(cellFormulaInfo?.isFormulaDriven));
 
     return (
       <td
         className={`py-2 px-2.5 ${tdClassName} ${
-          canEditPrices
-            ? inlineEditMode
-              ? 'cursor-text hover:bg-amber-50/70 hover:outline-1 hover:outline-[#FDB813]/80'
-              : 'cursor-default hover:bg-[#FAF8F5]'
-            : ''
+          isInspectedThis
+            ? 'ring-2 ring-inset ring-[#18231C] bg-blue-50/70'
+            : cellCanEdit
+              ? inlineEditMode || isCostCol
+                ? 'cursor-text hover:bg-amber-100/75 hover:outline-1 hover:outline-[#FDB813]/80'
+                : 'cursor-default hover:bg-[#FAF8F5]'
+              : canEditPrices && isFormulaCol
+                ? 'cursor-pointer hover:bg-blue-50/60'
+                : ''
         } ${isSavingThis ? 'opacity-60' : ''}`}
         title={
           canEditPrices
-            ? isLocked
-              ? 'Celda con valor manual fijado (no se sobrescribe al cambiar el costo). Doble clic para editar o destrabar en Editar Artículo.'
-              : inlineEditMode
-                ? 'Clic para editar esta celda (Enter en Costo baja a la fila siguiente)'
-                : 'Doble clic para editar esta celda (Enter en Costo baja a la fila siguiente)'
+            ? cellFormulaInfo
+              ? `${cellFormulaInfo.detailedFormula}${
+                  isDerivedAutoReadOnly
+                    ? '\n(Clic para inspeccionar en la barra fx · Editá el Costo para actualizar)'
+                    : ''
+                }`
+              : isDerivedAutoReadOnly
+                ? 'Calculado automáticamente desde Costo con las fórmulas del rubro. Hacé clic para ver su fórmula en la barra fx.'
+                : isLocked
+                  ? 'Celda con valor manual viejo. Al editar el Costo o recalcular se normaliza con la fórmula.'
+                  : isCostCol
+                    ? 'Hacé clic o doble clic para cargar el Costo (Enter baja a la fila siguiente y recalcula todas las columnas automáticamente)'
+                    : inlineEditMode
+                      ? 'Clic para editar esta celda'
+                      : 'Doble clic para editar esta celda'
             : undefined
         }
         onDoubleClick={() => {
-          if (!canEditPrices || isEditingThis) return;
+          if (canEditPrices && isFormulaCol) {
+            setInspectedCell({
+              itemId: item.id,
+              colKey: colKey as InspectableFormulaColumnKey,
+            });
+          }
+          if (!cellCanEdit || isEditingThis) return;
           startCellEdit(item, colKey, rawEditValue);
         }}
         onClick={() => {
-          if (!canEditPrices || !inlineEditMode || isEditingThis) return;
+          if (canEditPrices && isFormulaCol) {
+            setInspectedCell({
+              itemId: item.id,
+              colKey: colKey as InspectableFormulaColumnKey,
+            });
+          }
+          if (!cellCanEdit || isEditingThis) return;
+          if (!inlineEditMode && !isCostCol) return;
           startCellEdit(item, colKey, rawEditValue);
         }}
       >
@@ -1486,13 +1609,30 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
               }`}
             />
           )
-        ) : isLocked ? (
-          <div className="inline-flex items-center justify-end gap-1 w-full">
-            <Lock className="w-2.5 h-2.5 text-amber-700 shrink-0" />
-            {displayNode}
-          </div>
         ) : (
-          displayNode
+          <div className={align === 'right' ? 'flex flex-col items-end' : ''}>
+            {isLocked ? (
+              <div className="inline-flex items-center justify-end gap-1 w-full">
+                <Lock className="w-2.5 h-2.5 text-amber-700 shrink-0" />
+                {displayNode}
+              </div>
+            ) : (
+              displayNode
+            )}
+            {showFormulaSubtitle && cellFormulaInfo && (
+              <span
+                className={`mt-0.5 block text-[9px] font-mono leading-tight whitespace-nowrap ${
+                  cellFormulaInfo.isCustomOrLocked
+                    ? 'text-amber-700 font-bold'
+                    : cellFormulaInfo.isFormulaDriven
+                      ? 'text-emerald-700 font-medium'
+                      : 'text-[#6F6860]'
+                }`}
+              >
+                {cellFormulaInfo.shortFormula}
+              </span>
+            )}
+          </div>
         )}
       </td>
     );
@@ -1669,7 +1809,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
               {hiddenItemsCount > 0 ? ` · ${hiddenItemsCount} ocultos` : ''})
             </h2>
             <p className="text-xs text-[#6F6860]">
-              Fórmulas automáticas por rubro, gestión de hojas y columnas estilo Excel, y sincronización de la columna{' '}
+              Solo cargá los <strong className="text-[#B9522F]">Costos</strong> (en tabla, pegado rápido o Excel): todas las columnas se calculan automáticamente con las fórmulas del rubro y sincronizan{' '}
               <strong className="text-[#18231C]">{syncColDisplayLabel}</strong> hacia Catálogo y Ventas.
             </p>
           </div>
@@ -1696,23 +1836,23 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   Actualizar Costos Rápido
                 </button>
 
-                {selectedSector !== 'BUSCADOR' && manualFormulaItemsInView.length > 0 && (
+                {selectedSector !== 'BUSCADOR' && outOfSyncFormulaItemsInView.length > 0 && (
                   <button
                     type="button"
                     disabled={activatingFormulas}
                     onClick={() =>
                       handleBulkActivateFormulas(
-                        manualFormulaItemsInView,
+                        outOfSyncFormulaItemsInView,
                         selectedSector === 'TODOS'
                           ? 'Todos los rubros'
                           : activeSectorRule?.shortLabel || selectedSector
                       )
                     }
-                    className="px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-900 rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    title="Activa fórmulas automáticas en los artículos en modo Manual de esta vista y recalcula desde su Costo"
+                    className="px-3 py-2 bg-blue-600 hover:bg-blue-700 border border-blue-700 text-white rounded-xs text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
+                    title="Recalcula automáticamente todas las columnas desde el Costo con las fórmulas del rubro (limpia valores fijos/desfasados)"
                   >
                     <Calculator className={`w-3.5 h-3.5 ${activatingFormulas ? 'animate-spin' : ''}`} />
-                    Activar Fórmulas ({manualFormulaItemsInView.length})
+                    Recalcular desde Costos ({outOfSyncFormulaItemsInView.length})
                   </button>
                 )}
 
@@ -1727,10 +1867,11 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   type="button"
                   disabled={importingExcel}
                   onClick={() => fileInputRef.current?.click()}
+                  title="Subí el Excel multi-hoja o una planilla simple de Código + Costo: solo toma los Costos y calcula todas las demás columnas automáticamente con tus fórmulas"
                   className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 rounded-xs text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  {importingExcel ? 'Leyendo Excel...' : 'Importar Planilla Excel'}
+                  {importingExcel ? 'Calculando...' : 'Importar Costos (Excel)'}
                 </button>
 
                 <button
@@ -2117,7 +2258,7 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                 className="px-2.5 py-1.5 bg-blue-600 hover:brightness-110 text-white rounded-xs text-[11px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <Calculator className="w-3.5 h-3.5" />
-                Activar Fórmulas
+                Recalcular desde Costos
               </button>
 
               <button
@@ -2259,7 +2400,23 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
           </div>
 
           {canEditPrices && (
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCellFormulas((prev) => !prev)}
+                className={`px-2.5 py-1.5 rounded-xs border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  formulasVisibleInCells
+                    ? 'bg-emerald-700 text-white border-emerald-800'
+                    : 'bg-white text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
+                }`}
+                title="Mostrá las fórmulas exactas debajo de cada precio dentro de las celdas y abrí la barra fx para auditar"
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>
+                  {formulasVisibleInCells ? 'Fórmulas en celdas: ON' : 'Ver Fórmulas (fx)'}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -2277,11 +2434,25 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                     ? 'bg-[#18231C] text-[#FDB813] border-[#18231C]'
                     : 'bg-white text-[#18231C] border-[#DCD4C9] hover:bg-[#ECE5DC]'
                 }`}
-                title="Activá para editar cualquier título o celda con un solo clic (también podés hacer doble clic en cualquier momento)"
+                title="Activá para editar Costos y títulos con un solo clic y ver las fórmulas de cada celda"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>{inlineEditMode ? 'Edición rápida: ACTIVA' : 'Editar celdas y títulos'}</span>
               </button>
+
+              {onOpenRulesTab && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenRulesTab(isSpecificSectorView ? (selectedSector as PriceSectorKey) : undefined)
+                  }
+                  className="px-2.5 py-1.5 rounded-xs border border-[#DCD4C9] bg-white hover:bg-[#ECE5DC] text-[#18231C] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title="Abrir Control y Simulador de Fórmulas del rubro en Reglas & Multiplicadores"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-[#B9522F]" />
+                  <span>Controlar Fórmulas</span>
+                </button>
+              )}
 
               <div className="flex items-center gap-1.5">
                 <label
@@ -2327,6 +2498,95 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
             </div>
           )}
         </div>
+
+        {/* Barra de Fórmulas estilo Excel (fx) para auditar cualquier celda en Modo Edición */}
+        {canEditPrices && (formulasVisibleInCells || inspectedCellMeta) && (
+          <div className="px-3.5 py-2 bg-[#F4F7F4] border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="px-1.5 py-0.5 rounded-xs bg-[#18231C] text-[#FDB813] font-mono italic font-black text-[11px] shrink-0">
+                fx
+              </span>
+              {inspectedCellMeta ? (
+                <>
+                  <span className="font-mono font-black text-[#18231C] bg-white px-1.5 py-0.5 rounded-xs border border-[#DCD4C9] shrink-0">
+                    {inspectedCellMeta.item.code} · {inspectedCellMeta.colLabel}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-xs text-[10px] font-black uppercase border shrink-0 ${
+                      inspectedCellMeta.info.isCustomOrLocked
+                        ? 'bg-amber-50 text-amber-900 border-amber-300'
+                        : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                    }`}
+                  >
+                    {inspectedCellMeta.info.sourceLabel}
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#18231C] break-all">
+                    {inspectedCellMeta.info.detailedFormula}
+                  </span>
+                  {inspectedCellMeta.isOutOfSync && inspectedCellMeta.info.expectedValue !== undefined && (
+                    <span className="px-1.5 py-0.5 rounded-xs bg-amber-100 text-amber-950 border border-amber-400 text-[10px] font-black shrink-0">
+                      Guardado: {formatArs(inspectedCellMeta.storedValue)} ≠ Fórmula:{' '}
+                      {formatArs(inspectedCellMeta.info.expectedValue)}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#18231C]">
+                  {isSpecificSectorView && activeSectorRule ? (
+                    <span className="font-mono font-bold text-emerald-900">
+                      {activeSectorRule.shortLabel}: Púb = Costo × {activeSectorRule.publicoMult} ·{' '}
+                      Lista ={' '}
+                      {activeSectorRule.listaMode === 'publico_mult'
+                        ? `Púb × ${activeSectorRule.listaMult}`
+                        : `Costo × ${activeSectorRule.listaMult}`}{' '}
+                      · Lista 1 = Lista +{' '}
+                      {Number(
+                        ((activeSectorRule.lista1Recargo ?? config.lista1Recargo ?? 0.08) * 100).toFixed(2)
+                      )}
+                      % · Emp s/IVA = Costo × {activeSectorRule.empSinIvaMult} · Mayor = Costo ×{' '}
+                      {activeSectorRule.mayorSinIvaMult}
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-emerald-950">
+                      Fórmulas visibles dentro de cada celda.
+                    </span>
+                  )}
+                  <span className="text-[#6F6860]">
+                    · Hacé clic en cualquier celda de precio para auditar el cálculo exacto.
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {onOpenRulesTab && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenRulesTab(
+                      inspectedCellMeta?.item.sector ||
+                        (isSpecificSectorView ? (selectedSector as PriceSectorKey) : undefined)
+                    )
+                  }
+                  className="px-2 py-1 rounded-xs bg-white border border-emerald-300 hover:bg-emerald-50 text-emerald-900 text-[10px] font-black uppercase tracking-wider cursor-pointer"
+                >
+                  Editar fórmulas del rubro
+                </button>
+              )}
+              {inspectedCellMeta && (
+                <button
+                  type="button"
+                  onClick={() => setInspectedCell(null)}
+                  className="p-1 rounded-xs text-[#6F6860] hover:text-[#18231C] hover:bg-white cursor-pointer"
+                  title="Limpiar celda seleccionada"
+                  aria-label="Limpiar celda seleccionada"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {filteredItems.length === 0 ? (
           <div className="p-10 text-center space-y-3">
@@ -3298,12 +3558,14 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {canSeeCosts && (
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-[#B9522F] mb-1">Costo ($)</label>
+                    <label className="block text-[10px] font-black uppercase text-[#B9522F] mb-1">
+                      Costo ($) · Dato Principal
+                    </label>
                     <input
                       type="number"
                       value={editingItem.costo}
                       onChange={(e) => handleEditFormChange({ costo: Number(e.target.value) })}
-                      className="w-full px-2.5 py-1.5 bg-amber-50 border border-amber-300 rounded-xs font-mono font-bold"
+                      className="w-full px-2.5 py-1.5 bg-amber-50 border-2 border-[#B9522F] rounded-xs font-mono font-black text-[#18231C]"
                     />
                   </div>
                 )}
@@ -3326,6 +3588,8 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                   ];
                   return priceFields.map((field) => {
                     const isSynced = editingSyncCol === field.key;
+                    const isAutoCalculated = editingItem.useAutoFormula && !editingItem.manualColumnLocks?.[field.key];
+                    const formulaDesc = describePriceCellFormula(editingItem, field.key, config);
                     return (
                       <div key={field.key}>
                         <label
@@ -3334,37 +3598,57 @@ export const PricingListsTab: React.FC<PricingListsTabProps> = ({
                           }`}
                         >
                           {editColLabel(field.key, field.fallback)}
-                          {isSynced ? ' · Sincronizada' : ''}
+                          {isAutoCalculated ? ' · Auto' : ''}
+                          {isSynced ? ' · Sync' : ''}
                         </label>
                         <input
                           type="number"
-                          disabled={editingItem.useAutoFormula && !editingItem.manualColumnLocks?.[field.key]}
+                          disabled={isAutoCalculated}
                           value={editingItem[field.key]}
                           onChange={(e) => handleEditFormChange({ [field.key]: Number(e.target.value) })}
-                          className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-75 ${
+                          className={`w-full px-2.5 py-1.5 rounded-xs font-mono disabled:opacity-80 disabled:cursor-not-allowed ${
                             isSynced
                               ? 'bg-amber-50 border-2 border-[#FDB813] font-black text-[#18231C]'
                               : field.baseInputCls
                           }`}
                         />
+                        <div
+                          title={formulaDesc.detailedFormula}
+                          className={`mt-0.5 text-[10px] font-mono truncate ${
+                            formulaDesc.isCustomOrLocked ? 'text-amber-700 font-bold' : 'text-emerald-700'
+                          }`}
+                        >
+                          {formulaDesc.shortFormula}
+                        </div>
                       </div>
                     );
                   });
                 })()}
-                {(editingItem.sector === '1-INDUSTRIA' || editingItem.sector === '2-RURAL') && (
-                  <div>
-                    <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
-                      Trabajo ($)
-                    </label>
-                    <input
-                      type="number"
-                      disabled={editingItem.useAutoFormula && !editingItem.manualColumnLocks?.trabajo}
-                      value={editingItem.trabajo || 0}
-                      onChange={(e) => handleEditFormChange({ trabajo: Number(e.target.value) })}
-                      className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs font-mono font-bold disabled:opacity-75"
-                    />
-                  </div>
-                )}
+                {(editingItem.sector === '1-INDUSTRIA' || editingItem.sector === '2-RURAL') && (() => {
+                  const trabajoDesc = describePriceCellFormula(editingItem, 'trabajo', config);
+                  return (
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-[#6F6860] mb-1">
+                        Trabajo ($){editingItem.useAutoFormula && !editingItem.manualColumnLocks?.trabajo ? ' · Auto' : ''}
+                      </label>
+                      <input
+                        type="number"
+                        disabled={editingItem.useAutoFormula && !editingItem.manualColumnLocks?.trabajo}
+                        value={editingItem.trabajo || 0}
+                        onChange={(e) => handleEditFormChange({ trabajo: Number(e.target.value) })}
+                        className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#DCD4C9] rounded-xs font-mono font-bold disabled:opacity-80 disabled:cursor-not-allowed"
+                      />
+                      <div
+                        title={trabajoDesc.detailedFormula}
+                        className={`mt-0.5 text-[10px] font-mono truncate ${
+                          trabajoDesc.isCustomOrLocked ? 'text-amber-700 font-bold' : 'text-emerald-700'
+                        }`}
+                      >
+                        {trabajoDesc.shortFormula}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Excepciones de Fórmula y Candados por Columna */}

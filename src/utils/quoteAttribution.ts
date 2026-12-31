@@ -74,8 +74,10 @@ export function resolveQuoteBranchScope(params: {
       ? matchedEmp.isBranchAccount
       : typeof userSession.isBranchAccount === 'boolean'
         ? userSession.isBranchAccount
-        : isBranchOrGenericAccountName(userSession.name || '', employees) ||
-          isBranchOrGenericAccountName(userSession.sellerName || '', employees));
+        : (Boolean(userSession.name?.trim()) &&
+            isBranchOrGenericAccountName(userSession.name || '', employees)) ||
+          (Boolean(userSession.sellerName?.trim()) &&
+            isBranchOrGenericAccountName(userSession.sellerName || '', employees)));
 
   const candidateBranchRaw = [
     userSession.branch,
@@ -97,30 +99,11 @@ export function resolveQuoteBranchScope(params: {
     };
   }
 
-  const isPersonalAdminOrEncargado =
-    isExplicitAdminRole ||
-    userSession.sellerRole === 'admin' ||
-    userSession.sellerRole === 'encargado' ||
-    matchedEmp?.sellerRole === 'admin' ||
-    matchedEmp?.sellerRole === 'encargado';
-
-  if (isPersonalAdminOrEncargado) {
-    return { canViewAllBranches: true, lockedBranch: '' };
-  }
-
-  const effectiveCrmScope = userSession.crmScope || matchedEmp?.crmScope;
-  if (effectiveCrmScope === 'all') {
-    return { canViewAllBranches: true, lockedBranch: '' };
-  }
-
-  // Si la cuenta personal no tiene una sucursal fija (ej. Rotativo / Todas), puede operar todas
-  if (!resolvedLockedBranch) {
-    return { canViewAllBranches: true, lockedBranch: '' };
-  }
-
+  // Las cuentas personales individuales (colaboradores, encargados y admins) siempre pueden
+  // cambiar de sucursal aunque su perfil histórico todavía tenga una sucursal fija asignada.
   return {
-    canViewAllBranches: false,
-    lockedBranch: resolvedLockedBranch,
+    canViewAllBranches: true,
+    lockedBranch: '',
   };
 }
 

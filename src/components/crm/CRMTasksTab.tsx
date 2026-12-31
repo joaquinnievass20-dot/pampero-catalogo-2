@@ -3178,7 +3178,7 @@ export const CRMTasksTab: React.FC<CRMTasksTabProps> = ({
                   <label className="block font-bold text-neutral-700 mb-1">Local / Sucursal</label>
                   <select
                     value={branch}
-                    disabled={sendToMultiBranch || (!hasControlPermission && Boolean(assignedBranch) && assignedBranch !== 'Todas')}
+                    disabled={sendToMultiBranch || (isBranchPC && !hasControlPermission && Boolean(assignedBranch) && assignedBranch !== 'Todas')}
                     onChange={(e) => setBranch(e.target.value)}
                     className="w-full px-2.5 py-2 border border-[#DCD4C9] rounded-xs bg-white outline-none disabled:bg-neutral-100"
                   >

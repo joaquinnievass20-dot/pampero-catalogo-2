@@ -11,7 +11,9 @@ import {
   getConfiguredBranchList,
   normalizeScheduleEntryWithBranch,
   parseBranchOpeningHours,
+  resolveBranchForDate,
   resolveConfiguredBranchName,
+  syncLegajoScheduleWithBranchHours,
 } from './rrhhBranches';
 
 export const RRHH_WEEKDAY_KEYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
@@ -249,6 +251,162 @@ export function preserveLegacyScheduleBeforeMutation(
  *   izquierdo/derecho para que NINGÚN día anterior a `startDate` ni posterior a `endDate`
  *   se vea modificado jamás.
  */
+export function clearDateOverridesInRange(
+  dateSchedules: Record<string, RRHHScheduleEntry> | undefined,
+  startDate: string,
+  endDate: string,
+  weekdayKeyFilter?: string
+): Record<string, RRHHScheduleEntry> | undefined {
+  if (!dateSchedules) return dateSchedules;
+  const keys = Object.keys(dateSchedules);
+  if (keys.length === 0) return dateSchedules;
+
+  const cleanStart = startDate <= endDate ? startDate : endDate;
+  const cleanEnd = startDate <= endDate ? endDate : startDate;
+  const next: Record<string, RRHHScheduleEntry> = {};
+  let removedAny = false;
+
+  for (const [dateStr, entry] of Object.entries(dateSchedules)) {
+    if (!entry) continue;
+    const inRange = dateStr >= cleanStart && dateStr <= cleanEnd;
+    if (inRange) {
+      if (!weekdayKeyFilter) {
+        removedAny = true;
+        continue;
+      }
+      const dt = new Date(`${dateStr}T12:00:00`);
+      const dKey = isNaN(dt.getTime()) ? '' : RRHH_WEEKDAY_KEYS[dt.getDay()];
+      if (dKey === weekdayKeyFilter) {
+        removedAny = true;
+        continue;
+      }
+    }
+    next[dateStr] = entry;
+  }
+
+  return removedAny ? next : dateSchedules;
+}
+
+function countInclusiveIsoDays(startDate: string, endDate: string): number {
+  const a = new Date(`${startDate}T12:00:00`).getTime();
+  const b = new Date(`${endDate}T12:00:00`).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return 1;
+  return Math.round((b - a) / (24 * 60 * 60 * 1000)) + 1;
+}
+
+/**
+ * Quita una fecha puntual (`targetDate`) de cualquier vacación activa que la contenga:
+ * - Si la vacación es de un solo día, la elimina.
+ * - Si coincide con el inicio o el fin, recorta ese extremo.
+ * - Si cae en el medio, divide la vacación en dos tramos limpios para liberar solo ese día.
+ */
+export function removeDateFromVacations<
+  T extends { id: string; startDate: string; endDate: string; daysCount: number; status: string }
+>(vacations: T[] | undefined, targetDate: string): T[] {
+  if (!Array.isArray(vacations) || vacations.length === 0 || !targetDate) {
+    return vacations || [];
+  }
+  const out: T[] = [];
+  for (const v of vacations) {
+    const isActive = v.status !== 'finalizada' && v.status !== 'cancelada';
+    if (!isActive || v.startDate > targetDate || v.endDate < targetDate) {
+      out.push(v);
+      continue;
+    }
+    if (v.startDate === targetDate && v.endDate === targetDate) {
+      continue;
+    }
+    if (v.startDate === targetDate) {
+      const nextStart = addDaysIso(targetDate, 1);
+      if (nextStart <= v.endDate) {
+        out.push({
+          ...v,
+          startDate: nextStart,
+          daysCount: countInclusiveIsoDays(nextStart, v.endDate),
+        });
+      }
+      continue;
+    }
+    if (v.endDate === targetDate) {
+      const nextEnd = addDaysIso(targetDate, -1);
+      if (v.startDate <= nextEnd) {
+        out.push({
+          ...v,
+          endDate: nextEnd,
+          daysCount: countInclusiveIsoDays(v.startDate, nextEnd),
+        });
+      }
+      continue;
+    }
+    const leftEnd = addDaysIso(targetDate, -1);
+    const rightStart = addDaysIso(targetDate, 1);
+    if (v.startDate <= leftEnd) {
+      out.push({
+        ...v,
+        endDate: leftEnd,
+        daysCount: countInclusiveIsoDays(v.startDate, leftEnd),
+      });
+    }
+    if (rightStart <= v.endDate) {
+      out.push({
+        ...v,
+        id: `${v.id}-post-${rightStart}`,
+        startDate: rightStart,
+        daysCount: countInclusiveIsoDays(rightStart, v.endDate),
+      });
+    }
+  }
+  return out;
+}
+
+export function derivePrimaryHabitualShiftFromWeekly(
+  weeklySchedule: Record<string, RRHHScheduleEntry> | undefined
+): {
+  scheduledStart: string;
+  scheduledEnd: string;
+  scheduledSecondStart?: string;
+  scheduledSecondEnd?: string;
+} | null {
+  if (!weeklySchedule) return null;
+  const order = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+  const working = order
+    .map((d) => weeklySchedule[d])
+    .find(
+      (e) =>
+        Boolean(e) &&
+        !e.isOffDay &&
+        e.branch !== 'Franco' &&
+        !e.isHalfDayOff &&
+        Boolean(e.startTime) &&
+        Boolean(e.endTime)
+    );
+  const fallbackAnyWorking =
+    working ||
+    order
+      .map((d) => weeklySchedule[d])
+      .find(
+        (e) =>
+          Boolean(e) &&
+          !e.isOffDay &&
+          e.branch !== 'Franco' &&
+          Boolean(e.startTime) &&
+          Boolean(e.endTime)
+      );
+  if (!fallbackAnyWorking?.startTime || !fallbackAnyWorking?.endTime) return null;
+  return {
+    scheduledStart: fallbackAnyWorking.startTime,
+    scheduledEnd: fallbackAnyWorking.endTime,
+    scheduledSecondStart:
+      fallbackAnyWorking.secondStartTime && fallbackAnyWorking.secondEndTime
+        ? fallbackAnyWorking.secondStartTime
+        : undefined,
+    scheduledSecondEnd:
+      fallbackAnyWorking.secondStartTime && fallbackAnyWorking.secondEndTime
+        ? fallbackAnyWorking.secondEndTime
+        : undefined,
+  };
+}
+
 export function upsertLegajoSchedulePeriod(
   legajo: RRHHEmployeeRecord,
   periodInput: {
@@ -261,6 +419,7 @@ export function upsertLegajoSchedulePeriod(
     dailyHours?: number;
     francoHours?: number;
     updatedBy?: string;
+    clearDateOverrides?: boolean | { weekdayKey?: string };
   }
 ): RRHHEmployeeRecord {
   const nowIso = new Date().toISOString();
@@ -339,21 +498,44 @@ export function upsertLegajoSchedulePeriod(
   carved.push(nextPeriod);
   carved.sort((a, b) => a.startDate.localeCompare(b.startDate));
 
-  // Sincronizar weeklySchedule base únicamente si este período es el más reciente
+  // Sincronizar weeklySchedule y horario base únicamente si este período es el más reciente
   const isLatest = carved[carved.length - 1]?.id === nextPeriod.id;
   const nextWorkDays = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].filter((d) => {
     const e = nextPeriod.weeklySchedule[d];
     return e && !e.isOffDay && e.branch !== 'Franco';
   });
+  const derivedHabitual = isLatest
+    ? derivePrimaryHabitualShiftFromWeekly(nextPeriod.weeklySchedule)
+    : null;
+
+  const nextDateSchedules = periodInput.clearDateOverrides
+    ? clearDateOverridesInRange(
+        baseLegajo.dateSchedules,
+        cleanStart,
+        cleanEnd,
+        typeof periodInput.clearDateOverrides === 'object'
+          ? periodInput.clearDateOverrides.weekdayKey
+          : undefined
+      )
+    : baseLegajo.dateSchedules;
 
   return {
     ...baseLegajo,
     schedulePeriods: carved,
+    ...(nextDateSchedules !== baseLegajo.dateSchedules ? { dateSchedules: nextDateSchedules } : {}),
     ...(isLatest
       ? {
           weeklySchedule: cloneWeeklyScheduleMap(nextPeriod.weeklySchedule),
           workDays: nextWorkDays.length > 0 ? nextWorkDays : baseLegajo.workDays,
           scheduleEffectiveFrom: carved[0]?.startDate || cleanStart,
+          ...(derivedHabitual
+            ? {
+                scheduledStart: derivedHabitual.scheduledStart,
+                scheduledEnd: derivedHabitual.scheduledEnd,
+                scheduledSecondStart: derivedHabitual.scheduledSecondStart,
+                scheduledSecondEnd: derivedHabitual.scheduledSecondEnd,
+              }
+            : {}),
         }
       : {}),
     updatedAt: nowIso,
@@ -371,6 +553,112 @@ export function deleteLegajoSchedulePeriod(
     schedulePeriods: nextPeriods,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Aplica un cambio de horario de sucursal SOLO desde `effectiveFromDate` en adelante.
+ * - NUNCA modifica fechas anteriores a `effectiveFromDate` (ni meses pasados ni días pasados del mes en curso).
+ * - Si un período existente cruza `effectiveFromDate` (ej. mes actual 01..31 y el cambio rige desde el día 20),
+ *   recorta/congela 01..19 con el esquema anterior y actualiza únicamente 20..31.
+ * - Actualiza también todos los períodos futuros ya cargados (`startDate >= effectiveFromDate`).
+ */
+export function applyForwardBranchHoursSyncToLegajo(
+  legajo: RRHHEmployeeRecord,
+  branches: BranchLocation[],
+  targetBranchName?: string,
+  effectiveFromDate?: string,
+  options?: { forceOverwriteCustom?: boolean }
+): { updated: RRHHEmployeeRecord; changed: boolean } {
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const effectiveFrom =
+    effectiveFromDate && /^\d{4}-\d{2}-\d{2}$/.test(effectiveFromDate)
+      ? effectiveFromDate
+      : todayIso;
+
+  // 1. Si el legajo era legacy sin períodos, congelar todo lo anterior a effectiveFrom
+  let working = preserveLegacyScheduleBeforeMutation(legajo, effectiveFrom);
+  let anyChanged = false;
+
+  const existingPeriods = Array.isArray(working.schedulePeriods)
+    ? [...working.schedulePeriods].sort((a, b) => a.startDate.localeCompare(b.startDate))
+    : [];
+
+  const futureOrSpanning = existingPeriods.filter((p) => p.endDate >= effectiveFrom);
+
+  if (futureOrSpanning.length > 0) {
+    for (const period of futureOrSpanning) {
+      const sliceStart = period.startDate < effectiveFrom ? effectiveFrom : period.startDate;
+      const scopedInput: RRHHEmployeeRecord = {
+        ...working,
+        assignedBranch: period.assignedBranch || working.assignedBranch,
+        weeklySchedule: period.weeklySchedule,
+      };
+      const { updated: synced, changed } = syncLegajoScheduleWithBranchHours(
+        scopedInput,
+        branches,
+        targetBranchName,
+        {
+          forceOverwriteCustom: options?.forceOverwriteCustom,
+          referenceDateIso: sliceStart,
+        }
+      );
+      if (changed) {
+        const monthBounds = getMonthBoundsFromIso(sliceStart.slice(0, 7));
+        const label =
+          sliceStart === monthBounds.startDate && period.endDate === monthBounds.endDate
+            ? monthBounds.label
+            : `${sliceStart} a ${period.endDate}`;
+        working = upsertLegajoSchedulePeriod(working, {
+          startDate: sliceStart,
+          endDate: period.endDate,
+          label,
+          weeklySchedule: synced.weeklySchedule || period.weeklySchedule,
+          assignedBranch: synced.assignedBranch || period.assignedBranch || working.assignedBranch,
+          dailyHours: synced.dailyHours ?? period.dailyHours ?? working.dailyHours,
+          francoHours: period.francoHours ?? working.francoHours,
+        });
+        anyChanged = true;
+      }
+    }
+    return { updated: working, changed: anyChanged };
+  }
+
+  // 2. Si NO había ningún período futuro cargado (por ejemplo, legajo nuevo o sin mes siguiente aún):
+  // solo creamos período acotado desde effectiveFrom hasta fin de ese mes si efectivamente aplica a esa sucursal.
+  const hasExplicitPeriods = existingPeriods.length > 0;
+  if (!hasExplicitPeriods) {
+    const { updated: synced, changed } = syncLegajoScheduleWithBranchHours(
+      working,
+      branches,
+      targetBranchName,
+      {
+        forceOverwriteCustom: options?.forceOverwriteCustom,
+        referenceDateIso: effectiveFrom,
+      }
+    );
+    if (changed) {
+      const monthBounds = getMonthBoundsFromIso(effectiveFrom.slice(0, 7));
+      const label =
+        effectiveFrom === monthBounds.startDate
+          ? monthBounds.label
+          : `${effectiveFrom} a ${monthBounds.endDate}`;
+      working = upsertLegajoSchedulePeriod(working, {
+        startDate: effectiveFrom,
+        endDate: monthBounds.endDate,
+        label,
+        weeklySchedule: synced.weeklySchedule || {},
+        assignedBranch: synced.assignedBranch || working.assignedBranch,
+        dailyHours: synced.dailyHours ?? working.dailyHours,
+        francoHours: synced.francoHours ?? working.francoHours,
+      });
+      return { updated: working, changed: true };
+    }
+  }
+
+  return { updated: legajo, changed: false };
 }
 
 export interface ResolvedDayScheduleResult {
@@ -402,7 +690,7 @@ export function resolvePeriodAwareDaySchedule(
 
   const branchObj = isBaseRotative
     ? undefined
-    : findConfiguredBranch(resolvedBaseBranch, configuredBranches);
+    : resolveBranchForDate(findConfiguredBranch(resolvedBaseBranch, configuredBranches), dateStr);
   const branchParsed = branchObj ? parseBranchOpeningHours(branchObj) : null;
 
   const dt = new Date(`${dateStr}T12:00:00`);

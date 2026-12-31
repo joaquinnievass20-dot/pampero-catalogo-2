@@ -515,7 +515,7 @@ export function updateLegajoHabitualHours(
 
   (['Lun', 'Mar', 'Mié', 'Jue', 'Vie'] as const).forEach((dayKey) => {
     const curr = fullWeekly[dayKey];
-    if (isEntryOffDay(curr) || curr.isHalfDayOff || curr.isCustom) return;
+    if (isEntryOffDay(curr) || curr.isHalfDayOff) return;
     const dayBranchName =
       curr.branch && curr.branch !== 'Franco'
         ? resolveConfiguredBranchName(curr.branch, configured, true)
@@ -703,8 +703,38 @@ export function prepareLegajoForSave(
   branches?: BranchLocation[]
 ): RRHHEmployeeRecord {
   const weekly = buildEditableWeeklySchedule(legajo, branches);
+  const primaryDay = (['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const)
+    .map((d) => weekly[d])
+    .find(
+      (e) =>
+        Boolean(e) &&
+        !isEntryOffDay(e) &&
+        !e.isHalfDayOff &&
+        Boolean(e.startTime) &&
+        Boolean(e.endTime)
+    );
+  const fallbackDay =
+    primaryDay ||
+    WEEK_DAYS_ORDER.map((d) => weekly[d]).find(
+      (e) => Boolean(e) && !isEntryOffDay(e) && Boolean(e.startTime) && Boolean(e.endTime)
+    );
+
   return {
     ...legajo,
+    ...(fallbackDay?.startTime && fallbackDay?.endTime
+      ? {
+          scheduledStart: fallbackDay.startTime,
+          scheduledEnd: fallbackDay.endTime,
+          scheduledSecondStart:
+            fallbackDay.secondStartTime && fallbackDay.secondEndTime
+              ? fallbackDay.secondStartTime
+              : undefined,
+          scheduledSecondEnd:
+            fallbackDay.secondStartTime && fallbackDay.secondEndTime
+              ? fallbackDay.secondEndTime
+              : undefined,
+        }
+      : {}),
     weeklySchedule: weekly,
     workDays: deriveWorkDaysFromWeeklySchedule(weekly),
   };

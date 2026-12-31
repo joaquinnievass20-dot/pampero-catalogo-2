@@ -1,14 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
 import {
   DEFAULT_PRICING_MODULE_CONFIG,
   DEFAULT_QUOTE_SIZE_MATRICES,
   DEFAULT_SECTOR_RULES,
   buildExcelQuoteSizeRows,
+  hasItemCostInputs,
   insertQuoteSize,
+  isItemOutOfSyncWithFormulas,
   isManualQuoteLine,
   mapQuoteLineSizesToCols,
   moveQuoteSize,
+  parseWorkbookToPriceListItems,
+  recalculateItemFromCostOnly,
   recalculatePriceListItem,
   recalculateQuoteTotals,
   removeQuoteSize,
@@ -432,5 +437,150 @@ test('manual quote lines preserve manualUnitPrice across auto_escala, lista_fina
   assert.equal(calc.items[1].totalLine, 54000);
   assert.equal(calc.subtotal, 494000);
 });
+
+test('recalculateItemFromCostOnly & isItemOutOfSyncWithFormulas normalize manual/locked/stale items strictly from Costo', () => {
+  const staleItem: PriceListItem = {
+    id: 'stale-1',
+    code: '11111099',
+    name: 'Camisa Stale',
+    sector: '1-INDUSTRIA',
+    sectorCode: 1,
+    costo: 20000,
+    publico: 99999, // wrong stale value
+    lista: 88888, // wrong stale value
+    lista1: 77777,
+    empresa: 66666,
+    empSinIva: 55555,
+    mayorSinIva: 44444,
+    useAutoFormula: false,
+    manualColumnLocks: { lista: true },
+    updatedAt: '2026-12-30T00:00:00Z',
+  };
+
+  assert.equal(hasItemCostInputs(staleItem), true);
+  assert.equal(isItemOutOfSyncWithFormulas(staleItem, DEFAULT_PRICING_MODULE_CONFIG), true);
+
+  const normalized = recalculateItemFromCostOnly(staleItem, DEFAULT_PRICING_MODULE_CONFIG);
+  assert.equal(normalized.useAutoFormula, true);
+  assert.equal(normalized.manualColumnLocks, undefined);
+  assert.equal(normalized.publico, Math.round(20000 * 2.1));
+  assert.equal(normalized.lista, Math.round(20000 * 1.936));
+  assert.equal(normalized.lista1, normalized.lista);
+  assert.equal(normalized.empSinIva, Math.round(20000 * 1.34));
+  assert.equal(normalized.mayorSinIva, Math.round(20000 * 1.4));
+  assert.equal(normalized.empresa, Math.round(20000 * 1.89486));
+  assert.equal(normalized.trabajo, Math.round(20000 * 1.936));
+  assert.equal(isItemOutOfSyncWithFormulas(normalized, DEFAULT_PRICING_MODULE_CONFIG), false);
+});
+
+test('recalculatePriceListItem recalculates liquidation base prices and promoLista from Costo when useAutoFormula is true', () => {
+  const liqItem: PriceListItem = {
+    id: 'liq-1',
+    code: 'LIQ-100',
+    name: 'Campera Invierno Promo',
+    sector: 'LIQ_INVIERNO',
+    sectorCode: 10,
+    costo: 10000,
+    publico: 99999, // old stale value
+    lista: 88888, // old stale value
+    lista1: 0,
+    empresa: 0,
+    empSinIva: 0,
+    mayorSinIva: 0,
+    discountPct: 30,
+    useAutoFormula: true,
+    updatedAt: '2026-12-31T00:00:00Z',
+  };
+
+  const calc = recalculatePriceListItem(liqItem, DEFAULT_PRICING_MODULE_CONFIG);
+  const expectedPub = Math.round(10000 * DEFAULT_SECTOR_RULES.LIQ_INVIERNO.publicoMult);
+  const expectedLista = Math.round(expectedPub * DEFAULT_SECTOR_RULES.LIQ_INVIERNO.listaMult);
+  assert.equal(calc.publico, expectedPub);
+  assert.equal(calc.lista, expectedLista);
+  assert.equal(calc.promoLista, Math.round(expectedLista * 0.7));
+});
+
+test('parseWorkbookToPriceListItems in costOnlyMode ignores stale Excel derived prices, updates existing items in place, and supports single-sheet cost-only uploads', () => {
+  // 1) Multi-sheet workbook with intentionally WRONG hardcoded derived columns in Excel
+  const wb1 = XLSX.utils.book_new();
+  const wsInd = XLSX.utils.aoa_to_sheet([
+    ['CODIGO', 'ARTICULO', 'COSTO', 'PUBLICO', 'LISTA', 'EMPRESA', 'EMP S/IVA'],
+    ['IND-01', 'Pantalón Cargo', 20000, 999999, 888888, 777777, 666666],
+  ]);
+  XLSX.utils.book_append_sheet(wb1, wsInd, '1-INDUSTRIA');
+  const buf1 = XLSX.write(wb1, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  const existing: PriceListItem[] = [
+    {
+      id: 'EXISTING-ID-IND-01',
+      code: 'IND-01',
+      name: 'Pantalón Cargo Viejo',
+      sector: '1-INDUSTRIA',
+      sectorCode: 1,
+      supplierName: 'Proveedor Propio',
+      costo: 15000,
+      publico: 31500,
+      lista: 29040,
+      lista1: 29040,
+      empresa: 28423,
+      empSinIva: 20100,
+      mayorSinIva: 21000,
+      useAutoFormula: false,
+      manualColumnLocks: { lista: true },
+      updatedAt: '2026-12-01T00:00:00Z',
+    },
+  ];
+
+  const parsed1 = parseWorkbookToPriceListItems(
+    buf1,
+    DEFAULT_PRICING_MODULE_CONFIG,
+    [],
+    'Joaquín',
+    { costOnlyMode: true, existingItems: existing }
+  );
+
+  assert.equal(parsed1.items.length, 1);
+  assert.equal(parsed1.updatedCount, 1);
+  assert.equal(parsed1.createdCount, 0);
+  const item1 = parsed1.items[0];
+  assert.equal(item1.id, 'EXISTING-ID-IND-01'); // Updated in place without duplicating!
+  assert.equal(item1.supplierName, 'Proveedor Propio'); // Preserved existing supplier
+  assert.equal(item1.useAutoFormula, true);
+  assert.equal(item1.manualColumnLocks, undefined);
+  assert.equal(item1.costo, 20000);
+  // Stale Excel values (999999 / 888888) were IGNORED and computed purely from Costo + Formulas!
+  assert.equal(item1.publico, Math.round(20000 * 2.1));
+  assert.equal(item1.lista, Math.round(20000 * 1.936));
+  assert.equal(item1.empSinIva, Math.round(20000 * 1.34));
+
+  // 2) Single-sheet generic Excel ("Hoja1") with ONLY CODIGO | ARTICULO | COSTO into fallbackSector
+  const wb2 = XLSX.utils.book_new();
+  const wsSimple = XLSX.utils.aoa_to_sheet([
+    ['CODIGO', 'ARTICULO', 'COSTO'],
+    ['CAL-99', 'Botín Nuevo', 50000],
+  ]);
+  XLSX.utils.book_append_sheet(wb2, wsSimple, 'Hoja1');
+  const buf2 = XLSX.write(wb2, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  const parsed2 = parseWorkbookToPriceListItems(
+    buf2,
+    DEFAULT_PRICING_MODULE_CONFIG,
+    [],
+    'Joaquín',
+    { costOnlyMode: true, fallbackSector: '5-CALZADO', existingItems: existing }
+  );
+
+  assert.equal(parsed2.items.length, 1);
+  assert.equal(parsed2.createdCount, 1);
+  const item2 = parsed2.items[0];
+  assert.equal(item2.sector, '5-CALZADO');
+  assert.equal(item2.costo, 50000);
+  assert.equal(item2.useAutoFormula, true);
+  assert.equal(item2.publico, Math.round(50000 * 2.1));
+  assert.equal(item2.lista, Math.round(Math.round(50000 * 2.1) * 1.1));
+  assert.equal(item2.lista1, Math.round(item2.lista * 1.08));
+  assert.equal(item2.empSinIva, Math.round(50000 * 1.5));
+});
+
 
 

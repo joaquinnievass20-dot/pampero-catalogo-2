@@ -79,6 +79,51 @@ test('deduplicateRRHHRoster collapses duplicate legajos for the same person and 
   assert.ok(agu.dateSchedules?.['2026-12-02']);
 });
 
+test('deduplicateRRHHRoster preserves and merges schedulePeriods and earliest scheduleEffectiveFrom', () => {
+  const dupes: RRHHEmployeeRecord[] = [
+    makeLegajo({
+      id: 'leg-p-1',
+      employeeId: 'emp-p',
+      fullName: 'Martín Quiroga',
+      email: 'martin@pampero.com',
+      scheduleEffectiveFrom: '2026-12-01',
+      schedulePeriods: [
+        {
+          id: 'per-jan',
+          label: 'Enero 2027',
+          startDate: '2027-01-01',
+          endDate: '2027-01-31',
+          weeklySchedule: { Lun: { branch: 'Pampero Maipú', startTime: '09:00', endTime: '13:00' } },
+          updatedAt: '2027-01-02T10:00:00Z',
+        },
+      ],
+    }),
+    makeLegajo({
+      id: 'leg-p-2',
+      fullName: 'Martín Quiroga',
+      email: 'martin@pampero.com',
+      scheduleEffectiveFrom: '2026-11-01',
+      schedulePeriods: [
+        {
+          id: 'per-dec',
+          label: 'Diciembre 2026',
+          startDate: '2026-12-01',
+          endDate: '2026-12-31',
+          weeklySchedule: { Lun: { branch: 'Pampero Maipú', startTime: '08:30', endTime: '17:30' } },
+          updatedAt: '2026-12-01T10:00:00Z',
+        },
+      ],
+    }),
+  ];
+
+  const deduped = deduplicateRRHHRoster(dupes);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].scheduleEffectiveFrom, '2026-11-01');
+  assert.equal(deduped[0].schedulePeriods?.length, 2);
+  assert.equal(deduped[0].schedulePeriods?.[0].startDate, '2026-12-01');
+  assert.equal(deduped[0].schedulePeriods?.[1].startDate, '2027-01-01');
+});
+
 test('deduplicateRRHHRoster excludes inactive employees', () => {
   const employees: EmployeeAccount[] = [
     {

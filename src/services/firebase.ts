@@ -21,8 +21,10 @@ import {
 import {
   initializeFirestore,
   getFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
+  enableNetwork,
   collection,
   doc,
   getDocs,
@@ -156,6 +158,24 @@ export function getFirebaseAuth(): Auth | null {
   }
 }
 
+function isRunningInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+let networkRecoveryBound = false;
+function bindFirestoreNetworkRecovery(instance: Firestore): void {
+  if (networkRecoveryBound || typeof window === 'undefined') return;
+  networkRecoveryBound = true;
+  window.addEventListener('online', () => {
+    enableNetwork(instance).catch(() => {});
+  });
+}
+
 function createFirestoreInstance(): Firestore | null {
   try {
     try {
@@ -163,24 +183,35 @@ function createFirestoreInstance(): Firestore | null {
     } catch {}
     const hasDefaultApp = getApps().some((a) => a.name === '[DEFAULT]');
     const app = hasDefaultApp ? getApp() : initializeApp(firebaseConfig);
+    const inIframe = isRunningInIframe();
+    // Forzar long-polling evita cortes de 10s en WebChannel detrás de proxies, iframes o antivirus.
+    // En iframes embebidos (ej. vista previa) usamos caché en memoria para evitar bloqueos de IndexedDB.
+    const transportSettings = {
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 25 },
+    };
+    let instance: Firestore;
     try {
-      // Caché persistente en IndexedDB (multi-pestaña) + detección automática de streaming:
-      // Carga las pantallas al instante desde disco local en recargas y sincroniza solo deltas.
-      return initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-        experimentalAutoDetectLongPolling: true,
+      instance = initializeFirestore(app, {
+        ...transportSettings,
+        localCache: inIframe
+          ? memoryLocalCache()
+          : persistentLocalCache({
+              tabManager: persistentMultipleTabManager(),
+            }),
       });
     } catch {
       try {
-        return initializeFirestore(app, {
-          experimentalAutoDetectLongPolling: true,
+        instance = initializeFirestore(app, {
+          ...transportSettings,
+          localCache: memoryLocalCache(),
         });
       } catch {
-        return getFirestore(app);
+        instance = getFirestore(app);
       }
     }
+    bindFirestoreNetworkRecovery(instance);
+    return instance;
   } catch (error) {
     console.warn('[FIREBASE] Initialization warning (offline/fallback mode):', error);
     return null;
@@ -6310,9 +6341,21 @@ function stripUndefinedDeep<T>(value: T): T {
 
 export async function saveRRHHLegajo(record: RRHHEmployeeRecord): Promise<{ success: boolean; error?: string }> {
   const docId = record.id || `legajo-${Date.now()}`;
+  const hasSchedulePeriods = Array.isArray(record.schedulePeriods) && record.schedulePeriods.length > 0;
+  const hasLegacyWeekly = Boolean(record.weeklySchedule) && Object.keys(record.weeklySchedule || {}).length > 0;
+  const preservedEffectiveFrom =
+    record.scheduleEffectiveFrom ||
+    (!hasSchedulePeriods &&
+    hasLegacyWeekly &&
+    record.updatedAt &&
+    /^\d{4}-\d{2}/.test(record.updatedAt)
+      ? `${record.updatedAt.slice(0, 7)}-01`
+      : undefined);
+
   const payload: RRHHEmployeeRecord = stripUndefinedDeep({
     ...record,
     id: docId,
+    ...(preservedEffectiveFrom ? { scheduleEffectiveFrom: preservedEffectiveFrom } : {}),
     vacations: Array.isArray(record.vacations) ? record.vacations : [],
     weeklySchedule: record.weeklySchedule || {},
     dateSchedules: record.dateSchedules || {},
@@ -6367,10 +6410,9 @@ export async function deleteRRHHLegajo(id: string): Promise<void> {
 export async function syncRRHHLegajosWithBranches(
   branches: BranchLocation[],
   targetBranchName?: string,
-  options?: { forceOverwriteCustom?: boolean }
+  options?: { forceOverwriteCustom?: boolean; effectiveFromDate?: string }
 ): Promise<number> {
   if (!Array.isArray(branches) || branches.length === 0) return 0;
-  const { syncLegajoScheduleWithBranchHours } = await import('../utils/rrhhBranches');
 
   let records: RRHHEmployeeRecord[] = [];
   const firestoreDb = db || getFirebaseDb();
@@ -6397,13 +6439,21 @@ export async function syncRRHHLegajosWithBranches(
     } catch {}
   }
 
+  const { applyForwardBranchHoursSyncToLegajo } = await import('../utils/rrhhClockEvaluator');
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const effectiveFromDate = options?.effectiveFromDate || todayIso;
+
   let updatedCount = 0;
   for (const rec of records) {
-    const { updated, changed } = syncLegajoScheduleWithBranchHours(
+    const { updated, changed } = applyForwardBranchHoursSyncToLegajo(
       rec,
       branches,
       targetBranchName,
-      options
+      effectiveFromDate,
+      { forceOverwriteCustom: options?.forceOverwriteCustom }
     );
     if (changed) {
       await saveRRHHLegajo(updated);

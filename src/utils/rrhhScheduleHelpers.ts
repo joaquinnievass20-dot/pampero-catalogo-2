@@ -3,6 +3,7 @@ import {
   EmployeeAccount,
   RRHHEmployeeRecord,
   RRHHScheduleEntry,
+  RRHHSchedulePeriod,
   RRHHVacationEntry,
 } from '../types';
 import {
@@ -34,6 +35,7 @@ function scoreRecordRichness(rec: RRHHEmployeeRecord): number {
     const ts = Date.parse(rec.updatedAt);
     if (!Number.isNaN(ts)) score += Math.min(50, Math.floor(ts / 1e11));
   }
+  score += (rec.schedulePeriods || []).length * 6;
   score += Object.keys(rec.dateSchedules || {}).length * 3;
   score += Object.keys(rec.weeklySchedule || {}).length;
   score += (rec.vacations || []).length * 4;
@@ -58,6 +60,40 @@ function mergeVacations(
   return out;
 }
 
+function mergeSchedulePeriods(
+  primary: RRHHSchedulePeriod[] = [],
+  secondary: RRHHSchedulePeriod[] = []
+): RRHHSchedulePeriod[] | undefined {
+  const combined = [...(secondary || []), ...(primary || [])].filter(
+    (p) => Boolean(p?.startDate) && Boolean(p?.endDate)
+  );
+  if (combined.length === 0) return undefined;
+
+  const byRange = new Map<string, RRHHSchedulePeriod>();
+  combined.forEach((p) => {
+    const key = `${p.startDate}|${p.endDate}`;
+    const existing = byRange.get(key);
+    if (!existing) {
+      byRange.set(key, p);
+      return;
+    }
+    const existingTs = existing.updatedAt ? Date.parse(existing.updatedAt) : 0;
+    const nextTs = p.updatedAt ? Date.parse(p.updatedAt) : 0;
+    if (nextTs >= existingTs) {
+      byRange.set(key, p);
+    }
+  });
+
+  return Array.from(byRange.values()).sort((a, b) => a.startDate.localeCompare(b.startDate));
+}
+
+function resolveEarliestEffectiveFrom(a?: string, b?: string): string | undefined {
+  const validA = a && /^\d{4}-\d{2}-\d{2}$/.test(a) ? a : undefined;
+  const validB = b && /^\d{4}-\d{2}-\d{2}$/.test(b) ? b : undefined;
+  if (validA && validB) return validA <= validB ? validA : validB;
+  return validA || validB;
+}
+
 function mergeTwoLegajos(
   primary: RRHHEmployeeRecord,
   secondary: RRHHEmployeeRecord
@@ -65,6 +101,11 @@ function mergeTwoLegajos(
   const keepPrimary = scoreRecordRichness(primary) >= scoreRecordRichness(secondary);
   const winner = keepPrimary ? primary : secondary;
   const loser = keepPrimary ? secondary : primary;
+  const mergedPeriods = mergeSchedulePeriods(winner.schedulePeriods, loser.schedulePeriods);
+  const mergedEffectiveFrom = resolveEarliestEffectiveFrom(
+    winner.scheduleEffectiveFrom,
+    loser.scheduleEffectiveFrom
+  );
 
   return {
     ...loser,
@@ -76,6 +117,8 @@ function mergeTwoLegajos(
     assignedBranch: winner.assignedBranch || loser.assignedBranch,
     dailyHours: winner.dailyHours ?? loser.dailyHours,
     francoHours: winner.francoHours ?? loser.francoHours,
+    ...(mergedEffectiveFrom ? { scheduleEffectiveFrom: mergedEffectiveFrom } : {}),
+    ...(mergedPeriods ? { schedulePeriods: mergedPeriods } : {}),
     customFieldValues: {
       ...(loser.customFieldValues || {}),
       ...(winner.customFieldValues || {}),
@@ -392,7 +435,7 @@ export function applyScheduleEntryToDates(
  * Por defecto excluye domingos (`includeSunday = false`) porque el comercio trabaja de Lunes a Sábado.
  */
 export function getWeekDatesFromCells(
-  cells: ReadonlyArray<{ dateStr: string }>,
+  cells: ReadonlyArray<{ dateStr: string; inCurrentMonth?: boolean }>,
   weekIndex: number,
   includeSunday = false
 ): string[] {
@@ -400,7 +443,8 @@ export function getWeekDatesFromCells(
   const slice = cells.slice(start, start + 7);
   if (slice.length === 0) return [];
   const filtered = includeSunday ? slice : slice.slice(0, 6);
-  return filtered.map((c) => c.dateStr);
+  const inMonthOnly = filtered.filter((c) => c.inCurrentMonth !== false);
+  return inMonthOnly.map((c) => c.dateStr);
 }
 
 /**
@@ -443,7 +487,7 @@ export function buildCanonicalRRHHRoster(
         (!cleanEmail && cleanName && normalizeKey(l.fullName || l.name) === cleanName)
     );
 
-    const rawBranch = existing?.assignedBranch || emp.branch || defaultBranchName;
+    const rawBranch = existing?.assignedBranch || emp.branch || 'Rotativo';
     const resolvedBranch = resolveConfiguredBranchName(rawBranch, configuredBranches, true);
     const branchObj = findConfiguredBranch(resolvedBranch, configuredBranches);
     const parsedBranch = branchObj ? parseBranchOpeningHours(branchObj) : null;
@@ -464,7 +508,7 @@ export function buildCanonicalRRHHRoster(
           (!existing.scheduledStart ? builtDefault?.scheduledSecondStart : undefined),
         scheduledSecondEnd:
           existing.scheduledSecondEnd ??
-          (!existing.scheduledEnd ? builtDefault?.scheduledSecondEnd : undefined),
+          (!existing.scheduledEnd ? builtDefault?.scheduledEnd : undefined),
         dailyHours: existing.dailyHours,
         francoHours: existing.francoHours ?? DEFAULT_HALF_DAY_FRANCO_HOURS,
         workDays:
@@ -480,12 +524,16 @@ export function buildCanonicalRRHHRoster(
         vacations: Array.isArray(existing.vacations) ? existing.vacations : [],
       });
     } else {
+      const initialBranchForNew =
+        emp.branch && !/^(todas|todos|all)$/i.test(emp.branch.trim())
+          ? resolvedBranch
+          : 'Rotativo';
       result.push({
         id: `legajo-${emp.id}`,
         employeeId: emp.id,
         fullName: emp.name,
         email: emp.email,
-        assignedBranch: resolvedBranch,
+        assignedBranch: initialBranchForNew || 'Rotativo',
         scheduledStart: builtDefault?.scheduledStart || '08:30',
         scheduledEnd: builtDefault?.scheduledEnd || '17:30',
         scheduledSecondStart: builtDefault?.scheduledSecondStart,
@@ -546,4 +594,69 @@ export function buildCanonicalRRHHRoster(
 
   return deduplicateRRHHRoster(result, employees);
 }
+
+/**
+ * Convierte todos los legajos individuales a `assignedBranch: 'Rotativo'`
+ * preservando 100% de sus períodos mensuales (`schedulePeriods`), plantilla semanal,
+ * excepciones por fecha (`dateSchedules`) y vacaciones.
+ * Si un legajo tenía sucursal fija pero todavía no tenía `weeklySchedule` materializado,
+ * lo materializa antes de pasar a Rotativo para no perder ningún turno vigente.
+ */
+export function convertLegajosToRotative(
+  legajos: RRHHEmployeeRecord[],
+  branches?: BranchLocation[]
+): { updated: RRHHEmployeeRecord[]; changedLegajos: RRHHEmployeeRecord[] } {
+  const configuredBranches = getConfiguredBranchList(branches);
+  const changedLegajos: RRHHEmployeeRecord[] = [];
+
+  const updated = (legajos || []).map((rec) => {
+    const currentAssigned = String(rec.assignedBranch || '').trim();
+    if (currentAssigned.toLowerCase() === 'rotativo') {
+      return rec;
+    }
+
+    let nextWeekly = rec.weeklySchedule || {};
+    if (Object.keys(nextWeekly).length === 0 && currentAssigned) {
+      const oldBranchObj = findConfiguredBranch(currentAssigned, configuredBranches);
+      if (oldBranchObj) {
+        nextWeekly = buildWeeklyScheduleFromBranch(oldBranchObj, 'full').weeklySchedule;
+      }
+    }
+
+    const nextRec: RRHHEmployeeRecord = {
+      ...rec,
+      assignedBranch: 'Rotativo',
+      weeklySchedule: nextWeekly,
+      updatedAt: new Date().toISOString(),
+    };
+    changedLegajos.push(nextRec);
+    return nextRec;
+  });
+
+  return { updated, changedLegajos };
+}
+
+/**
+ * Convierte cuentas personales de colaboradores (`!isBranchAccount`) a `branch: 'Rotativo'`
+ * sin modificar jamás las cuentas compartidas de PC de sucursal (`isBranchAccount === true`).
+ */
+export function convertIndividualEmployeesToRotative(
+  employees: EmployeeAccount[]
+): { updated: EmployeeAccount[]; changedEmployees: EmployeeAccount[] } {
+  const changedEmployees: EmployeeAccount[] = [];
+
+  const updated = (employees || []).map((emp) => {
+    if (!emp || emp.active === false || emp.isBranchAccount) return emp;
+    if (String(emp.branch || '').trim().toLowerCase() === 'rotativo') return emp;
+    const nextEmp: EmployeeAccount = {
+      ...emp,
+      branch: 'Rotativo',
+    };
+    changedEmployees.push(nextEmp);
+    return nextEmp;
+  });
+
+  return { updated, changedEmployees };
+}
+
 

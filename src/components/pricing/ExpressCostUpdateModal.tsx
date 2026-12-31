@@ -25,7 +25,10 @@ import {
   matchesCostStalenessFilter,
   parseExpressCostText,
 } from '../../utils/pricingFormulaHelpers';
-import { savePriceListItemsBatch } from '../../services/pricingFirebase';
+import {
+  savePriceListItemsBatch,
+  syncPriceListItemsToSalesBase,
+} from '../../services/pricingFirebase';
 import {
   AlertTriangle,
   ArrowRight,
@@ -131,6 +134,7 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
             ? { usdCost: Number((Number(before.usdCost || 0) * (1 + pct / 100)).toFixed(2)) }
             : { costo: Math.max(0, Math.round(Number(before.costo || 0) * (1 + pct / 100))) }),
           useAutoFormula: pctForceFormula ? true : before.useAutoFormula,
+          ...(pctForceFormula ? { manualColumnLocks: undefined } : {}),
           costUpdatedAt: nowIso,
           updatedAt: nowIso,
           updatedBy: actorName,
@@ -192,6 +196,7 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
         onApplied(`Error aplicando actualización rápida: ${res.error}`);
         return;
       }
+      void syncPriceListItemsToSalesBase(stamped, config);
 
       if (alsoSyncCatalog && products.length > 0) {
         const catalogMatches = buildCatalogPriceSyncPreview(stamped, products, config);
@@ -372,7 +377,7 @@ export const ExpressCostUpdateModal: React.FC<ExpressCostUpdateModalProps> = ({
                       className="mt-0.5 accent-[#18231C]"
                     />
                     <span className="text-[11px] text-[#18231C] leading-snug">
-                      <strong>Activar fórmulas automáticas</strong> en los artículos actualizados (respeta candados manuales por celda).
+                      <strong>Recalcular todas las columnas desde Costo</strong> usando las fórmulas del rubro (limpia valores fijos viejos).
                     </span>
                   </label>
 

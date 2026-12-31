@@ -256,5 +256,36 @@ test('changeLegajoAssignedBranch and updateLegajoHabitualHours propagate immedia
   assert.equal(leg.weeklySchedule?.['Lun'].startTime, '09:30');
   assert.equal(leg.weeklySchedule?.['Lun'].endTime, '17:30');
   assert.equal(leg.weeklySchedule?.['Mié'].isOffDay, true);
+  // Previously customized Thursday is also updated when habitual hours are explicitly changed
+  assert.equal(leg.weeklySchedule?.['Jue'].startTime, '09:30');
+  assert.equal(leg.weeklySchedule?.['Jue'].endTime, '17:30');
+
+  // Re-editing habitual hours a second time (when all days are already isCustom: true) MUST still apply!
+  leg = updateLegajoHabitualHours(
+    leg,
+    { scheduledStart: '17:00', scheduledEnd: '21:00', isSplitShift: false },
+    branches
+  );
+  assert.equal(leg.weeklySchedule?.['Lun'].startTime, '17:00');
+  assert.equal(leg.weeklySchedule?.['Lun'].endTime, '21:00');
+  assert.equal(leg.weeklySchedule?.['Vie'].startTime, '17:00');
+  assert.equal(leg.weeklySchedule?.['Vie'].endTime, '21:00');
+  assert.equal(leg.weeklySchedule?.['Mié'].isOffDay, true);
+
+  // prepareLegajoForSave keeps scheduledStart/End synced with weeklySchedule
+  const prepared = prepareLegajoForSave(
+    {
+      ...leg,
+      scheduledStart: '08:00',
+      scheduledEnd: '12:00',
+      scheduledSecondStart: '16:00',
+      scheduledSecondEnd: '20:00',
+    },
+    branches
+  );
+  assert.equal(prepared.scheduledStart, '17:00');
+  assert.equal(prepared.scheduledEnd, '21:00');
+  assert.equal(prepared.scheduledSecondStart, undefined);
+  assert.equal(prepared.scheduledSecondEnd, undefined);
 });
 
